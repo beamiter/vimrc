@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased - 2026-11-14
+
+- 更新 detached HEAD 或跟随上游分支改名时，先验证已有目标分支的提交已被
+  上游包含，再使用非强制 checkout 和 fast-forward merge；不再用 `checkout -B`
+  覆盖另一个本地分支上的未合并工作。无法确认祖先关系时保守报错，保留分支。
+
 ## Unreleased - 2026-10-04
 
 ### 延迟加载、快照 git 环境、以及半成品 checkout 的状态

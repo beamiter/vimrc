@@ -916,8 +916,27 @@ async fn git_pull(dir: &str) -> Result<String, String> {
     }
 
     if detached || current != target {
-        // Reattach the branch (or follow the upstream rename) at the fetched tip.
-        run_git(dir, &["checkout", "-B", &target, &tip]).await?;
+        // HEAD may be detached at an old upstream commit while the local target
+        // branch contains the user's own commits. Checking HEAD alone does not
+        // authorize resetting that other branch. Refuse uncertain ancestry too.
+        let local_tip = run_git(
+            dir,
+            &["branch", "--list", "--format=%(objectname)", "--", &target],
+        )
+        .await?;
+        if !local_tip.is_empty() {
+            if !git_is_ancestor(dir, &local_tip, &tip).await {
+                return Err(format!(
+                    "local branch {target} has commits not verified in origin/{target}; resolve it manually"
+                ));
+            }
+            // Do not force-reset even after the check: Git must still protect
+            // the branch if another process changes it before we get here.
+            run_git(dir, &["checkout", &target]).await?;
+            run_git(dir, &["merge", "--ff-only", &tip]).await?;
+        } else {
+            run_git(dir, &["checkout", "-b", &target, &tip]).await?;
+        }
         git_ensure_fetch_refspec(dir, &target).await;
         let _ = run_git(
             dir,
@@ -2520,6 +2539,43 @@ mod tests {
             "main"
         );
         assert_eq!(git_out(&dest, &["rev-parse", "HEAD"]), head);
+    }
+
+    #[tokio::test]
+    async fn reattach_preserves_unmerged_local_target_branch() {
+        for upstream_moves in [false, true] {
+            let origin = make_origin("local-target-origin");
+            let workdir = TestDir::new("local-target-dest");
+            let dest = workdir.0.join("plugin");
+            git(
+                &workdir.0,
+                &["clone", "-q", origin.0.to_str().unwrap(), "plugin"],
+            );
+            git(&dest, &["config", "user.name", "SimplePlug Test"]);
+            git(
+                &dest,
+                &["config", "user.email", "simpleplug@example.invalid"],
+            );
+            let base = git_out(&dest, &["rev-parse", "HEAD"]);
+            std::fs::write(dest.join("local.txt"), "user work\n").unwrap();
+            git(&dest, &["add", "local.txt"]);
+            git(&dest, &["commit", "-qm", "local work"]);
+            let local_tip = git_out(&dest, &["rev-parse", "main"]);
+            git(&dest, &["checkout", "-q", "--detach", &base]);
+            if upstream_moves {
+                std::fs::write(origin.0.join("plugin.txt"), "upstream\n").unwrap();
+                git(&origin.0, &["commit", "-aqm", "upstream work"]);
+            }
+
+            let result = git_pull(dest.to_str().unwrap()).await;
+            assert!(
+                result.is_err(),
+                "update must not reset unmerged main: {result:?}"
+            );
+            assert_eq!(git_out(&dest, &["rev-parse", "refs/heads/main"]), local_tip);
+            assert_eq!(git_out(&dest, &["rev-parse", "HEAD"]), base);
+            assert_eq!(git_out(&dest, &["show", "main:local.txt"]), "user work");
+        }
     }
 
     #[tokio::test]
