@@ -15,6 +15,10 @@ gcc                      Toggle the current line.
 gc{motion}               Toggle the operated lines.
 {Visual}gc               Toggle the selected lines.
 
+While gc waits for a motion, a changed window, buffer or buffer text cancels
+the pending comment. Start the operator again to use the new context. Normal
+dot-repeat is preserved. Even an unrelated edit in the same buffer cancels.
+
 Set g:simplecomment_default_mappings to zero before loading to disable the
 default keys.  The three <Plug> mappings remain available.
 

@@ -1,6 +1,9 @@
 vim9script
 
 var s_operator_pending = false
+var s_operator_window = 0
+var s_operator_buffer = 0
+var s_operator_tick = 0
 
 # Comment markers for languages that turn up as a *region* inside another file
 # type.  'commentstring' is buffer-local, so reading it once described the
@@ -476,14 +479,39 @@ export def Toggle(first: number, last: number)
   endtry
 enddef
 
+def ClearPendingOperator()
+  # Forced character/line/block motion types still belong to this operator.
+  if v:event.new_mode !~# '^no'
+    s_operator_pending = false
+  endif
+enddef
+
+augroup SimpleCommentOperator
+  autocmd!
+  autocmd ModeChanged no*:* ClearPendingOperator()
+augroup END
+
 def OperatorApply(_type: string)
+  var pending = s_operator_pending
   s_operator_pending = false
+  # Timers and asynchronous plugins can edit or replace the target while g@
+  # waits for a motion.  A completed motion must not reuse that stale context.
+  # Dot-repeat invokes this callback without Operator(), so retain Vim's normal
+  # repeat semantics instead of comparing against the previous edit's tick.
+  if pending && (win_getid() != s_operator_window
+      || bufnr() != s_operator_buffer || b:changedtick != s_operator_tick)
+    Warn('comment cancelled: editing context changed; start again')
+    return
+  endif
   Toggle(line("'["), line("']"))
 enddef
 
 export def Operator()
   &operatorfunc = matchstr(expand('<SID>'), '\m<SNR>\d\+_') .. 'OperatorApply'
   s_operator_pending = true
+  s_operator_window = win_getid()
+  s_operator_buffer = bufnr()
+  s_operator_tick = b:changedtick
   # `gc` is also a prefix of the `gcc` mapping.  By the time Vim decides that
   # a following key is a motion rather than the extra `c`, that key is already
   # in typeahead.  Appending g@ put the motion in front of the operator: `gcj`

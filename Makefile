@@ -1,6 +1,6 @@
 .PHONY: check defcompile test context mappings
 
-check: defcompile test context mappings
+check: defcompile test context mappings operator-context
 
 defcompile:
 	vim -N -u NONE -n -i NONE -es -S tests/defcompile.vim
@@ -20,3 +20,7 @@ context:
 # anything and so can never see an unloaded state again.
 mappings:
 	vim -N -u NONE -n -i NONE -es -S tests/mappings.vim
+
+.PHONY: operator-context
+operator-context:
+	python3 tests/operator_context.py
