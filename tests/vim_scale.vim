@@ -113,25 +113,89 @@ assert_match('simplewhichkey#InsertHook', maparg("\<C-r>", 'c'))
 const MAPPINGS = len(maplist())
 assert_true(MAPPINGS > 676, 'the fixture must dominate the default hooks')
 
+# Count allocation work too; a missing counter on the old implementation is
+# zero, so this fixture can also demonstrate the old scan budget going red.
+def IndexSlots(): number
+  return exists('*simplewhichkey#IndexSlots') ? simplewhichkey#IndexSlots() : 0
+enddef
+
 var iterated = simplewhichkey#Iterations()
+var index_slots = IndexSlots()
 assert_equal(26, len(simplewhichkey#Keys('n', '<leader>a')))
-assert_equal(2 * MAPPINGS, simplewhichkey#Iterations() - iterated,
-  'one level must read the mapping table twice: global mappings, then buffer-local')
+assert_true(simplewhichkey#Iterations() - iterated <= MAPPINGS + 26,
+  'one-level view must scan once and visit only matching candidates')
+assert_true(IndexSlots() - index_slots <= 26,
+  'one-level view must not build unused prefix buckets')
 
-# The subtree walk visits 27 levels, and every one of them reads the whole
-# table twice.  One sweep says nothing about that; this is the real price of
-# listing a subtree, and it is here so that it can only ever go down.
+# Count the one mode-index build *and* every candidate visited by the 27
+# groups. A reintroduced full scan at any child violates the new budget.
 iterated = simplewhichkey#Iterations()
+index_slots = IndexSlots()
 subtree = simplewhichkey#Tree('n', '<leader>')
-assert_true(simplewhichkey#Iterations() - iterated <= 2 * 27 * MAPPINGS,
-  'the subtree walk read the mapping table more than twice per level visited')
+assert_equal(702, len(subtree))
+assert_true(simplewhichkey#Iterations() - iterated <= 3 * MAPPINGS,
+  'subtree must index once and visit matching candidates, not the whole table per group')
+assert_true(IndexSlots() - index_slots <= 3 * MAPPINGS,
+  'subtree spent disproportionate work generating unused prefix slots')
 
-# Setup() is still one scan per prefix per phase -- the snapshot removed the
-# copying, not the reading.  Budgeted so it cannot grow past that.
+# Setup() needs two phase snapshots, not one scan of each per hook. Count
+# the exact-global slot lookups as well as both full passes building them.
 iterated = simplewhichkey#Iterations()
+index_slots = IndexSlots()
 simplewhichkey#Setup()
-assert_true(simplewhichkey#Iterations() - iterated <= 60 * MAPPINGS,
-  'Setup() read the mapping table more than once per prefix per phase')
+assert_true(simplewhichkey#Iterations() - iterated <= 3 * MAPPINGS,
+  'Setup() scanned a snapshot repeatedly instead of exact global slots')
+assert_true(IndexSlots() - index_slots <= 3 * MAPPINGS,
+  'Setup() must not build prefix buckets just to look up exact global mappings')
+
+# Both encodings of Ctrl-I can locate the same mapping; using raw-key names
+# or separate append without dedup would either miss TAB or count twice.
+# A literal multi-byte suffix and long, colliding raw prefixes must keep the
+# same tree shape and leaf results as a standalone one-level scan.
+nnoremap <C-I>ü <Cmd>WhichCtrlI<CR>
+nnoremap <leader><C-I>ü <Cmd>WhichCtrlIUnderLeader<CR>
+nnoremap <leader>012345678αx <Cmd>WhichLongX<CR>
+nnoremap <leader>012345678βx <Cmd>WhichLongY<CR>
+for prefix in ['<C-I>', '<Tab>']
+  var control_rows = simplewhichkey#Tree('n', prefix)
+  assert_equal(['ü'], mapnew(control_rows, (_, row) => row.label))
+  assert_equal('WhichCtrlI', control_rows[0].desc)
+endfor
+var saved_derive = g:simplewhichkey_derive
+g:simplewhichkey_derive = 0
+var tab_label = simplewhichkey#keys#Label(simplewhichkey#keys#Termcodes('<Tab>'))
+var alias_group = filter(simplewhichkey#Tree('n', '<leader>', 1),
+  (_, row) => row.label ==# tab_label)
+assert_equal(['+1 keys'], mapnew(alias_group, (_, row) => row.desc),
+  'two encodings of the same mapping must only contribute once')
+g:simplewhichkey_derive = saved_derive
+var long_rows = simplewhichkey#Tree('n', '<leader>012345678α')
+assert_equal(['WhichLongX'], mapnew(long_rows, (_, row) => row.desc))
+assert_equal(simplewhichkey#Keys('n', '<leader>012345678α').x.desc, long_rows[0].desc)
+
+# Keep the buffer overlay and exact Vim mode partitions in an indexed tree,
+# not only in Keys(). Each outer operation must see the new buffer or map.
+nnoremap <leader>aw <Cmd>WhichGlobal<CR>
+var original = bufnr()
+new
+nnoremap <buffer> <leader>aw <Cmd>WhichLocal<CR>
+assert_equal(['WhichLocal'], mapnew(
+  filter(simplewhichkey#Tree('n', '<leader>a'), (_, row) => row.label ==# 'w'),
+  (_, row) => row.desc))
+bwipeout!
+assert_equal(original, bufnr())
+assert_equal(['WhichGlobal'], mapnew(
+  filter(simplewhichkey#Tree('n', '<leader>a'), (_, row) => row.label ==# 'w'),
+  (_, row) => row.desc))
+
+noremap <F8>q <Cmd>WhichMap<CR>
+vnoremap <F8>j <Cmd>WhichVisual<CR>
+noremap! <F8>p <Cmd>WhichInsertAndCommand<CR>
+for [mode, wanted] in items({
+    n: ['q'], o: ['q'], x: ['j', 'q'], v: ['j', 'q'], s: ['j'], i: ['p'], c: ['p']})
+  var rows = simplewhichkey#Tree(mode, '<F8>')
+  assert_equal(wanted, sort(mapnew(rows, (_, row) => row.label)), 'mode ' .. mode)
+endfor
 
 # -------------------------------------------------------- register panels ---
 

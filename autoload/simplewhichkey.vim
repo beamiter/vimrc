@@ -75,13 +75,21 @@ var restore_timer = -1
 # panel, again for every keystroke that descends, and once per group when the
 # whole tree is listed -- each sweep copying every mapping in the editor.
 #
-# Everything that reads the mapping table goes through Mappings(), which is a
-# live sweep unless a bounded operation has opened a snapshot.  The snapshot is
-# never left open across anything that installs or removes a mapping, which is
-# what makes "cached" safe here: within one panel session or one listing the
-# mapping table cannot change, because the plugin is the only thing running.
+# Mappings() is a live sweep unless a bounded operation has opened a snapshot.
+# Its indexes are released with that same snapshot, before replay or another
+# operation can use a different buffer. Hook install/remove have their own
+# phase snapshots and only look at slots not yet mutated in that phase.
 var snapshot: list<dict<any>> = []
 var snapshot_depth = 0
+# mode -> raw prefix -> [global rows, buffer-local rows]; lookup order is
+# semantic (buffer-local overrides global), not the order of the dictionary.
+var prefix_index: dict<dict<list<list<dict<any>>>>> = {}
+# Most queries need only one level. Keep the first exact result so ambiguity
+# and the initial panel reuse it without paying to build other buckets.
+var first_queries: dict<dict<any>> = {}
+var multi_prefix = false
+var global_index: dict<dict<any>> = {}
+var globals_ready = false
 var sweeps = 0
 # A sweep is the copy; an iteration is the read.  A snapshot removes the copy
 # and leaves the read, so a sweep budget alone falls silent the moment a
@@ -89,11 +97,13 @@ var sweeps = 0
 # prefix -- which is precisely the shape this plugin keeps growing back.  Both
 # numbers are counted so a test can see either regression.
 var iterations = 0
+var index_slots = 0
 
-def OpenSnapshot()
+def OpenSnapshot(expect_multiple: bool = false)
   if snapshot_depth == 0
     sweeps += 1
     snapshot = maplist()
+    multi_prefix = expect_multiple
   endif
   snapshot_depth += 1
 enddef
@@ -103,6 +113,11 @@ def CloseSnapshot()
   if snapshot_depth <= 0
     snapshot_depth = 0
     snapshot = []
+    prefix_index = {}
+    first_queries = {}
+    multi_prefix = false
+    global_index = {}
+    globals_ready = false
   endif
 enddef
 
@@ -126,6 +141,12 @@ enddef
 # only the second number moves when a snapshot hides a per-prefix scan.
 export def Iterations(): number
   return iterations
+enddef
+
+# Index expansion is counted independently of table/candidate visits so a
+# cheap-looking scan cannot hide disproportionately many bucket insertions.
+export def IndexSlots(): number
+  return index_slots
 enddef
 
 def Notify(message: string)
@@ -208,6 +229,73 @@ def MatchingLhs(entry: dict<any>, sequence: string): string
     endif
   endfor
   return ''
+enddef
+
+# Index short literal byte prefixes, not key names. MatchingLhs compared
+# bytes and preferred the alternate control-key spelling, so continue to
+# apply it to the (deduplicated) candidates. Long keys and malformed partial
+# special codes still use the same matching rule. The length cap prevents
+# allocating a prefix string for every byte of a long mapping.
+const INDEX_PREFIX_BYTES = 8
+
+def BuildPrefixIndex(mode: string): dict<list<list<dict<any>>>>
+  var index: dict<list<list<dict<any>>>> = {}
+  for entry in Mappings()
+    iterations += 1
+    if get(entry, 'abbr', 0) || !ModeMatches(get(entry, 'mode', ''), mode)
+      continue
+    endif
+    var prefixes: dict<bool> = {}
+    for raw in [get(entry, 'lhsrawalt', ''), get(entry, 'lhsraw', '')]
+      if empty(raw)
+        continue
+      endif
+      for size in range(0, min([INDEX_PREFIX_BYTES, strlen(raw) - 1]))
+        prefixes[strpart(raw, 0, size)] = true
+      endfor
+    endfor
+    var scope = get(entry, 'buffer', 0) ? 1 : 0
+    for prefix in keys(prefixes)
+      if !has_key(index, prefix)
+        index[prefix] = [[], []]
+      endif
+      add(index[prefix][scope], entry)
+      index_slots += 1
+    endfor
+  endfor
+  return index
+enddef
+
+def OnePrefix(mode: string, sequence: string): list<list<dict<any>>>
+  var lists: list<list<dict<any>>> = [[], []]
+  for entry in Mappings()
+    iterations += 1
+    if get(entry, 'abbr', 0) || !ModeMatches(get(entry, 'mode', ''), mode)
+          || empty(MatchingLhs(entry, sequence))
+      continue
+    endif
+    add(lists[get(entry, 'buffer', 0) ? 1 : 0], entry)
+    index_slots += 1
+  endfor
+  return lists
+enddef
+
+def PrefixMappings(mode: string, sequence: string): list<list<dict<any>>>
+  if snapshot_depth == 0
+    return OnePrefix(mode, sequence)
+  endif
+  if !multi_prefix && !has_key(prefix_index, mode)
+    if !has_key(first_queries, mode)
+      first_queries[mode] = {sequence: sequence, entries: OnePrefix(mode, sequence)}
+    endif
+    if first_queries[mode].sequence ==# sequence
+      return first_queries[mode].entries
+    endif
+  endif
+  if !has_key(prefix_index, mode)
+    prefix_index[mode] = BuildPrefixIndex(mode)
+  endif
+  return get(prefix_index[mode], strpart(sequence, 0, INDEX_PREFIX_BYTES), [[], []])
 enddef
 
 def DefaultRegister(): string
@@ -568,15 +656,9 @@ enddef
 def CollectMappings(level: dict<any>, mode: string, sequence: string)
   # Global mappings first: a buffer-local mapping on the same keys wins, and
   # overwriting in that order is what makes it win here too.
-  for buffer_local in [0, 1]
-    for entry in Mappings()
+  for entries in PrefixMappings(mode, sequence)
+    for entry in entries
       iterations += 1
-      if get(entry, 'abbr', 0) || get(entry, 'buffer', 0) != buffer_local
-        continue
-      endif
-      if !ModeMatches(get(entry, 'mode', ''), mode)
-        continue
-      endif
       var raw = MatchingLhs(entry, sequence)
       if empty(raw) || get(entry, 'rhs', '') =~# HOOK_MARKER
         continue
@@ -745,20 +827,34 @@ enddef
 # maparg(). Install/remove decisions are about the global slot and must never
 # overwrite a hidden user mapping or fail to remove a hidden plugin hook.
 def GlobalMapping(lhs: string, mode: string): dict<any>
-  var wanted = simplewhichkey#keys#Termcodes(lhs)
-  for entry in Mappings()
-    iterations += 1
-    if get(entry, 'abbr', 0) || get(entry, 'buffer', 0)
-          \ || !ModeMatches(get(entry, 'mode', ''), mode)
-      continue
-    endif
-    for raw in [get(entry, 'lhsrawalt', ''), get(entry, 'lhsraw', '')]
-      if raw !=# '' && raw ==# wanted
-        return entry
+  if !globals_ready
+    for entry in Mappings()
+      iterations += 1
+      if get(entry, 'abbr', 0) || get(entry, 'buffer', 0)
+        continue
       endif
+      var entry_mode = get(entry, 'mode', '')
+      for slot_mode in ['n', 'x', 'o', 'i', 'c']
+        if !ModeMatches(entry_mode, slot_mode)
+          continue
+        endif
+        for raw in [get(entry, 'lhsrawalt', ''), get(entry, 'lhsraw', '')]
+          var slot = slot_mode .. raw
+          if !empty(raw) && !has_key(global_index, slot)
+            global_index[slot] = entry
+            index_slots += 1
+          endif
+        endfor
+      endfor
     endfor
-  endfor
-  return {}
+    globals_ready = true
+  endif
+  var wanted = mode .. simplewhichkey#keys#Termcodes(lhs)
+  var entry = get(global_index, wanted, {})
+  if !empty(entry)
+    iterations += 1
+  endif
+  return entry
 enddef
 
 # True when the global mapping slot is free or already held by a hook.  A
@@ -996,22 +1092,17 @@ enddef
 # the time Start() runs the user has already paused.  Waiting again would only
 # add lag; the extra delay is for prefixes Vim dispatches immediately.
 #
-# This runs before the panel is drawn, on the keystroke the user just pressed,
-# and it walks the whole mapping table whenever the answer is no -- which is
-# the answer for most of Vim's own prefixes.  So the tests are ordered the way
-# CollectMappings() orders them: the byte comparison that rules an entry out
-# first, and the HOOK_MARKER regexp only for the few entries that survive it.
+# This runs before drawing. Only mappings under this prefix can make it
+# ambiguous, and the same snapshot has already had to list those candidates.
 def Ambiguous(mode: string, sequence: string): bool
-  for entry in Mappings()
-    iterations += 1
-    if get(entry, 'abbr', 0) || !ModeMatches(get(entry, 'mode', ''), mode)
-      continue
-    endif
-    if empty(MatchingLhs(entry, sequence))
-          \ || get(entry, 'rhs', '') =~# HOOK_MARKER
-      continue
-    endif
-    return true
+  for entries in PrefixMappings(mode, sequence)
+    for entry in entries
+      iterations += 1
+      if !empty(MatchingLhs(entry, sequence))
+            && get(entry, 'rhs', '') !~# HOOK_MARKER
+        return true
+      endif
+    endfor
   endfor
   return false
 enddef
@@ -1412,7 +1503,7 @@ export def Tree(mode: string = 'n', prefix: string = '', depth: number = 0): lis
   var out: list<dict<any>> = []
   # A walk touches Level() once per group; without one snapshot around the
   # whole thing that is one sweep of every mapping in the editor per group.
-  OpenSnapshot()
+  OpenSnapshot(true)
   try
     if !empty(prefix)
       Walk(mode, simplewhichkey#keys#Termcodes(prefix), limit, out)
@@ -1629,23 +1720,19 @@ enddef
 
 def CountMappings(mode: string, sequence: string): number
   var total = 0
-  for entry in Mappings()
-    iterations += 1
-    if get(entry, 'abbr', 0) || !ModeMatches(get(entry, 'mode', ''), mode)
-      continue
-    endif
-    if get(entry, 'rhs', '') =~# HOOK_MARKER
-      continue
-    endif
-    if !empty(MatchingLhs(entry, sequence))
-      total += 1
-    endif
+  for entries in PrefixMappings(mode, sequence)
+    for entry in entries
+      iterations += 1
+      if get(entry, 'rhs', '') !~# HOOK_MARKER && !empty(MatchingLhs(entry, sequence))
+        total += 1
+      endif
+    endfor
   endfor
   return total
 enddef
 
 export def Health()
-  OpenSnapshot()
+  OpenSnapshot(true)
   defer CloseSnapshot()
   var lines = ['[SimpleWhichKey] health']
   add(lines, printf('  vim            : %d.%d patch %d',
