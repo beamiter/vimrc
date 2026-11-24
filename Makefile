@@ -1,6 +1,6 @@
-.PHONY: check defcompile test mappings nomappings perf replace
+.PHONY: check defcompile test mappings nomappings perf replace julia-quotes
 
-check: defcompile test mappings nomappings perf replace
+check: defcompile test mappings nomappings perf replace julia-quotes
 
 defcompile:
 	vim -N -u NONE -n -i NONE -es -S tests/defcompile.vim
@@ -24,3 +24,7 @@ perf:
 # Insert mappings must preserve native Replace/Virtual Replace semantics.
 replace:
 	vim -N -u NONE -n -i NONE -es -S tests/replace_mode.vim
+
+# Julia adjoint and character-literal behavior through real insert mappings.
+julia-quotes:
+	vim -N -u NONE -n -i NONE -es -S tests/julia_quotes.vim

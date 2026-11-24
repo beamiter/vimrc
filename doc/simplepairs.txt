@@ -43,4 +43,8 @@ Paired backspace requires 'backspace' to include start or nostop (legacy 2 or
 3). With a restrictive value it delegates to Vim's ordinary backspace, even
 for newly typed pairs, so a rejected deletion cannot erase only the closer.
 
+In Julia buffers an apostrophe immediately after an expression such as A,
+A[:, 1] or f(x) is typed without an automatic closer. A character literal
+such as x = 'z' still pairs and can skip its existing closing quote.
+
 vim:tw=78:ts=8:noet:ft=help:norl:

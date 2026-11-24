@@ -1,6 +1,10 @@
 vim9script
 
 set nocompatible nomore
+# -u NONE can start with a restrictive 'backspace'. These initial and escaped
+# pair checks require the normal cross-insert-boundary setting; dedicated
+# restricted/permissive checks below still exercise both policies.
+set backspace=indent,eol,start
 # 'encoding' follows the locale, so a run under LANG=C would compare latin1
 # bytes and quietly skip everything the multibyte assertions below are for.
 set encoding=utf-8

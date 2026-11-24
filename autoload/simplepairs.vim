@@ -194,9 +194,18 @@ export def Open(opening: string): string
     # The forward slice is bounded too.  It is wider than one byte so the
     # leading character can be multibyte; the anchored test reads no further.
     var tail = strpart(text, max([0, byte - PREFIX_TAIL]), min([byte, PREFIX_TAIL]))
-    if opening ==# "'" && tail =~# '\k$'
-        && strpart(text, byte, PREFIX_TAIL) =~# '^\k'
-      return opening
+    if opening ==# "'"
+      # Julia's adjoint is a postfix apostrophe. An identifier or closing
+      # bracket/brace/parenthesis can end its operand, optionally followed
+      # by earlier adjoints. Keep this local: no syntax scan of the line.
+      # An existing closer and escaped input were handled above, so a
+      # character literal can still be opened, filled and closed normally.
+      if &l:filetype ==# 'julia' && tail =~# "\\m\\%(\\k\\|[])}]\\)'*$"
+        return opening
+      endif
+      if tail =~# '\k$' && strpart(text, byte, PREFIX_TAIL) =~# '^\k'
+        return opening
+      endif
     endif
   endif
   return opening .. closing .. "\<Left>"

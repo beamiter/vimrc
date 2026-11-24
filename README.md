@@ -23,6 +23,9 @@ expression mapping, so a later malformed assignment cannot break insert mode.
 
 Expression mappings inspect only a bounded neighborhood around the cursor, so
 pairing remains responsive on minified or generated single-line files.
+In Julia buffers, a postfix apostrophe such as `A'`, `A[:, 1]'` or `f(x)'`
+does not insert a partner. Character literals such as `x = 'z'` still pair.
+
 If an escape-backslash run exceeds that bound, quote pairing fails closed
 instead of guessing its parity and inserting a possibly wrong closing quote.
 
