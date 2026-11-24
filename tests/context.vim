@@ -156,6 +156,66 @@ assert_equal([
   '<!-- ``` -->',
 ], getline(3, 7))
 
+# Short, opposite-character, and info-bearing delimiter-looking lines do
+# not end the active fence. A longer run with only whitespace does end it.
+Open('fence-identity.md', '<!--%s-->')
+const FENCE_SOURCE = getline(1, '$')
+simplecomment#Toggle(6, 6)
+assert_equal('// fn after_short_fence() {}', getline(6))
+simplecomment#Toggle(6, 6)
+assert_equal(FENCE_SOURCE, getline(1, '$'))
+simplecomment#Toggle(8, 8)
+assert_equal('// fn after_other_marker() {}', getline(8))
+simplecomment#Toggle(8, 8)
+simplecomment#Toggle(10, 10)
+assert_equal('// fn after_info_text() {}', getline(10))
+simplecomment#Toggle(10, 10)
+assert_equal(FENCE_SOURCE, getline(1, '$'))
+simplecomment#Toggle(16, 16)
+assert_equal("# print('still python')", getline(16))
+simplecomment#Toggle(16, 16)
+assert_equal(FENCE_SOURCE, getline(1, '$'))
+
+# Only the actual delimiters are Markdown, and a mixed range uses the host
+# markers consistently. Toggling it twice must leave the document unchanged.
+simplecomment#Toggle(5, 6)
+assert_equal(['// ```python', '// fn after_short_fence() {}'], getline(5, 6))
+simplecomment#Toggle(5, 6)
+assert_equal(FENCE_SOURCE, getline(1, '$'))
+simplecomment#Toggle(10, 12)
+assert_equal([
+  '<!-- fn after_info_text() {} -->',
+  '<!-- ````` -->',
+  '<!-- Outside the backticks. -->',
+], getline(10, 12))
+simplecomment#Toggle(10, 12)
+assert_equal(FENCE_SOURCE, getline(1, '$'))
+
+# The longer tildes close their fence even if Vim's shipped syntax still
+# highlights the following prose as code. A later fence may select a new
+# language, rather than inheriting the previously active one.
+simplecomment#Toggle(18, 18)
+assert_equal('<!-- Outside the tildes. -->', getline(18))
+simplecomment#Toggle(18, 18)
+simplecomment#Toggle(21, 24)
+assert_equal([
+  '<!-- fn first() {} -->',
+  '<!-- ``` -->',
+  '<!-- ```python -->',
+  "<!-- print('different fence') -->",
+], getline(21, 24))
+simplecomment#Toggle(21, 24)
+assert_equal(FENCE_SOURCE, getline(1, '$'))
+
+# Keep Vim's syntax guard for opening a real fence. A marker inside an HTML
+# comment must not turn later prose into Python.
+enew!
+setfiletype markdown
+&l:commentstring = '<!--%s-->'
+setline(1, ['<!--', '```python', '-->', '', 'Plain Markdown.'])
+simplecomment#Toggle(5, 5)
+assert_equal('<!-- Plain Markdown. -->', getline(5))
+
 # --- JSX -------------------------------------------------------------------
 
 # Vim's own javascript syntax says nothing at all about JSX markup -- synstack()

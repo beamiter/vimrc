@@ -125,7 +125,9 @@ var s_regions: dict<dict<string>> = {}
 # line.  See ContextLanguage() for why consecutive in-fence lines are known to
 # share a fence.
 var s_fence_language = ''
-var s_fence_known = false
+var s_fence_marker = ''
+var s_fence_delimiter = 0
+var s_fence_scanned = 0
 
 def Warn(message: string)
   echohl WarningMsg
@@ -238,51 +240,63 @@ def LanguageOfGroup(group: string): string
   return language
 enddef
 
-# Markdown's syntax file does not name the language of a fenced block: unless
-# the user set g:markdown_fenced_languages the whole block is one
-# markdownCodeBlock, so the fence line is the only place the language is
-# written down.  Scan up to it.
-#
-# Scanning strictly upward is safe because the caller only asks once the syntax
-# stack has said the line is inside a block: the nearest fence above is then
-# that block's opening fence.  A closing fence carries no info string, so if
-# the scan does land on one -- a line the syntax file counted as code that no
-# fence opened -- the answer is 'unknown' and the caller falls back, which is
-# the old behaviour rather than a wrong marker.
-def FenceLanguage(lnum: number): string
-  cursor(lnum, 1)
-  var opening = search(FENCE, 'bnW')
-  if opening == 0
-    return ''
+# The closest marker-looking line can be code, not a delimiter. Follow the
+# active fence in document order, matching its character and minimum length
+# and requiring whitespace only after a closing run. Range detection asks
+# about increasing line numbers, so each prefix is searched at most once per
+# operation, in Vim's search engine rather than by copying the whole buffer.
+def ScanFences(lnum: number)
+  if lnum <= s_fence_scanned
+    return
   endif
-  var info = matchstr(getline(opening), FENCE .. '\s*\zs[A-Za-z0-9+#._-]\+')
-  return Canonical(tolower(info))
+  cursor(s_fence_scanned + 1, 1)
+  var candidate = search(FENCE, 'cW', lnum)
+  while candidate > 0
+    var text = getline(candidate)
+    var prefix = matchstr(text, FENCE)
+    var marker = trim(prefix)
+    var suffix = strpart(text, strlen(prefix))
+    if empty(s_fence_marker)
+      # An apparent opener in e.g. an HTML comment is not a code fence.
+      # Accept Vim's code-body group too: it may still believe a block is
+      # open after a valid longer closing run.
+      var group = synIDattr(synID(candidate, strlen(prefix) - strlen(marker) + 1, 0), 'name')
+      if group =~# '\m^markdown\%(Code\|Highlight\)'
+          && (marker[0] !=# '`' || stridx(suffix, '`') < 0)
+        s_fence_marker = marker
+        s_fence_language = Canonical(tolower(matchstr(suffix,
+          '\m^\s*\zs[A-Za-z0-9+#._-]\+')))
+        s_fence_delimiter = candidate
+      endif
+    elseif marker[0] ==# s_fence_marker[0]
+        && strlen(marker) >= strlen(s_fence_marker) && suffix =~# BLANK
+      s_fence_marker = ''
+      s_fence_language = ''
+      s_fence_delimiter = candidate
+    endif
+    candidate = search(FENCE, 'W', lnum)
+  endwhile
+  s_fence_scanned = lnum
 enddef
 
 # The language of the region the line starts in, or an empty string when that
 # is the buffer's own language or cannot be told.
 def ContextLanguage(lnum: number, text: string, buffer_language: string): string
-  var col = match(text, '\S') + 1
-  var group = synIDattr(synID(lnum, col, 0), 'name')
-
-  # A fence delimiter is not part of the fenced language -- commenting ```rust
-  # with Rust's markers would leave the fence half eaten -- so it counts as
-  # Markdown and, by clearing the cache, also ends the run of lines that share
-  # a fence.  Everything between two delimiters is one block, which is what
-  # lets the lines in between reuse the scan.
-  if buffer_language ==# 'markdown' && group =~# '\m^markdown\%(Code\|Highlight\)'
-    if text =~# FENCE
-      s_fence_known = false
+  if buffer_language ==# 'markdown'
+    ScanFences(lnum)
+    # True delimiters use Markdown's commentstring, so ranges sweeping over
+    # them stay reversible. Short or unrelated marker runs inside a fence
+    # are body lines, including when Vim's syntax does not recognize them.
+    if s_fence_delimiter == lnum
       return ''
     endif
-    if !s_fence_known
-      s_fence_language = FenceLanguage(lnum)
-      s_fence_known = true
+    if !empty(s_fence_marker)
+      return OwnLanguage(s_fence_language, buffer_language) ? '' : s_fence_language
     endif
-    return OwnLanguage(s_fence_language, buffer_language) ? '' : s_fence_language
   endif
-  s_fence_known = false
 
+  var col = match(text, '\S') + 1
+  var group = synIDattr(synID(lnum, col, 0), 'name')
   var language = LanguageOfGroup(group)
   if empty(language)
     # synID() names only the innermost item, and an item we do not recognise
@@ -356,7 +370,9 @@ def Prepare()
   s_language_of_group = {}
   s_regions = {}
   s_fence_language = ''
-  s_fence_known = false
+  s_fence_marker = ''
+  s_fence_delimiter = 0
+  s_fence_scanned = 0
 enddef
 
 # The markers for the whole range: a foreign region's when every non-blank line
