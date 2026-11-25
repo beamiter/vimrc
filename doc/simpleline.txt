@@ -199,8 +199,10 @@ WATCHING                                            *simpleline-git-watch*
 A daemon advertising the "watch" capability is asked to report a directory's
 changes instead of being asked for them every g:simpleline_git_interval. A
 watched directory is not polled at all: the daemon watches the worktree,
-coalesces bursts of filesystem events, re-runs `git status` only when
-something changed, and pushes an unsolicited git_info event. Buffer entry,
+ignores read-only access, coalesces bursts of modifications, and pushes
+an unsolicited git_info event when the result changes. A submodule edit
+can affect the parent too, so both watched checkouts are refreshed
+independently if they contain the changed path. Buffer entry,
 write, directory change and focus still request a refresh, so a repository
 change is never waited for.
 
@@ -208,8 +210,12 @@ Watching is refused — and the directory keeps being polled exactly as before
 — when the path is outside a repository, when the worktree has more than 4096
 directories (a recursive watch costs one inotify descriptor per directory, a
 finite per-user resource), when the platform watcher cannot start, or when
-the daemon already watches 16 directories. In the last case the oldest watch
-is withdrawn, the daemon says so, and that directory goes back on the poll.
+Git metadata is outside the watched checkout or uses a separate common
+directory. This includes linked worktrees: polling catches branch or index
+changes that do not touch files in the checkout. When the daemon already
+watches 16 directories, it trades the oldest watch for a new one only after
+the new watch is granted. It reports the withdrawal, and the old directory
+goes back on the poll.
 A withdrawal is the price of a watch that is granted, and of nothing else: a
 refused watch withdraws no directory, so an over-sized or unwatchable worktree
 never costs a repository that is already watched. This matters because a

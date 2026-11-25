@@ -1,7 +1,8 @@
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::event::{AccessKind, AccessMode};
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -425,6 +426,19 @@ fn discover_repo(path: &str) -> Option<RepoPaths> {
     None
 }
 
+/// Watching only the checkout cannot observe metadata outside it. A
+/// separate common directory is also unproven coverage; keep polling such
+/// layouts rather than granting a watch that hides their branch changes.
+fn can_watch_repo(repo: &RepoPaths) -> bool {
+    let Ok(git_dir) = std::fs::canonicalize(&repo.git_dir) else {
+        return false;
+    };
+    git_dir.starts_with(&repo.worktree_root)
+        && git_dir.is_dir()
+        && std::fs::symlink_metadata(git_dir.join("commondir"))
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+}
+
 /// Repository operations are represented by tiny sentinel files/directories
 /// inside the Git directory. Reading them keeps the regular refresh at the
 /// existing single `git status` process.
@@ -639,15 +653,25 @@ struct WatchEntry {
 /// back into the client directories that must be re-queried.
 type WatchDirs = Arc<Mutex<HashMap<String, WatchEntry>>>;
 
-/// Which watched root owns an event path. Deepest match wins, because a
-/// submodule or a nested repository sits inside its parent's tree and its own
-/// status is the one that changed.
-fn owning_root(dirs: &HashMap<String, WatchEntry>, path: &Path) -> Option<PathBuf> {
+/// Opening files is not a change. In particular, the daemon's own Git
+/// status reads must not schedule another Git status on Linux. Keep close
+/// after writing because some watcher backends report it as access.
+fn changes_status(kind: EventKind) -> bool {
+    !matches!(kind, EventKind::Access(access) if access != AccessKind::Close(AccessMode::Write))
+}
+
+/// Every watched checkout containing a changed path can be affected. For
+/// example, a tracked edit in a submodule changes both the child and its
+/// superproject's gitlink status. The bounded watch table still deduplicates
+/// client directories sharing a root, as well as a rename's two event paths.
+fn affected_roots<'a>(
+    dirs: &'a HashMap<String, WatchEntry>,
+    paths: &[PathBuf],
+) -> HashSet<&'a Path> {
     dirs.values()
-        .map(|entry| &entry.root)
-        .filter(|root| path.starts_with(root))
-        .max_by_key(|root| root.components().count())
-        .cloned()
+        .map(|entry| entry.root.as_path())
+        .filter(|root| paths.iter().any(|path| path.starts_with(root)))
+        .collect()
 }
 
 /// Count directories under `root`, stopping once the answer is known to exceed
@@ -699,14 +723,15 @@ impl WatchService {
             let Ok(event) = event else {
                 return;
             };
+            if !changes_status(event.kind) {
+                return;
+            }
             let Ok(map) = callback_dirs.lock() else {
                 return;
             };
-            for path in &event.paths {
-                if let Some(root) = owning_root(&map, path) {
-                    // A send failure means the daemon is shutting down.
-                    let _ = raw_tx.send(root);
-                }
+            for root in affected_roots(&map, &event.paths) {
+                // A send failure means the daemon is shutting down.
+                let _ = raw_tx.send(root.to_path_buf());
             }
         })
         .ok()?;
@@ -737,6 +762,9 @@ impl WatchService {
             // changes, so polling it is already almost free.
             return (false, Vec::new());
         };
+        if !can_watch_repo(&repo) {
+            return (false, Vec::new());
+        }
         let root = repo.worktree_root;
         // Decide the grant before spending anything on it. A refusal that has
         // already evicted the oldest watch costs a directory the user is still
@@ -1269,12 +1297,12 @@ mod tests {
     use super::{
         Event, EventTx, GIT_REPOSITORY_ENV_VARS, GitStatus, MAX_REQUEST_LINE_BYTES,
         MAX_REQUEST_PATH_BYTES, MAX_TRACKED_PATHS, MAX_WATCH_TREE_DIRS, MAX_WATCHED_DIRS,
-        PROTOCOL_VERSION, Request, WatchEntry, WatchService, capabilities, count_dirs_bounded,
-        detect_git_operation, discover_repo, git_status_command, git_version_supports_show_stash,
-        interpret_status_failure, owning_root, parse_git_status, read_request_line, run,
-        send_event, validate_request_path,
+        PROTOCOL_VERSION, Request, WatchEntry, WatchService, affected_roots, capabilities,
+        count_dirs_bounded, detect_git_operation, discover_repo, git_status_command,
+        git_version_supports_show_stash, interpret_status_failure, parse_git_status,
+        read_request_line, run, send_event, validate_request_path,
     };
-    use std::collections::{BTreeMap, HashMap};
+    use std::collections::{BTreeMap, HashMap, HashSet};
     use std::path::{Path, PathBuf};
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -1950,26 +1978,50 @@ u UU N... 100644 100644 100644 100644 1111111 2222222 3333333 conflict.txt
         }
     }
 
-    /// A submodule lives inside its parent's tree, so both roots match one
-    /// event path. The change belongs to the inner repository — attributing it
-    /// to the outer one would re-query the wrong `git status` and leave the
-    /// submodule's own segment frozen.
     #[test]
-    fn the_deepest_watched_root_owns_an_event_path() {
+    fn read_access_does_not_schedule_git_work_but_write_close_does() {
+        use super::changes_status;
+        use notify::EventKind;
+        use notify::event::{AccessKind, AccessMode, ModifyKind};
+
+        assert!(!changes_status(EventKind::Access(AccessKind::Open(
+            AccessMode::Any
+        ))));
+        assert!(!changes_status(EventKind::Access(AccessKind::Close(
+            AccessMode::Read
+        ))));
+        assert!(changes_status(EventKind::Access(AccessKind::Close(
+            AccessMode::Write
+        ))));
+        assert!(changes_status(EventKind::Modify(ModifyKind::Any)));
+    }
+
+    #[test]
+    fn a_nested_change_schedules_each_affected_checkout_once() {
         let dirs = HashMap::from([
             ("/work/outer".to_string(), entry("/work/outer")),
             ("/work/outer/sub".to_string(), entry("/work/outer/sub")),
+            ("/work/outer/sub/src".to_string(), entry("/work/outer/sub")),
+            (
+                "/work/outer-sibling".to_string(),
+                entry("/work/outer-sibling"),
+            ),
         ]);
-
         assert_eq!(
-            owning_root(&dirs, Path::new("/work/outer/sub/src/lib.rs")),
-            Some(PathBuf::from("/work/outer/sub"))
+            affected_roots(
+                &dirs,
+                &[
+                    PathBuf::from("/work/outer/sub/src/lib.rs"),
+                    PathBuf::from("/work/outer/sub/src/renamed.rs"),
+                ],
+            ),
+            HashSet::from([Path::new("/work/outer"), Path::new("/work/outer/sub")])
         );
         assert_eq!(
-            owning_root(&dirs, Path::new("/work/outer/README.md")),
-            Some(PathBuf::from("/work/outer"))
+            affected_roots(&dirs, &[PathBuf::from("/work/outer/README.md")]),
+            HashSet::from([Path::new("/work/outer")])
         );
-        assert_eq!(owning_root(&dirs, Path::new("/elsewhere/file")), None);
+        assert!(affected_roots(&dirs, &[PathBuf::from("/elsewhere/file")]).is_empty());
     }
 
     #[test]
@@ -2016,6 +2068,37 @@ u UU N... 100644 100644 100644 100644 1111111 2222222 3333333 conflict.txt
     fn watch_service() -> Option<(WatchService, tokio::sync::mpsc::Receiver<String>)> {
         let (out, rx) = tokio::sync::mpsc::channel::<String>(64);
         Some((WatchService::start(EventTx::new(out))?, rx))
+    }
+
+    #[tokio::test]
+    async fn out_of_tree_or_shared_git_metadata_keeps_the_client_on_polling() {
+        let base = scratch_dir("watchmetadata");
+        let Some((mut service, _events)) = watch_service() else {
+            eprintln!("skipped: no platform watcher available");
+            std::fs::remove_dir_all(&base).unwrap();
+            return;
+        };
+        let main = make_repo(&base, "main");
+        let linked = base.join("linked");
+        std::fs::create_dir(&linked).unwrap();
+        std::fs::write(linked.join(".git"), "gitdir: ../main/.git\n").unwrap();
+        let internal = make_repo(&base, "internal");
+        std::fs::write(
+            Path::new(&internal).join(".git/commondir"),
+            "../../main/.git\n",
+        )
+        .unwrap();
+
+        assert_eq!(service.watch(&main, false), (true, Vec::new()));
+        assert_eq!(
+            service.watch(&linked.to_string_lossy(), false),
+            (false, Vec::new())
+        );
+        assert_eq!(service.watch(&internal, false), (false, Vec::new()));
+        assert!(service.is_watched(&main));
+        assert_eq!(service.roots.len(), 1);
+        drop(service);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     /// Eviction is the price of granting the 17th watch, which is what the

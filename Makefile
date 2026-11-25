@@ -12,6 +12,7 @@ VIM_TESTS := tests/vim/run.vim \
 	tests/vim/git_files.vim \
 	tests/vim/git_provider.vim \
 	tests/vim/git_watch.vim \
+	tests/vim/git_watch_metadata.vim \
 	tests/vim/git_watch_files.vim \
 	tests/vim/daemon_restart.vim \
 	tests/vim/sections.vim \
