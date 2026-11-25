@@ -849,6 +849,33 @@ call assert_equal([], filter(copy(s:inj_types), 'v:val ==# "SimpleTreeSitter_TSL
       \ 'the host flat literal survived on top of the injected fence')
 call simpletreesitter#Disable()
 
+" An incomplete example must not colour the next example (or intervening
+" prose) as part of its Python string. Check real Vim text properties and
+" the resynced host coordinates after a multi-byte line insertion.
+enew
+call setline(1, ['é', '', '```python', 's = """start', '```', '',
+      \ 'prose', '', '```python', 'def kept():', '    return "界"', '```', '',
+      \ '```python', '"""', '```'])
+setfiletype markdown
+let s:fenced = bufnr()
+call simpletreesitter#Enable()
+sleep 400m
+function! s:HasFenceFunction(buf, row) abort
+  return !empty(filter(prop_list(a:row, {'bufnr': a:buf}),
+        \ 'v:val.type ==# "SimpleTreeSitter_TSFunction" && v:val.col == 5 && v:val.length == 4'))
+endfunction
+call assert_true(s:HasFenceFunction(s:fenced, 10), 'neighbor fence lost its Python function')
+call assert_equal([], filter(prop_list(7, {'bufnr': s:fenced}),
+      \ 'v:val.type ==# "SimpleTreeSitter_TSString"'), 'Python string leaked into prose')
+call append(0, ['新增 😀', ''])
+call listener_flush(s:fenced)
+call simpletreesitter#OnBufEvent(s:fenced)
+sleep 400m
+call assert_equal(getbufinfo(s:fenced)[0].changedtick,
+      \ get(s:State().s_sent_changedtick, string(s:fenced), -1), 'fence edit was not acknowledged')
+call assert_true(s:HasFenceFunction(s:fenced, 12), 'resync lost the shifted function')
+call simpletreesitter#Disable()
+
 " =============== Text objects and incremental selection ===============
 " [lnum, col] ordering; Vim's < on lists is an error, not a comparison.
 function! s:PosLE(left, right) abort

@@ -497,13 +497,38 @@ struct Symbol {
 }
 
 /// A second grammar parsed over a subset of the host document.
-///
-/// One tree per injected language, parsed once with `set_included_ranges` over
-/// all of that language's ranges — a markdown file with forty rust fences costs
-/// one rust parse, not forty.
 struct InjectedTree {
     lang: &'static str,
     tree: tree_sitter::Tree,
+}
+
+#[derive(Default)]
+struct InjectionTrees {
+    grouped: Vec<InjectedTree>,
+    // Disjoint and in document order. Separate parses prevent lexer state
+    // (e.g. an unfinished Python string) leaking into the next example.
+    fences: Vec<(ops::Range<usize>, InjectedTree)>,
+}
+
+impl InjectionTrees {
+    fn overlapping(&self, bytes: Option<ops::Range<usize>>) -> impl Iterator<Item = &InjectedTree> {
+        let fences = match bytes {
+            Some(bytes) if bytes.is_empty() => &self.fences[..0],
+            Some(bytes) => {
+                let first = self
+                    .fences
+                    .partition_point(|(range, _)| range.end <= bytes.start);
+                let end = self
+                    .fences
+                    .partition_point(|(range, _)| range.start < bytes.end);
+                &self.fences[first..end]
+            }
+            None => &self.fences,
+        };
+        self.grouped
+            .iter()
+            .chain(fences.iter().map(|(_, tree)| tree))
+    }
 }
 
 // 缓存：每个 buf 保存 lang/text/tree
@@ -514,7 +539,7 @@ struct BufCache {
     // 注入语法树：markdown 的 inline 与围栏代码块、HTML 的 <script>/<style>。
     // 每次同步整体重建：注入解析很快，而注入区间会随宿主的任何编辑整体平移，
     // 维护它们的增量复用不值当。
-    injections: Vec<InjectedTree>,
+    injections: InjectionTrees,
     // 上面那些树占据的字节区间，按文档顺序排列且互不重叠。落在其中的宿主
     // capture 会被丢弃 —— markdown 把整段围栏内容捕获成 @text.literal，注入
     // 之后那一段应当由被注入的语法说了算。
@@ -824,63 +849,66 @@ impl Server {
         Ok(mode)
     }
 
-    /// Parse every language injected into `host_tree`, one tree per language.
-    ///
-    /// Returns the trees plus the union of the byte ranges they own, in
-    /// document order, which the highlighter uses to let an injected grammar
-    /// win over the host's own capture for the same text.
+    /// Parse injected content and return the ranges where it owns highlighting.
     fn parse_injections(
         &mut self,
         lang: &str,
         host_tree: &tree_sitter::Tree,
         text: &str,
-    ) -> Result<(Vec<InjectedTree>, Vec<ops::Range<usize>>)> {
+    ) -> Result<(InjectionTrees, Vec<ops::Range<usize>>)> {
         let rules = injection_rules(lang);
+        let mut injections = InjectionTrees::default();
         if rules.is_empty() {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok((injections, Vec::new()));
         }
-        let mut found: Vec<(&'static str, tree_sitter::Range)> = Vec::new();
+        let mut found = Vec::new();
         collect_injection_ranges(host_tree.root_node(), rules, text, &mut found);
-        if found.is_empty() {
-            return Ok((Vec::new(), Vec::new()));
-        }
 
-        // Group by target language while preserving document order: a parser
-        // wants all of one language's ranges in one `set_included_ranges` call,
-        // ascending and non-overlapping.
         let mut grouped: Vec<(&'static str, Vec<tree_sitter::Range>)> = Vec::new();
-        let mut injected_ranges: Vec<ops::Range<usize>> = Vec::with_capacity(found.len());
-        for (target, range) in found {
-            injected_ranges.push(range.start_byte..range.end_byte);
-            match grouped.iter_mut().find(|(name, _)| *name == target) {
-                Some((_, ranges)) => ranges.push(range),
-                None => grouped.push((target, vec![range])),
+        let mut injected_ranges = Vec::with_capacity(found.len());
+        for (target, range, is_fence) in found {
+            let bytes = range.start_byte..range.end_byte;
+            injected_ranges.push(bytes.clone());
+            if is_fence {
+                if let Some(tree) = self.parse_injection(target, &[range], text)? {
+                    injections.fences.push((bytes, tree));
+                }
+            } else {
+                // Keep the existing grouped behavior for Markdown inline
+                // content and HTML script/style nodes.
+                match grouped.iter_mut().find(|(name, _)| *name == target) {
+                    Some((_, ranges)) => ranges.push(range),
+                    None => grouped.push((target, vec![range])),
+                }
             }
         }
-
-        let mut injections = Vec::with_capacity(grouped.len());
         for (target, ranges) in grouped {
-            // An injected grammar that fails to compile its query must not take
-            // the host buffer down with it; drop that language and carry on.
-            if self.ensure_injection_query(target).is_err() {
-                continue;
-            }
-            let language = self.injection_queries[target].language.clone();
-            // Keyed apart from the host parser of the same language: a rust
-            // fence inside markdown must not clobber the parser a rust buffer
-            // is reusing, included ranges and all.
-            let key = format!("injection-{target}");
-            let parser = self.parser_for(&key, language)?;
-            parser.set_included_ranges(&ranges)?;
-            let parsed = parser.parse(text, None);
-            // Restore the default (whole-document) range unconditionally, or the
-            // next user of this pooled parser silently parses a keyhole.
-            parser.set_included_ranges(&[])?;
-            if let Some(tree) = parsed {
-                injections.push(InjectedTree { lang: target, tree });
+            if let Some(tree) = self.parse_injection(target, &ranges, text)? {
+                injections.grouped.push(tree);
             }
         }
         Ok((injections, injected_ranges))
+    }
+
+    fn parse_injection(
+        &mut self,
+        target: &'static str,
+        ranges: &[tree_sitter::Range],
+        text: &str,
+    ) -> Result<Option<InjectedTree>> {
+        // A broken injected query must not take the host buffer down.
+        if self.ensure_injection_query(target).is_err() {
+            return Ok(None);
+        }
+        let language = self.injection_queries[target].language.clone();
+        // Keyed separately so the pooled host parser never inherits a window
+        // into another file.
+        let key = format!("injection-{target}");
+        let parser = self.parser_for(&key, language)?;
+        parser.set_included_ranges(ranges)?;
+        let parsed = parser.parse(text, None);
+        parser.set_included_ranges(&[])?;
+        Ok(parsed.map(|tree| InjectedTree { lang: target, tree }))
     }
 
     /// Apply a line-range splice reported by the editor, then reuse the normal
@@ -1754,7 +1782,9 @@ fn run_highlight_cached(
     // 宿主查询之外，每棵注入树再跑一遍它自己语言的高亮查询。
     let mut passes: Vec<(&tree_sitter::Query, tree_sitter::Node, bool)> =
         vec![(&lang_queries.hl_query, root, false)];
-    for injected in &cache.injections {
+    let byte_range =
+        lrange.map(|(ls, le)| line_range_from_index(&cache.line_index, &cache.text, ls, le));
+    for injected in cache.injections.overlapping(byte_range.clone()) {
         if let Some(query) = server.injection_queries.get(injected.lang) {
             passes.push((&query.hl_query, injected.tree.root_node(), true));
         }
@@ -1769,11 +1799,8 @@ fn run_highlight_cached(
     let mut seen = HashMap::<(u32, u32, u32, u32), (usize, u8)>::new();
     'passes: for (query, pass_root, injected) in passes {
         let mut cursor = tree_sitter::QueryCursor::new();
-        if let Some((ls, le)) = lrange {
-            let b_range = expand_range_for_multiline_token(
-                pass_root,
-                line_range_from_index(&cache.line_index, &cache.text, ls, le),
-            );
+        if let Some(bytes) = &byte_range {
+            let b_range = expand_range_for_multiline_token(pass_root, bytes.clone());
             cursor.set_byte_range(b_range);
         }
         let mut it = cursor.captures(query, pass_root, bytes);
@@ -2886,7 +2913,10 @@ fn inspect_cached(
     // show up here exactly when they show up on screen.
     let mut passes: Vec<(&tree_sitter::Query, tree_sitter::Node, Option<&'static str>)> =
         vec![(&lang_queries.hl_query, root, None)];
-    for injected in &cache.injections {
+    for injected in cache
+        .injections
+        .overlapping(Some(offset..offset.saturating_add(1)))
+    {
         if let Some(query) = server.injection_queries.get(injected.lang) {
             passes.push((
                 &query.hl_query,
@@ -3691,7 +3721,7 @@ fn collect_injection_ranges(
     node: tree_sitter::Node,
     rules: &'static [InjectionRule],
     text: &str,
-    out: &mut Vec<(&'static str, tree_sitter::Range)>,
+    out: &mut Vec<(&'static str, tree_sitter::Range, bool)>,
 ) {
     if out.len() >= MAX_INJECTED_RANGES {
         return;
@@ -3708,7 +3738,11 @@ fn collect_injection_ranges(
         if let (Some(target), Some(content)) = (target, content)
             && content.end_byte() > content.start_byte()
         {
-            out.push((target, content.range()));
+            out.push((
+                target,
+                content.range(),
+                rule.target == InjectionTarget::InfoString,
+            ));
         }
         // Matched or not, this subtree belongs to the host rule: not descending
         // is what caps injection depth at one.
@@ -4336,7 +4370,7 @@ mod tests {
             .get(&9)
             .unwrap()
             .injections
-            .iter()
+            .overlapping(None)
             .map(|injection| injection.lang)
             .collect();
         assert!(
@@ -4440,6 +4474,77 @@ mod tests {
     }
 
     #[test]
+    fn markdown_fences_keep_independent_captures_after_host_edits() {
+        let mut server = Server::new();
+        let body = "def kept():\n    return \"界\"\n";
+        let witness = format!(
+            "é\n\n```python\ns = \"\"\"start\n```\n\nprose\n\n```python\n{body}```\n\n```python\n\"\"\"\n```\n"
+        );
+        server.set_text(1, "markdown", witness.clone(), 1).unwrap();
+        server
+            .set_text(2, "markdown", format!("```python\n{body}```\n"), 1)
+            .unwrap();
+
+        let signature = |spans: &[Span], first: u32| {
+            let mut matches: Vec<_> = spans
+                .iter()
+                .filter(|span| (first..=first + 1).contains(&span.lnum))
+                .map(|span| {
+                    (
+                        span.lnum - first,
+                        span.col,
+                        span.end_lnum - first,
+                        span.end_col,
+                        span.group,
+                    )
+                })
+                .collect();
+            matches.sort_unstable();
+            matches
+        };
+        let (_, control) =
+            run_highlight_cached(&mut server, 2, "markdown", None, false, None).unwrap();
+        let expected = signature(&control, 2);
+        assert!(expected.contains(&(0, 5, 0, 9, "TSFunction")));
+        assert!(expected.contains(&(1, 12, 1, 17, "TSString")));
+        let (_, full) =
+            run_highlight_cached(&mut server, 1, "markdown", None, false, None).unwrap();
+        assert_eq!(signature(&full, 10), expected);
+        assert!(
+            !full
+                .iter()
+                .any(|span| span.group == "TSString" && span.lnum < 7 && span.end_lnum >= 7)
+        );
+        let (_, bounded) =
+            run_highlight_cached(&mut server, 1, "markdown", Some((10, 11)), false, None).unwrap();
+        assert_eq!(signature(&bounded, 10), expected);
+        let (_, captures, _) = inspect_cached(&mut server, 1, "markdown", 10, 5).unwrap();
+        assert!(captures.iter().any(
+            |capture| capture.group == "TSFunction" && capture.injected_lang == Some("python")
+        ));
+
+        // Splicing UTF-8 text before the fences must update their host coordinates.
+        server
+            .edit_lines(
+                1,
+                "markdown",
+                2,
+                splice(
+                    1,
+                    1,
+                    &["新增 😀", ""],
+                    witness.lines().count() as u64 + 2,
+                    true,
+                ),
+            )
+            .unwrap();
+        let (revision, shifted) =
+            run_highlight_cached(&mut server, 1, "markdown", Some((12, 13)), false, None).unwrap();
+        assert_eq!(revision, 2);
+        assert_eq!(signature(&shifted, 12), expected);
+    }
+
+    #[test]
     fn html_injects_javascript_and_css() {
         let mut server = Server::new();
         let source = "<html>\n<style>\nbody { color: red; }\n</style>\n\
@@ -4450,7 +4555,7 @@ mod tests {
             .get(&12)
             .unwrap()
             .injections
-            .iter()
+            .overlapping(None)
             .map(|injection| injection.lang)
             .collect();
         assert!(injected.contains(&"css"), "{injected:?}");
@@ -4488,7 +4593,7 @@ mod tests {
             .get(&13)
             .unwrap()
             .injections
-            .iter()
+            .overlapping(None)
             .map(|injection| injection.lang)
             .collect();
         assert!(
