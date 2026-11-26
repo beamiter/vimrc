@@ -603,6 +603,73 @@ struct LineSplice {
     eol: bool,
 }
 
+/// Assemble the same LF-terminated logical lines as the wire splice without
+/// splitting untouched text. The final LF is only kept if the client wants it.
+fn reconstruct_line_splice(
+    buf: i64,
+    old_text: &str,
+    index: &SparseLineIndex,
+    splice: &LineSplice,
+) -> Result<String> {
+    let old_eol = old_text.ends_with('\n');
+    // The index includes the sentinel after the last LF; it is not an old
+    // logical line. An empty document still represents one empty logical line.
+    let old_total = index.line_count - usize::from(old_eol);
+    let start = splice.lstart.max(1) as usize - 1;
+    let end = splice.old_lend.max(1) as usize - 1;
+    if start > old_total || end > old_total || end < start {
+        return Err(anyhow!(
+            "edit_lines mismatch for buf {buf}: splice {}..{} outside {old_total} lines",
+            splice.lstart,
+            splice.old_lend
+        ));
+    }
+    let new_total = old_total - (end - start) + splice.lines.len();
+    if new_total as u64 != splice.line_count {
+        return Err(anyhow!(
+            "edit_lines mismatch for buf {buf}: expected {} lines, spliced {new_total}",
+            splice.line_count
+        ));
+    }
+
+    // A slot after the last line means EOF, even without a terminal LF.
+    let offset = |slot: usize| {
+        if slot == old_total {
+            old_text.len()
+        } else {
+            index.line_start_byte(old_text, slot as u32 + 1)
+        }
+    };
+    let prefix = &old_text[..offset(start)];
+    let suffix = &old_text[offset(end)..];
+    let prefix_needs_lf = start == old_total && !old_eol;
+    let suffix_needs_lf = end < old_total && !old_eol;
+    let inserted_bytes: usize = splice.lines.iter().map(|line| line.len() + 1).sum();
+    let mut text = String::with_capacity(
+        prefix.len()
+            + suffix.len()
+            + inserted_bytes
+            + usize::from(prefix_needs_lf)
+            + usize::from(suffix_needs_lf),
+    );
+    text.push_str(prefix);
+    if prefix_needs_lf {
+        text.push('\n');
+    }
+    for line in &splice.lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+    text.push_str(suffix);
+    if suffix_needs_lf {
+        text.push('\n');
+    }
+    if !splice.eol {
+        text.pop();
+    }
+    Ok(text)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ParseMode {
     Full,
@@ -937,47 +1004,7 @@ impl Server {
             ));
         }
 
-        // 还原为逻辑行；缓存文本总是 join(lines, "\n") + (eol ? "\n" : "")。
-        let spliced: Result<String> = {
-            let old_text = cache.text.as_str();
-            let body = old_text.strip_suffix('\n').unwrap_or(old_text);
-            let old_lines: Vec<&str> = body.split('\n').collect();
-
-            let start = splice.lstart.max(1) as usize - 1;
-            let end = splice.old_lend.max(1) as usize - 1;
-            if start > old_lines.len() || end > old_lines.len() || end < start {
-                Err(anyhow!(
-                    "edit_lines mismatch for buf {buf}: splice {}..{} outside {} lines",
-                    splice.lstart,
-                    splice.old_lend,
-                    old_lines.len()
-                ))
-            } else {
-                let new_total = old_lines.len() - (end - start) + splice.lines.len();
-                if new_total as u64 != splice.line_count {
-                    Err(anyhow!(
-                        "edit_lines mismatch for buf {buf}: expected {} lines, spliced {new_total}",
-                        splice.line_count
-                    ))
-                } else {
-                    let added_bytes: usize = splice.lines.iter().map(|line| line.len() + 1).sum();
-                    let mut text = String::with_capacity(old_text.len() + added_bytes + 1);
-                    for line in old_lines[..start]
-                        .iter()
-                        .copied()
-                        .chain(splice.lines.iter().map(String::as_str))
-                        .chain(old_lines[end..].iter().copied())
-                    {
-                        text.push_str(line);
-                        text.push('\n');
-                    }
-                    if !splice.eol {
-                        text.pop();
-                    }
-                    Ok(text)
-                }
-            }
-        };
+        let spliced = reconstruct_line_splice(buf, &cache.text, &cache.line_index, &splice);
 
         match spliced {
             Ok(text) => self.set_text(buf, lang, text, revision),
@@ -5220,6 +5247,92 @@ mod tests {
             lines: lines.iter().map(|line| line.to_string()).collect(),
             line_count,
             eol,
+        }
+    }
+
+    #[test]
+    fn indexed_splice_matches_split_reference_at_utf8_and_checkpoint_boundaries() {
+        let long = (0..520)
+            .map(|i| if i % 17 == 0 { "" } else { "界😀" })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let long_eol = format!("{long}\n");
+        for old in [
+            "",
+            "界",
+            "\n",
+            "\r",
+            "x\n\n",
+            "a😀\n\n界",
+            "\n\n\n",
+            "a\0b",
+            "\r\n",
+            &long,
+            &long_eol,
+        ] {
+            let index = SparseLineIndex::new(old);
+            let old_lines: Vec<_> = old.strip_suffix('\n').unwrap_or(old).split('\n').collect();
+            let points: Vec<_> = if old_lines.len() < 16 {
+                (0..=old_lines.len()).collect()
+            } else {
+                vec![
+                    0,
+                    1,
+                    254,
+                    255,
+                    256,
+                    257,
+                    510,
+                    511,
+                    512,
+                    513,
+                    old_lines.len() - 1,
+                    old_lines.len(),
+                ]
+            };
+            for &start in &points {
+                for &end in points.iter().filter(|&&end| end >= start) {
+                    for inserted in [
+                        &[][..],
+                        &[""],
+                        &["", ""],
+                        &["汉😀"],
+                        &["x", ""],
+                        &["x", "\r"],
+                        &["x\ny", ""],
+                        &["\n"],
+                        &["\0"],
+                    ] {
+                        let total = old_lines.len() - (end - start) + inserted.len();
+                        for eol in [false, true] {
+                            let edit = splice(
+                                start as u32 + 1,
+                                end as u32 + 1,
+                                inserted,
+                                total as u64,
+                                eol,
+                            );
+                            let mut expected = String::new();
+                            for line in old_lines[..start]
+                                .iter()
+                                .chain(inserted)
+                                .chain(&old_lines[end..])
+                            {
+                                expected.push_str(line);
+                                expected.push('\n');
+                            }
+                            if !eol {
+                                expected.pop();
+                            }
+                            assert_eq!(
+                                reconstruct_line_splice(1, old, &index, &edit).unwrap(),
+                                expected,
+                                "start={start}, end={end}, inserted={inserted:?}, eol={eol}",
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 
