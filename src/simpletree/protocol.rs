@@ -52,6 +52,8 @@ pub enum Request {
     Watch { id: u64, path: String },
     #[serde(rename = "unwatch")]
     Unwatch { id: u64, path: String },
+    #[serde(rename = "watch_policy")]
+    WatchPolicy { id: u64, root: Option<String> },
     #[serde(rename = "git_status")]
     GitStatus {
         id: u64,

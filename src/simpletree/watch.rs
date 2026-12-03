@@ -26,7 +26,7 @@ struct RawChange {
     ignore_scope: Option<PathBuf>,
 }
 
-fn listing_can_change(kind: EventKind) -> bool {
+pub(crate) fn listing_can_change(kind: EventKind) -> bool {
     // The daemon itself opens and reads the directories and ignore files it
     // watches. Forwarding those accesses indefinitely requeues its own scans.
     !matches!(kind, EventKind::Access(access) if access != AccessKind::Close(AccessMode::Write))
@@ -80,6 +80,7 @@ pub struct WatchService {
     watcher: RecommendedWatcher,
     watched: WatchedDirs,
     scan_cache: ScanCache,
+    policy: Option<crate::watch_policy::PolicyWatcher>,
 }
 
 impl WatchService {
@@ -89,6 +90,13 @@ impl WatchService {
         let watched: WatchedDirs = Arc::new(Mutex::new(HashSet::new()));
         let (raw_tx, raw_rx) = mpsc::unbounded_channel::<RawChange>();
 
+        let policy_tx = raw_tx.clone();
+        let policy = crate::watch_policy::PolicyWatcher::new(move |root| {
+            let _ = policy_tx.send(RawChange {
+                dir: root.clone(),
+                ignore_scope: Some(root),
+            });
+        });
         let handler_watched = watched.clone();
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             let Ok(event) = event else {
@@ -123,7 +131,19 @@ impl WatchService {
             watcher,
             watched,
             scan_cache,
+            policy,
         })
+    }
+
+    pub fn has_policy_watch(&self) -> bool {
+        self.policy.is_some()
+    }
+
+    pub fn set_policy_watch(&mut self, root: Option<&Path>) -> Result<()> {
+        self.policy
+            .as_mut()
+            .context("ignore policy watching is unavailable")?
+            .set_scope(root)
     }
 
     pub fn watch(&mut self, path: &Path) -> Result<()> {

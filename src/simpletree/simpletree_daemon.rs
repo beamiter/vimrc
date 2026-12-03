@@ -5,6 +5,7 @@ mod scan;
 mod search;
 mod server;
 mod watch;
+mod watch_policy;
 
 use anyhow::{Context, Result, bail};
 use protocol::{
@@ -32,12 +33,19 @@ macro_rules! debug_log {
     };
 }
 
-fn runtime_capabilities(watch_available: bool, git_available: bool) -> Vec<&'static str> {
+fn runtime_capabilities(
+    watch_available: bool,
+    git_available: bool,
+    policy_watch_available: bool,
+) -> Vec<&'static str> {
     let mut capabilities = BASE_CAPABILITIES.to_vec();
     capabilities.push("search");
     capabilities.push("fs-ops");
     if watch_available {
         capabilities.push("watch");
+    }
+    if policy_watch_available {
+        capabilities.push("watch-ignore-policy");
     }
     if git_available {
         capabilities.push("git-status");
@@ -53,7 +61,7 @@ fn runtime_capabilities(watch_available: bool, git_available: bool) -> Vec<&'sta
 /// one that depends on the `ignore` crate being linked and functional.
 ///
 /// The handshake half used to re-derive the reply — it called
-/// `runtime_capabilities(true, true)` itself and then asserted that `"search"`
+/// `runtime_capabilities(true, true, true)` itself and then asserted that `"search"`
 /// was in the list `runtime_capabilities` pushes unconditionally, and that
 /// `PROTOCOL_VERSION` (a `u32` constant of 2) was not `0`.  Neither line could
 /// ever fail, in any build, for any edit.  It now does what simplegit's and
@@ -242,6 +250,7 @@ where
                                 id,
                                 watch_service.is_some(),
                                 git_available,
+                                watch_service.as_ref().is_some_and(|service| service.has_policy_watch()),
                             ),
                         )
                         .await
@@ -394,6 +403,17 @@ where
                             break;
                         }
                     }
+                    Request::WatchPolicy { id, root } => {
+                        let event = match watch_service
+                            .as_mut().context("filesystem watching is unavailable")
+                            .and_then(|service| service.set_policy_watch(root.as_deref().map(std::path::Path::new))) {
+                            Ok(()) => Event::Ok { id },
+                            Err(error) => Event::Error { id, message: error.to_string() },
+                        };
+                        if send_event(&out_tx, &event).await.is_err() {
+                            break;
+                        }
+                    }
                     Request::Unwatch { id, path } => {
                         if let Some(service) = watch_service.as_mut() {
                             service.unwatch(std::path::Path::new(&path));
@@ -436,12 +456,17 @@ fn finish_request_task(completed: std::result::Result<Result<()>, JoinError>) {
 /// One function, so `--self-test` and the `ping` arm cannot disagree: the
 /// self-test used to build its own capability list, which is why no edit to
 /// the real handshake could ever make it fail.
-fn handshake_event(id: u64, watch_available: bool, git_available: bool) -> Event {
+fn handshake_event(
+    id: u64,
+    watch_available: bool,
+    git_available: bool,
+    policy_watch_available: bool,
+) -> Event {
     Event::Pong {
         id,
         protocol_version: PROTOCOL_VERSION,
         daemon_version: env!("CARGO_PKG_VERSION"),
-        capabilities: runtime_capabilities(watch_available, git_available),
+        capabilities: runtime_capabilities(watch_available, git_available, policy_watch_available),
     }
 }
 
@@ -832,20 +857,27 @@ mod tests {
     /// and `handshake_event` cannot disagree about it.
     #[tokio::test]
     async fn the_handshake_announces_every_optional_capability_it_has() {
-        let Event::Pong { capabilities, .. } = handshake_event(1, true, true) else {
+        let Event::Pong { capabilities, .. } = handshake_event(1, true, true, true) else {
             panic!("handshake_event must produce a pong");
         };
-        for required in BASE_CAPABILITIES
-            .iter()
-            .chain(["search", "fs-ops", "watch", "git-status"].iter())
-        {
+        for required in BASE_CAPABILITIES.iter().chain(
+            [
+                "search",
+                "fs-ops",
+                "watch",
+                "git-status",
+                "watch-ignore-policy",
+            ]
+            .iter(),
+        ) {
             assert!(capabilities.contains(required), "{required} went missing");
         }
 
-        let Event::Pong { capabilities, .. } = handshake_event(1, false, false) else {
+        let Event::Pong { capabilities, .. } = handshake_event(1, false, false, false) else {
             panic!("handshake_event must produce a pong");
         };
         assert!(!capabilities.contains(&"watch"));
+        assert!(!capabilities.contains(&"watch-ignore-policy"));
         assert!(!capabilities.contains(&"git-status"));
     }
 

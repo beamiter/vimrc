@@ -653,6 +653,12 @@ g:simpletree_use_watcher
         switch watching off for a single root through the opts argument of
         |simpletree#ExternalSetRoot()| (network mounts never report remote
         changes through inotify); |:SimpleTreeHealth| says so.
+        A backend advertising "watch-ignore-policy" also subscribes to
+        inherited ignore files above the visible root (up to 32 ancestors)
+        and the enclosing Git repository's existing info directory. This
+        includes common info/exclude in a linked worktree; it does not
+        subscribe to a global Git excludes file. It never recursively
+        watches outside the tree and only reacts to known rule filenames.
 
 ==============================================================================
 7. PERSISTED STATE                         *simpletree-width-state*
@@ -717,6 +723,8 @@ capabilities.  Protocol v2 adds: a `meta` flag on list requests (size, mtime,
 is_symlink per entry), watch/unwatch requests with pushed fs_event records,
 git_status requests with per-file codes and directory aggregation,
 streaming search requests, and fs_op requests (|simpletree-fsops|).
+When "watch-ignore-policy" is advertised, watch_policy sets the absolute
+visible root or clears the subscription with a null root.
 Unreadable children degrade to warnings on the final chunk instead of failing
 the listing, and non-UTF-8 names are listed lossily with a non_utf8 flag.  Existing list and cancel requests remain
 compatible; old clients ignore unknown event types.  Use

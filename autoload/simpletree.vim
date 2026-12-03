@@ -196,6 +196,7 @@ var s_backend_protocol: number = 0
 
 # 文件系统 watch（daemon 推送 fs_event；无能力时回退 mtime 轮询）
 var s_watched: dict<bool> = {}        # dir -> true（已发出 watch 请求）
+var s_policy_watch_root: string = ''
 var s_watch_failed: dict<bool> = {}   # dir -> true（watch 被拒绝，回退轮询）
 var s_fs_pending_dirs: dict<bool> = {}
 var s_fs_pending_ignore: dict<bool> = {}
@@ -1810,6 +1811,7 @@ enddef
 def ResetBackendSessionState()
   s_backend_caps = {}
   s_backend_protocol = 0
+  s_policy_watch_root = ''
   s_watched = {}
   s_watch_failed = {}
   s_git_status = {}
@@ -1893,11 +1895,33 @@ def UnwatchDir(path: string)
   endif
 enddef
 
+def SyncPolicyWatch(root: string)
+  if !HasCap('watch-ignore-policy') || root ==# s_policy_watch_root
+    return
+  endif
+  var id = BNextId()
+  s_bcbs[id] = {
+    OnChunk: (_) => {
+    },
+    OnDone: () => {
+    },
+    OnError: (msg) => {
+      Log('ignore policy watch failed: ' .. msg)
+    },
+  }
+  if BSend({type: 'watch_policy', id: id, root: root ==# '' ? null : root})
+    s_policy_watch_root = root
+  else
+    call remove(s_bcbs, id)
+  endif
+enddef
+
 def WatchExpandedDirs()
   if !WatcherEnabled() || s_root ==# ''
     return
   endif
   WatchDir(s_root)
+  SyncPolicyWatch(s_git_ignore ? s_root : '')
   # s_state 跨换根保留（旧根的展开状态在回到那棵树时还要用），所以这里必须按当前
   # 根过滤：否则换根后旧根下的目录会被重新 watch，事件推回来也没有对应的行。
   for [p, st] in items(s_state)
@@ -1908,6 +1932,7 @@ def WatchExpandedDirs()
 enddef
 
 def UnwatchAllDirs()
+  SyncPolicyWatch('')
   for p in keys(s_watched)
     UnwatchDir(p)
   endfor
@@ -4314,6 +4339,7 @@ def SetRoot(new_root: string, lock: bool = false, source: string = 'api',
   s_scan_errors = {}
   s_dir_mtimes = {}
 
+  SyncPolicyWatch(WatcherEnabled() && s_git_ignore ? s_root : '')
   ScanDirAsync(s_root)
   GitStatusRefresh()
   # `path` keeps RootChanged consistent with the rest of the filesystem event
@@ -4754,6 +4780,7 @@ enddef
 export def OnToggleGitIgnore()
   s_git_ignore = !s_git_ignore
   g:simpletree_git_ignore = s_git_ignore ? 1 : 0
+  SyncPolicyWatch(WatcherEnabled() && s_git_ignore ? s_root : '')
   Refresh()
 enddef
 
