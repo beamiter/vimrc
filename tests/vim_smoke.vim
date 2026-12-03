@@ -890,6 +890,52 @@ if has('unix') && executable('touch')
     'explicit reload reused stale metadata-matching local configuration')
 endif
 
+# A successful same-buffer reread updates the disk-derived EOF baseline.
+var reread_dir = BASE .. '/reread'
+mkdir(reread_dir, 'p')
+writefile(['root = true', '[*]', 'indent_size = 3'], reread_dir .. '/.editorconfig')
+var reread_file = reread_dir .. '/data.txt'
+writefile(['payload'], reread_file)
+execute 'edit! ' .. fnameescape(reread_file)
+var reread_buf = bufnr()
+assert_true(&l:endofline)
+writefile(['payload'], reread_file, 'b')
+edit!
+assert_equal(reread_buf, bufnr())
+assert_equal(3, &l:shiftwidth)
+assert_false(&l:endofline, 'local reread restored the old final newline')
+setlocal nofixendofline
+write
+assert_equal(0z7061796C6F6164, readblob(reread_file))
+SimpleEditorConfigReload
+assert_false(&l:endofline, 'config-only reload must retain the new disk baseline')
+
+# Exercise the remote read event and delayed config reply with mock transport.
+g:simpleremote_workspace = {id: 1, kind: 'ssh', target: 'devbox',
+  root: '/workspace', tree_root: '/workspace', local_root: '', mode: 'virtual'}
+g:remote_editorconfigs['/workspace/reread/.editorconfig'] =
+  "root = true\n[*]\nindent_size = 3"
+g:remote_fail = {}
+g:remote_refuse = false
+g:remote_hold = false
+g:remote_async = true
+simpleeditorconfig#ForgetRemote()
+var remote_reread_buf = RemoteBuffer('/workspace/reread/data.txt', 'text')
+setline(1, 'payload')
+setlocal endofline nomodified
+FireBufferRead(remote_reread_buf)
+assert_true(WaitFor(() => get(get(b:, 'simpleeditorconfig', {}), 'indent_size', '') ==# '3'))
+assert_true(&l:endofline)
+simpleeditorconfig#ForgetRemote()
+g:remote_editorconfigs['/workspace/reread/.editorconfig'] =
+  "root = true\n[*]\nindent_size = 7"
+setlocal noendofline nomodified
+FireBufferRead(remote_reread_buf)
+assert_true(WaitFor(() => get(get(b:, 'simpleeditorconfig', {}), 'indent_size', '') ==# '7'))
+assert_equal(remote_reread_buf, bufnr())
+assert_equal(7, &l:shiftwidth)
+assert_false(&l:endofline, 'accepted remote config restored the old final newline')
+
 assert_equal(2, exists(':SimpleEditorConfigReload'))
 delete(BASE, 'rf')
 if !empty(v:errors)

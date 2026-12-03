@@ -507,6 +507,16 @@ def BufferBaseline(buf: number): dict<any>
   return baseline
 enddef
 
+# A successful read supplies a new EOF state. Keep all other original
+# defaults so a config-only reload can still remove old settings.
+def RefreshReadEol(buf: number)
+  var baseline: any = getbufvar(buf, 'simpleeditorconfig_baseline', {})
+  if type(baseline) == v:t_dict && !empty(baseline)
+    baseline.endofline = getbufvar(buf, '&endofline')
+    setbufvar(buf, 'simpleeditorconfig_baseline', baseline)
+  endif
+enddef
+
 def SetOption(buf: number, name: string, value: any)
   setbufvar(buf, '&' .. name, value)
 enddef
@@ -720,6 +730,10 @@ enddef
 
 export def AfterRead(buf: number = bufnr())
   RestoreReadEncoding(buf)
+  if bufloaded(buf) && getbufvar(buf, '&buftype') ==# ''
+      && bufname(buf) !~# '^\a[[:alnum:]+.-]*://'
+    RefreshReadEol(buf)
+  endif
   Apply(buf)
 enddef
 
@@ -1200,6 +1214,11 @@ export def ApplyRemoteEvent()
   endif
   var buf: any = get(event, 'bufnr', -1)
   if type(buf) == v:t_number && buf > 0
+    var path: any = get(event, 'path', '')
+    if type(path) == v:t_string && !empty(path)
+        && !empty(WorkspaceKey(announced)) && RemoteBufferMatches(buf, path, announced)
+      RefreshReadEol(buf)
+    endif
     Apply(buf)
   endif
 enddef
