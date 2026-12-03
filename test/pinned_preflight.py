@@ -26,8 +26,11 @@ class PublishedSnapshot(unittest.TestCase):
         # This checks the published lock's syntax and coverage, not that CI
         # downloaded the refs or built the whole plugin stack.
         names = PREFLIGHT.declared_plugins()
-        pins = PREFLIGHT.read_pins(ROOT / "test/snapshots/vim9-local-v1.json", names)
-        self.assertEqual(set(names), set(pins))
+        for version in (1, 2):
+            with self.subTest(version=version):
+                snapshot = ROOT / f"test/snapshots/vim9-local-v{version}.json"
+                pins = PREFLIGHT.read_pins(snapshot, names)
+                self.assertEqual(set(names), set(pins))
 
 
 class PinnedPreflight(unittest.TestCase):
