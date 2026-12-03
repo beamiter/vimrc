@@ -30,6 +30,7 @@ call writefile([
       \ ], s:grep_shim_dir .. '/grep')
 call setfperm(s:grep_shim_dir .. '/grep', 'rwxr-xr-x')
 call writefile(['fn alpha() {}', 'needle remote'], s:first .. '/src/alpha.rs')
+call writefile(repeat(['padding'], 36) + ['甲乙 finder-jump-target'], s:first .. '/src/cold.txt')
 call writefile(['project one'], s:first .. '/README.md')
 call writefile(['beta workspace'], s:second .. '/beta.txt')
 let s:unicode_name = "\u540d\u5b57.txt"
@@ -167,9 +168,23 @@ endfunction
 function! s:ReadRemoteBuffer() abort
   let l:path = substitute(expand('<amatch>'), '^remote://', '', '')
   setlocal buftype=acwrite bufhidden=hide noswapfile
+  if l:path =~# '/cold.txt$' && get(g:, 'remote_defer_cold_read', 0)
+    let b:vimrc_remote_read = {'generation': g:simpleremote_workspace.id}
+    return
+  endif
   silent %delete _
   call setline(1, readfile(l:path))
   setlocal nomodified
+endfunction
+
+function! s:FinishColdRead(buf, snapshot) abort
+  let l:path = s:first .. '/src/cold.txt'
+  call setbufline(a:buf, 1, readfile(l:path))
+  call setbufvar(a:buf, 'vimrc_remote_read', {})
+  call setbufvar(a:buf, '&modified', 0)
+  let g:simpleremote_event = {'type': 'buffer-read', 'bufnr': a:buf,
+        \ 'path': l:path, 'workspace': a:snapshot}
+  doautocmd <nomodeline> User SimpleRemoteBufferRead
 endfunction
 
 augroup SimpleFinderRemoteFixture
@@ -385,6 +400,48 @@ call assert_equal(1, len(s:qf))
 call assert_equal('remote://' .. s:first .. '/src/alpha.rs',
       \ bufname(s:qf[0].bufnr), 'remote grep exports a remote:// quickfix item')
 cclose
+
+" A cold remote grep hit must not clamp its requested jump to the empty
+" placeholder. An explicit fixture barrier separates Return from file read.
+if executable('rg')
+  let g:remote_defer_cold_read = 1
+  let s:cold_uri = 'remote://' .. s:first .. '/src/cold.txt'
+  SimpleFinderIGrep finder-jump-target
+  call s:WaitFor({-> s:SearchDone('src/cold.txt:37:')}, 'cold remote grep')
+  call feedkeys("\<CR>", 'xt')
+  call assert_equal(s:cold_uri, bufname())
+  call assert_equal(1, line('$'), 'cold file has not arrived')
+  call s:FinishColdRead(bufnr(), copy(g:simpleremote_workspace))
+  call assert_equal([37, 8], [line('.'), col('.')], 'cold remote grep byte position')
+
+  " A previously filled buffer still jumps synchronously, without a read event.
+  let g:remote_defer_cold_read = 0
+  normal! gg
+  SimpleFinderIGrep finder-jump-target
+  call s:WaitFor({-> s:SearchDone('src/cold.txt:37:')}, 'loaded remote grep')
+  call feedkeys("\<CR>", 'xt')
+  call assert_equal([37, 8], [line('.'), col('.')], 'already loaded remote result')
+
+  " An old read must not move the cursor or switch focus after the user leaves
+  " the destination window. Returning later does not replay that old jump.
+  let g:remote_defer_cold_read = 1
+  bwipeout!
+  SimpleFinderIGrep finder-jump-target
+  call s:WaitFor({-> s:SearchDone('src/cold.txt:37:')}, 'remote grep window guard')
+  call feedkeys("\<CR>", 'xt')
+  let s:landing_win = win_getid()
+  let s:cold_buf = bufnr()
+  new
+  let s:other_win = win_getid()
+  call s:FinishColdRead(s:cold_buf, copy(g:simpleremote_workspace))
+  call assert_equal(s:other_win, win_getid(), 'late read must not steal focus')
+  call win_gotoid(s:landing_win)
+  call assert_equal(1, line('.'), 'late read must not jump a different window')
+  call s:FinishColdRead(s:cold_buf, copy(g:simpleremote_workspace))
+  call assert_equal(1, line('.'), 'leaving cancels the pending jump permanently')
+  bwipeout!
+  let g:remote_defer_cold_read = 0
+endif
 
 " Targets without ripgrep still retain a functional grep path.
 let g:remote_force_no_rg = 1

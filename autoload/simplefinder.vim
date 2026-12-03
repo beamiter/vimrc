@@ -4687,6 +4687,34 @@ enddef
 # at its first BufEnter it is still an empty buffer with no 'buftype' and
 # TrackRecentFile() passes it over.  SimpleRemote says when the fill landed;
 # that is the moment the file was really visited.
+def JumpToResult(lnum: number, col: number)
+  cursor(lnum, max([1, col]))
+  normal! zz
+enddef
+
+# A pending result is scoped to the destination window and is canceled if
+# the user leaves it, even if they return before the file is ready.
+export def CancelRemoteResultJump()
+  unlet! w:simplefinder_remote_result_jump
+enddef
+
+def FinishRemoteResultJump(event: dict<any>)
+  var jump = get(w:, 'simplefinder_remote_result_jump', {})
+  if empty(jump) || get(event, 'bufnr', 0) != jump.buf
+      || get(event, 'path', '') !=# strpart(jump.uri, 9)
+    return
+  endif
+  CancelRemoteResultJump()
+  var read_workspace = get(event, 'workspace', {})
+  if bufnr() == jump.buf && bufname() ==# jump.uri
+      && !&modified && getcurpos()[1 : 3] == jump.cursor
+      && type(read_workspace) == v:t_dict
+      && SameRemoteConnection(jump.workspace, read_workspace)
+      && SameRemoteConnection(jump.workspace, ActiveRemoteWorkspace())
+    JumpToResult(jump.lnum, jump.col)
+  endif
+enddef
+
 export def OnRemoteBufferRead()
   var event = get(g:, 'simpleremote_event', {})
   if type(event) != v:t_dict
@@ -4701,6 +4729,7 @@ export def OnRemoteBufferRead()
   if name ==# ''
     return
   endif
+  FinishRemoteResultJump(event)
   RecordRecentFile(name)
 enddef
 
@@ -5078,6 +5107,7 @@ def AcceptItem(mode: string)
     return
   endif
 
+  var remote = path =~# '^remote://' ? ActiveRemoteWorkspace() : {}
   # For buffers and buffer lines, prefer bufnr so unnamed buffers work too.
   var bufnr = get(item, 'bufnr', -1)
   if bufnr > 0 && mode ==# 'edit'
@@ -5089,9 +5119,16 @@ def AcceptItem(mode: string)
     execute mode .. ' ' .. fnameescape(path)
   endif
 
+  CancelRemoteResultJump()
   if lnum > 0
-    cursor(lnum, max([1, col]))
-    normal! zz
+    if !empty(remote) && bufname() ==# path
+        && !empty(get(b:, 'vimrc_remote_read', {}))
+        && SameRemoteConnection(remote, ActiveRemoteWorkspace())
+      w:simplefinder_remote_result_jump = {buf: bufnr(), uri: path,
+        workspace: remote, cursor: getcurpos()[1 : 3], lnum: lnum, col: col}
+    else
+      JumpToResult(lnum, col)
+    endif
   endif
 
   if s_panel_winid > 0 && win_id2win(s_panel_winid) > 0

@@ -149,6 +149,7 @@ augroup SimpleFinder
     \SimpleRemoteWorkspaceChanged,SimpleRemoteTreeRootChanged,
     \SimpleRemoteDisconnected simplefinder#OnRemoteWorkspace()
   autocmd User SimpleRemoteBufferRead simplefinder#OnRemoteBufferRead()
+  autocmd BufLeave,WinLeave remote://* simplefinder#CancelRemoteResultJump()
   autocmd User SimpleTreeFileCreated,SimpleTreeFileRenamed,SimpleTreeFileDeleted,SimpleTreePathsChanged
     \ simplefinder#OnTreeMutation(expand('<amatch>'))
 augroup END
