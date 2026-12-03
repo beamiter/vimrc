@@ -49,12 +49,12 @@ var s_req_timers: dict<number> = {}
 var s_sync_timers: dict<number> = {}
 # 正在同步（等待 daemon ok）
 var s_inflight_sync: dict<bool> = {}
-# 正在同步的精确 changedtick；daemon 必须在 OK 中原样回传
+# 正在同步的精确 revision；daemon 必须在 OK 中原样回传
 var s_inflight_revision: dict<number> = {}
-# daemon 已确认的 changedtick（避免重复 set_text）
-var s_sent_changedtick: dict<number> = {}
-# 因体积限制跳过的 changedtick；变化后会自动重新评估
-var s_skipped_changedtick: dict<number> = {}
+# daemon 已确认的 revision（避免重复 set_text）
+var s_sent_revisions: dict<number> = {}
+# 因体积限制跳过的 revision；变化后会自动重新评估
+var s_skipped_revisions: dict<number> = {}
 var s_oversized_notified: dict<bool> = {}
 # AST 请求需要等待对应 revision 同步完成
 var s_pending_ast: dict<bool> = {}
@@ -218,7 +218,7 @@ var s_next_symbol_request_id: number = 0
 var s_symbol_request_ids: dict<number> = {}
 # Last full-buffer response per buffer, keyed by revision and kind snapshot.
 var s_full_symbol_cache: dict<dict<any>> = {}
-# buf -> {steps, winid, lnum, col, changedtick}。导航响应必须回到发起窗口，
+# buf -> {steps, winid, lnum, col, revision}。导航响应必须回到发起窗口，
 # 不能以响应到达时的当前窗口/光标为准。
 var s_symbol_jump_pending: dict<dict<any>> = {}
 # =============== 载荷摘要（protocol v7） ===============
@@ -661,7 +661,9 @@ def BufferTextExceedsLimit(buf: number, max_bytes: number): bool
       && getbufvar(buf, '&fileformat') ==# 'unix'
       && !getbufvar(buf, '&bomb')
     var disk_bytes = getfsize(name)
-    if disk_bytes >= 0
+    # A local endofline change can leave 'modified' false while adding or
+    # removing one byte. Near the limit, count the Vim buffer itself.
+    if disk_bytes >= 0 && disk_bytes != max_bytes && disk_bytes - 1 != max_bytes
       return disk_bytes > max_bytes
     endif
   endif
@@ -893,8 +895,8 @@ enddef
 def ResetProtocolState()
   s_inflight_sync = {}
   s_inflight_revision = {}
-  s_sent_changedtick = {}
-  s_skipped_changedtick = {}
+  s_sent_revisions = {}
+  s_skipped_revisions = {}
   s_oversized_notified = {}
   s_inflight_hl = {}
   s_inflight_syms = {}
@@ -932,10 +934,10 @@ def EventRevisionIsCurrent(ev: dict<any>, buf: number): bool
   if !bufexists(buf)
     return false
   endif
-  var acknowledged = get(s_sent_changedtick, buf, -1)
+  var acknowledged = get(s_sent_revisions, buf, -1)
   # 缺少 revision 时回退到 acknowledged，兼容旧 daemon。
   var revision = get(ev, 'revision', acknowledged)
-  return revision == acknowledged && revision == GetChangedTick(buf)
+  return revision == acknowledged && revision == BufferRevision(buf)
 enddef
 
 def NextSymbolRequestId(): number
@@ -1039,7 +1041,7 @@ def OnDaemonEvent(ev: dict<any>)
     SetBreadcrumbItems(buf, syms)
     if was_full
       s_full_symbol_cache[buf] = {
-        revision: GetChangedTick(buf),
+        revision: BufferRevision(buf),
         kinds: copy(request_kinds),
         symbols: syms,
       }
@@ -1137,12 +1139,12 @@ def OnDaemonEvent(ev: dict<any>)
       if has_key(s_inflight_revision, buf)
         remove(s_inflight_revision, string(buf))
       endif
-      s_sent_changedtick[buf] = revision
+      s_sent_revisions[buf] = revision
       if !bufexists(buf)
         return
       endif
       # ACK 对应发送时的快照，而不是回调时“碰巧”的当前文本。
-      if GetChangedTick(buf) != revision
+      if BufferRevision(buf) != revision
         ScheduleSync(buf)
         return
       endif
@@ -1294,7 +1296,7 @@ def OnDaemonEvent(ev: dict<any>)
         endif
       endif
       if RecoverableDaemonError(message)
-        s_sent_changedtick[buf] = -1
+        s_sent_revisions[buf] = -1
         if has_key(s_pending_splice, buf)
           remove(s_pending_splice, string(buf))
         endif
@@ -1382,10 +1384,12 @@ def ResumeAllHighlights()
   endif
 enddef
 
-def GetChangedTick(buf: number): number
+def BufferRevision(buf: number): number
   var info = getbufinfo(buf)
   if type(info) == v:t_list && len(info) > 0 && has_key(info[0], 'changedtick')
-    return info[0].changedtick
+    # OptionSet endofline does not advance changedtick, but changes the
+    # daemon snapshot. Include it in the opaque revision echoed by replies.
+    return info[0].changedtick * 2 + (getbufvar(buf, '&endofline') ? 1 : 0)
   endif
   return 0
 enddef
@@ -1463,7 +1467,7 @@ enddef
 # alive — a full pipe, a daemon wedged mid-write.  The inflight flags were set
 # before the send, and nothing ever cleared them on that path: ScheduleSync()
 # then bailed at its inflight guard and every other request class bailed on the
-# changedtick check, so one failed write silently froze that buffer's pipeline
+# revision check, so one failed write silently froze that buffer's pipeline
 # for the rest of the session.  Unwinding restores the state the send tried to
 # leave, and the next ScheduleSync() retries normally.
 def UnwindInflightSync(buf: number)
@@ -1493,8 +1497,8 @@ def SyncBufferNow(buf: number)
     try | listener_flush(buf) | catch | endtry
   endif
 
-  var ct = GetChangedTick(buf)
-  var last_ct = get(s_sent_changedtick, buf, -1)
+  var ct = BufferRevision(buf)
+  var last_ct = get(s_sent_revisions, buf, -1)
   if last_ct == ct
     return
   endif
@@ -1504,7 +1508,7 @@ def SyncBufferNow(buf: number)
 
   var max_bytes = MaxBufferBytes(buf)
   if BufferTextExceedsLimit(buf, max_bytes)
-    if get(s_skipped_changedtick, buf, -1) != ct
+    if get(s_skipped_revisions, buf, -1) != ct
       Log('Skipped oversized buffer ' .. buf .. ' (limit=' .. max_bytes .. ' bytes)')
       ClearOwnProps(1, BufLineCount(buf), buf, get(s_applied_types, buf, []))
       if has_key(s_last_ranges, buf) | remove(s_last_ranges, string(buf)) | endif
@@ -1517,21 +1521,21 @@ def SyncBufferNow(buf: number)
     if last_ct >= 0 && s_protocol_version >= 2
       Send({type: 'close_buffer', buf: buf})
     endif
-    if has_key(s_sent_changedtick, buf)
-      remove(s_sent_changedtick, string(buf))
+    if has_key(s_sent_revisions, buf)
+      remove(s_sent_revisions, string(buf))
     endif
     if has_key(s_pending_splice, buf)
       remove(s_pending_splice, string(buf))
     endif
-    s_skipped_changedtick[buf] = ct
+    s_skipped_revisions[buf] = ct
     # A full-symbol consumer waiting for this sync would otherwise remain
     # pending forever and could fire much later after the buffer shrinks.
     CancelSymbolConsumers(buf)
     return
   endif
 
-  if has_key(s_skipped_changedtick, buf)
-    remove(s_skipped_changedtick, string(buf))
+  if has_key(s_skipped_revisions, buf)
+    remove(s_skipped_revisions, string(buf))
   endif
   if has_key(s_oversized_notified, buf)
     remove(s_oversized_notified, string(buf))
@@ -1565,7 +1569,7 @@ def SyncBufferNow(buf: number)
         UnwindInflightSync(buf)
         return
       endif
-      Log('Sent edit_lines for buffer ' .. buf .. ' (changedtick=' .. ct
+      Log('Sent edit_lines for buffer ' .. buf .. ' (revision=' .. ct
         .. ' lines=' .. sp.os .. '..' .. sp.oe .. '->' .. len(new_lines) .. ')')
       return
     endif
@@ -1582,22 +1586,22 @@ def SyncBufferNow(buf: number)
   endif
   s_inflight_sync[buf] = true
   s_inflight_revision[buf] = ct
-  if !Send({type: 'set_text', buf: buf, lang: lang, text: text, revision: ct})
+  if !Send({type: 'set_text', buf: buf, lang: lang, text: text, revision: ct, eol: eol})
     UnwindInflightSync(buf)
     return
   endif
-  Log('Sent set_text for buffer ' .. buf .. ' (changedtick=' .. ct .. ')')
+  Log('Sent set_text for buffer ' .. buf .. ' (revision=' .. ct .. ')')
 enddef
 
 def ScheduleSync(buf: number)
   if !bufexists(buf) | return | endif
   if !IsSupportedLang(buf) | return | endif
 
-  var ct = GetChangedTick(buf)
-  if get(s_skipped_changedtick, buf, -1) == ct
+  var ct = BufferRevision(buf)
+  if get(s_skipped_revisions, buf, -1) == ct
     return
   endif
-  var last_ct = get(s_sent_changedtick, buf, -1)
+  var last_ct = get(s_sent_revisions, buf, -1)
   if ct == last_ct && !get(s_inflight_sync, buf, false)
     return
   endif
@@ -1633,11 +1637,11 @@ def ScheduleRequest(buf: number, reason: string = 'edit')
   endif
 
   # 未同步/正在同步时，先同步文本，跳过这次高亮
-  var ct = GetChangedTick(buf)
-  if get(s_skipped_changedtick, buf, -1) == ct
+  var ct = BufferRevision(buf)
+  if get(s_skipped_revisions, buf, -1) == ct
     return
   endif
-  var last_ct = get(s_sent_changedtick, buf, -1)
+  var last_ct = get(s_sent_revisions, buf, -1)
   if ct != last_ct || get(s_inflight_sync, buf, false)
     ScheduleSync(buf)
     return
@@ -1836,7 +1840,7 @@ def RequestFoldsNow(buf: number)
   var lang = DetectLang(buf)
   if lang ==# '' | return | endif
   # 未同步时直接放弃；set_text/edit_lines 的 ACK 会重新调度。
-  if GetChangedTick(buf) != get(s_sent_changedtick, buf, -1) || get(s_inflight_sync, buf, false)
+  if BufferRevision(buf) != get(s_sent_revisions, buf, -1) || get(s_inflight_sync, buf, false)
     return
   endif
   if get(s_inflight_folds, buf, false)
@@ -1979,12 +1983,12 @@ def RequestFullSymbols(buf: number)
     CancelSymbolConsumers(buf)
     return
   endif
-  var changedtick = GetChangedTick(buf)
-  if get(s_skipped_changedtick, buf, -1) == changedtick
+  var revision = BufferRevision(buf)
+  if get(s_skipped_revisions, buf, -1) == revision
     CancelSymbolConsumers(buf, 'buffer exceeds g:simpletreesitter_max_buffer_bytes')
     return
   endif
-  if changedtick != get(s_sent_changedtick, buf, -1) || get(s_inflight_sync, buf, false)
+  if revision != get(s_sent_revisions, buf, -1) || get(s_inflight_sync, buf, false)
     # ACK 处理器会在同步完成后重新发起。
     ScheduleSync(buf)
     return
@@ -2003,7 +2007,7 @@ def RequestFullSymbols(buf: number)
   var cache_compatible = empty(kinds)
     ? empty(cached_kinds)
     : empty(cached_kinds) || cached_kinds == kinds
-  if get(cached, 'revision', -1) == changedtick && cache_compatible
+  if get(cached, 'revision', -1) == revision && cache_compatible
     ConsumeFullSymbols(buf, get(cached, 'symbols', []), cached_kinds, false)
     return
   endif
@@ -2138,7 +2142,7 @@ def JumpToSymbol(buf: number, syms: list<dict<any>>, jump: dict<any>)
     echo '[ts-hl] symbol source window is no longer available'
     return
   endif
-  if get(jump, 'changedtick', -1) != GetChangedTick(buf)
+  if get(jump, 'revision', -1) != BufferRevision(buf)
     echo '[ts-hl] symbol jump cancelled because the buffer changed'
     return
   endif
@@ -2247,14 +2251,14 @@ def QueueSymbolJump(direction: number, count: number)
   endif
   var delta = (direction < 0 ? -1 : 1) * max([1, count])
   var pos = getcurpos(source_win)
-  var changedtick = GetChangedTick(buf)
+  var revision = BufferRevision(buf)
   var kinds = SymbolJumpKindsForBuf(buf)
   var old = get(s_symbol_jump_pending, buf, {})
   var same_origin = !empty(old)
     && get(old, 'winid', 0) == source_win
     && get(old, 'lnum', 0) == pos[1]
     && get(old, 'col', 0) == pos[2]
-    && get(old, 'changedtick', -1) == changedtick
+    && get(old, 'revision', -1) == revision
     && JumpKindsSnapshot(old) == kinds
   var steps = (same_origin ? get(old, 'steps', 0) : 0) + delta
   if steps == 0
@@ -2268,7 +2272,7 @@ def QueueSymbolJump(direction: number, count: number)
     winid: source_win,
     lnum: pos[1],
     col: pos[2],
-    changedtick: changedtick,
+    revision: revision,
     kinds: kinds,
   }
   RequestFullSymbols(buf)
@@ -2542,6 +2546,7 @@ export def Enable()
   augroup TsHl
     autocmd!
     autocmd TextChanged,TextChangedI * call simpletreesitter#OnBufEvent(bufnr())
+    autocmd OptionSet endofline call simpletreesitter#OnEndOfLineChanged(bufnr())
     autocmd CursorMoved,CursorMovedI * call simpletreesitter#OnScroll(bufnr())
     # Scrolling can leave the cursor stationary (zt, mouse wheel, win_execute).
     # v:event names every affected window, not necessarily the current one.
@@ -2711,6 +2716,15 @@ def ShowOutlineMessage(message: string)
   endtry
 enddef
 
+# An option-only change affects synchronization, not the user's cursor,
+# outline target, or other window state. The acknowledged sync refreshes
+# the view just as it does for an ordinary edit.
+export def OnEndOfLineChanged(buf: number)
+  if s_enabled
+    ScheduleSync(buf)
+  endif
+enddef
+
 export def OnBufEvent(buf: number)
   # SyncOutlineContext() swaps the whole per-tabpage Outline working set to the
   # sidebar of the *current* window's tabpage, and tabpagenr() is as much a lie
@@ -2795,7 +2809,7 @@ enddef
 # without the parts of OnBufEvent that only make sense for the buffer under the
 # cursor: retargeting the Outline and the breadcrumb, or decorating the
 # current window with indent guides.  A hidden buffer is left to BufEnter,
-# which compares changedticks and resyncs then; highlighting text nobody can
+# which compares buffer revisions and resyncs then; highlighting text nobody can
 # see would be wasted work.
 export def OnRemoteBufferRead(buf: number)
   if !bufexists(buf) || !bufloaded(buf)
@@ -2877,7 +2891,7 @@ enddef
 
 export def OnBufClose(buf: number)
   s_closed_bufs[buf] = true
-  var had_cache = has_key(s_sent_changedtick, buf) || has_key(s_inflight_sync, buf)
+  var had_cache = has_key(s_sent_revisions, buf) || has_key(s_inflight_sync, buf)
   if has_key(s_active_bufs, buf)
     s_active_bufs[buf] = false
   endif
@@ -2898,7 +2912,7 @@ export def OnBufClose(buf: number)
   endfor
   # 摘要必须跟着 buffer 号一起消失：Vim 会复用 bufnr，留着就等于让新文件继承旧
   # 文件的“内容没变”结论。
-  for state in [s_inflight_revision, s_sent_changedtick, s_skipped_changedtick,
+  for state in [s_inflight_revision, s_sent_revisions, s_skipped_revisions,
       s_req_timers, s_sync_timers, s_symbol_jump_pending, s_pending_inspect,
       s_symbols_digest, s_folds_digest]
     if has_key(state, buf)
@@ -3227,11 +3241,11 @@ def RequestSymbolsNow(buf: number)
   if lang ==# '' | return | endif
 
   # 未同步/正在同步时先同步
-  var ct = GetChangedTick(buf)
-  if get(s_skipped_changedtick, buf, -1) == ct
+  var ct = BufferRevision(buf)
+  if get(s_skipped_revisions, buf, -1) == ct
     return
   endif
-  var last_ct = get(s_sent_changedtick, buf, -1)
+  var last_ct = get(s_sent_revisions, buf, -1)
   if ct != last_ct || get(s_inflight_sync, buf, false)
     ScheduleSync(buf)
     return
@@ -3335,13 +3349,13 @@ def RequestAstNow(buf: number)
   if lang ==# ''
     return
   endif
-  var ct = GetChangedTick(buf)
-  if get(s_skipped_changedtick, buf, -1) == ct
+  var ct = BufferRevision(buf)
+  if get(s_skipped_revisions, buf, -1) == ct
     echo '[ts-hl] buffer exceeds g:simpletreesitter_max_buffer_bytes'
     s_pending_ast[buf] = false
     return
   endif
-  if ct != get(s_sent_changedtick, buf, -1) || get(s_inflight_sync, buf, false)
+  if ct != get(s_sent_revisions, buf, -1) || get(s_inflight_sync, buf, false)
     s_pending_ast[buf] = true
     ScheduleSync(buf)
     return
@@ -3350,7 +3364,7 @@ def RequestAstNow(buf: number)
   Send({type: 'dump_ast', buf: buf, lang: lang})
 enddef
 
-# DumpAST 使用与当前 changedtick 一致的缓存
+# DumpAST 使用与当前 revision 一致的缓存
 export def DumpAST()
   var buf = bufnr()
   if !bufexists(buf)
@@ -3511,13 +3525,13 @@ def RequestInspectNow(buf: number)
   if lang ==# ''
     return
   endif
-  var ct = GetChangedTick(buf)
-  if get(s_skipped_changedtick, buf, -1) == ct
+  var ct = BufferRevision(buf)
+  if get(s_skipped_revisions, buf, -1) == ct
     echo '[ts-hl] buffer exceeds g:simpletreesitter_max_buffer_bytes'
     remove(s_pending_inspect, string(buf))
     return
   endif
-  if ct != get(s_sent_changedtick, buf, -1) || get(s_inflight_sync, buf, false)
+  if ct != get(s_sent_revisions, buf, -1) || get(s_inflight_sync, buf, false)
     # 保持 pending：set_text/edit_lines 的 ok 会用原始位置重发。
     ScheduleSync(buf)
     return
@@ -3581,7 +3595,7 @@ enddef
 # 解析到的是整个 block，用它的范围做缓存会让光标移到语句上后仍返回粗链。
 def ScopeCacheValid(buf: number, lnum: number, col: number): bool
   var entry = get(s_scope_cache, buf, {})
-  if empty(entry) || get(entry, 'revision', -1) != GetChangedTick(buf)
+  if empty(entry) || get(entry, 'revision', -1) != BufferRevision(buf)
     return false
   endif
   if empty(get(entry, 'chain', []))
@@ -3623,11 +3637,11 @@ def RequestScopeNow(buf: number, lnum: number, col: number)
   if lang ==# ''
     return
   endif
-  var ct = GetChangedTick(buf)
-  if get(s_skipped_changedtick, buf, -1) == ct
+  var ct = BufferRevision(buf)
+  if get(s_skipped_revisions, buf, -1) == ct
     return
   endif
-  if ct != get(s_sent_changedtick, buf, -1) || get(s_inflight_sync, buf, false)
+  if ct != get(s_sent_revisions, buf, -1) || get(s_inflight_sync, buf, false)
     # 文本还没送到；同步完成后光标多半仍在这里，届时预取会再跑一次。
     ScheduleSync(buf)
     return
@@ -3761,7 +3775,7 @@ export def SelectInit()
     return
   endif
   s_selection[string(win_getid())] = {
-    buf: buf, revision: GetChangedTick(buf), lnum: lnum, col: col, index: 0,
+    buf: buf, revision: BufferRevision(buf), lnum: lnum, col: col, index: 0,
   }
 enddef
 
@@ -3772,7 +3786,7 @@ def LiveSelectionState(): dict<any>
     return {}
   endif
   var buf = bufnr()
-  if get(state, 'buf', -1) != buf || get(state, 'revision', -1) != GetChangedTick(buf)
+  if get(state, 'buf', -1) != buf || get(state, 'revision', -1) != BufferRevision(buf)
     return {}
   endif
   if !ScopeCacheValid(buf, get(state, 'lnum', 0), get(state, 'col', 0))
@@ -4510,11 +4524,11 @@ def RequestNow(buf: number)
     return
   endif
 
-  var ct = GetChangedTick(buf)
-  if get(s_skipped_changedtick, buf, -1) == ct
+  var ct = BufferRevision(buf)
+  if get(s_skipped_revisions, buf, -1) == ct
     return
   endif
-  if ct != get(s_sent_changedtick, buf, -1) || get(s_inflight_sync, buf, false)
+  if ct != get(s_sent_revisions, buf, -1) || get(s_inflight_sync, buf, false)
     ScheduleSync(buf)
     return
   endif

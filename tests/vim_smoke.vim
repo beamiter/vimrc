@@ -34,6 +34,10 @@ function! s:CallPrivate(name, args) abort
   return call(function(printf('<SNR>%d_%s', l:sid, a:name)), a:args)
 endfunction
 
+function! s:Revision(buf) abort
+  return getbufinfo(a:buf)[0].changedtick * 2 + (getbufvar(a:buf, '&endofline') ? 1 : 0)
+endfunction
+
 function! s:AssertVisual(message) abort
   " Vim reports command-line mode while executing an -es script on some
   " builds, even when gv restored the selection. Interactive/test-terminal
@@ -224,7 +228,7 @@ call assert_match('main', join(getbufline(s:outline, 1, '$'), "\n"))
 
 " Disable clears owned properties and must not be undone by the permanent
 " BufEnter/FileType bootstrap autocmd.
-let s:source_revision = getbufinfo(s:source)[0].changedtick
+let s:source_revision = s:Revision(s:source)
 let s:old_generation = get(s:State(), 's_daemon_generation', -1)
 call simpletreesitter#Disable()
 sleep 100m
@@ -260,7 +264,7 @@ setfiletype rust
 let s:closed = bufnr()
 call simpletreesitter#Enable()
 sleep 100m
-let s:closed_revision = getbufinfo(s:closed)[0].changedtick
+let s:closed_revision = s:Revision(s:closed)
 call prop_clear(1, line('$'), {'bufnr': s:closed})
 call simpletreesitter#OnBufClose(s:closed)
 call s:CallPrivate('OnDaemonEvent', [{
@@ -283,7 +287,7 @@ call s:CallPrivate('OnDaemonEvent', [{
       \ }])
 let s:closed_state = s:State()
 call assert_true(get(s:closed_state.s_closed_bufs, string(s:closed), 0))
-call assert_false(has_key(s:closed_state.s_sent_changedtick, string(s:closed)), 'late ACK revived a closed buffer revision')
+call assert_false(has_key(s:closed_state.s_sent_revisions, string(s:closed)), 'late ACK revived a closed buffer revision')
 call assert_equal([], prop_list(1, {'bufnr': s:closed}), 'late event redrew a closed buffer')
 
 " A real unload/reload cycle removes the tombstone on the next BufEnter.
@@ -343,8 +347,8 @@ call listener_flush(s:incr)
 call simpletreesitter#OnBufEvent(s:incr)
 sleep 300m
 let s:incr_state = s:State()
-call assert_equal(getbufinfo(s:incr)[0].changedtick,
-      \ get(s:incr_state.s_sent_changedtick, string(s:incr), -1),
+call assert_equal(s:Revision(s:incr),
+      \ get(s:incr_state.s_sent_revisions, string(s:incr), -1),
       \ 'incremental edit was not acknowledged')
 call assert_false(has_key(s:incr_state.s_pending_splice, string(s:incr)),
       \ 'pending splice survived a completed sync')
@@ -385,7 +389,7 @@ sleep 300m
 " preserve that legacy path, leaving revision/op/kind validation in charge.
 call s:CallPrivate('OnDaemonEvent', [{'type': 'hello', 'protocol_version': 4}])
 call assert_true(s:CallPrivate('SymbolEventMatchesCurrent', [{
-      \ 'type': 'symbols', 'buf': s:nav, 'revision': getbufinfo(s:nav)[0].changedtick,
+      \ 'type': 'symbols', 'buf': s:nav, 'revision': s:Revision(s:nav),
       \ }, s:nav]), 'protocol-v4 symbol response unexpectedly required request_id')
 call s:CallPrivate('OnDaemonEvent', [{'type': 'hello', 'protocol_version': 5}])
 
@@ -406,7 +410,7 @@ let s:token_state = s:State()
 let s:expected_symbol_request = get(s:token_state.s_symbol_request_ids, string(s:nav), 0)
 call assert_true(s:expected_symbol_request > 0, 'full navigation request has no v5 token')
 let s:pending_jump = deepcopy(s:token_state.s_symbol_jump_pending[string(s:nav)])
-let s:nav_revision = getbufinfo(s:nav)[0].changedtick
+let s:nav_revision = s:Revision(s:nav)
 for [s:late_label, s:late_token] in [
       \ ['full', s:late_full_token],
       \ ['partial', s:late_partial_token],
@@ -467,11 +471,11 @@ call assert_false(get(s:State().s_inflight_syms, string(s:nav), v:false),
 " steal focus, and moving the source cursor invalidates the captured context.
 call cursor(1, 4)
 let s:nav_win = win_getid()
-let s:nav_tick = getbufinfo(s:nav)[0].changedtick
+let s:nav_tick = s:Revision(s:nav)
 vnew
 let s:other_win = win_getid()
 let s:jump = {'steps': 1, 'winid': s:nav_win, 'lnum': 1, 'col': 4,
-      \ 'changedtick': s:nav_tick,
+      \ 'revision': s:nav_tick,
       \ 'kinds': copy(g:simpletreesitter_symbol_jump_kinds)}
 call s:CallPrivate('JumpToSymbol', [s:nav, s:cached_symbols, s:jump])
 call assert_equal(s:other_win, win_getid(), 'symbol response stole current-window focus')
@@ -545,11 +549,21 @@ call assert_false(&l:endofline)
 call assert_equal(6, getfsize(s:size_file))
 call assert_false(s:CallPrivate('BufferTextExceedsLimit', [bufnr(), 6]))
 call assert_true(s:CallPrivate('BufferTextExceedsLimit', [bufnr(), 5]))
+setlocal endofline
+call assert_false(&l:modified, 'the option-only edit must exercise the clean-file byte path')
+call assert_true(s:CallPrivate('BufferTextExceedsLimit', [bufnr(), 6]),
+      \ 'adding EOL makes the Vim snapshot exceed a limit equal to disk bytes')
+call writefile(['123456'], s:size_file)
+edit!
+setlocal fileencoding=utf-8 fileformat=unix nobomb noendofline nomodified
+call assert_equal(7, getfsize(s:size_file))
+call assert_false(s:CallPrivate('BufferTextExceedsLimit', [bufnr(), 6]),
+      \ 'removing EOL lets the Vim snapshot fit one byte below disk size')
 call delete(s:size_file)
 
 " A send that fails while the job is alive leaves nothing to clear the sync
 " interlock: ScheduleSync then bails at its inflight guard and every other
-" request class bails on the changedtick check, so the buffer silently stops
+" request class bails on the revision check, so the buffer silently stops
 " updating for the rest of the session. Unwinding is what makes a retry possible.
 enew
 call setline(1, ['fn unwind_me() {}'])
@@ -580,7 +594,7 @@ call s:CallPrivate('OnDaemonEvent', [{'type': 'error', 'buf': s:unwind,
       \ 'op': 'highlight', 'message': 'buffer not cached: 12'}])
 call assert_notmatch('buffer not cached', execute('messages'),
       \ 'a self-healing daemon error was echoed to the user')
-call assert_equal(-1, get(s:State().s_sent_changedtick, string(s:unwind), 0),
+call assert_equal(-1, get(s:State().s_sent_revisions, string(s:unwind), 0),
       \ 'suppressing the echo also suppressed the resync')
 call s:CallPrivate('OnDaemonEvent', [{'type': 'error', 'buf': s:unwind,
       \ 'op': 'highlight', 'message': 'synthetic unrecoverable failure'}])
@@ -871,8 +885,8 @@ call append(0, ['新增 😀', ''])
 call listener_flush(s:fenced)
 call simpletreesitter#OnBufEvent(s:fenced)
 sleep 400m
-call assert_equal(getbufinfo(s:fenced)[0].changedtick,
-      \ get(s:State().s_sent_changedtick, string(s:fenced), -1), 'fence edit was not acknowledged')
+call assert_equal(s:Revision(s:fenced),
+      \ get(s:State().s_sent_revisions, string(s:fenced), -1), 'fence edit was not acknowledged')
 call assert_true(s:HasFenceFunction(s:fenced, 12), 'resync lost the shifted function')
 call simpletreesitter#Disable()
 
@@ -925,8 +939,8 @@ call simpletreesitter#OnScroll(s:to)
 sleep 300m
 let s:scope = get(s:State().s_scope_cache, s:to, {})
 call assert_false(empty(s:scope), 'cursor idle did not prefetch a scope chain')
-call assert_equal(getbufinfo(s:to)[0].changedtick, s:scope.revision,
-      \ 'prefetched scope chain is not keyed by the live changedtick')
+call assert_equal(s:Revision(s:to), s:scope.revision,
+      \ 'prefetched scope chain is not keyed by the live revision')
 call assert_true(len(s:scope.chain) >= 3, 'scope chain is implausibly short')
 
 call cursor(2, 9)

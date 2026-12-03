@@ -44,6 +44,7 @@ vim-test: daemon
 # script. The PTY driver uses the same real debug daemon as vim-test.
 vim-scroll: daemon
 	python3 tests/viewport_scroll.py
+	python3 tests/endofline_sync.py
 
 # Diagnostic-only measurement; findings do not change its exit status.
 # The strict target below asserts progress and visible-line coverage.

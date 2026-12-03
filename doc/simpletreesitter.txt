@@ -384,7 +384,7 @@ optional and detected at runtime:
   TextChanged would wait for the next keystroke.  A buffer shown in another
   window is resynced too, without moving the Outline or the breadcrumb off
   the buffer the cursor is in.  A hidden buffer waits for BufEnter, which
-  compares changedticks and resyncs then.
+  compares buffer revisions and resyncs then.
 - Nothing is sent to the remote host: highlighting, symbols and folds run in
   the local daemon on the buffer text.  Saves go through SimpleRemote's
   BufWriteCmd and are none of this plugin's business.

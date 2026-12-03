@@ -247,7 +247,7 @@ g:simpletreesitter_debug = 0
 g:simpletreesitter_log_file = '/tmp/ts-hl.log'
 ```
 
-符号导航会记住按键发起时的 split、光标和 `changedtick`。daemon 响应前
+符号导航会记住按键发起时的 split、光标和文档 revision。daemon 响应前
 切到别的窗口不会被抢回焦点；若原光标或文本已改变，旧跳转会取消。
 同一 revision/类别配置的 full-symbol 结果会复用，连续跳转不重复扫描；
 protocol v4+ daemon 会在结果上限之前先过滤 kind；protocol v5 还会关联每个
@@ -286,7 +286,7 @@ terminal、prompt、popup 以及本插件自己的 Outline/Inspect 视图）一�
   完成后触发，`g:simpleremote_event.bufnr` 指明 buffer）：当前 buffer 立即重新同步 ——
   重读不改 `'filetype'`，不会有 FileType，而 TextChanged 要等下一次按键；显示在其他
   窗口里的 buffer 同样重新同步，但不会把 Outline 或 breadcrumb 从光标所在 buffer 上
-  拽走；隐藏 buffer 留给 BufEnter，进入时按 changedtick 补同步。
+  拽走；隐藏 buffer 留给 BufEnter，进入时按文档 revision 补同步。
 - 不向远端发送任何东西：高亮、符号与折叠都在本地 daemon 上对 buffer 文本完成；保存
   走 SimpleRemote 自己的 BufWriteCmd，与本插件无关。
 
@@ -308,7 +308,7 @@ ts-hl-daemon
   └─ 有界 highlights / symbols / folds / AST 响应
 ```
 
-daemon 串行处理请求，避免共享语法树并发竞态；Vim 端每个 buffer 合并同步请求，并在响应到达时验证 `changedtick`。关闭、卸载或擦除 buffer 会发送 `close_buffer`。daemon 异常退出时，插件会清空协议状态，并在下一次 buffer 事件重新同步。
+daemon 串行处理请求，避免共享语法树并发竞态；Vim 端每个 buffer 合并同步请求，并在响应到达时验证文档 revision（`changedtick` 和 `endofline`）。关闭、卸载或擦除 buffer 会发送 `close_buffer`。daemon 异常退出时，插件会清空协议状态，并在下一次 buffer 事件重新同步。
 
 ## 开发与验证
 

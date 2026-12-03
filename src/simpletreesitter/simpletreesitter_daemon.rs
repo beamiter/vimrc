@@ -161,6 +161,9 @@ enum Request {
         text: String,
         #[serde(default)]
         revision: u64,
+        /// Absent in older clients, which inferred this from the last byte.
+        #[serde(default)]
+        eol: Option<bool>,
     },
     #[serde(rename = "edit_lines")]
     EditLines {
@@ -545,6 +548,9 @@ struct BufCache {
     // 之后那一段应当由被注入的语法说了算。
     injected_ranges: Vec<ops::Range<usize>>,
     revision: u64,
+    /// True only when the trailing LF is the last logical line's terminator,
+    /// rather than the separator before an unterminated empty line.
+    eol: bool,
     line_index: SparseLineIndex,
 }
 
@@ -609,9 +615,9 @@ fn reconstruct_line_splice(
     buf: i64,
     old_text: &str,
     index: &SparseLineIndex,
+    old_eol: bool,
     splice: &LineSplice,
 ) -> Result<String> {
-    let old_eol = old_text.ends_with('\n');
     // The index includes the sentinel after the last LF; it is not an old
     // logical line. An empty document still represents one empty logical line.
     let old_total = index.line_count - usize::from(old_eol);
@@ -858,11 +864,30 @@ impl Server {
         })
     }
 
+    #[cfg(test)]
     fn set_text(&mut self, buf: i64, lang: &str, text: String, revision: u64) -> Result<ParseMode> {
+        let eol = text.ends_with('\n');
+        self.set_snapshot(buf, lang, text, revision, eol)
+    }
+
+    fn set_snapshot(
+        &mut self,
+        buf: i64,
+        lang: &str,
+        text: String,
+        revision: u64,
+        eol: bool,
+    ) -> Result<ParseMode> {
         if text.len() > MAX_SOURCE_BYTES {
             self.cache.remove(&buf);
             return Err(anyhow!(
                 "buffer exceeds daemon limit of {MAX_SOURCE_BYTES} bytes"
+            ));
+        }
+        if eol && !text.ends_with('\n') {
+            self.cache.remove(&buf);
+            return Err(anyhow!(
+                "set_text eol mismatch for buf {buf}: missing final LF"
             ));
         }
         self.ensure_queries(lang)?;
@@ -873,6 +898,7 @@ impl Server {
             && cache.text == text
         {
             cache.revision = revision;
+            cache.eol = eol;
             self.unchanged_syncs += 1;
             return Ok(ParseMode::Unchanged);
         }
@@ -910,6 +936,7 @@ impl Server {
                 injections,
                 injected_ranges,
                 revision,
+                eol,
                 line_index,
             },
         );
@@ -1004,10 +1031,11 @@ impl Server {
             ));
         }
 
-        let spliced = reconstruct_line_splice(buf, &cache.text, &cache.line_index, &splice);
+        let spliced =
+            reconstruct_line_splice(buf, &cache.text, &cache.line_index, cache.eol, &splice);
 
         match spliced {
-            Ok(text) => self.set_text(buf, lang, text, revision),
+            Ok(text) => self.set_snapshot(buf, lang, text, revision, splice.eol),
             Err(error) => {
                 // 失配说明客户端与缓存已经分叉；丢掉缓存，强制下一次全量同步。
                 self.cache.remove(&buf);
@@ -1294,25 +1322,29 @@ fn serve() -> Result<()> {
                 lang,
                 text,
                 revision,
-            } => match server.set_text(buf, &lang, text, revision) {
-                Ok(_) => send(
-                    &mut out,
-                    &Event::Ok {
-                        buf,
-                        op: "set_text".to_string(),
-                        revision: Some(revision),
-                    },
-                )?,
-                Err(e) => send(
-                    &mut out,
-                    &Event::Error {
-                        message: e.to_string(),
-                        buf: Some(buf),
-                        op: Some("set_text"),
-                        request_id: None,
-                    },
-                )?,
-            },
+                eol,
+            } => {
+                let eol = eol.unwrap_or_else(|| text.ends_with('\n'));
+                match server.set_snapshot(buf, &lang, text, revision, eol) {
+                    Ok(_) => send(
+                        &mut out,
+                        &Event::Ok {
+                            buf,
+                            op: "set_text".to_string(),
+                            revision: Some(revision),
+                        },
+                    )?,
+                    Err(e) => send(
+                        &mut out,
+                        &Event::Error {
+                            message: e.to_string(),
+                            buf: Some(buf),
+                            op: Some("set_text"),
+                            request_id: None,
+                        },
+                    )?,
+                }
+            }
             Request::EditLines {
                 buf,
                 lang,
@@ -4131,6 +4163,7 @@ mod tests {
             "buf": i64::MIN,
             "lang": "typescript",
             "revision": u64::MAX,
+            "eol": false,
             "text": "",
         }))
         .unwrap()
@@ -5325,7 +5358,8 @@ mod tests {
                                 expected.pop();
                             }
                             assert_eq!(
-                                reconstruct_line_splice(1, old, &index, &edit).unwrap(),
+                                reconstruct_line_splice(1, old, &index, old.ends_with('\n'), &edit)
+                                    .unwrap(),
                                 expected,
                                 "start={start}, end={end}, inserted={inserted:?}, eol={eol}",
                             );
@@ -5397,6 +5431,77 @@ mod tests {
             .edit_lines(1, "rust", 3, splice(2, 2, &["fn c() {}"], 2, true))
             .unwrap();
         assert_eq!(server.cache.get(&1).unwrap().text, "fn a() {}\nfn c() {}\n");
+    }
+
+    #[test]
+    fn set_text_eol_metadata_is_optional_on_the_wire() {
+        for (json, expected) in [
+            (
+                r#"{"type":"set_text","buf":1,"lang":"rust","text":"x\n"}"#,
+                None,
+            ),
+            (
+                r#"{"type":"set_text","buf":1,"lang":"rust","text":"x\n","eol":false}"#,
+                Some(false),
+            ),
+            (
+                r#"{"type":"set_text","buf":1,"lang":"rust","text":"x\n","eol":true}"#,
+                Some(true),
+            ),
+        ] {
+            match serde_json::from_str::<Request>(json).unwrap() {
+                Request::SetText { text, eol, .. } => {
+                    assert_eq!(text, "x\n");
+                    assert_eq!(eol, expected);
+                }
+                _ => panic!("unexpected request"),
+            }
+        }
+    }
+
+    #[test]
+    fn identical_snapshot_bytes_can_change_logical_line_count() {
+        let mut server = Server::new();
+        let bytes = "fn a() {}\n";
+        // Legacy client: one terminated line. The same bytes from a new
+        // client may mean an unterminated, empty second line instead.
+        assert_eq!(
+            server.set_text(1, "rust", bytes.into(), 1).unwrap(),
+            ParseMode::Full
+        );
+        assert_eq!(
+            server
+                .set_snapshot(1, "rust", bytes.into(), 2, false)
+                .unwrap(),
+            ParseMode::Unchanged
+        );
+        assert_eq!(server.cache[&1].revision, 2);
+        assert!(!server.cache[&1].eol);
+        server
+            .edit_lines(1, "rust", 3, splice(2, 3, &["fn b() {}"], 2, false))
+            .unwrap();
+        assert_eq!(server.cache[&1].text, "fn a() {}\nfn b() {}");
+        server
+            .edit_lines(1, "rust", 4, splice(2, 3, &[""], 2, false))
+            .unwrap();
+        assert_eq!(server.cache[&1].text, bytes);
+        assert!(!server.cache[&1].eol);
+        server
+            .edit_lines(1, "rust", 5, splice(3, 3, &["fn c() {}"], 3, true))
+            .unwrap();
+        assert_eq!(server.cache[&1].text, "fn a() {}\n\nfn c() {}\n");
+        assert!(server.cache[&1].eol);
+    }
+
+    #[test]
+    fn explicit_eol_terminator_must_be_in_the_source() {
+        let mut server = Server::new();
+        server.set_text(1, "rust", "fn a() {}".into(), 1).unwrap();
+        let error = server
+            .set_snapshot(1, "rust", "fn a() {}".into(), 2, true)
+            .unwrap_err();
+        assert!(error.to_string().contains("missing final LF"));
+        assert!(!server.cache.contains_key(&1));
     }
 
     #[test]

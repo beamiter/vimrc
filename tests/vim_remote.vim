@@ -168,7 +168,7 @@ call s:WaitFor({-> s:State().s_sym_timer == 0
       \ 'symbols traffic for the local buffer never settled')
 sleep 300m
 let s:sym_requests_before = s:State().s_next_symbol_request_id
-let s:remote_synced_before = get(s:State().s_sent_changedtick, s:remote, -1)
+let s:remote_synced_before = get(s:State().s_sent_revisions, s:remote, -1)
 
 call s:SimulateRemoteRead(s:remote, '/work/src/main.rs',
       \ ['pub fn gamma() {', '    let g = 3;', '    let h = 4;', '}'])
@@ -178,7 +178,7 @@ call s:WaitFor({-> s:HasProps(s:remote, 2) && s:HasProps(s:remote, 3)},
       \ 'the background remote buffer was not re-highlighted after its read')
 call assert_true(get(s:State().s_active_bufs, s:remote, v:false),
       \ 'the background remote buffer is not an active buffer')
-call assert_notequal(s:remote_synced_before, get(s:State().s_sent_changedtick, s:remote, -1),
+call assert_notequal(s:remote_synced_before, get(s:State().s_sent_revisions, s:remote, -1),
       \ 'the background remote buffer was not resynced')
 call assert_equal(s:local, s:State().s_outline_src_buf,
       \ 'a background read retargeted the Outline')
@@ -458,11 +458,11 @@ call s:WaitFor({-> s:HasProps(s:hidden, 1)}, 'the second remote buffer was never
 sleep 200m
 execute 'buffer' s:local
 call assert_true(empty(win_findbuf(s:hidden)), 'the hidden buffer is still displayed')
-let s:hidden_synced_before = get(s:State().s_sent_changedtick, s:hidden, -1)
+let s:hidden_synced_before = get(s:State().s_sent_revisions, s:hidden, -1)
 call s:SimulateRemoteRead(s:hidden, '/work/src/hidden.rs',
       \ ['pub fn hidden_again() {', '    let z = 1;', '    let y = 2;', '}'])
 sleep 300m
-call assert_equal(s:hidden_synced_before, get(s:State().s_sent_changedtick, s:hidden, -1),
+call assert_equal(s:hidden_synced_before, get(s:State().s_sent_revisions, s:hidden, -1),
       \ 'a hidden buffer was resynced by its read event')
 call assert_false(s:HasProps(s:hidden, 3), 'a hidden buffer was highlighted by its read event')
 " BufEnter is what runs OnBufEvent for the buffer; -es has no main loop to
@@ -492,7 +492,7 @@ let g:simpleremote_event = {'event': 'SimpleRemoteBufferRead', 'bufnr': s:scratc
 doautocmd <nomodeline> User SimpleRemoteBufferRead
 sleep 200m
 call assert_equal('', v:errmsg, 'the read handler let an error escape')
-call assert_false(has_key(s:State().s_sent_changedtick, s:scratch),
+call assert_false(has_key(s:State().s_sent_revisions, s:scratch),
       \ 'a nofile buffer was synced because of the read event')
 call assert_false(s:HasProps(s:scratch, 1), 'a nofile buffer was highlighted')
 close
