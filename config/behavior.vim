@@ -207,30 +207,6 @@ def ApplyHighlights()
   highlight default ExtraWhitespace ctermbg=red guibg=#5f0000
 enddef
 
-def ClearStaleSimpleccMaps()
-  for [mode, mappings] in [['n', SIMPLECC_NMAPS], ['i', SIMPLECC_IMAPS]]
-    for mapping in mappings
-      var existing = maparg(mapping[0], mode, false, true)
-      if get(existing, 'buffer', 0) == 1
-            \ && get(existing, 'rhs', '') ==# mapping[1]
-        execute $'silent! {mode}unmap <buffer> ' .. mapping[0]
-      endif
-    endfor
-  endfor
-  # Only remove shortcuts installed by this script, even when a user chooses
-  # the same plug target. Script IDs survive re-sourcing the same file.
-  var owner = str2nr(matchstr(expand('<SID>'), '\d\+'))
-  for [mode, mappings] in [['n', SEMANTIC_NMAPS + SEMANTIC_EDIT_NMAPS + SEMANTIC_POPUP_NMAPS], ['i', SEMANTIC_IMAPS + SEMANTIC_POPUP_IMAPS], ['x', SEMANTIC_XMAPS]]
-    for mapping in mappings
-      var existing = maparg(mapping[0], mode, false, true)
-      if get(existing, 'buffer', 0) == 1 && get(existing, 'sid', -1) == owner
-            \ && get(existing, 'rhs', '') ==# mapping[1]
-        execute $'silent! {mode}unmap <buffer> ' .. mapping[0]
-      endif
-    endfor
-  endfor
-enddef
-
 def ApplyBufferBaseline()
   # 先恢复稳定基线，避免同一 buffer 改 filetype 后局部设置泄漏。
   setlocal expandtab
@@ -249,11 +225,6 @@ def ApplyBufferBaseline()
   setlocal formatoptions-=r
   setlocal formatoptions-=o
   setlocal formatoptions+=j
-  # Release only our Julia provider. A filetype plugin or user may have
-  # installed a different completefunc, which is not ours to clear.
-  if &l:completefunc ==# 'simpleedit#UnicodeComplete'
-    setlocal completefunc=
-  endif
 enddef
 
 def ApplyFiletypeOverrides()
@@ -275,59 +246,86 @@ def ApplyFiletypeOverrides()
     setlocal spell
     setlocal spelllang=en,cjk
   endif
+enddef
 
-  # SimpleEdit 的 LaTeX/emoji 序列补全挂到 <C-x><C-u>；SimpleCC 走自己的
-  # 补全通道，不经过 completefunc，两者互不干扰。
-  if &filetype ==# 'julia' && empty(&l:completefunc)
-        \ && exists('g:loaded_simpleedit')
+# Mirror SimpleEdit's UnicodeTab() filetype rules without loading its table.
+# An empty list is an explicit opt-out. A different completefunc always wins.
+def UnicodeEnabled(): bool
+  if !exists('g:loaded_simpleedit') || !EditingBuffer() || get(b:, 'vimrc_large_file', 0)
+      || (g:VimrcNativeIde() && &diff)
+    return false
+  endif
+  var configured: any = get(g:, 'simpleedit_unicode_filetypes', ['julia'])
+  if type(configured) != v:t_list
+    return &l:filetype ==? 'julia'
+  endif
+  for filetype in configured
+    if type(filetype) == v:t_string && &l:filetype ==? filetype
+      return true
+    endif
+  endfor
+  return false
+enddef
+
+def SyncUnicodeCompletion()
+  var enabled = UnicodeEnabled()
+  if empty(&l:completefunc) && enabled
     setlocal completefunc=simpleedit#UnicodeComplete
+    b:vimrc_unicode_complete = true
+  elseif get(b:, 'vimrc_unicode_complete', false)
+    if &l:completefunc !=# 'simpleedit#UnicodeComplete'
+      unlet b:vimrc_unicode_complete
+    elseif !enabled
+      setlocal completefunc=
+      unlet b:vimrc_unicode_complete
+    endif
   endif
 enddef
 
-def ApplyLspMappings()
-  # Keep Vim's native gd/gr/gi/K motions everywhere except buffers covered by
-  # the configured language-server set.
-  if !exists('g:loaded_simplecc')
-        \ || !EditingBuffer()
-        \ || get(b:, 'vimrc_large_file', 0)
-        \ || index(LSP_FILETYPES, &filetype) < 0
-    return
-  endif
-  for mapping in SIMPLECC_NMAPS
-    var existing = maparg(mapping[0], 'n', false, true)
-    if empty(existing) || get(existing, 'rhs', '') ==# mapping[1]
-      execute $'nmap <buffer> <silent> {mapping[0]} {mapping[1]}'
-    endif
-  endfor
-  for mapping in SIMPLECC_IMAPS
-    var existing = maparg(mapping[0], 'i', false, true)
-    if empty(existing) || get(existing, 'rhs', '') ==# mapping[1]
-      execute $'imap <buffer> <silent> {mapping[0]} {mapping[1]}'
-    endif
-  endfor
-  # Each shortcut is gated on its actual command, including provider reloads.
-  if empty(bufname())
-    return
-  endif
-  for [mode, mappings, edits, expression] in [
-      ['n', SEMANTIC_NMAPS, false, false], ['n', SEMANTIC_EDIT_NMAPS, true, false],
-      ['i', SEMANTIC_IMAPS, false, false], ['x', SEMANTIC_XMAPS, true, false],
-      ['n', SEMANTIC_POPUP_NMAPS, false, true], ['i', SEMANTIC_POPUP_IMAPS, false, true]]
-    if edits && (&readonly || !&modifiable)
-      continue
-    endif
-    for mapping in mappings
-      if exists(':' .. mapping[2]) == 2 && empty(maparg(mapping[0], mode, false, true))
-        execute $'{mode}{expression ? "noremap" : "map"} <buffer> <silent> {expression ? "<expr>" : ""} {mapping[0]} {mapping[1]}'
+# Remove only our local mappings before checking for globals defined since
+# the last visit. A user mapping to the same <Plug> target is still theirs.
+const MAP_OWNER = str2nr(matchstr(expand('<SID>'), '\d\+'))
+
+def SyncMaps(mode: string, mappings: list<list<string>>, enabled: bool, expression: bool = false)
+  for mapping in mappings
+    var existing = maparg(mapping[0], mode, false, true)
+    if get(existing, 'buffer', 0) == 1 && get(existing, 'sid', -1) == MAP_OWNER
+          && get(existing, 'rhs', '') ==# mapping[1]
+      execute $'{mode}unmap <buffer> ' .. mapping[0]
+      if !enabled
+        continue
       endif
-    endfor
+      existing = maparg(mapping[0], mode, false, true)
+    endif
+    if enabled && empty(existing) && (len(mapping) == 2 || exists(':' .. mapping[2]) == 2)
+      execute $'{mode}{expression ? "noremap" : "map"} <buffer> <silent> {expression ? "<expr>" : ""} {mapping[0]} {mapping[1]}'
+    endif
   endfor
+enddef
+
+def SyncLspMappings()
+  var enabled = exists('g:loaded_simplecc') && EditingBuffer()
+    && !get(b:, 'vimrc_large_file', 0) && index(LSP_FILETYPES, &filetype) >= 0
+    && !(g:VimrcNativeIde() && &diff)
+  if !enabled && !get(b:, 'vimrc_simplecc_maps', false)
+    return
+  endif
+  b:vimrc_simplecc_maps = enabled
+  SyncMaps('n', SIMPLECC_NMAPS, enabled)
+  SyncMaps('i', SIMPLECC_IMAPS, enabled)
+  var named = enabled && !empty(bufname())
+  var writable = named && !&readonly && &modifiable
+  SyncMaps('n', SEMANTIC_NMAPS, named)
+  SyncMaps('i', SEMANTIC_IMAPS, named)
+  SyncMaps('n', SEMANTIC_POPUP_NMAPS, named, true)
+  SyncMaps('i', SEMANTIC_POPUP_IMAPS, named, true)
+  SyncMaps('n', SEMANTIC_EDIT_NMAPS, writable)
+  SyncMaps('x', SEMANTIC_XMAPS, writable)
 enddef
 
 def g:VimrcConfigureFiletype()
-  ClearStaleSimpleccMaps()
   if !EditingBuffer() || (g:VimrcNativeIde() && &diff)
-    ShowWhitespaceMatch()
+    RefreshLargeFileEditing()
     return
   endif
   ApplyBufferBaseline()
@@ -337,14 +335,13 @@ def g:VimrcConfigureFiletype()
   if exists('g:loaded_simpleeditorconfig') && !empty(bufname())
     simpleeditorconfig#Apply(bufnr())
   endif
-  ApplyLspMappings()
   # FileType may arrive after the initial large-file detection or on reload.
   # Reassert its opt-outs without resetting workflow's per-window snapshots.
   if exists('*g:VimrcApplyLargeFileMode')
     g:VimrcApplyLargeFileMode()
   endif
   ApplyNativeIdeView()
-  ShowWhitespaceMatch()
+  RefreshLargeFileEditing()
 enddef
 
 def RestoreCursor()
@@ -442,8 +439,8 @@ def CheckCurrentFile()
 enddef
 
 def RefreshLargeFileEditing()
-  ClearStaleSimpleccMaps()
-  ApplyLspMappings()
+  SyncUnicodeCompletion()
+  SyncLspMappings()
   ShowWhitespaceMatch()
 enddef
 

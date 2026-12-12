@@ -208,6 +208,66 @@ doautocmd TextChanged
 assert_false(Protection(), 'scratch buffers must not be treated as files')
 assert_match('只用于', execute('VimrcLargeFile on'))
 
+# A remote read can replace text after FileType has already fired and while
+# focus is in a different buffer. Detect long lines outside the cursor line.
+def CompleteRead(target: number, middle: string)
+  setbufline(target, 1, ['first', middle, 'last'])
+  setbufvar(target, '&modified', 0)
+  g:simpleremote_event = {event: 'SimpleRemoteBufferRead', type: 'buffer-read',
+    bufnr: target, path: '/project/code.py'}
+  doautocmd <nomodeline> User SimpleRemoteBufferRead
+enddef
+
+Thresholds(1024 * 1024, 0, 64)
+enew!
+file remote:///project/code.py
+setlocal buftype=acwrite filetype=python noswapfile
+setlocal wrap cursorline
+var remote = bufnr()
+var remote_first = win_getid()
+var remote_view = View()
+split
+setlocal nowrap
+var remote_second = win_getid()
+var remote_second_view = View()
+new
+setline(1, ['stay', 'focused'])
+cursor(2, 4)
+var focused = win_getid()
+var focused_view = winsaveview()
+CompleteRead(remote, repeat('中', 22))
+assert_equal(focused, win_getid())
+assert_equal(focused_view, winsaveview())
+assert_false(Protection())
+assert_equal('long line 2', getbufvar(remote, 'vimrc_large_file_reason'))
+assert_equal(1, getbufvar(remote, 'simpletreesitter_disable'))
+assert_false(View(remote_first).wrap)
+assert_false(View(remote_second).cursorline)
+CompleteRead(remote, 'short')
+assert_equal(0, getbufvar(remote, 'vimrc_large_file'))
+assert_false(getbufvar(remote, '&swapfile'))
+assert_equal(remote_view, View(remote_first))
+assert_equal(remote_second_view, View(remote_second))
+win_execute(remote_first, 'VimrcLargeFile off')
+CompleteRead(remote, repeat('x', 64))
+assert_equal(0, getbufvar(remote, 'vimrc_large_file'), 'remote must respect manual off')
+win_execute(remote_first, 'VimrcLargeFile on')
+CompleteRead(remote, 'short')
+assert_equal('manual', getbufvar(remote, 'vimrc_large_file_reason'))
+win_execute(remote_first, 'VimrcLargeFile auto')
+only!
+assert_equal([], win_findbuf(remote))
+CompleteRead(remote, repeat('x', 64))
+assert_equal(focused, win_getid(), 'hidden read must not open another window')
+assert_equal(1, winnr('$'))
+execute 'buffer ' .. remote
+assert_true(Protection(), 'first display must inspect hidden reads')
+assert_equal('long line 2', b:vimrc_large_file_reason)
+assert_false(&l:wrap)
+CompleteRead(remote, 'short')
+assert_false(Protection())
+unlet g:simpleremote_event
+
 # Marker lookup is an on-demand filesystem walk with literal path handling.
 Thresholds(1024 * 1024)
 enew!

@@ -20,6 +20,34 @@ def ErrorMessages(): list<string>
     ->filter((_, line) => line =~# '^E\d\+:')
 enddef
 
+def CheckReviewKeys()
+  # Vim can resolve an entire queued <Space>jj as SimpleMotion even with
+  # <nowait>. The single-letter alternative is unambiguous in a macro.
+  var dir = tempname()
+  mkdir(dir, 'p')
+  try
+    for name in ['a.txt', 'b.txt', 'c.txt']
+      writefile(['saved'], dir .. '/' .. name)
+      execute 'silent hide edit ' .. fnameescape(dir .. '/' .. name)
+      setline(1, 'changed')
+    endfor
+    VimrcChanges
+    feedkeys('xjjxs', 'xt')
+    assert_match('确认保存', getline(2))
+    assert_equal(5, line('$'))
+    assert_match('a.txt', getline(4))
+    assert_match('c.txt', getline(5))
+    feedkeys('d]f', 'xt')
+    assert_equal('vimrcdiskdiff', &filetype)
+    assert_equal('c.txt', get(b:, 'vimrc_diff_name', ''))
+    feedkeys('qq', 'xt')
+    assert_equal('changed', getline(1))
+    assert_equal(['saved'], readfile(dir .. '/c.txt'))
+  finally
+    delete(dir, 'rf')
+  endtry
+enddef
+
 def Run()
   assert_equal(1, v:vim_did_enter)
   assert_equal(1, get(g:, 'vimrc_plugins_ready', 0))
@@ -47,12 +75,31 @@ def Run()
   assert_true(index(getcompletion('SimpleCCInstall ', 'cmdline'), 'pyright') >= 0)
   assert_equal([], ErrorMessages())
 
+  # A real plugin command can modify text or open a split after the popup
+  # closes. No stale focus, text lock, or SimpleWhichKey prefix may interfere.
+  setlocal commentstring=#%s
+  cursor(1, 1)
+  var source = win_getid()
+  feedkeys(g:mapleader .. "vA切换当前行注释\<CR>", 'xt')
+  assert_match('^#', getline(1))
+  assert_equal(source, win_getid())
+  VimrcActions simple_comment
+  feedkeys("\<CR>", 'xt')
+  assert_equal('one', getline(1))
+  VimrcActions simple_finder_lines
+  feedkeys("\<CR>", 'xt')
+  assert_equal('SimpleFinder', bufname())
+  feedkeys("\<Esc>", 'xt')
+  assert_equal(source, win_getid())
+  assert_equal([], ErrorMessages())
+
   # 标签栏里只有标签：点击区域的标记不能被当成文本画出来。
   badd live_smoke_other.txt
   var drawn = simpleline#Tabline()
     ->substitute('%#[^#]*#', '', 'g')
     ->substitute('%\d*\[[^\]]*\]', '', 'g')
   assert_notmatch('TablineClick', drawn)
+  CheckReviewKeys()
 enddef
 
 def g:VimrcLiveSmoke()

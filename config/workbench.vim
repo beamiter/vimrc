@@ -1,79 +1,151 @@
 vim9script
 
-# The host sees a small, named action vocabulary. The command strings live
+# The host sees a fixed action vocabulary. The command strings live
 # here, never in a host request, a project file or a palette search query.
 const ACTIONS = [
-  {id: 'simple_files', command: 'SimpleFinderFiles', title: 'Find project files', scope: 'any'},
-  {id: 'simple_recent', command: 'SimpleFinderRecent', title: 'Find recent files', scope: 'any'},
-  {id: 'simple_tree_toggle', command: 'SimpleRemoteTree', fallback: 'SimpleTree', title: 'Toggle project tree', scope: 'any'},
-  {id: 'simple_tree_reveal', command: 'SimpleRemoteTreeReveal', fallback: 'SimpleTreeReveal', title: 'Reveal current file in tree', scope: 'file'},
-  {id: 'simple_tree_refresh', command: 'SimpleTreeRefresh', title: 'Refresh the open project tree', scope: 'tree'},
-  {id: 'simple_terminal_toggle', command: 'SimpleTerminalToggle', title: 'Toggle terminal', scope: 'any'},
-  {id: 'simple_terminal_new', command: 'SimpleTerminalNew', title: 'New terminal', scope: 'any'},
-  {id: 'simple_terminal_next', command: 'SimpleTerminalNext', title: 'Next terminal', scope: 'any'},
-  {id: 'simple_terminal_previous', command: 'SimpleTerminalPrev', title: 'Previous terminal', scope: 'any'},
-  {id: 'simple_buffers', command: 'SimpleFinderBuffers', title: 'Find open buffers', scope: 'any'},
-  {id: 'simple_grep', command: 'SimpleFinderIGrep', title: 'Search project text', scope: 'any'},
-  {id: 'simple_diagnostics', command: 'SimpleCCDiagnostics', title: 'Show buffer diagnostics', scope: 'code'},
-  {id: 'simple_next_diagnostic', command: 'SimpleCCNextDiag', title: 'Go to next diagnostic', scope: 'code'},
-  {id: 'simple_previous_diagnostic', command: 'SimpleCCPrevDiag', title: 'Go to previous diagnostic', scope: 'code'},
-  {id: 'simple_implementation', command: 'SimpleCCImplementation', title: 'Go to implementation', scope: 'code'},
-  {id: 'simple_type_definition', command: 'SimpleCCTypeDef', title: 'Go to type definition', scope: 'code'},
-  {id: 'simple_workspace_symbols', command: 'SimpleCCWorkspaceSymbolLive', title: 'Search workspace symbols', scope: 'code'},
-  {id: 'simple_incoming_calls', command: 'SimpleCCIncomingCalls', title: 'Show incoming calls', scope: 'code'},
-  {id: 'simple_outgoing_calls', command: 'SimpleCCOutgoingCalls', title: 'Show outgoing calls', scope: 'code'},
-  {id: 'simple_supertypes', command: 'SimpleCCSupertypes', title: 'Show supertypes', scope: 'code'},
-  {id: 'simple_subtypes', command: 'SimpleCCSubtypes', title: 'Show subtypes', scope: 'code'},
-  {id: 'simple_signature_help', command: 'SimpleCCSignatureHelp', title: 'Show signature help', scope: 'code'},
-  {id: 'simple_doc_pin', command: 'SimpleCCDocPin', title: 'Pin documentation in a split', scope: 'code'},
-  {id: 'simple_outline', command: 'SimpleCCOutline', title: 'Show document symbols', scope: 'code'},
-  {id: 'simple_code_lens', command: 'SimpleCCCodeLens', title: 'Refresh CodeLens annotations', scope: 'code'},
-  {id: 'simple_code_lens_run', command: 'SimpleCCCodeLensRun', title: 'Run a CodeLens command', scope: 'write'},
-  {id: 'simple_inlay_hints', command: 'SimpleCCInlayHints', title: 'Toggle inline type and parameter hints', scope: 'code'},
-  {id: 'simple_rename', command: 'SimpleCCRename', title: 'Rename symbol (Vim prompt)', scope: 'write'},
-  {id: 'simple_code_action', command: 'SimpleCCAction', title: 'Choose code action', scope: 'write'},
-  {id: 'simple_lsp_status', command: 'SimpleCC', title: 'Inspect language server status', scope: 'any'},
-  {id: 'simple_lsp_restart', command: 'SimpleCCRestart', title: 'Restart language servers', scope: 'any'},
-  {id: 'simple_lsp_log', command: 'SimpleCCLog', title: 'Open language server log', scope: 'any'},
-  {id: 'simple_git_status', command: 'SimpleGitStatus', title: 'Show Git status', scope: 'any'},
-  {id: 'simple_git_diff', command: 'SimpleGitDiff', title: 'Compare file with Git HEAD', scope: 'file'},
-  {id: 'simple_git_hunk', command: 'SimpleGitHunkPreview', title: 'Preview current Git hunk', scope: 'file'},
-  {id: 'simple_git_next_hunk', command: 'SimpleGitHunkNext', title: 'Go to next Git hunk', scope: 'hunk'},
-  {id: 'simple_git_previous_hunk', command: 'SimpleGitHunkPrev', title: 'Go to previous Git hunk', scope: 'hunk'},
-  {id: 'simple_git_stage_hunk', command: 'SimpleGitHunkStage', title: 'Stage current saved Git hunk', scope: 'hunk-write'},
-  {id: 'simple_git_undo_hunk', command: 'SimpleGitHunkUndo', title: 'Discard current saved Git hunk (confirmation)', scope: 'hunk-write'},
-  {id: 'simple_git_blame', command: 'SimpleGitBlame', title: 'Toggle Git blame sidebar', scope: 'file'},
-  {id: 'simple_git_blame_line', command: 'SimpleGitBlameLine', title: 'Show Git blame for this line', scope: 'file'},
-  {id: 'simple_git_history', command: 'SimpleGitHistory', title: 'Browse current file history', scope: 'file'},
-  {id: 'simple_plugin_status', command: 'PlugStatus', title: 'Inspect plugin status', scope: 'plugin-idle'},
-  {id: 'simple_plugin_check', command: 'PlugCheck', title: 'Check for plugin updates', scope: 'plugin-idle'},
-  {id: 'simple_plugin_install', command: 'PlugInstall', title: 'Install missing plugins', scope: 'plugin-idle'},
-  {id: 'simple_plugin_update', command: 'PlugUpdate', title: 'Update plugins', scope: 'plugin-idle'},
-  {id: 'simple_plugin_stop', command: 'PlugStop', title: 'Stop the running plugin operation', scope: 'plugin-running'},
-  {id: 'simple_plugin_diff', command: 'PlugDiff', title: 'Review plugin update changes', scope: 'plugin-idle'},
-  {id: 'simple_plugin_profile', command: 'PlugProfile', title: 'Inspect plugin startup timings', scope: 'any'},
-  {id: 'simple_plugin_health', command: 'PlugHealth', title: 'Inspect plugin manager health', scope: 'any'},
-  {id: 'simple_statusline_toggle', command: 'SimpleLineToggle', title: 'Toggle SimpleLine status and buffer bars', scope: 'any'},
-  {id: 'simple_statusline_health', command: 'SimpleLineHealth', title: 'Inspect SimpleLine statusbar health', scope: 'any'},
-  {id: 'simple_markdown_preview', command: 'SimpleMarkdown', title: 'Toggle Markdown preview', scope: 'markdown'},
-  {id: 'simple_keys', command: 'SimpleWhichKey', title: 'Explore your key bindings', scope: 'keys'},
-  {id: 'simple_diagnostics_errors', command: 'SimpleCCDiagnostics', title: 'Show errors in this buffer', scope: 'errors', argument: 'error'},
-  {id: 'simple_next_error', command: 'SimpleCCNextDiag', title: 'Go to next error', scope: 'errors', argument: 'error'},
-  {id: 'simple_previous_error', command: 'SimpleCCPrevDiag', title: 'Go to previous error', scope: 'errors', argument: 'error'},
-  {id: 'simple_refresh_diagnostics', command: 'SimpleCCPullDiag', title: 'Refresh language diagnostics', scope: 'live_code', feature: 'diagnostics'},
-  {id: 'simple_highlight_symbol', command: 'SimpleCCHighlight', title: 'Highlight symbol references', scope: 'live_code', feature: 'document_highlight'},
-  {id: 'simple_clear_highlights', command: 'SimpleCCHighlightClear', title: 'Clear symbol reference highlights', scope: 'live_code', feature: 'clear_highlights'},
-  {id: 'simple_terminal_send_line', command: 'SimpleTerminalSend', title: 'Send current line to this workspace terminal', scope: 'terminal_send'},
-  {id: 'simple_terminal_list', command: 'SimpleTerminalList', title: 'List terminal sessions', scope: 'any'},
-  {id: 'simple_terminal_health', command: 'SimpleTerminalHealth', title: 'Inspect terminal health', scope: 'any'},
-  {id: 'simple_workbench', command: 'VimrcWorkbench', title: 'Inspect workbench integration', scope: 'any'},
-  {id: 'definition', command: 'SimpleCCDefinition', title: 'Go to definition', scope: 'code'},
-  {id: 'hover', command: 'SimpleCCHover', title: 'Show symbol documentation', scope: 'code'},
-  {id: 'references', command: 'SimpleCCReferences', title: 'Find symbol references', scope: 'code'},
-  {id: 'format', command: 'SimpleCCFormat', title: 'Format current buffer', scope: 'write'},
+  {id: 'simple_files', command: 'SimpleFinderFiles', label: '查找项目文件', title: 'Find project files', scope: 'any'},
+  {id: 'simple_recent', command: 'SimpleFinderRecent', label: '最近打开的文件', title: 'Find recent files', scope: 'any'},
+  {id: 'simple_finder_resume', command: 'SimpleFinderResume', label: '恢复上次搜索', title: 'Resume the last search', scope: 'text'},
+  {id: 'simple_finder_lines', command: 'SimpleFinderLines', label: '搜索当前缓冲区的行', title: 'Find lines in this buffer', scope: 'text'},
+  {id: 'simple_finder_word', command: 'SimpleFinderGrepWord', label: '在项目中搜索光标下的词', title: 'Search project for word under cursor', scope: 'text'},
+  {id: 'simple_finder_symbols', command: 'SimpleFinderSymbols', label: '按关键字查找项目符号', title: 'Find project symbols by keyword', scope: 'any'},
+  {id: 'simple_finder_git_files', command: 'SimpleFinderGitFiles', label: '查找 Git 仓库文件', title: 'Find files in Git repository', scope: 'any'},
+  {id: 'simple_finder_marks', command: 'SimpleFinderMarks', label: '跳转到标记', title: 'Jump to a mark', scope: 'any'},
+  {id: 'simple_finder_jumps', command: 'SimpleFinderJumps', label: '搜索跳转历史', title: 'Search jump history', scope: 'any'},
+  {id: 'simple_finder_quickfix', command: 'SimpleFinderQuickfix', label: '筛选快速修复列表', title: 'Filter quickfix results', scope: 'quickfix'},
+  {id: 'simple_finder_loclist', command: 'SimpleFinderLoclist', label: '筛选当前窗口的位置列表', title: 'Filter this window’s location list', scope: 'loclist'},
+  {id: 'simple_finder_help', command: 'SimpleFinderHelp', label: '搜索 Vim 帮助', title: 'Search Vim help tags', scope: 'any'},
+  {id: 'simple_remote', command: 'SimpleRemote', label: '选择远程主机或容器', title: 'Choose SSH host or Docker container', scope: 'any'},
+  {id: 'simple_remote_status', command: 'SimpleRemoteStatus', label: '查看远程工作区', title: 'Inspect remote workspace', scope: 'any'},
+  {id: 'simple_remote_recent', command: 'SimpleFinderRemoteWorkspaces', label: '最近的远程工作区', title: 'Find recent remote workspaces', scope: 'remote-picker'},
+  {id: 'simple_tree_toggle', command: 'SimpleRemoteTree', fallback: 'SimpleTree', label: '切换文件树', title: 'Toggle project tree', scope: 'any'},
+  {id: 'simple_tree_reveal', command: 'SimpleRemoteTreeReveal', fallback: 'SimpleTreeReveal', label: '在文件树中定位当前文件', title: 'Reveal current file in tree', scope: 'file'},
+  {id: 'simple_tree_refresh', command: 'SimpleTreeRefresh', label: '刷新文件树', title: 'Refresh the open project tree', scope: 'tree'},
+  {id: 'simple_terminal_toggle', command: 'SimpleTerminalToggle', label: '切换终端', title: 'Toggle terminal', scope: 'any'},
+  {id: 'simple_terminal_new', command: 'SimpleTerminalNew', label: '新建终端', title: 'New terminal', scope: 'any'},
+  {id: 'simple_terminal_next', command: 'SimpleTerminalNext', label: '下一个终端', title: 'Next terminal', scope: 'any'},
+  {id: 'simple_terminal_previous', command: 'SimpleTerminalPrev', label: '上一个终端', title: 'Previous terminal', scope: 'any'},
+  {id: 'simple_buffers', command: 'SimpleFinderBuffers', label: '查找已打开的缓冲区', title: 'Find open buffers', scope: 'any'},
+  {id: 'simple_grep', command: 'SimpleFinderIGrep', label: '搜索项目全文', title: 'Search project text', scope: 'any'},
+  {id: 'simple_replace', command: 'VimrcReplace', label: '预览项目替换', title: 'Find and replace in project', scope: 'replace-available'},
+  {id: 'simple_replace_review', command: 'VimrcReplacePreview', label: '返回替换预览', title: 'Resume replace preview', scope: 'replace-review'},
+  {id: 'simple_replace_undo', command: 'VimrcReplaceUndo', label: '撤回上次批量编辑', title: 'Undo last batch edit', scope: 'replace-undo'},
+  {id: 'simple_changes', command: 'VimrcChanges', label: '审阅项目改动并选择保存', title: 'Review and save unsaved project files', scope: 'changes-project'},
+  {id: 'simple_changes_replace', command: 'VimrcReplaceChanges', label: '审阅并保存批量编辑结果', title: 'Review and save last batch edit', scope: 'changes-batch'},
+  {id: 'simple_disk_diff', command: 'VimrcDiff', label: '对比缓冲区与磁盘文件', title: 'Compare unsaved file with disk', scope: 'changes-diff'},
+  {id: 'simple_start', command: 'SimpleStartify', label: '打开启动页与会话', title: 'Open start page and sessions', scope: 'any'},
+  {id: 'simple_minimap', command: 'SimpleMinimap', label: '切换代码缩略图', title: 'Toggle code minimap', scope: 'text'},
+  {id: 'simple_motion', command: 'SimpleMotion', label: '跨窗口快速跳转', title: 'Jump across visible windows', scope: 'text'},
+  {id: 'simple_copy_path', command: 'SimpleCopyPath', label: '复制文件路径', title: 'Copy file path to clipboard', scope: 'file'},
+  {id: 'simple_copy_location', command: 'SimpleCopyLocation', label: '复制文件路径与行列号', title: 'Copy file location to clipboard', scope: 'file'},
+  {id: 'simple_comment', command: 'SimpleCommentToggle', label: '切换当前行注释', title: 'Toggle line comment', scope: 'comment'},
+  {id: 'simple_pairs', command: 'SimplePairsToggle', label: '切换自动配对', title: 'Toggle automatic pairs in this buffer', scope: 'edit'},
+  {id: 'simple_multi_next', command: 'SimpleMultiNext', label: '多选下一处匹配', title: 'Select next occurrence', scope: 'edit'},
+  {id: 'simple_multi_all', command: 'SimpleMultiAll', label: '多选全部匹配', title: 'Select all occurrences', scope: 'edit'},
+  {id: 'simple_multi_clear', command: 'SimpleMultiClear', label: '清除多选', title: 'Clear multiple selections', scope: 'multi'},
+  {id: 'simple_edit_health', command: 'SimpleEditHealth', label: '检查复制高亮与 Unicode 输入', title: 'Check yank and Unicode input settings', scope: 'any'},
+  {id: 'simple_editorconfig_info', command: 'SimpleEditorConfigInfo', label: '查看文件缩进规则', title: 'Show applied EditorConfig rules', scope: 'file'},
+  {id: 'simple_editorconfig_reload', command: 'SimpleEditorConfigReload', label: '重新加载文件缩进规则', title: 'Reload EditorConfig for this file', scope: 'editorconfig'},
+  {id: 'simple_treesitter_outline', command: 'TsHlOutlineToggle', label: '切换语法树大纲', title: 'Toggle Tree-sitter outline', scope: 'treesitter'},
+  {id: 'simple_treesitter_inspect', command: 'TsHlInspect', label: '查看光标处的语法', title: 'Inspect syntax under cursor', scope: 'treesitter'},
+  {id: 'simple_treesitter_symbols', command: 'TsHlSymbols', label: '将语法符号列入位置列表', title: 'List buffer symbols in location list', scope: 'treesitter'},
+  {id: 'simple_treesitter_next', command: 'TsHlNextSymbol', label: '下一个语法符号', title: 'Jump to next syntax symbol', scope: 'treesitter'},
+  {id: 'simple_treesitter_previous', command: 'TsHlPrevSymbol', label: '上一个语法符号', title: 'Jump to previous syntax symbol', scope: 'treesitter'},
+  {id: 'simple_diagnostics', command: 'SimpleCCDiagnostics', label: '查看当前文件诊断', title: 'Show buffer diagnostics', scope: 'code'},
+  {id: 'simple_problems', command: 'VimrcProblems', label: '浏览项目问题与诊断', title: 'Browse workspace problems and diagnostics', scope: 'problems'},
+  {id: 'simple_problems_errors', command: 'VimrcProblems', argument: 'error', label: '浏览项目错误', title: 'Browse workspace errors', scope: 'problems'},
+  {id: 'simple_peek_definition', command: 'VimrcPeek', argument: 'definition', label: '预览符号定义', title: 'Peek definition', scope: 'peek'},
+  {id: 'simple_peek_references', command: 'VimrcPeek', argument: 'references', label: '预览符号引用', title: 'Peek references', scope: 'peek'},
+  {id: 'simple_peek_implementation', command: 'VimrcPeek', argument: 'implementation', label: '预览符号实现', title: 'Peek implementation', scope: 'peek'},
+  {id: 'simple_peek_type_definition', command: 'VimrcPeek', argument: 'typeDefinition', label: '预览类型定义', title: 'Peek type definition', scope: 'peek'},
+  {id: 'simple_rename_preview', command: 'VimrcRenamePreview', label: '预览符号重命名', title: 'Preview symbol rename', scope: 'rename-preview'},
+  {id: 'simple_format_preview', command: 'VimrcFormatPreview', label: '预览文件格式化', title: 'Preview document formatting', scope: 'document-format'},
+  {id: 'simple_imports_preview', command: 'VimrcImportsPreview', label: '预览整理导入', title: 'Preview organize imports', scope: 'document-imports'},
+  {id: 'simple_fix_preview', command: 'VimrcFixPreview', label: '选择并预览快速修复', title: 'Preview quick fixes with Ruff or ShellCheck', scope: 'document-fix'},
+  {id: 'simple_task_run', command: 'VimrcTask', label: '选择项目任务', title: 'Run project task or test', scope: 'task-run'},
+  {id: 'simple_task_rerun', command: 'VimrcTaskRerun', label: '重跑上次任务', title: 'Rerun last project task', scope: 'task-rerun'},
+  {id: 'simple_task_stop', command: 'VimrcTaskStop', label: '停止项目任务', title: 'Stop running project task', scope: 'task-stop'},
+  {id: 'simple_task_log', command: 'VimrcTaskLog', label: '查看任务输出', title: 'Show project task output', scope: 'task-log'},
+  {id: 'simple_next_diagnostic', command: 'SimpleCCNextDiag', label: '下一条诊断', title: 'Go to next diagnostic', scope: 'code'},
+  {id: 'simple_previous_diagnostic', command: 'SimpleCCPrevDiag', label: '上一条诊断', title: 'Go to previous diagnostic', scope: 'code'},
+  {id: 'simple_implementation', command: 'SimpleCCImplementation', label: '跳转到实现', title: 'Go to implementation', scope: 'code'},
+  {id: 'simple_type_definition', command: 'SimpleCCTypeDef', label: '跳转到类型定义', title: 'Go to type definition', scope: 'code'},
+  {id: 'simple_workspace_symbols', command: 'SimpleCCWorkspaceSymbolLive', label: '搜索工作区符号', title: 'Search workspace symbols', scope: 'code'},
+  {id: 'simple_incoming_calls', command: 'SimpleCCIncomingCalls', label: '查看调用方', title: 'Show incoming calls', scope: 'code'},
+  {id: 'simple_outgoing_calls', command: 'SimpleCCOutgoingCalls', label: '查看被调用方', title: 'Show outgoing calls', scope: 'code'},
+  {id: 'simple_supertypes', command: 'SimpleCCSupertypes', label: '查看父类型', title: 'Show supertypes', scope: 'code'},
+  {id: 'simple_subtypes', command: 'SimpleCCSubtypes', label: '查看子类型', title: 'Show subtypes', scope: 'code'},
+  {id: 'simple_signature_help', command: 'SimpleCCSignatureHelp', label: '查看函数签名', title: 'Show signature help', scope: 'code'},
+  {id: 'simple_doc_pin', command: 'SimpleCCDocPin', label: '固定文档到分屏', title: 'Pin documentation in a split', scope: 'code'},
+  {id: 'simple_outline', command: 'SimpleCCOutline', label: '查看文档符号大纲', title: 'Show document symbols', scope: 'code'},
+  {id: 'simple_code_lens', command: 'SimpleCCCodeLens', label: '刷新代码透镜', title: 'Refresh CodeLens annotations', scope: 'code'},
+  {id: 'simple_code_lens_run', command: 'SimpleCCCodeLensRun', label: '执行代码透镜命令', title: 'Run a CodeLens command', scope: 'write'},
+  {id: 'simple_inlay_hints', command: 'SimpleCCInlayHints', label: '切换行内提示', title: 'Toggle inline type and parameter hints', scope: 'code'},
+  {id: 'simple_rename', command: 'SimpleCCRename', label: '重命名符号', title: 'Rename symbol (Vim prompt)', scope: 'write'},
+  {id: 'simple_code_action', command: 'SimpleCCAction', label: '选择代码操作', title: 'Choose code action', scope: 'write'},
+  {id: 'simple_lsp_status', command: 'SimpleCC', label: '查看语言服务状态', title: 'Inspect language server status', scope: 'any'},
+  {id: 'simple_lsp_restart', command: 'SimpleCCRestart', label: '重启语言服务', title: 'Restart language servers', scope: 'any'},
+  {id: 'simple_lsp_log', command: 'SimpleCCLog', label: '查看语言服务日志', title: 'Open language server log', scope: 'any'},
+  {id: 'simple_git_status', command: 'SimpleGitStatus', label: '查看 Git 状态', title: 'Show Git status', scope: 'any'},
+  {id: 'simple_git_review', command: 'VimrcGitReview', label: '分层审阅 Git 改动', title: 'Review Git changes by layer', scope: 'git-review'},
+  {id: 'simple_git_review_staged', command: 'VimrcGitReview', argument: 'staged', label: '审阅 Git 已暂存改动', title: 'Review staged Git changes', scope: 'git-review'},
+  {id: 'simple_conflicts', command: 'VimrcGitReview', argument: 'conflict', label: '审阅 Git 冲突', title: 'Review Git conflicts', scope: 'git-review'},
+  {id: 'simple_merge', command: 'VimrcMerge', label: '逐块合并文本冲突', title: 'Resolve merge conflicts', scope: 'merge'},
+  {id: 'simple_git_diff', command: 'SimpleGitDiff', label: '对比文件与 HEAD', title: 'Compare file with Git HEAD', scope: 'file'},
+  {id: 'simple_git_hunk', command: 'SimpleGitHunkPreview', label: '预览当前修改块', title: 'Preview current Git hunk', scope: 'file'},
+  {id: 'simple_git_next_hunk', command: 'SimpleGitHunkNext', label: '下一个修改块', title: 'Go to next Git hunk', scope: 'hunk'},
+  {id: 'simple_git_previous_hunk', command: 'SimpleGitHunkPrev', label: '上一个修改块', title: 'Go to previous Git hunk', scope: 'hunk'},
+  {id: 'simple_git_stage_hunk', command: 'SimpleGitHunkStage', label: '暂存当前修改块', title: 'Stage current saved Git hunk', scope: 'hunk-write'},
+  {id: 'simple_git_undo_hunk', command: 'SimpleGitHunkUndo', label: '丢弃当前修改块（需确认）', title: 'Discard current saved Git hunk (confirmation)', scope: 'hunk-write'},
+  {id: 'simple_git_blame', command: 'SimpleGitBlame', label: '切换逐行提交记录', title: 'Toggle Git blame sidebar', scope: 'file'},
+  {id: 'simple_git_blame_line', command: 'SimpleGitBlameLine', label: '查看当前行提交记录', title: 'Show Git blame for this line', scope: 'file'},
+  {id: 'simple_git_history', command: 'SimpleGitHistory', label: '查看文件历史', title: 'Browse current file history', scope: 'file'},
+  {id: 'simple_timeline', command: 'VimrcTimeline', label: '文件时间线与版本对比', title: 'Compare file history in timeline', scope: 'timeline'},
+  {id: 'simple_timeline_undo', command: 'VimrcTimeline', argument: 'undo', label: '浏览撤销分支与恢复正文', title: 'Browse undo history and restore text', scope: 'timeline-undo'},
+  {id: 'simple_restore_disk', command: 'VimrcRestore', label: '从磁盘按块恢复正文', title: 'Restore selected hunks from disk', scope: 'restore-disk'},
+  {id: 'simple_restore_index', command: 'VimrcRestore', argument: 'index', label: '从 Git 暂存区按块恢复正文', title: 'Restore selected hunks from Git index', scope: 'restore-index'},
+  {id: 'simple_restore_head', command: 'VimrcRestore', argument: 'head', label: '从 Git HEAD 按块恢复正文', title: 'Restore selected hunks from Git HEAD', scope: 'restore-head'},
+  {id: 'simple_plugin_status', command: 'PlugStatus', label: '查看插件状态', title: 'Inspect plugin status', scope: 'plugin-idle'},
+  {id: 'simple_plugin_check', command: 'PlugCheck', label: '检查插件更新', title: 'Check for plugin updates', scope: 'plugin-idle'},
+  {id: 'simple_plugin_install', command: 'PlugInstall', label: '安装缺失的插件', title: 'Install missing plugins', scope: 'plugin-idle'},
+  {id: 'simple_plugin_update', command: 'PlugUpdate', label: '更新插件', title: 'Update plugins', scope: 'plugin-idle'},
+  {id: 'simple_plugin_stop', command: 'PlugStop', label: '停止插件任务', title: 'Stop the running plugin operation', scope: 'plugin-running'},
+  {id: 'simple_plugin_diff', command: 'PlugDiff', label: '审阅插件更新差异', title: 'Review plugin update changes', scope: 'plugin-idle'},
+  {id: 'simple_plugin_profile', command: 'PlugProfile', label: '查看插件启动耗时', title: 'Inspect plugin startup timings', scope: 'any'},
+  {id: 'simple_plugin_health', command: 'PlugHealth', label: '检查插件管理器', title: 'Inspect plugin manager health', scope: 'any'},
+  {id: 'simple_statusline_toggle', command: 'SimpleLineToggle', label: '切换状态栏与标签栏', title: 'Toggle SimpleLine status and buffer bars', scope: 'any'},
+  {id: 'simple_statusline_health', command: 'SimpleLineHealth', label: '检查状态栏', title: 'Inspect SimpleLine statusbar health', scope: 'any'},
+  {id: 'simple_markdown_preview', command: 'SimpleMarkdown', label: '切换 Markdown 预览', title: 'Toggle Markdown preview', scope: 'markdown'},
+  {id: 'simple_markdown_toc', command: 'SimpleMarkdownToc', label: '浏览 Markdown 目录', title: 'Browse Markdown headings', scope: 'markdown'},
+  {id: 'simple_markdown_lint', command: 'SimpleMarkdownLint', label: '检查 Markdown 文档', title: 'Check Markdown document', scope: 'markdown'},
+  {id: 'simple_markdown_table', command: 'SimpleMarkdownFormatTable', label: '格式化 Markdown 表格', title: 'Format Markdown table at cursor', scope: 'markdown-write'},
+  {id: 'simple_markdown_renumber', command: 'SimpleMarkdownRenumber', label: '重新编号 Markdown 列表', title: 'Renumber Markdown list at cursor', scope: 'markdown-write'},
+  {id: 'simple_preview_status', command: 'SimplePreviewStatus', label: '查看网页预览状态', title: 'Inspect local web preview', scope: 'any'},
+  {id: 'simple_preview_logs', command: 'SimplePreviewLogs', label: '查看网页预览日志', title: 'View web preview logs', scope: 'any'},
+  {id: 'simple_preview_stop', command: 'SimplePreviewStop', label: '停止网页预览与待执行的重启', title: 'Stop web preview and cancel any restart', scope: 'preview-running'},
+  {id: 'simple_preview_image', command: 'SimplePreviewImage', label: '预览本地图片', title: 'View local image with ffplay', scope: 'image'},
+  {id: 'simple_preview_video', command: 'SimplePreviewVideo', label: '播放本地视频', title: 'Play local video with ffplay', scope: 'video'},
+  {id: 'simple_preview_media_status', command: 'SimplePreviewMediaStatus', label: '查看媒体播放状态', title: 'Inspect media player', scope: 'any'},
+  {id: 'simple_preview_media_stop', command: 'SimplePreviewMediaStop', label: '停止媒体播放', title: 'Stop media player', scope: 'media-running'},
+  {id: 'simple_keys', command: 'SimpleWhichKey', label: '查看快捷键', title: 'Explore your key bindings', scope: 'keys'},
+  {id: 'simple_key_conflicts', command: 'SimpleWhichKeyConflicts', label: '检查快捷键冲突', title: 'Inspect key binding conflicts', scope: 'keys'},
+  {id: 'simple_diagnostics_errors', command: 'SimpleCCDiagnostics', label: '仅查看错误', title: 'Show errors in this buffer', scope: 'errors', argument: 'error'},
+  {id: 'simple_next_error', command: 'SimpleCCNextDiag', label: '下一条错误', title: 'Go to next error', scope: 'errors', argument: 'error'},
+  {id: 'simple_previous_error', command: 'SimpleCCPrevDiag', label: '上一条错误', title: 'Go to previous error', scope: 'errors', argument: 'error'},
+  {id: 'simple_refresh_diagnostics', command: 'SimpleCCPullDiag', label: '刷新语言服务诊断', title: 'Refresh language diagnostics', scope: 'live_code', feature: 'diagnostics'},
+  {id: 'simple_highlight_symbol', command: 'SimpleCCHighlight', label: '高亮符号引用', title: 'Highlight symbol references', scope: 'live_code', feature: 'document_highlight'},
+  {id: 'simple_clear_highlights', command: 'SimpleCCHighlightClear', label: '清除引用高亮', title: 'Clear symbol reference highlights', scope: 'live_code', feature: 'clear_highlights'},
+  {id: 'simple_terminal_send_line', command: 'SimpleTerminalSend', label: '发送当前行到工作区终端', title: 'Send current line to this workspace terminal', scope: 'terminal_send'},
+  {id: 'simple_terminal_list', command: 'SimpleTerminalList', label: '列出终端会话', title: 'List terminal sessions', scope: 'any'},
+  {id: 'simple_terminal_health', command: 'SimpleTerminalHealth', label: '检查终端', title: 'Inspect terminal health', scope: 'any'},
+  {id: 'simple_workbench', command: 'VimrcWorkbench', label: '查看工作台集成状态', title: 'Inspect workbench integration', scope: 'any'},
+  {id: 'definition', command: 'SimpleCCDefinition', label: '跳转到定义', title: 'Go to definition', scope: 'code'},
+  {id: 'hover', command: 'SimpleCCHover', label: '查看悬浮文档', title: 'Show symbol documentation', scope: 'code'},
+  {id: 'references', command: 'SimpleCCReferences', label: '查找引用', title: 'Find symbol references', scope: 'code'},
+  {id: 'format', command: 'SimpleCCFormat', label: '格式化当前文件', title: 'Format current buffer', scope: 'write'},
 ]
 
-var roots: dict<string> = {}
+var roots: dict<dict<string>> = {}
 
 def Flag(name: string, fallback: bool = true): bool
   var value = get(g:, name, fallback)
@@ -107,19 +179,19 @@ enddef
 # Optional providers expose cached data; checking for an already defined
 # function is essential here. Reading a GUI snapshot must never autoload a
 # plugin, start a daemon, inspect checkouts, or create a progress window.
-def CachedProvider(name: string, fallback: any): any
-  if !exists('*' .. name)
-    return fallback
+def Cached(name: string, args: list<any> = []): any
+  if exists('*' .. name)
+    try
+      return call(name, args)
+    catch
+      return {}
+    endtry
   endif
-  try
-    return call(name, [])
-  catch
-    return fallback
-  endtry
+  return {}
 enddef
 
 def PluginState(): dict<any>
-  var cached = Dictionary(CachedProvider('simpleplug#WorkbenchState', {}))
+  var cached = Dictionary(Cached('simpleplug#WorkbenchState'))
   var known = Boolean(get(cached, 'known', false))
   return {
     available: exists(':PlugStatus') == 2,
@@ -135,8 +207,8 @@ def PluginState(): dict<any>
 enddef
 
 def TreeVisible(): bool
-  for info in getwininfo()
-    if info.tabnr == tabpagenr() && getbufvar(info.bufnr, '&filetype') ==# 'simpletree'
+  for buf in tabpagebuflist()
+    if getbufvar(buf, '&filetype') ==# 'simpletree'
       return true
     endif
   endfor
@@ -169,20 +241,18 @@ def MarkdownBuffer(): bool
     || (&filetype ==# '' && bufname() =~? '\.\(md\|markdown\|mdown\|mkd\|mkdn\|rmd\|qmd\)$')
 enddef
 
-def Disabled(action: string): bool
-  var disabled = get(g:, 'vimrc_workbench_disabled_actions', [])
-  return type(disabled) == v:t_list && index(disabled, action) >= 0
-enddef
-
 # Resolve only the fixed commands from this catalog; prefer the remote-aware
 # wrapper when installed, which also handles ordinary local workspaces.
 def ActionCommand(entry: dict<string>): string
-  var fallback = get(entry, 'fallback', '')
-  var fallback_available = !empty(fallback) && exists(':' .. fallback) == 2
+  if !has_key(entry, 'fallback')
+    return exists(':' .. entry.command) == 2 ? entry.command : ''
+  endif
+  var fallback = entry.fallback
+  var fallback_available = exists(':' .. fallback) == 2
   if exists(':' .. entry.command) != 2
     return fallback_available ? fallback : ''
   endif
-  if empty(fallback) || fallback_available
+  if fallback_available
     return entry.command
   endif
   # A remote wrapper alone cannot service ordinary local buffers. Read only
@@ -203,20 +273,10 @@ def ActionCommand(entry: dict<string>): string
     && type(path) == v:t_string && !empty(path) ? entry.command : ''
 enddef
 
-def Cached(name: string, args: list<any> = []): any
-  if exists('*' .. name)
-    try
-      return call(name, args)
-    catch
-      return {}
-    endtry
-  endif
-  return {}
-enddef
-
-def SourceWorkspace(): dict<any>
-  if bufname() =~# '^remote://'
-    var source = Dictionary(get(b:, 'vimrc_remote', {}))
+def g:VimrcSourceWorkspace(number: number = bufnr()): dict<any>
+  var name = bufname(number)
+  if name =~# '^remote://'
+    var source = Dictionary(getbufvar(number, 'vimrc_remote', {}))
     var workspace = Dictionary(get(g:, 'simpleremote_workspace', {}))
     var status = get(g:, 'simpleremote_status', '')
     var generation = get(source, 'generation', -1)
@@ -232,19 +292,19 @@ def SourceWorkspace(): dict<any>
         || type(root) != v:t_string || root !~# '^/'
         || type(get(workspace, 'kind', 0)) != v:t_string || empty(workspace.kind)
         || type(get(workspace, 'target', 0)) != v:t_string || empty(workspace.target)
-        || type(uri) != v:t_string || uri !=# bufname() || bufname() !=# 'remote://' .. path
+        || type(uri) != v:t_string || uri !=# name || name !=# 'remote://' .. path
         || (path !=# root && stridx(path, root ==# '/' ? '/' : substitute(root, '/\+$', '', '') .. '/') != 0)
       return {invalid: true}
     endif
     return workspace
   endif
   # An unproven acwrite/provider buffer is not local source evidence.
-  return &buftype ==# '' ? {} : {invalid: true}
+  return getbufvar(number, '&buftype') ==# '' ? {} : {invalid: true}
 enddef
 
 def TerminalTarget(): dict<any>
   return Dictionary(Cached('simpleterminal#WorkbenchTarget',
-    [get(roots, string(win_getid()), ''), SourceWorkspace()]))
+    [g:VimrcCachedRoot(), g:VimrcSourceWorkspace()]))
 enddef
 
 def LiveCode(entry: dict<string>): bool
@@ -252,52 +312,170 @@ def LiveCode(entry: dict<string>): bool
   return index([v:t_bool, v:t_number], type(supported)) >= 0 && !!supported
 enddef
 
-def Available(entry: dict<string>): bool
-  if !Flag('vimrc_workbench_enable') || Disabled(entry.id)
-        || empty(ActionCommand(entry))
+def InScope(entry: dict<string>, cache: dict<any>): bool
+  var scope = entry.scope
+  if scope ==# 'keys'
+    return Flag('simplewhichkey_enable')
+  elseif scope ==# 'problems'
+    return cache.file && has('popupwin') && exists('*simplecc#DiagnosticSnapshot')
+      && !get(g:VimrcSourceWorkspace(), 'invalid', false)
+  elseif scope ==# 'peek'
+    return cache.file && g:VimrcCanPeek()
+  elseif scope ==# 'rename-preview'
+    return cache.file && g:VimrcCanRenamePreview()
+  elseif scope =~# '^document-'
+    return cache.file && g:VimrcCanDocumentPreview(strpart(scope, strlen('document-')))
+  elseif scope ==# 'git-review'
+    return g:VimrcCanReviewGit(get(get(roots, string(win_getid()), {}), 'git', ''))
+  elseif scope ==# 'merge'
+    return g:VimrcCanMerge() && (g:VimrcConflictSelected()
+      || get(get(roots, string(win_getid()), {}), 'existing', '') ==# expand('%:p'))
+  elseif scope ==# 'timeline' || scope ==# 'timeline-undo'
+    return g:VimrcCanTimeline(scope ==# 'timeline-undo')
+  elseif scope =~# '^restore-'
+    var kind = strpart(scope, strlen('restore-'))
+    var entryRoot = get(roots, string(win_getid()), {})
+    return !empty(get(entryRoot, 'existing', '')) && entryRoot.existing ==# expand('%:p')
+      && (kind ==# 'disk' || !empty(get(entryRoot, 'git', ''))) && g:VimrcCanRestore(kind)
+  elseif scope =~# '^replace-'
+    if !has_key(cache, 'replace')
+      cache.replace = g:VimrcReplaceState()
+    endif
+    return cache.replace[strpart(scope, strlen('replace-'))]
+  elseif scope =~# '^changes-'
+    if !has_key(cache, 'changes')
+      cache.changes = g:VimrcChangesState()
+    endif
+    return cache.changes[strpart(scope, strlen('changes-'))]
+  elseif scope =~# '^task-'
+    if !has_key(cache, 'task')
+      cache.task = g:VimrcTaskState()
+    endif
+    if scope ==# 'task-log'
+      return cache.task.has_log
+    elseif scope ==# 'task-stop'
+      return cache.task.running
+    endif
+    return !cache.task.running && (scope ==# 'task-rerun' ? cache.task.can_rerun : cache.task.configured)
+  elseif scope ==# 'remote-picker'
+    return exists('*g:SimpleRemoteOpenWorkspace')
+      && (exists('*g:SimpleRemoteRecentWorkspaces') || exists('*g:SimpleRemoteProfiles'))
+  elseif scope ==# 'quickfix'
+    return get(getqflist({size: 0}), 'size', 0) > 0
+  elseif scope ==# 'loclist'
+    return get(getloclist(0, {size: 0}), 'size', 0) > 0
+  elseif scope ==# 'tree'
+    return TreeVisible()
+  elseif scope ==# 'plugin-running' || scope ==# 'plugin-idle'
+    if !has_key(cache, 'plugins')
+      cache.plugins = PluginState()
+    endif
+    # Older managers guard concurrency themselves. Stop requires positive
+    # evidence of a running job.
+    return scope ==# 'plugin-running' ? cache.plugins.running : !cache.plugins.running
+  elseif scope ==# 'preview-running'
+    var preview = Dictionary(Cached('simplepreview#Status'))
+    return BoundedString(get(preview, 'state', ''), 16) ==# 'running'
+      || Boolean(get(preview, 'restart_pending', false))
+  elseif scope ==# 'media-running' || scope ==# 'image' || scope ==# 'video'
+    if !has_key(cache, 'media')
+      var media = Dictionary(Cached('simplepreview_media#Status'))
+      cache.media = BoundedString(get(media, 'state', 'idle'), 16)
+    endif
+    if scope ==# 'media-running'
+      return cache.media ==# 'running'
+    endif
+    # SimplePreview checks the real path and player only on explicit launch.
+    if !cache.file || &buftype !=# '' || &modified || bufname() =~# '^\a[[:alnum:]+.-]*://'
+          || index(['idle', 'exited', 'failed'], cache.media) < 0
+      return false
+    endif
+    return scope ==# 'image' ? bufname() =~? '\.\(png\|jpe\?g\|webp\|bmp\)$'
+          : bufname() =~? '\.\(mp4\|m4v\|mov\|mkv\|webm\|avi\)$'
+  endif
+
+  if !cache.file
     return false
   endif
-  if entry.scope ==# 'errors'
-    var diagnostics = Dictionary(get(b:, 'simplecc_diag_counts', {}))
-    return FileBuffer() && !empty(&filetype) && !get(b:, 'vimrc_large_file', 0)
-      && Count(get(diagnostics, 'error', 0)) > 0
-  elseif entry.scope ==# 'live_code'
-    return FileBuffer() && !empty(&filetype) && !get(b:, 'vimrc_large_file', 0)
-      && LiveCode(entry)
-  elseif entry.scope ==# 'terminal_send'
+  if scope ==# 'file'
+    return !empty(bufname())
+  elseif scope ==# 'multi'
+    return !empty(get(Dictionary(get(b:, 'simplemulti_state', {})), 'items', []))
+  elseif get(b:, 'vimrc_large_file', 0)
+    return false
+  endif
+
+  var writable = &modifiable && !&readonly
+  if scope ==# 'text'
+    return true
+  elseif scope ==# 'edit'
+    return writable
+  elseif scope ==# 'comment'
+    return writable && stridx(&commentstring, '%s') >= 0
+  elseif scope ==# 'editorconfig'
+    return !empty(bufname()) && Flag('simpleeditorconfig_enable')
+      && (&buftype ==# '' || (bufname() =~# '^remote://' && Flag('simpleeditorconfig_remote')
+        && !get(g:VimrcSourceWorkspace(), 'invalid', false)))
+  elseif scope ==# 'markdown' || scope ==# 'markdown-write'
+    if !has_key(cache, 'markdown')
+      cache.markdown = MarkdownBuffer()
+    endif
+    return cache.markdown && (scope !=# 'markdown-write' || writable)
+  elseif scope ==# 'terminal_send'
     var text = getline('.')
-    return FileBuffer() && !get(b:, 'vimrc_large_file', 0)
-      && strlen(text) <= 4096 && !empty(trim(text))
+    return strlen(text) <= 4096 && !empty(trim(text))
       && substitute(text, "\t", '', 'g') !~# '[[:cntrl:]]'
       && !empty(TerminalTarget())
-  elseif entry.scope ==# 'keys'
-    return Flag('simplewhichkey_enable')
-  elseif entry.scope ==# 'file'
-    return FileBuffer() && !empty(bufname())
-  elseif entry.scope ==# 'tree'
-    return TreeVisible()
-  elseif entry.scope ==# 'hunk' || entry.scope ==# 'hunk-write'
-    # Navigation follows this buffer's cached live hunks, including unsaved
-    # edits. Saved-file mutations additionally require a clean writable buffer.
-    return FileBuffer() && !empty(bufname())
-      && !get(b:, 'vimrc_large_file', 0) && CachedHunks()
-      && (entry.scope !=# 'hunk-write' || (!&modified && &modifiable && !&readonly && &buftype ==# ''))
-  elseif entry.scope ==# 'plugin-running'
-    var manager = PluginState()
-    return manager.known && manager.running
-  elseif entry.scope ==# 'plugin-idle'
-    var manager = PluginState()
-    # Older managers still perform their own concurrency guard. Their state
-    # remains explicitly unknown instead of advertising an invented result.
-    return !manager.known || !manager.running
-  elseif entry.scope ==# 'markdown'
-    return MarkdownBuffer()
-  elseif entry.scope ==# 'code' || entry.scope ==# 'write'
-    return FileBuffer() && !empty(&filetype)
-          && !get(b:, 'vimrc_large_file', 0)
-          && (entry.scope !=# 'write' || (&modifiable && !&readonly))
+  elseif scope ==# 'hunk' || scope ==# 'hunk-write'
+    # Navigation follows cached live hunks, including unsaved edits.
+    return !empty(bufname()) && CachedHunks()
+      && (scope !=# 'hunk-write' || (!&modified && writable && &buftype ==# ''))
   endif
-  return true
+
+  if empty(&filetype)
+    return false
+  endif
+  if scope ==# 'treesitter'
+    var types: any = get(g:, 'simpletreesitter_auto_enable_filetypes', [])
+    return !get(b:, 'simpletreesitter_disable', 0)
+      && type(types) == v:t_list && index(types, &filetype) >= 0
+  elseif scope ==# 'errors'
+    var diagnostics = Dictionary(get(b:, 'simplecc_diag_counts', {}))
+    return Count(get(diagnostics, 'error', 0)) > 0
+  elseif scope ==# 'live_code'
+    return LiveCode(entry)
+  endif
+  return scope ==# 'code' || (scope ==# 'write' && writable)
+enddef
+
+# A single pass shares the availability of each scope, including the manager
+# and preview snapshots. Dispatch always starts a fresh pass. Live LSP actions
+# depend on individual server features, so they cannot share a single result.
+def AvailableActions(entries: list<dict<string>> = ACTIONS, cache: dict<any> = {}): list<dict<string>>
+  if !Flag('vimrc_workbench_enable')
+    return []
+  endif
+  var disabled: any = get(g:, 'vimrc_workbench_disabled_actions', [])
+  var filter_ids = type(disabled) == v:t_list && !empty(disabled)
+  var allowed: dict<bool> = {any: true}
+  var result: list<dict<string>> = []
+  cache.file = FileBuffer()
+  for entry in entries
+    if filter_ids && index(disabled, entry.id) >= 0
+      continue
+    endif
+    if empty(ActionCommand(entry))
+      continue
+    endif
+    var key = get(entry, 'feature', entry.scope)
+    if !has_key(allowed, key)
+      allowed[key] = InScope(entry, cache)
+    endif
+    if allowed[key]
+      add(result, entry)
+    endif
+  endfor
+  return result
 enddef
 
 # Reading a snapshot never probes the filesystem or starts a plugin daemon.
@@ -308,7 +486,17 @@ def RefreshRoot()
   endif
   var key = string(win_getid())
   if FileBuffer() || !has_key(roots, key)
-    roots[key] = BoundedString(g:VimrcProjectRoot(), 4096)
+    var project = BoundedString(g:VimrcProjectRoot(), 4096)
+    var local = g:VimrcLocalSource()
+    var file = local ? expand('%:p') : ''
+    roots[key] = {project: project, git: local ? g:VimrcGitRoot(project) : '',
+      existing: local && getftype(file) ==# 'file' ? file : ''}
+  endif
+enddef
+
+def OnWrite()
+  if get(get(roots, string(win_getid()), {}), 'existing', '') !=# expand('%:p')
+    RefreshRoot()
   endif
 enddef
 
@@ -316,6 +504,10 @@ def ForgetWindow(window: string)
   if has_key(roots, window)
     remove(roots, window)
   endif
+enddef
+
+def g:VimrcCachedRoot(): string
+  return get(get(roots, string(win_getid()), {}), 'project', '')
 enddef
 
 def CaptureState(): dict<any>
@@ -329,7 +521,7 @@ def CaptureState(): dict<any>
   var target = BoundedString(get(workspace, 'target', ''), 224)
   return {
     provider: 'simple',
-    root: get(roots, string(win_getid()), ''),
+    root: g:VimrcCachedRoot(),
     native: Flag('jterm_vim9_connected', false),
     large_file: !!get(b:, 'vimrc_large_file', 0),
     git: {
@@ -357,11 +549,11 @@ def CaptureState(): dict<any>
     tree: {
       available: exists(':SimpleTree') == 2 || exists(':SimpleRemoteTree') == 2,
       visible: TreeVisible(),
-      root: BoundedString(CachedProvider('simpletree#GetRoot', ''), 4096),
+      root: BoundedString(Cached('simpletree#GetRoot'), 4096),
     },
     statusline: {
       available: exists(':SimpleLineToggle') == 2,
-      enabled: Boolean(CachedProvider('simpleline#IsEnabled', false)),
+      enabled: Boolean(Cached('simpleline#IsEnabled')),
     },
   }
 enddef
@@ -369,8 +561,16 @@ enddef
 # These hooks are the optional jterm_core contract. They also work in
 # ordinary Vim; an inherited JTERM_VIM9_ADDR alone never claims a connection.
 def g:VimrcWorkbenchCapabilities(): list<string>
-  return copy(ACTIONS)->filter((_, entry) => Available(entry))
-        ->mapnew((_, entry) => entry.id)
+  return mapnew(AvailableActions(), (_, entry) => entry.id)
+enddef
+
+# Return presentation data only. Callers must dispatch via the ID, which is
+# resolved again against the private catalog and the current editing context.
+def g:VimrcWorkbenchActions(): list<dict<string>>
+  return mapnew(AvailableActions(), (_, entry) => ({
+    id: entry.id, label: entry.label, title: entry.title, command: ActionCommand(entry),
+    argument: get(entry, 'argument', ''),
+  }))
 enddef
 
 def g:VimrcWorkbenchState(): dict<any>
@@ -391,25 +591,69 @@ def g:VimrcWorkbenchDiagnostics(): dict<any>
   endtry
 enddef
 
-def g:VimrcWorkbenchAction(action: string)
+def g:VimrcWorkbenchAction(action: string): bool
   for entry in ACTIONS
     if entry.id ==# action
-      if !Available(entry)
+      if empty(AvailableActions([entry]))
         throw '[vimrc] Workbench action is unavailable in this buffer: ' .. action
       endif
       if action ==# 'simple_git_undo_hunk'
         var source = [bufnr(), win_getid(), b:changedtick, line('.'), col('.')]
         if confirm('[SimpleGit] Discard the saved Git hunk at the cursor?', "&Cancel\n&Discard", 1) != 2
-          return
+          return false
         endif
         if source !=# [bufnr(), win_getid(), b:changedtick, line('.'), col('.')]
-            || !Available(entry)
+            || empty(AvailableActions([entry]))
           throw '[vimrc] The source changed during confirmation; reopen the action menu'
         endif
       endif
       if action ==# 'simple_terminal_send_line'
         call('simpleterminal#SendWorkbenchLine',
-          [get(roots, string(win_getid()), ''), SourceWorkspace(), getline('.')])
+          [g:VimrcCachedRoot(), g:VimrcSourceWorkspace(), getline('.')])
+      elseif action ==# 'simple_task_run' || action ==# 'simple_task_rerun'
+        if !g:VimrcStartTask(action ==# 'simple_task_rerun')
+          return false
+        endif
+      elseif action ==# 'simple_replace'
+        if !g:VimrcReplacePrompt()
+          return false
+        endif
+      elseif action ==# 'simple_changes' || action ==# 'simple_changes_replace'
+        if !g:VimrcOpenChanges(action ==# 'simple_changes_replace')
+          return false
+        endif
+      elseif action ==# 'simple_disk_diff'
+        if !g:VimrcDiskDiff()
+          return false
+        endif
+      elseif action ==# 'simple_rename_preview'
+        if !g:VimrcRenamePreview()
+          return false
+        endif
+      elseif entry.scope =~# '^document-'
+        if !g:VimrcDocumentPreview(strpart(entry.scope, strlen('document-')))
+          return false
+        endif
+      elseif entry.scope ==# 'peek'
+        if !g:VimrcPeek(entry.argument)
+          return false
+        endif
+      elseif entry.scope ==# 'git-review'
+        if !g:VimrcGitReview(get(entry, 'argument', ''))
+          return false
+        endif
+      elseif entry.scope ==# 'merge'
+        if !g:VimrcMerge()
+          return false
+        endif
+      elseif entry.scope ==# 'timeline' || entry.scope ==# 'timeline-undo'
+        if !g:VimrcTimeline(get(entry, 'argument', ''))
+          return false
+        endif
+      elseif entry.scope =~# '^restore-'
+        if !g:VimrcRestore(get(entry, 'argument', ''))
+          return false
+        endif
       else
         execute ActionCommand(entry) .. (has_key(entry, 'argument') ? ' ' .. entry.argument : '')
       endif
@@ -418,7 +662,7 @@ def g:VimrcWorkbenchAction(action: string)
       if exists('#User#VimrcWorkbenchChanged')
         silent doautocmd <nomodeline> User VimrcWorkbenchChanged
       endif
-      return
+      return true
     endif
   endfor
   throw '[vimrc] Unknown workbench action: ' .. action
@@ -444,7 +688,7 @@ def g:VimrcWorkbenchReport()
   var native_after = state.native && Flag('jterm_vim9_virtual_text_after', false)
   var native_inline = state.native && Flag('jterm_vim9_virtual_text_inline', false)
   var native_wrap = state.native && type(render_protocol) == v:t_number && render_protocol >= 9
-  var capabilities = g:VimrcWorkbenchCapabilities()
+  var available = AvailableActions(ACTIONS, {plugins: state.plugins})
   var origin = win_getid()
   var lines = [
     'Simple Workbench — q closes this report',
@@ -487,15 +731,13 @@ def g:VimrcWorkbenchReport()
       : state.statusline.enabled ? 'enabled' : 'disabled'),
     '',
     'Available actions for the source buffer:',
-    'Use :VimrcAction {id}; the native palette also finds these by name.',
+    'Use :VimrcActions to search or :VimrcAction {id} to run an action from the source window.',
     '',
   ]
-  for entry in ACTIONS
-    if index(capabilities, entry.id) >= 0
-      add(lines, printf('  %-26s %s', entry.id, entry.title))
-    endif
+  for entry in available
+    add(lines, printf('  %-30s %s', entry.id, entry.title))
   endfor
-  if empty(capabilities)
+  if empty(available)
     add(lines, '  none — integration is disabled or no provider is available')
   endif
   extend(lines, ['', 'Counts read plugin caches; Git/diagnostic zero may mean the provider has not reported yet.',
@@ -547,6 +789,7 @@ command! -nargs=1 -complete=customlist,CompleteAction VimrcAction
 augroup vimrc_workbench
   autocmd!
   autocmd BufEnter,WinEnter,DirChanged * call RefreshRoot()
+  autocmd BufWritePost * call OnWrite()
   autocmd WinClosed * call ForgetWindow(expand('<amatch>'))
   autocmd User SimpleRemoteConnected,SimpleRemoteWorkspaceChanged,SimpleRemoteTreeRootChanged,SimpleRemoteDisconnected
         \ call RefreshRoot()

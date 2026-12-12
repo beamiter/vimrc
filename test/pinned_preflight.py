@@ -26,7 +26,7 @@ class PublishedSnapshot(unittest.TestCase):
         # This checks the published lock's syntax and coverage, not that CI
         # downloaded the refs or built the whole plugin stack.
         names = PREFLIGHT.declared_plugins()
-        for version in (1, 2):
+        for version in (1, 2, 3):
             with self.subTest(version=version):
                 snapshot = ROOT / f"test/snapshots/vim9-local-v{version}.json"
                 pins = PREFLIGHT.read_pins(snapshot, names)
@@ -231,6 +231,8 @@ class PinnedPreflight(unittest.TestCase):
                 )
                 copied_home = Path(kwargs["env"]["HOME"])
                 self.assertNotEqual(self.home, copied_home)
+                self.assertEqual(str(Path.home() / ".rustup"), kwargs["env"]["RUSTUP_HOME"])
+                self.assertEqual(str(self.base / "cargo-cache"), kwargs["env"]["CARGO_HOME"])
                 self.assertEqual(copied_home / ".vim/plugged/simpleplug", kwargs["cwd"])
                 target = Path(kwargs["env"]["CARGO_TARGET_DIR"])
                 artifact = target / "release/simpleplug-daemon"
@@ -242,13 +244,16 @@ class PinnedPreflight(unittest.TestCase):
                 self.assertEqual(argv[1:], ["--full"])
                 self.assertFalse(original_lib.exists())
                 self.assertEqual("1", kwargs["env"]["VIMRC_SKIP_UPDATE_CHECK"])
+                self.assertNotIn("RUSTUP_HOME", kwargs["env"])
+                self.assertNotIn("CARGO_HOME", kwargs["env"])
                 clone_lib = copied_home / ".vim/plugged/simpleplug/lib"
                 self.assertTrue((clone_lib / "simpleplug-daemon").exists())
                 raise subprocess.CalledProcessError(19, argv)
             return real_run(argv, **kwargs)
 
         output = StringIO()
-        with patch.object(PREFLIGHT.subprocess, "run", side_effect=controlled):
+        with patch.object(PREFLIGHT.subprocess, "run", side_effect=controlled), \
+                patch.dict(os.environ, RUSTUP_HOME="", CARGO_HOME=str(self.base / "cargo-cache")):
             with redirect_stdout(output), self.assertRaises(subprocess.CalledProcessError):
                 PREFLIGHT.run_full(self.snapshot, self.home, verified)
         self.assertNotIn("exact checkouts passed", output.getvalue())

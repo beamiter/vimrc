@@ -19,6 +19,93 @@ def HealthLine(state: string, label: string, detail: string = '')
   echohl None
 enddef
 
+# Diagnostic entry point and installed backend for each SimplePlug declaration.
+# Test the command's presence only. Executing health commands here may start
+# jobs, open windows or probe remote hosts.
+const SUITE = {
+  simplecc: ['SimpleCCHealth', 'simplecc-daemon'],
+  simpleclipboard: ['SimpleCopyHealth', 'simpleclipboard-daemon'],
+  simplecomment: ['SimpleCommentHealth', ''],
+  simpleedit: ['SimpleEditHealth', ''],
+  simpleeditorconfig: ['SimpleEditorConfigHealth', ''],
+  simplefinder: ['SimpleFinderHealth', 'simplefinder-daemon'],
+  simplegit: ['SimpleGitHealth', 'simplegit-daemon'],
+  simpleline: ['SimpleLineHealth', 'simpleline-daemon'],
+  simplemarkdown: ['SimpleMarkdownHealth', 'simplemarkdown-daemon'],
+  simpleminimap: ['SimpleMinimapHealth', 'simpleminimap-daemon'],
+  simplemotion: ['SimpleMotionHealth', ''],
+  simplemulti: ['SimpleMultiHealth', ''],
+  simplepairs: ['SimplePairsHealth', ''],
+  simpleplug: ['PlugHealth', 'simpleplug-daemon'],
+  simplepreview: ['SimplePreviewStatus', ''],
+  simpleremote: ['SimpleRemoteHealth', 'simpleremote-daemon'],
+  simplestartify: ['SimpleStartifyHealth', ''],
+  simpleterminal: ['SimpleTerminalHealth', ''],
+  simpletree: ['SimpleTreeHealth', 'simpletree-daemon'],
+  simpletreesitter: ['TsHlHealth', 'ts-hl-daemon'],
+  simplewhichkey: ['SimpleWhichKeyHealth', ''],
+}
+
+def PluginRow(name: string, ready: bool): dict<string>
+  var [command, binary] = SUITE[name]
+  var home = C.plugin_home .. '/' .. name
+  var row = {command: command, backend: '', state: 'warn', reason: '', detail: ''}
+  if !C.plugins_enabled
+    row.state = 'skip'
+    row.reason = 'disabled'
+    row.detail = 'plugins disabled'
+  elseif !ready
+    if name ==# 'simpleplug'
+      var phase = get(get(g:, 'vimrc_simpleplug_bootstrap_state', {}), 'phase', 'idle')
+      row.reason = 'bootstrap'
+      row.detail = home .. ' (' .. phase .. ') — :VimrcBootstrapStatus'
+    else
+      row.state = 'skip'
+      row.reason = 'manager'
+      row.detail = 'waiting for SimplePlug'
+    endif
+  elseif !filereadable(home .. '/plugin/' .. name .. '.vim')
+    row.reason = 'missing'
+    row.detail = 'missing plugin entry — :PlugInstall ' .. name
+  elseif exists(':' .. command) != 2
+    row.reason = 'unloaded'
+    row.detail = 'missing :' .. command .. ' — :VimrcReload'
+  else
+    row.state = 'ok'
+    row.reason = 'ready'
+    row.detail = ':' .. command
+    if (name ==# 'simpleremote' && !get(g:, 'simpleremote_use_daemon', 1))
+        || (name ==# 'simpleclipboard' && !get(g:, 'simpleclipboard_daemon_enabled', 1))
+      row.detail ..= ' — daemon disabled'
+    elseif !empty(binary)
+      var option = name .. '_daemon_path'
+      var path: any = get(g:, option, '')
+      var installed = home .. '/lib/' .. binary
+      var custom = type(path) == v:t_string && !empty(path) && path !=# installed
+      row.backend = custom ? path : installed
+      row.detail ..= ' — ' .. row.backend
+      if !executable(row.backend)
+        row.state = 'warn'
+        row.reason = 'backend'
+        row.detail ..= custom ? ' — check g:' .. option : ' — :PlugHook ' .. name
+      endif
+    endif
+  endif
+  return row
+enddef
+
+# Check the managed installation or explicit override, never a running process.
+# Startup and redraw do not call this function. Return fresh rows on each call
+# so installing a plugin or completing its build is visible without a reload.
+def g:VimrcPluginHealth(): dict<dict<string>>
+  var results: dict<dict<string>> = {}
+  var ready = C.plugins_enabled && g:VimrcSimplePlugReady()
+  for name in keys(SUITE)
+    results[name] = PluginRow(name, ready)
+  endfor
+  return results
+enddef
+
 def g:VimrcHealth()
   var failures = 0
   var warnings = 0
@@ -72,23 +159,6 @@ def g:VimrcHealth()
     HealthLine('ok', 'ambiwidth', &ambiwidth)
   endif
 
-  var editorconfig_enabled = !!get(g:, 'simpleeditorconfig_enable', 1)
-  var editorconfig_ok = !editorconfig_enabled
-        \ || exists(':SimpleEditorConfigReload') == 2
-  HealthLine(
-    editorconfig_ok ? (editorconfig_enabled ? 'ok' : 'skip') : 'warn',
-    'SimpleEditorConfig',
-    editorconfig_enabled ? 'local + SimpleRemote' : 'disabled')
-  warnings += editorconfig_ok ? 0 : 1
-
-  var hlyank_enabled = !!get(g:, 'simpleedit_yank_highlight', 1)
-  var hlyank_ok = !hlyank_enabled || exists(':SimpleEditClearYank') == 2
-  HealthLine(
-    hlyank_ok ? (hlyank_enabled ? 'ok' : 'skip') : 'warn',
-    'SimpleEdit yank highlight',
-    hlyank_enabled ? 'text properties' : 'disabled')
-  warnings += hlyank_ok ? 0 : 1
-
   for tool in ['git', 'rg', 'cargo', 'rustc']
     var ok = executable(tool)
     HealthLine(ok ? 'ok' : 'warn', tool, ok ? exepath(tool) : '未找到')
@@ -109,65 +179,43 @@ def g:VimrcHealth()
   HealthLine(config_ok ? 'ok' : 'warn', 'SimpleCC config', config_detail)
   warnings += config_ok ? 0 : 1
 
+  var suite = g:VimrcPluginHealth()
   if C.plugins_enabled
-    var simpleplug_home = C.plugin_home .. '/simpleplug'
-    var manager_ok = g:VimrcSimplePlugReady()
-    var bootstrap_phase = get(
-          get(g:, 'vimrc_simpleplug_bootstrap_state', {}),
-          'phase',
-          'idle')
-    HealthLine(
-          manager_ok ? 'ok' : 'warn',
-          'SimplePlug',
-          manager_ok ? simpleplug_home : simpleplug_home .. ' (' .. bootstrap_phase .. ')')
-    warnings += manager_ok ? 0 : 1
-
-    var daemons = [
-      ['simpleplug', 'simpleplug-daemon'],
-      ['simplefinder', 'simplefinder-daemon'],
-      ['simpletree', 'simpletree-daemon'],
-      ['simpleline', 'simpleline-daemon'],
-      ['simpleminimap', 'simpleminimap-daemon'],
-      ['simpleclipboard', 'simpleclipboard-daemon'],
-      ['simpletreesitter', 'ts-hl-daemon'],
-      ['simplecc', 'simplecc-daemon'],
-    ]
-    for daemon in daemons
-      var path = C.plugin_home .. '/' .. daemon[0] .. '/lib/' .. daemon[1]
-      var ok = executable(path)
-      HealthLine(ok ? 'ok' : 'warn', daemon[0] .. ' backend', path)
-      warnings += ok ? 0 : 1
+    var healthy = 0
+    for name in sort(keys(suite))
+      var row = suite[name]
+      if row.state !=# 'skip'
+        HealthLine(row.state, name, row.detail)
+        warnings += row.state ==# 'warn' ? 1 : 0
+        healthy += row.state ==# 'ok' ? 1 : 0
+      endif
     endfor
+    echomsg printf('  Simple suite health: %d/%d ready', healthy, len(suite))
 
-    var suite_health_commands = [
-      'SimpleCommentHealth',
-      'SimpleMotionHealth',
-      'SimplePairsHealth',
-      'SimpleEditHealth',
-      'SimpleMultiHealth',
-      'SimpleEditorConfigHealth',
-      'SimpleTerminalHealth',
-    ]
-    var missing_commands = filter(
-          copy(suite_health_commands),
-          (_, name) => exists(':' .. name) != 2)
-    HealthLine(
-          empty(missing_commands) ? 'ok' : 'warn',
-          'Simple suite health',
-          empty(missing_commands)
-            ? printf('%d/%d commands', len(suite_health_commands),
-                len(suite_health_commands))
-            : 'missing: ' .. join(missing_commands, ', '))
-    warnings += empty(missing_commands) ? 0 : 1
+    if suite.simpleeditorconfig.state ==# 'ok'
+      var enabled = !!get(g:, 'simpleeditorconfig_enable', 1)
+      var ok = !enabled || exists(':SimpleEditorConfigReload') == 2
+      var scope = get(g:, 'simpleeditorconfig_remote', 1) ? 'local + SimpleRemote' : 'local'
+      HealthLine(!enabled ? 'skip' : ok ? 'ok' : 'warn', 'EditorConfig rules',
+        !enabled ? 'disabled' : ok ? scope : 'missing :SimpleEditorConfigReload')
+      warnings += ok ? 0 : 1
+    endif
+    if suite.simpleedit.state ==# 'ok'
+      var enabled = !!get(g:, 'simpleedit_yank_highlight', 1)
+      var ok = !enabled || exists(':SimpleEditClearYank') == 2
+      HealthLine(!enabled ? 'skip' : ok ? 'ok' : 'warn', 'SimpleEdit yank highlight',
+        !enabled ? 'disabled' : ok ? 'text properties' : 'missing :SimpleEditClearYank')
+      warnings += ok ? 0 : 1
+    endif
   else
-    HealthLine('skip', 'plugins', 'VIMRC_SKIP_PLUGINS=1')
+    HealthLine('skip', 'plugins', 'VIMRC_SKIP_PLUGINS=1 or g:vimrc_skip_plugins')
   endif
 
   var clipboard_ok = has('unnamedplus')
         \ || executable('wl-copy')
         \ || executable('xclip')
         \ || executable('xsel')
-        \ || executable(C.plugin_home .. '/simpleclipboard/lib/simpleclipboard-daemon')
+        \ || (suite.simpleclipboard.state ==# 'ok' && !empty(suite.simpleclipboard.backend))
   HealthLine(clipboard_ok ? 'ok' : 'warn', 'clipboard provider')
   warnings += clipboard_ok ? 0 : 1
 

@@ -49,11 +49,88 @@ endfor
 
 # Web 预览保持显式启动，pv 子组不覆盖原有 Markdown 键位。
 assert_equal('idle', simplepreview#Status().state)
-for [key, cmd] in items({s: 'Start', o: 'Open', i: 'Status', x: 'Stop'})
+for [key, cmd] in items({s: 'Start', o: 'Open', i: 'Status', l: 'Logs', x: 'Stop'})
   assert_equal('<Cmd>SimplePreview' .. cmd .. '<CR>', maparg('<Space>pv' .. key, 'n'))
 endfor
 assert_equal('<Plug>(simplemarkdown-toggle)', maparg('<Space>pp', 'n'))
 assert_equal('<Plug>(simplemarkdown-external)', maparg('<Space>pb', 'n'))
+
+# The pinned smoke gate builds only SimplePlug. Every plugin entry and
+# diagnostic command must still be present, including pure Vim providers.
+for [name, row] in items(g:VimrcPluginHealth())
+  assert_equal(2, exists(':' .. row.command), name .. ': ' .. row.command)
+  assert_true(index(['ready', 'backend'], row.reason) >= 0, name .. ': ' .. row.detail)
+endfor
+var actions = g:VimrcWorkbenchCapabilities()
+assert_equal(len(actions), len(uniq(sort(copy(actions)))))
+for action in ['simple_finder_lines', 'simple_finder_resume', 'simple_finder_help',
+      'simple_motion', 'simple_start', 'simple_minimap', 'simple_pairs', 'simple_multi_all', 'simple_replace', 'simple_changes',
+      'simple_timeline', 'simple_timeline_undo',
+      'simple_copy_location', 'simple_edit_health', 'simple_editorconfig_info',
+      'simple_treesitter_outline', 'simple_remote_recent', 'simple_key_conflicts',
+      'simple_preview_status', 'simple_preview_logs', 'simple_problems', 'simple_problems_errors']
+  assert_true(index(actions, action) >= 0, action)
+endfor
+assert_equal(-1, index(actions, 'simple_preview_stop'))
+assert_equal('idle', simplepreview#Status().state)
+assert_equal('<Cmd>VimrcActions<CR>', maparg('<Space>vA', 'n'))
+assert_equal('<Cmd>VimrcAction simple_finder_lines<CR>', maparg('<Space>fl', 'n'))
+assert_equal('<Cmd>VimrcAction simple_copy_location<CR>', maparg('<Space>cP', 'n'))
+assert_equal('<Cmd>VimrcAction simple_problems<CR>', maparg('<Space>lD', 'n'))
+assert_equal('<Cmd>VimrcAction simple_problems_errors<CR>', maparg('<Space>lE', 'n'))
+assert_equal('<Cmd>VimrcPeek definition<CR>', maparg('<Space>lv', 'n'))
+assert_equal('<Cmd>VimrcPeek references<CR>', maparg('<Space>lV', 'n'))
+assert_equal('peek-definition', g:simplewhichkey_map.l.v)
+assert_equal('peek-references', g:simplewhichkey_map.l.V)
+assert_equal('<Cmd>VimrcRenamePreview<CR>', maparg('<Space>lN', 'n'))
+assert_equal('preview-symbol-rename', g:simplewhichkey_map.l.N)
+assert_equal('preview-format', g:simplewhichkey_map.l['='])
+assert_equal('preview-organize-imports', g:simplewhichkey_map.l.O)
+assert_equal('preview-quick-fixes', g:simplewhichkey_map.l.A)
+assert_equal('<Cmd>VimrcFormatPreview<CR>', maparg('<Space>l=', 'n'))
+assert_equal('<Cmd>call g:VimrcFormatVisual()<CR>', maparg('<Space>l=', 'x'))
+assert_equal('<Cmd>VimrcImportsPreview<CR>', maparg('<Space>lO', 'n'))
+assert_equal('<Cmd>VimrcFixPreview<CR>', maparg('<Space>lA', 'n'))
+assert_equal('review-git-changes', g:simplewhichkey_map.g.R)
+assert_equal('review-staged-changes', g:simplewhichkey_map.g.S)
+assert_equal('review-git-conflicts', g:simplewhichkey_map.g.C)
+assert_equal('resolve-merge-conflicts', g:simplewhichkey_map.g.M)
+assert_equal('file-timeline', g:simplewhichkey_map.g.T)
+assert_equal('undo-history', g:simplewhichkey_map.f.U)
+assert_equal('restore-from-disk', g:simplewhichkey_map.f.H)
+assert_equal('restore-from-index', g:simplewhichkey_map.g.I)
+assert_equal('restore-from-head', g:simplewhichkey_map.g.B)
+assert_equal('search-actions', g:simplewhichkey_map.v.A)
+assert_equal('find-buffer-lines', g:simplewhichkey_map.f.l)
+assert_equal('replace-in-project', g:simplewhichkey_map.s.r)
+assert_equal('undo-project-replace', g:simplewhichkey_map.s.u)
+assert_equal('review-unsaved-files', g:simplewhichkey_map.f.c)
+assert_equal('compare-with-disk', g:simplewhichkey_map.f.D)
+assert_equal('review-applied-replacements', g:simplewhichkey_map.s.c)
+assert_equal('<Cmd>VimrcReplace<CR>', maparg('<Space>sr', 'n'))
+assert_equal('<Cmd>call g:VimrcReplaceVisual()<CR>', maparg('<Space>sr', 'x'))
+
+# SimpleCC exposes its diagnostic cache even in a snapshot with no LSP
+# daemon. Opening and cancelling the picker must leave both lists untouched.
+assert_equal(simplecc#DiagnosticSnapshot(bufnr()), g:VimrcWorkbenchDiagnostics())
+var origin = [win_getid(), bufnr(), getpos('.')]
+var lists = [getqflist({id: 0, changedtick: 0}), getloclist(0, {id: 0, changedtick: 0})]
+feedkeys(g:mapleader .. 'lE', 'xt')
+var panels = filter(popup_list(), (_, id) => getwinvar(id, 'vimrc_problems', false))
+assert_equal(1, len(panels))
+feedkeys("\<Esc>", 'xt')
+assert_equal([], filter(popup_list(), (_, id) => getwinvar(id, 'vimrc_problems', false)))
+assert_equal(origin, [win_getid(), bufnr(), getpos('.')])
+assert_equal(lists, [getqflist({id: 0, changedtick: 0}), getloclist(0, {id: 0, changedtick: 0})])
+
+SimplePairsDisable
+assert_true(b:simplepairs_disable)
+VimrcAction simple_pairs
+assert_false(b:simplepairs_disable)
+SimplePairsToggle
+assert_true(b:simplepairs_disable)
+SimplePairsEnable
+assert_false(b:simplepairs_disable)
 
 # 健康命令不能只存在，还必须端到端跑通：任何一个抛异常都说明套件装配有问题。
 for health_command in [

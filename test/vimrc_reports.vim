@@ -66,6 +66,101 @@ assert_equal('<Cmd>VimrcGrepWord<CR>', maparg(g:mapleader .. 'sw', 'n'))
 assert_equal('<Cmd>VimrcGrepStop<CR>', maparg(g:mapleader .. 'sx', 'n'))
 var original_modules = CheckTimings()
 
+# Require every literal plugin declaration and build hook to have a diagnostic.
+# The offline fixture has no working plugin code. Nothing in it is ever sourced.
+def CheckSuite()
+  var plugins: list<string> = []
+  var builds: list<string> = []
+  for line in readfile(ROOT .. '/config/plugins.vim')
+    if trim(line) =~# '^simpleplug#Plug('
+      var name = matchstr(line, 'beamiter/\zssimple[a-z0-9]\+')
+      add(plugins, name)
+      if stridx(line, './install.sh') >= 0
+        add(builds, name)
+      endif
+    endif
+  endfor
+  var suite = g:VimrcPluginHealth()
+  assert_equal(sort(plugins), sort(keys(suite)))
+  assert_equal([], filter(values(suite), (_, row) => row.reason !=# 'disabled'))
+  assert_notmatch('missing plugin', execute('VimrcHealth'))
+
+  var home = tempname() .. ' suite'
+  var old_home = g:vimrc_context.plugin_home
+  g:vimrc_context.plugin_home = home
+  g:vimrc_context.plugins_enabled = true
+  suite = g:VimrcPluginHealth()
+  assert_equal('bootstrap', suite.simpleplug.reason)
+  assert_equal('skip', suite.simplecc.state)
+  assert_match(':VimrcBootstrapStatus', execute('VimrcHealth'))
+
+  mkdir(home .. '/simpleplug/autoload', 'p')
+  writefile([], home .. '/simpleplug/autoload/simpleplug.vim')
+  for name in plugins
+    var dir = home .. '/' .. name
+    mkdir(dir .. '/plugin', 'p')
+    writefile(['throw "unexpected load"'], dir .. '/plugin/' .. name .. '.vim')
+    execute 'command! ' .. suite[name].command .. ' throw "health must not execute providers"'
+    if index(builds, name) >= 0
+      var binary = dir .. '/lib/' .. (name ==# 'simpletreesitter' ? 'ts-hl' : name) .. '-daemon'
+      mkdir(dir .. '/lib', 'p')
+      writefile(['#!/bin/sh', 'exit 1'], binary)
+      setfperm(binary, 'rwx------')
+    endif
+  endfor
+  command! SimpleEditorConfigReload throw 'unexpected reload'
+  command! SimpleEditClearYank throw 'unexpected clear'
+  suite = g:VimrcPluginHealth()
+  assert_equal(sort(builds), sort(keys(filter(copy(suite), (_, row) => !empty(row.backend)))))
+  assert_equal([], filter(values(suite), (_, row) => row.state !=# 'ok'))
+  var output = execute('VimrcHealth')
+  assert_match(printf('%d/%d ready', len(plugins), len(plugins)), output)
+  var warnings = g:vimrc_health_last.warn
+  assert_match('simplepreview\s\+:SimplePreviewStatus', output)
+  assert_match('simpletreesitter\s\+:TsHlHealth', output)
+
+  # Distinguish stale commands, missing files and incomplete builds. Read
+  # live flags and path overrides again after each repair, without re-sourcing.
+  delete(home .. '/simplemotion/plugin/simplemotion.vim')
+  delcommand SimpleGitHealth
+  setfperm(suite.simplemarkdown.backend, 'rw-------')
+  g:simpleclipboard_daemon_enabled = false
+  g:simpleremote_use_daemon = 0
+  g:simplecc_daemon_path = home .. '/custom build'
+  suite = g:VimrcPluginHealth()
+  assert_equal('missing', suite.simplemotion.reason)
+  assert_equal('unloaded', suite.simplegit.reason)
+  assert_equal('backend', suite.simplemarkdown.reason)
+  assert_equal('backend', suite.simplecc.reason)
+  for name in ['simpleclipboard', 'simpleremote']
+    assert_equal('', suite[name].backend)
+    assert_match('daemon disabled', suite[name].detail)
+  endfor
+  # On a headless host this daemon may be the only clipboard provider.
+  g:simpleclipboard_daemon_enabled = true
+  output = execute('VimrcHealth')
+  assert_match(':PlugInstall simplemotion', output)
+  assert_match('missing :SimpleGitHealth', output)
+  assert_match(':PlugHook simplemarkdown', output)
+  assert_match('check g:simplecc_daemon_path', output)
+  assert_equal(warnings + 4, g:vimrc_health_last.warn)
+  g:simplecc_daemon_path = suite.simpleplug.backend
+  assert_equal('ok', g:VimrcPluginHealth().simplecc.state)
+  assert_equal(g:simplecc_daemon_path, g:VimrcPluginHealth().simplecc.backend)
+
+  for row in values(suite)
+    execute 'silent! delcommand ' .. row.command
+  endfor
+  delcommand SimpleEditorConfigReload
+  delcommand SimpleEditClearYank
+  unlet g:simplecc_daemon_path g:simpleremote_use_daemon g:simpleclipboard_daemon_enabled
+  g:vimrc_context.plugin_home = old_home
+  g:vimrc_context.plugins_enabled = false
+  delete(home, 'rf')
+enddef
+
+CheckSuite()
+
 # Native Vim9 booleans are valid in user overrides, just like numeric 0/1.
 # Diagnostic flags and the plugin skip switch must not compare bool to number.
 var old_flags = {

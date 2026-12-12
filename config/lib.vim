@@ -24,6 +24,14 @@ def g:VimrcInfo(message: string)
   echomsg '[vimrc] ' .. message
 enddef
 
+# These commands act on local files. A SimpleRemote projection can have
+# ordinary filenames, so checking the buffer's URI alone is insufficient.
+def g:VimrcLocalSource(named: bool = true): bool
+  return &buftype ==# '' && (!named || !empty(bufname())) && bufname() !~# '^\a[[:alnum:]+.-]*://'
+    && empty(get(g:, 'simpleremote_workspace', {}))
+    && !(exists('*g:SimpleRemoteIsVirtual') && g:SimpleRemoteIsVirtual())
+enddef
+
 # SimpleLine 在渲染时才解析段位表，因此注册顺序与插件加载顺序无关；按函数名
 # 去重保证反复 source 幂等。段位函数本身必须只读缓存状态，绝不在重画时跑
 # 外部命令。
@@ -36,4 +44,21 @@ def g:VimrcRegisterStatuslineSegment(segment: dict<any>)
     segments,
     (_, value) => type(value) != v:t_dict
       \ || get(value, 'fn', '') !=# get(segment, 'fn', '')) + [segment]
+enddef
+
+def g:VimrcEditablePreview(): bool
+  return g:VimrcLocalSource() && &modifiable && !&readonly && !&binary
+    && !get(b:, 'vimrc_large_file', 0) && empty(get(b:, 'vimrc_remote', {}))
+    && empty(get(g:, 'vimrc_remote_workspace', {}))
+    && &undolevels >= 0 && index(['', 'utf-8'], &fileencoding) >= 0
+enddef
+
+def g:VimrcDismissPreview(id: number)
+  popup_close(id)
+  # When a timer or channel closes a mapping:false popup, Vim can still be
+  # waiting for a raw key inside its filter. Wake that read so the first
+  # real key uses the mappings of the review split (or the source).
+  if mode() ==# 'n'
+    feedkeys("\<Ignore>", 'in')
+  endif
 enddef

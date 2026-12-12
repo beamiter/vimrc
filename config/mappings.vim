@@ -19,6 +19,59 @@ nnoremap <silent> <leader>vp <Cmd>VimrcProfile<CR>
 nnoremap <silent> <leader>vH <Cmd>VimrcHealth!<CR>
 nnoremap <silent> <leader>vw <Cmd>VimrcWorkbench<CR>
 nnoremap <leader>va :VimrcAction<Space>
+if empty(maparg(g:mapleader .. 'vA', 'n'))
+  nnoremap <silent> <leader>vA <Cmd>VimrcActions<CR>
+endif
+const LOCAL_KEYS = [
+  ['fc', 'VimrcChanges', 'review-unsaved-files'],
+  ['fD', 'VimrcDiff', 'compare-with-disk'],
+  ['fU', 'VimrcTimeline undo', 'undo-history'],
+  ['fH', 'VimrcRestore', 'restore-from-disk'],
+  ['sc', 'VimrcReplaceChanges', 'review-applied-replacements'],
+  ['lv', 'VimrcPeek definition', 'peek-definition'],
+  ['lV', 'VimrcPeek references', 'peek-references'],
+  ['lN', 'VimrcRenamePreview', 'preview-symbol-rename'],
+  ['l=', 'VimrcFormatPreview', 'preview-format'],
+  ['lO', 'VimrcImportsPreview', 'preview-organize-imports'],
+  ['lA', 'VimrcFixPreview', 'preview-quick-fixes'],
+  ['gR', 'VimrcGitReview', 'review-git-changes'],
+  ['gS', 'VimrcGitReview staged', 'review-staged-changes'],
+  ['gC', 'VimrcGitReview conflict', 'review-git-conflicts'],
+  ['gM', 'VimrcMerge', 'resolve-merge-conflicts'],
+  ['gT', 'VimrcTimeline', 'file-timeline'],
+  ['gI', 'VimrcRestore index', 'restore-from-index'],
+  ['gB', 'VimrcRestore head', 'restore-from-head'],
+  ['tr', 'VimrcTask', 'run-project-task'],
+  ['tR', 'VimrcTaskRerun', 'rerun-task'],
+  ['tL', 'VimrcTaskLog', 'task-log'],
+  ['tX', 'VimrcTaskStop', 'stop-task'],
+  ['sr', 'VimrcReplace', 'replace-in-project'],
+  ['sR', 'VimrcReplaceWord', 'replace-current-word'],
+  ['sp', 'VimrcReplacePreview', 'return-to-replace-preview'],
+  ['su', 'VimrcReplaceUndo', 'undo-project-replace'],
+]
+for [key, cmd, _] in LOCAL_KEYS
+  if empty(maparg(g:mapleader .. key, 'n'))
+    execute 'nnoremap <silent> <leader>' .. key .. ' <Cmd>' .. cmd .. '<CR>'
+  endif
+endfor
+if empty(maparg(g:mapleader .. 'sr', 'x'))
+  xnoremap <silent> <leader>sr <Cmd>call g:VimrcReplaceVisual()<CR>
+endif
+if empty(maparg(']x', 'n'))
+  nnoremap <silent> ]x <Cmd>call g:VimrcMergeJump(1, v:count1)<CR>
+endif
+if empty(maparg('[x', 'n'))
+  nnoremap <silent> [x <Cmd>call g:VimrcMergeJump(-1, v:count1)<CR>
+endif
+if empty(maparg(g:mapleader .. 'l=', 'x'))
+  xnoremap <silent> <leader>l= <Cmd>call g:VimrcFormatVisual()<CR>
+endif
+for [key, kind] in [['fH', 'disk'], ['gI', 'index'], ['gB', 'head']]
+  if empty(maparg(g:mapleader .. key, 'x'))
+    execute "xnoremap <silent> <leader>" .. key .. " <Cmd>call g:VimrcRestoreVisual('" .. kind .. "')<CR>"
+  endif
+endfor
 nnoremap <silent> <leader>vL <Cmd>VimrcAction simple_statusline_toggle<CR>
 nnoremap <silent> <leader>vS <Cmd>VimrcAction simple_statusline_health<CR>
 # Uppercase P keeps preview's existing lowercase p prefix intact. These
@@ -254,7 +307,7 @@ if get(C, 'plugins_ready', false)
 
   # 已有本地 Web/TSX 项目：仅显式启动 dev server，不自动安装依赖或打开浏览器。
   # pv 子组不占用 Markdown 原有快捷键，也不覆盖用户已定义的映射。
-  for [key, cmd] in items({s: 'Start', o: 'Open', i: 'Status', x: 'Stop'})
+  for [key, cmd] in items({s: 'Start', o: 'Open', i: 'Status', l: 'Logs', x: 'Stop'})
     if empty(maparg(g:mapleader .. 'pv' .. key, 'n'))
       execute 'nnoremap <silent> <leader>pv' .. key
         .. ' <Cmd>SimplePreview' .. cmd .. '<CR>'
@@ -438,6 +491,7 @@ if get(C, 'plugins_ready', false)
         s: 'start-dev-server',
         o: 'open-browser',
         i: 'status',
+        l: 'preview-logs',
         x: 'stop-dev-server',
       },
     },
@@ -525,6 +579,35 @@ if get(C, 'plugins_ready', false)
     },
   }
   g:simplewhichkey_map[' '] = 'find-files'
+  if maparg(g:mapleader .. 'vA', 'n') ==# '<Cmd>VimrcActions<CR>'
+    g:simplewhichkey_map.v.A = 'search-actions'
+  endif
+  for [key, cmd, label] in LOCAL_KEYS
+    if maparg(g:mapleader .. key, 'n') ==# '<Cmd>' .. cmd .. '<CR>'
+      g:simplewhichkey_map[key[0]][key[1]] = label
+    endif
+  endfor
+
+  # 只描述本配置拥有的键位。与动作面板共用可用性检查，兼容插件延迟加载。
+  for [keys, action, label] in [
+    ['fR', 'simple_finder_resume', 'resume-search'],
+    ['fl', 'simple_finder_lines', 'find-buffer-lines'],
+    ['fq', 'simple_finder_quickfix', 'filter-quickfix'],
+    ['fL', 'simple_finder_loclist', 'filter-location-list'],
+    ['cp', 'simple_copy_path', 'copy-file-path'],
+    ['cP', 'simple_copy_location', 'copy-file-location'],
+    ['lD', 'simple_problems', 'workspace-problems'],
+    ['lE', 'simple_problems_errors', 'workspace-errors'],
+  ]
+    var rhs = '<Cmd>VimrcAction ' .. action .. '<CR>'
+    var existing = maparg(g:mapleader .. keys, 'n')
+    if empty(existing)
+      execute 'nnoremap <silent> <leader>' .. keys .. ' ' .. rhs
+    endif
+    if empty(existing) || existing ==# rhs
+      g:simplewhichkey_map[keys[0]][keys[1]] = label
+    endif
+  endfor
 
   # 前缀键由插件自己接管（<leader>、<localleader>，以及 g/z/Z/<C-w>/[/]/"/'/`），
   # 这里只补描述。localleader 下的数字跳窗从 rhs 就能看懂，不必再写一遍。

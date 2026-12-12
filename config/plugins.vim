@@ -64,6 +64,31 @@ Default('simpleline_git_interval', 0)
 Default('simpleline_compact_width', 88)
 Default('simpletabline_path_mode', 'abbr')
 
+# A partially built installation must not retry a missing SimpleLine daemon
+# on every BufEnter. Its branch segment can still read SimpleGit's cache.
+# Recheck after a build or reload, never from a redraw or a window event.
+def ConfigureLineGit()
+  if !plugins_enabled
+    return
+  endif
+  var override: any = get(g:, 'simpleline_daemon_path', '')
+  var available = (type(override) == v:t_string && !empty(override) && executable(override))
+    || executable(plugin_home .. '/simpleline/lib/simpleline-daemon')
+    || executable(plugin_home .. '/simpleline/target/release/simpleline-daemon')
+    || executable(plugin_home .. '/simpleline/target/debug/simpleline-daemon')
+    || executable('simpleline-daemon')
+  ManagedDefault('simpleline_git_provider', available ? 'auto' : 'simplegit')
+  ManagedDefault('simpletabline_git_status', available ? 1 : 0)
+enddef
+
+ConfigureLineGit()
+augroup vimrc_simpleline_git
+  autocmd!
+  if plugins_enabled
+    autocmd User SimplePlugComplete call ConfigureLineGit()
+  endif
+augroup END
+
 # SimpleMinimap
 Default('simpleminimap_set_default_mapping', 0)
 Default('simpleminimap_width', 16)

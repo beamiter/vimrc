@@ -279,7 +279,12 @@ def PrepareRead(path: string)
 enddef
 
 def EnterBuffer()
-  DetectBuffer()
+  if get(b:, 'vimrc_remote_size_pending', false)
+    unlet b:vimrc_remote_size_pending
+    DetectBuffer(true, true)
+  else
+    DetectBuffer()
+  endif
   g:VimrcApplyLargeFileMode()
 enddef
 
@@ -297,6 +302,28 @@ enddef
 
 def g:VimrcRefreshLargeFile()
   DetectBuffer(true, true)
+enddef
+
+# SimpleRemote replaces an acwrite buffer asynchronously with setbufline().
+# There may be no BufReadPost, FileType or window switch on a reread. Scan
+# once in a target window; SetLargeFileMode takes care of all its other views.
+def RemoteReadSize()
+  var event: any = get(g:, 'simpleremote_event', {})
+  if type(event) != v:t_dict || get(event, 'event', '') !=# 'SimpleRemoteBufferRead'
+    return
+  endif
+  var target: any = get(event, 'bufnr', 0)
+  if type(target) != v:t_number || target <= 0 || !bufloaded(target)
+      || getbufvar(target, '&buftype') !=# 'acwrite' || bufname(target) !~# '^remote://'
+    return
+  endif
+  var windows = win_findbuf(target)
+  if empty(windows)
+    # Do not switch buffers or create a temporary split to inspect hidden text.
+    setbufvar(target, 'vimrc_remote_size_pending', true)
+  else
+    win_execute(windows[0], 'call g:VimrcRefreshLargeFile()')
+  endif
 enddef
 
 def FormatBytes(bytes: number): string
@@ -362,8 +389,8 @@ def NormalizeRoot(dir: string): string
   return empty(trimmed) ? dir : trimmed
 enddef
 
-def g:VimrcProjectRoot(path: string = ''): string
-  if exists('*g:SimpleRemoteProjectRoot') == 1
+def g:VimrcProjectRoot(path: string = '', local_only: bool = false): string
+  if !local_only && exists('*g:SimpleRemoteProjectRoot') == 1
     var remote_root = g:SimpleRemoteProjectRoot(path)
     if !empty(remote_root)
       return remote_root
@@ -450,6 +477,7 @@ augroup vimrc_workflow
   autocmd!
   autocmd BufReadPre * call PrepareRead(expand('<afile>:p'))
   autocmd BufReadPost,StdinReadPost,FileReadPost,FilterReadPost * call DetectBuffer(true)
+  autocmd User SimpleRemoteBufferRead call RemoteReadSize()
   autocmd TextChanged,TextChangedI * call DetectBuffer()
   autocmd BufWinEnter * call EnterBuffer()
   autocmd WinEnter * call g:VimrcApplyLargeFileMode()

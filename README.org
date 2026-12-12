@@ -16,12 +16,44 @@
     ├── plughelp.vim   修复管理器生成的帮助索引导致的 dirty 状态
     ├── plugins.vim    插件配置与 SimplePlug 清单
     ├── behavior.vim   FileType、缩进规则、尾随空白与核心自动命令
-    ├── compat.vim     插件兼容层（侧栏 statusline、补全 Enter）
+    ├── compat.vim     插件兼容层（侧栏 statusline、补全 Enter、配对开关）
     ├── health.vim     健康检查、可复制报告、模块加载耗时
     ├── workflow.vim   大文件保护、项目根目录、quickfix 工作流
+    ├── buffers.vim    关闭与恢复文件、保留分屏布局
+    ├── save.vim       按项目启用的保存流程
+    ├── selected_save.vim  所选文件的冲突检查、逐个保存与结果核对
+    ├── diskdiff.vim   磁盘与编辑区的只读并排对比
+    ├── changes.vim    项目改动、上次批量编辑的勾选与保存确认
+    ├── git_review.vim Git 分层审阅、按路径筛选和逐项对比
+    ├── git_status.vim 异步读取 Git 仓库状态、重命名和冲突阶段
+    ├── git_diff.vim   按 Git 对象 ID 读取只读快照
+    ├── merge_plan.vim 解析冲突标记，生成逐块合并结果
+    ├── merge.vim      三窗合并、手工编辑、选择历史与确认
+    ├── timeline.vim   文件时间线、跨版本对比与恢复正文
+    ├── timeline_git.vim  异步追溯文件提交和重命名
+    ├── timeline_undo.vim  在隔离副本中读取撤销分支
+    ├── restore.vim    从磁盘、暂存区和 HEAD 预览恢复正文
+    ├── restore_git.vim  异步取得暂存或提交版本的 Git 对象编号
+    ├── hunk_plan.vim  精确按行拆分差异并合成勾选结果
+    ├── hunk_review.vim  双栏选块、定位和局部确认
     ├── search.vim     原生异步项目搜索、取消与 quickfix 结果隔离
+    ├── replace.vim    项目替换预览、按行或文件选择、返回源码
+    ├── replace_scan.vim  后台扫描磁盘和已修改的缓冲区
+    ├── replace_edit.vim  批量编辑的冲突检查、应用和整批撤回
     ├── remote.vim     SimpleRemote 控制器的热重载入口
     ├── workbench.vim  simple* 原生动作、只读上下文与集成诊断
+    ├── tasks.vim      异步项目任务、输出与编译位置跳转
+    ├── source_preview.vim  问题面板、符号与修复预览共用的源码摘录与位置高亮
+    ├── problems.vim   SimpleCC 跨文件诊断与源码预览
+    ├── peek.vim       光标处的定义、引用、实现与类型定义预览
+    ├── peek_request.vim  SimpleCC 异步查询、迟到响应隔离
+    ├── peek_target.vim   本地源码位置解析、只读摘录与跳转检查
+    ├── rename_plan.vim   解析 SimpleCC 的跨文件文本编辑，生成前后快照
+    ├── rename_preview.vim  符号重命名输入、差异审阅与整批确认
+    ├── format_request.vim  SimpleCC 全文及选区格式化、整理导入的异步请求
+    ├── fix_request.vim  从 Ruff 和 ShellCheck 获取本地修复建议
+    ├── document_preview.vim  修复建议选择、文档差异与应用确认
+    ├── palette.vim    中英文动作搜索、快捷键和最近使用记录
     ├── mappings.vim   所有真实键位与 SimpleWhichKey 描述
     └── update.vim     配置仓库更新检查（只读 fetch，拉取需显式执行）
 #+end_example
@@ -54,7 +86,10 @@
 - 必需特性：=+vim9script=、=+job=、=+channel=、=+timers=、
   =+popupwin=、=+textprop=、=+persistent_undo=。
 - Git：插件安装、更新及 SimpleGit。
-- ripgrep (=rg=)：原生 =:VimrcGrep= 搜索；未安装时其他核心编辑能力仍可使用。
+- ripgrep (=rg=) 用于原生 =:VimrcGrep= 搜索和 =:VimrcReplace= 项目替换。
+  未安装时其他核心编辑能力仍可使用。
+- 可选的 =ruff= 和 =shellcheck= 分别为 Python、Shell 提供快速修复预览。
+  Vim 从 =PATH= 查找这两个工具。安装后可用 =Space vr= 重载配置。
 - Bash 与可访问 GitHub 的网络：首次自动配置需要。
 - Nerd Font 可选；当前 UI 默认使用 Nerd Font 图标。
 
@@ -213,7 +248,7 @@ let g:vimrc_update_timeout = 10000  " fetch 超时（毫秒），默认 20000
 未提交改动时，=:VimrcUpdate= 会停止，成功时仍只允许 =--ff-only=。
 
 重复 =:source= 或 =:VimrcReload= 会取消这些任务；异步控制器保留函数生命周期，
-旧任务的退出和输出不会污染新任务。修改 =bootstrap.vim=、=search.vim= 或
+旧任务的退出和输出不会污染新任务。修改 =bootstrap.vim=、=search.vim=、=replace_scan.vim=、=tasks.vim= 或
 =update.vim= 控制器代码后需要重启 Vim，普通配置和键位仍可直接重载。
 
 * 安全与状态
@@ -318,6 +353,59 @@ IDE 默认关闭 SimpleCC 的自动 inlay hints 与签名弹窗，保留补全�
 下文的原生文字浮层可用于手动 hover、
 签名提示和 Git hunk 预览。
 
+** 在 Vim 中搜索 simple* 动作
+
+在要操作的文件里按 =Space vA=（大写 A），直接输入中文、英文、插件命令或动作
+ID。还可键入命令首字母，如 =sff= 查文件、=sfl= 查行、=sgs= 看 Git 状态。
+空格分开的关键词可以任意排序，英文不区分大小写。优先找字面匹配和缩写，
+没有结果时尝试模糊匹配。也可以带着查询打开面板。
+
+#+begin_example
+:VimrcActions git 状态
+:VimrcActions 时间线
+:VimrcActions 跳转 定义
+:VimrcActions simplefinder
+:VimrcActions Fndr
+:VimrcActions Space lD
+:VimrcActions markdown 表格
+#+end_example
+
+面板右侧显示当前生效的简短 Normal 模式直接映射。最近从面板成功调用的
+5 个动作带星号并优先排列，精确匹配的动作 ID 和命令仍会排在前面。
+记录只存在当前 Vim 内存中，重载配置后清空。
+
+上下键、=Ctrl-N/P= 或 =Tab= / =Shift-Tab= 选择，=Home= / =End= 跳到首末项，
+=Enter= 执行，=Esc= 取消。=Backspace= 删除一个字符，=Ctrl-W= 删除一个词，
+=Ctrl-U= 清空。搜索保留 SimpleFinder 上次的查询。输入只用于筛选，按回车时
+会重新检查命令与权限。源窗口、文件、内容或光标位置改变后，需重新打开面板。
+
+| 想做的事 | 可以搜索的词 | 可用条件 |
+|-
+| 接着上次查找、跳到一行 | =恢复 搜索= / =finder lines= | 普通编辑缓冲区，未启用大文件保护 |
+| 在搜索或诊断结果中继续筛选 | =quickfix= / =位置列表= | 相应列表有结果，位置列表按当前窗口判断 |
+| 查找并替换多份文件中的文字 | =项目替换= / =replace= | 本地文件，打开预览后可返回，成功应用后可整批撤回 |
+| 审阅未保存的文件、对比磁盘 | =项目改动= / =批量编辑= / =disk= | 本地项目文件，有未保存的批量编辑结果时可单独审阅，当前文件有改动时可对比 |
+| 区分已暂存、工作区和编辑区改动 | =Git 改动= / =review staged= | 本地 Git 仓库内的文件或 SimpleGit 状态页 |
+| 看冲突双方如何偏离基线，逐块合并 | =冲突= / =merge conflicts= | 本地仓库可列出冲突，含文本标记的可编辑文件可直接合并 |
+| 对比两个文件版本、找回撤销分支 | =时间线= / =undo history= | 本地普通文件。也能从 Git 列表只读查看提交历史 |
+| 保留其他编辑，只找回几处代码 | =按块恢复= / =restore hunks= | 本地可编辑文件。磁盘版要求有未保存的编辑，暂存区与 HEAD 版要求位于 Git 仓库 |
+| 跨文件查看诊断及附近源码 | =项目问题= / =项目错误= | 已加载支持诊断快照的 SimpleCC |
+| 原地查看符号定义、引用、实现或类型定义 | =预览符号= / =peek= | 本地代码文件，SimpleCC 已有服务当前文件类型的语言服务器 |
+| 跨文件重命名符号并预览差异 | =预览 重命名= / =preview rename= | 本地可编辑源码，SimpleCC 语言服务已就绪 |
+| 检查格式化和导入整理会改哪些行 | =预览 格式化= / =整理导入= / =organize imports= | 本地可编辑源码，具体操作取决于 SimpleCC 当前语言服务器 |
+| 挑选当前文件的快速修复 | =快速修复= / =quick fixes= | 本地 Python 或 Shell 文件，已安装对应的 Ruff 或 ShellCheck |
+| 执行本地测试、查看输出 | =任务= / =task= | 为当前项目配置任务后可运行，重跑、日志和停止按实际状态显示 |
+| 在文件内查看语法结构 | =语法树= / =TsHl= | 文件类型在 =g:simpletreesitter_auto_enable_filetypes= 中且未禁用解析 |
+| 编辑重复内容 | =多选= / =自动配对= / =注释= | 编辑动作要求可写，已有多选时可清除 |
+| 检查 Markdown、重排表格和列表 | =markdown= | 可读文件可以看目录、检查文档，修改要求可写 |
+| 查看远程工作区和历史 | =远程= | 历史选择器需要 SimpleFinder 与 SimpleRemote 的工作区接口 |
+| 预览本地媒体、查看预览日志 | =图片= / =视频= / =预览日志= | 由 SimplePreview 处理，媒体动作按本地文件扩展名显示 |
+
+面板与 =:VimrcAction= 共用动作清单。=g:VimrcWorkbenchActions()= 返回当前可用项的
+=id=、中文 =label=、英文 =title=、命令名 =command= 和固定参数 =argument=。脚本中请通过
+=g:VimrcWorkbenchAction(id)= 执行，保留参数、确认流程和实时检查。
+外部终端的原生命令面板只显示对应桥接版本支持的动作。
+
 ** 四终端与 simple* 的共同工作台
 
 Anvil / Forge / Ember / Frost 的原生命令面板现在能直接调用这份配置里的
@@ -348,9 +436,16 @@ buffer 缓存，不会为了显示数字改写 quickfix、请求 LSP 或启动 G
 | =simple_supertypes= / =simple_subtypes= | =SimpleCCSupertypes= / =SimpleCCSubtypes=，查看类型层级 |
 | =simple_signature_help= | =SimpleCCSignatureHelp=，显示签名及参数帮助 |
 | =simple_outline= / =simple_rename= / =simple_code_action= | =SimpleCCOutline= / =SimpleCCRename= / =SimpleCCAction= |
+| =simple_rename_preview= | =VimrcRenamePreview=，先审阅语言服务返回的修改，再确认应用 |
+| =simple_format_preview= / =simple_imports_preview= | =VimrcFormatPreview= / =VimrcImportsPreview= |
+| =simple_fix_preview= | =VimrcFixPreview=，查看本地工具给出的修复建议 |
 | =simple_code_lens= / =simple_code_lens_run= | 刷新 CodeLens 行末提示 / 执行当前文件的 CodeLens 命令 |
 | =simple_inlay_hints= | =SimpleCCInlayHints=，切换 inline 类型／参数提示；支持的布局使用原生绘制 |
 | =simple_git_status= / =simple_git_diff= / =simple_git_hunk= | =SimpleGitStatus= / =SimpleGitDiff= / =SimpleGitHunkPreview= |
+| =simple_git_review= / =simple_git_review_staged= | =VimrcGitReview= / =VimrcGitReview staged=，审阅全部改动或只看已暂存的内容 |
+| =simple_conflicts= / =simple_merge= | =VimrcGitReview conflict= / =VimrcMerge=，查看冲突列表或逐块合并 |
+| =simple_timeline= / =simple_timeline_undo= | =VimrcTimeline= / =VimrcTimeline undo=，浏览文件提交和撤销分支 |
+| =simple_restore_disk= / =simple_restore_index= / =simple_restore_head= | =VimrcRestore= / =VimrcRestore index= / =VimrcRestore head=，从指定版本按块恢复 |
 | =simple_git_next_hunk= / =simple_git_previous_hunk= | =SimpleGitHunkNext= / =SimpleGitHunkPrev=，按当前 buffer 的已缓存修改块导航，支持未保存修改 |
 | =simple_git_stage_hunk= / =simple_git_undo_hunk= | 暂存／丢弃光标所在的已保存修改块；丢弃默认取消，确认后再次检查源窗口与内容 |
 | =simple_git_blame= / =simple_git_blame_line= / =simple_git_history= | =SimpleGitBlame= / =SimpleGitBlameLine= / =SimpleGitHistory= |
@@ -456,6 +551,11 @@ SimpleLine 是否启用，以及 SimplePlug 当前／上次操作的进度、安
 这些数是该次操作的结果，不是已安装插件总数；旧 SimplePlug 没有
 =simpleplug#WorkbenchState()= 时明确显示状态未知。
 
+SimpleLine 后端尚未构建时，默认从 SimpleGit 缓存读取分支，暂时关闭标签栏的
+文件状态标记，避免每次切换窗口都提示缺少后端。插件操作完成或配置重载时重新
+检查，后端就绪后恢复。显式设置的 =g:simpleline_git_provider= 和
+=g:simpletabline_git_status= 优先。
+
 安装、更新、状态查询和更新检查不会因为面板打开或读取状态而自动执行。
 新版 SimplePlug 正在执行任务时，不提供冲突的第二个操作；只有实际运行时才出现
 Stop。进度通过事件更新，取消任务后退出运行状态，迟到回复不能把取消结果改成成功。
@@ -542,6 +642,8 @@ g:simplecc_config_path = ''
 | SimpleMulti | 多选、垂直光标与单次 undo 的批量编辑 |
 | SimpleEditorConfig | 本地及 =remote://= 工作区的 EditorConfig |
 | SimpleTerminal | 本地及 SimpleRemote workspace 的多会话 popup terminal |
+| SimpleMarkdown | Markdown 预览、目录、检查、表格格式化与列表编号 |
+| SimplePreview | 本地 Web、Cursor Canvas 及图片、视频预览 |
 
 SimplePlug 清单只允许 =beamiter/simple*=；核心 smoke 会静态检查这一约束，防止以后
 无意重新引入第三方 Vim 插件。Vim runtime（如 filetype、syntax、matchit）仍作为
@@ -662,10 +764,16 @@ Leader 为 =Space=，LocalLeader 为 =,=。
 |-
 | =<leader>fs= | 保存当前文件（仅有改动时） |
 | =<leader>fS= | 保存所有文件 |
+| =<leader>fc= | 审阅当前项目未保存的文件，按需勾选保存 |
+| =<leader>fD= | 并排对比当前文件的磁盘版本与编辑区 |
+| =<leader>fH= | 从磁盘预览恢复未保存的改动块，可在可视模式预选 |
 | =<leader>ve= / =vr= | 编辑 / 重载配置 |
 | =<leader>vh= | 运行 =:VimrcHealth= |
 | =<leader>vH= / =vp= | 打开健康报告 / 配置加载耗时 |
 | =<leader>vw= / =va= | 工作台上下文报告 / 输入可补全的工作台动作 |
+| =<leader>vA= | 搜索当前窗口可执行的动作 |
+| =<leader>tr= / =tR= | 选择本地项目任务 / 重跑上次任务 |
+| =<leader>tL= / =tX= | 查看任务日志 / 停止任务 |
 | =<leader>vc= / =vu= | 检查配置更新 / 拉取配置更新 |
 | =<leader>vs= / =vl= | 取消配置更新 / 查看大文件状态 |
 | =<leader>h= | 清除搜索高亮 |
@@ -686,10 +794,18 @@ Leader 为 =Space=，LocalLeader 为 =,=。
 |-
 | =<leader>ff= / =<leader><Space>= | 查找项目文件 |
 | =<leader>fr= | 最近文件 |
+| =<leader>fR= / =fl= | 恢复上次 SimpleFinder 查询 / 搜索当前文件的行 |
+| =<leader>fq= / =fL= | 筛选 quickfix / 当前窗口的 location list |
+| =<leader>cp= / =cP= | 复制文件路径 / 带行号和字符列的文件位置 |
 | =<leader>fb= / =bb= | 查找 buffer |
+| =<leader>fU= | 浏览当前文件的撤销分支、保存点和可回溯的起点 |
 | =<leader>fg= / =st= | 实时全文搜索 |
 | =<leader>fw= / =sw= | 搜索光标词或可视选择 |
 | =<leader>sq= / =sx= | 原生异步项目搜索 / 停止搜索 |
+| =<leader>sr= / =sR= | 预览项目替换 / 用光标下的词查找并替换 |
+| 可视模式 =<leader>sr= | 使用单行选区作为查找词，保留寄存器 |
+| =<leader>sp= / =su= | 从源码返回替换预览 / 撤回最近一次批量编辑 |
+| =<leader>sc= | 审阅最近一次批量编辑，选择要保存的文件 |
 | =<leader>e= / =ft= / =F3= | 文件树 |
 | =<leader>fT= | 在文件树中定位当前文件 |
 
@@ -725,6 +841,130 @@ Leader 为 =Space=，LocalLeader 为 =,=。
 SimpleFinder 就绪时原有交互式搜索键位继续使用它；插件未就绪时
 =<leader>fg/fw/sg/sw= 自动提供以上原生搜索入口。=<leader>sq= 始终可用。
 
+*** 跨文件替换与撤回
+
+把光标放在 =old_name= 上，按 =Space sR=，输入 =new_name= 并回车。
+也可以按 =Space sr= 依次输入查找词和替换词，或用 =:VimrcReplace old_name=
+直接指定查找词。两项都按区分大小写的单行字面文本处理，空替换词表示删除，
+按 =Esc= 取消输入。查找会匹配词内子串。按符号语义改名可用 =Space lN= 预览，
+或用 =F2= 走 SimpleCC 原有的重命名流程。
+
+底部分屏按文件显示每行的修改前后对照。首次预览默认勾选所有匹配行，
+同一行的多处匹配一起处理。表头列出选中和总匹配数、文件数以及项目目录。
+
+| 预览键位 | 操作 |
+|-
+| =j= / =k=、=]f= / =[f= | 移到下一行 / 上一行，或下一个 / 上一个文件 |
+| =Space= 或 =x= / =f= / =A= | 切换一行、当前文件或所有文件的选择 |
+| =Enter= | 在原窗口定位源码，按 =Space sp= 回到预览 |
+| =e= / =r= | 修改替换词 / 重新扫描。保留相同文件、行号和原文的勾选，新匹配默认不选 |
+| =a= | 应用全部勾选项，修改留在 Vim 缓冲区，不自动保存 |
+| =q= / =Esc= | 关闭预览，搜索中也可取消。其他窗口可执行 =:VimrcReplaceCancel= |
+
+应用前会核对所有选中文件的路径、磁盘大小及修改时间、缓冲区版本和原文。
+发现冲突时停止应用，按 =r= 重新预览。应用和撤回后，已加载的 SimpleCC 会收到
+文本变更通知，隐藏文件也能刷新诊断。搜索和替换保留现有 quickfix 和位置列表。
+
+在同一项目按 =Space su= 或执行 =:VimrcReplaceUndo=，可撤回最近一次批量编辑，
+保留原有未保存修改。项目替换、重命名、格式化、整理导入、快速修复、恢复正文
+和合并冲突共用一条记录，后一次成功应用会
+取代前一次。任一目标后来被编辑、保存或卸载，或者重载配置后，
+整批撤回会失效。各文件仍可用 Vim 自带的 =u= 独立撤销。
+
+范围与限制
+
+- 只处理本地项目内已存在的可写 UTF-8 普通文件。连接 SimpleRemote 工作区时
+  禁用。跳过符号链接、受大文件保护或只读的缓冲区，尚未写盘的新文件不参与。
+- 磁盘扫描用 ripgrep，遵循 ignore 规则。已打开且修改过的文件以缓冲区内容为准，
+  即使被 =.gitignore= 忽略也可能出现，文件名旁会标出“未保存”。两类扫描均排除
+  =.git=、=.hg=、=.svn=、=node_modules= 和 =target= 目录。
+- 默认超时 15 秒，可设置 =g:vimrc_replace_timeout=（毫秒）。单个文件小于 5 MiB，
+  查找词、替换词和修改前后单行均小于 20000 字节。预览最多 100 文件、1000 行、
+  前后文本合计 4 MiB，待载入文件合计最多 32 MiB。显示“部分预览”时仅能应用
+  列出的项目，可缩小查找范围后再试。
+
+*** 审阅改动与选择保存
+
+按 =Space fc= 或执行 =:VimrcChanges=，查看当前项目目录下已载入、列在缓冲区列表中
+且有未保存修改的文件。初始不勾选任何文件。按 =d= 对比光标所在的文件，按 =q=
+回到列表。用空格勾选文件，按 =s= 单独列出所选文件，再按 =Enter= 才会写入磁盘。
+
+从预览应用修改后，可以直接按 =Space sc= 或执行 =:VimrcReplaceChanges=。
+这里仅列出最近一批操作中仍未保存的文件，自动勾选仅包含本批修改的文件。应用前
+已有编辑或应用后又被修改的文件标为 =[-]=，全选也会跳过。若要连同原来的编辑
+一起保存，可关闭面板，按 =Space fc= 审阅并手动勾选。保存任一目标后整批撤回失效。
+
+| 面板键位 | 功能 |
+|-
+| =Space= 或 =x= / =A= | 切换勾选当前文件 / 全选可保存项或清空 |
+| =d= | 在独立标签页打开只读对比，关闭后保留所选项 |
+| =Enter= | 在原窗口查看源码，用打开面板的快捷键返回 |
+| =r= | 刷新文件状态并清空选择 |
+| =s= | 进入确认页。此时 =Enter= 确认保存，=Esc= 返回选择 |
+| =q= | 关闭面板，不写入文件 |
+
+在这两个勾选面板中录制宏时，建议用 =x= 勾选。回放时连续的 =Space jj= 可能
+被 Vim 识别成 SimpleMotion 快捷键，=xjj= 可以明确表示勾选后向下移动两项。
+
+在源码中也能按 =Space fD= 或执行 =:VimrcDiff=。左边是磁盘，右边是编辑区，
+状态栏标明行尾格式、BOM、缺少末尾换行或尚未创建。用 =[c= 和 =]c= 跳转差异，
+按 =q= 或 =Esc= 返回。两边都是打开时的快照，需重新打开才能看见后续变化。
+从改动面板打开对比时，用 =[f= 和 =]f= 连续审阅列表中的上一项和下一项。
+在保存确认页按 =d= 也能对比，翻页范围只包括已勾选的文件。
+
+确认后会写入所选文件的全部修改，沿用已有的项目保存策略和写入钩子，可能会额外
+格式化或整理导入。只支持本地、可写、未受大文件保护的 UTF-8 普通文件，跳过
+符号链接。新文件需要已有且可写的父目录。连接 SimpleRemote 工作区时禁用。
+磁盘文件须小于 5 MiB。对比时两份快照还须各自少于 10 万行，单行小于 20000 字节。
+
+勾选时记录缓冲区版本、文件格式和磁盘内容摘要。先核对全部所选文件，再于每次
+写入前复查。预检冲突时不会开始写入。整批默认等待 10 秒，出错或超时会停止后续写入，
+报告已确认保存的数量，已写入的文件不会回滚。遇到未确认的结果，请先用 =d=
+核对磁盘，再决定是否重新勾选。原有 =Space fS= 仍直接保存所有文件。
+
+*** 只恢复选中的改动块
+
+假设已暂存一个函数，又在编辑区改了这个函数和两处测试。要让函数回到暂存时的
+状态，同时保留测试修改，可以先用 =V= 选中函数，按 =Space gI=。左侧是当前
+编辑区，右侧是暂存的版本。按 =a= 后，右侧切换为合入所选块的最终正文。
+核对两处测试仍然保留，再按 =Enter= 确认。此操作只改当前缓冲区。
+
+| 从哪里取回正文 | 普通模式或可视模式 | 命令 |
+|-
+| 磁盘上最后保存的文件 | =Space fH= | =:VimrcRestore= 或 =:VimrcRestore disk= |
+| Git 暂存区 | =Space gI= | =:VimrcRestore index= |
+| Git 当前提交 | =Space gB= | =:VimrcRestore head= |
+| 历史提交、保存点或撤销分支 | =Space gT= 或 =Space fU=，再按 =Enter= | =:VimrcTimeline= 或 =:VimrcTimeline undo= |
+
+前三个命令也接受行范围，例如 =:12,28VimrcRestore index=。选区预选与这些行相交的
+*完整改动块*，包括超出选区的同一块内的行。可在确认前重新勾选。没有相交的块时，
+会显示已选 0 块，按 =a= 不会应用全文。等待 Git 期间按 =q= 或 =Esc= 可取消。
+
+| 差异页键位 | 操作 |
+|-
+| =x= | 勾选光标所在的块，再按取消。可视模式下批量切换选区涉及的块 |
+| =[h= / =]h= | 定位上一块 / 下一块，进入选块模式 |
+| =X= | 全选。已全选时清空 |
+| =a= | 预览勾选的结果。没有进入选块模式时，预览整份正文 |
+| =Enter= / =Esc= | 确认应用 / 回到完整差异，保留勾选 |
+| =q= | 放弃这次预览，关闭差异页 |
+
+两侧行号旁的 =x= 表示已选，减号表示未选。纯插入或删除在缺少正文的一侧会标在
+间隙之后的行，末尾的间隙标在最后一行。多个间隙共享一行时可用 =[h= 和 =]h=
+逐块定位。分块精确区分空白与大小写，独立于 Vim 的 =diffopt=。启用忽略空白或
+大小写的选项时，预览会展开折叠并标出改动起点。相邻行之间没有未改动的行时，
+它们属于同一块。一次最多拆分 2000 块，遇到过于复杂的差异会停止选块，
+可关闭后重新打开完整预览。
+
+恢复保留文件名、BOM、行尾策略和权限。Git 使用打开预览时取得的对象快照，
+不会更新工作区文件、暂存区或 HEAD。已暂存的重命名可以追溯 Git 识别到的旧路径。
+暂存区冲突、仅标记为待添加的文件以及缺少对应版本的文件无法从该来源恢复。
+预览后编辑区、磁盘或任一快照发生变化时，需重新打开。仅支持已存在、可写、
+启用撤销的本地 UTF-8 普通文件，大小与行长限制同磁盘对比。
+
+应用后用 =Space su= 撤回。恢复前已有未保存修改时，=Space sc= 会跳过这个文件，
+可以按 =Space fc= 单独审阅后保存。=Space fD= 仍用于只读比较磁盘和编辑区。
+
 *** 可恢复的大文件模式
 
 默认任一阈值达到时启用：5 MiB、100000 行或单行 20000 字节。可在前置配置中调整：
@@ -745,15 +985,24 @@ g:vimrc_large_file_line_bytes = 20000
 undo/swap，避免把其他窗口或后续普通文件一起降级。Tree-sitter 使用其正式的
 buffer 局部禁用标记，不全局停止其他 buffer 的 daemon。
 
+SimpleRemote 异步读完 =remote://= 文件后也会重新检测，后台分屏不用先切过去。
+隐藏的文件在再次显示时检测，手动 =on= / =off= 策略继续有效。退出保护时，
+配置会按当前文件类型恢复自己管理的 SimpleCC 键位和 SimpleEdit 补全。
+
 ** LSP
 
 | 键位 | 功能 |
 |-
 | =gd= / =gr= | 定义 / 引用 |
+| =<leader>lv= / =lV= | 原地预览定义 / 引用 |
 | =K= | Hover 文档 |
 | =gi= / =gy= | 实现 / 类型定义 |
 | =[d= / =]d= | 上一条 / 下一条诊断 |
+| =<leader>le= / =lD= / =lE= | 当前文件诊断 / 项目问题面板 / 仅项目错误 |
 | =<leader>la/ln/lf= | Code action / rename / format |
+| =<leader>lN= | 跨文件预览符号重命名，确认后应用到缓冲区 |
+| ~<leader>l=~ / =<leader>lO= | 预览全文或选区的格式化 / 整理导入 |
+| =<leader>lA= | 选择并预览当前文件的快速修复 |
 | =<leader>lo/lw= | 文档 outline / workspace symbol |
 | =<leader>li/lR/ll= | 状态 / 重启 / 日志 |
 | =<leader>lc/lC= | 打开 / 热加载配置 |
@@ -767,15 +1016,140 @@ buffer 保留 Vim/SimplePairs 的原行为。Enter 补全确认与 SimplePairs �
 已组合处理。Insert 的 =<Tab>= 组合由 SimpleCC 原生完成：补全菜单可见时先走
 候选项选择；snippet 跳转之后，光标前是完整的 =\alpha= 这类 LaTeX/emoji 序列时
 由 SimpleEdit 展开；否则触发 LSP 补全或落入原生 Tab。自定义展开源可挂
-=g:SimpleCCTabExpansionProvider=。Julia buffer 额外把
+=g:SimpleCCTabExpansionProvider=。默认在 Julia buffer 中把
 =simpleedit#UnicodeComplete= 挂到 ='completefunc'=，=<C-x><C-u>= 可按序列名模糊
-补全 Unicode 符号。
+补全 Unicode 符号。通过 =g:simpleedit_unicode_filetypes = ['julia', 'python']=
+扩展适用范围，空列表关闭。已有的其他补全函数和用户定义的映射优先。
 
 =<leader>lc/lC= 打开 / 热加载配置。项目级 Python 环境用 =:SimpleCCPython=（无参数
 弹出自动发现的环境选择器，={python} [{lsp}]= 直接指定，=auto= 恢复自动发现），
 Julia 项目环境用 =:SimpleCCJuliaActivate [dir]=。远端 workspace 的语言服务器由
 SimpleCC 直接经 SimpleRemote agent 启动，=remote://= buffer 的补全、诊断和导航
 与本地一致。
+
+*** 原地预览定义、引用、实现和类型定义
+
+在调用点按 =Space lv= 查看定义，按 =Space lV= 查找引用。即使只有一个结果也会
+先显示源码。比如想看哪些测试调用了这个函数，可以按 =Space lV=，输入 =test=
+筛选文件路径，用上下键浏览各处调用，按 =Ctrl-V= 在右侧打开选中的文件。
+单纯查看时按 =Esc= 返回，原光标、跳转记录、quickfix 和位置列表保持不变。
+
+| 面板键位 | 功能 |
+|-
+| =↑= / =↓=、=Ctrl-P= / =Ctrl-N=、=Shift-Tab= / =Tab= | 选择位置，显示目标上下各最多 6 行源码 |
+| =Home= / =End= | 移到首项 / 末项 |
+| 输入文字、=Ctrl-W=、=Ctrl-U= | 按路径和位置筛选，空格分隔多个词、删除末词、清空 |
+| =Ctrl-F= | 依次切换定义、引用、实现、类型定义，清空筛选 |
+| =Ctrl-R= | 重新查询，保留筛选文字 |
+| =Enter= / =Ctrl-V= | 跳到选中位置 / 竖分打开，跳转后可用 =Ctrl-O= 回到原处 |
+| =Esc= | 关闭预览，忽略迟到的结果 |
+
+=:VimrcPeek= 默认查看定义，也可在命令后加 =definition=、=references=、
+=implementation= 或 =typeDefinition=。按 =Space vA= 搜索 =peek= 可直接选择四种
+查询。具体支持取决于当前语言服务器，原有 =gd=、=gr=、=gi=、=gy= 仍直接执行。
+
+预览仅用于 SimpleCC 已就绪的本地源码。列表中的行、列从 1 开始，列按 UTF-16
+计数，跳转时换算为 Vim 的字节列。已打开的目标优先显示未保存的编辑，其他目标
+按需只读查看，项目外的库文件显示绝对路径。跳转前再次核对目标，若内容已变化，
+请按 =Ctrl-R= 重新查询或重新打开面板。超小终端只显示列表。
+
+结果去重后最多列出 512 个位置，标题的 =+= 表示可能有未列出的结果。跳过远端
+URI、非法位置，限制大文件与非 UTF-8 文本。默认等待 8 秒，可设置
+=g:vimrc_peek_timeout=（毫秒）。超时或关闭只结束本次预览，SimpleCC 仍会接收
+并忽略迟到的回复，避免意外跳转。最多同时等待 8 个尚未返回的请求。
+
+*** 预览符号重命名
+
+把光标放在函数名上，按 =Space lN=，输入新名称后回车。也可以直接执行
+=:VimrcRenamePreview new_name=。SimpleCC 会先向语言服务确认符号，再取回修改。
+输入时可以用方向键编辑，=Ctrl-L= 取回原名称，=Ctrl-U= 清空。=F2=、=Space ln=
+和 =Space rn= 保留原来的 SimpleCC 重命名流程。
+
+列表按文件显示修改数、第一处修改的行和字节列（从 1 开始）、已有修改标志和
+改后代码片段。预览使用已载入文件的缓冲区内容，其余文件从磁盘只读获取。
+
+| 位置 | 操作 |
+|-
+| 文件列表 | =Enter= 或 =d= 打开只读双栏对比，左边为原文，右边为改后文本 |
+| 双栏对比 | =[c= / =]c= 查看修改块，=[f= / =]f= 切换文件，=q= 返回列表 |
+| 文件列表 | =e= 重新输入名称，=r= 沿用新名称重新请求 |
+| 文件列表 | =a= 进入确认，=Enter= 整批应用到缓冲区，=Esc= 返回审阅，=q= 取消 |
+| 回到源码 | =Space su= 整批撤回，=Space sc= 审阅保存，选好后按 =s= 再按 =Enter= 才会写盘 |
+
+为保持定义和引用一致，重命名整批应用。应用前重新核对目标版本、原文和磁盘内容。
+项目外文件、符号链接、只读或受保护的文件、冲突范围、同一文件的多组独立操作，
+以及包含创建、移动或删除文件的请求都会使整批预览失败。仅支持本地 UTF-8 文件，
+支持多行修改，按语言服务的 UTF-16 坐标定位。每批最多 100 个文件、4096 项编辑，
+原文和结果各最多 16 MiB，前后合计最多 50 万行。单文件须小于 5 MiB、10 万行，
+单行须小于 20000 字节。
+
+等待时按 =Esc= 取消，也可执行 =:VimrcRenameCancel=。每个请求默认等 10 秒，
+可设置 =g:vimrc_rename_timeout=（毫秒）。输入名称期间不限时。取消、超时或
+重载配置后仍会接收并忽略迟到的响应。与符号预览共用 8 个待响应请求名额。
+
+*** 预览格式化、整理导入和快速修复
+
+在代码文件中按 ~Space l=~ 或执行 =:VimrcFormatPreview=，并排查看当前缓冲区与
+格式化结果。想检查一段代码时，在 Visual 模式选中后按同一组键，或执行
+=:12,28VimrcFormatPreview=。选区按首末行整行发送，服务器可能同时调整相邻行，
+双栏会展示它返回的全部修改。按 =Space lO= 或执行 =:VimrcImportsPreview=
+可以单独检查导入排序、合并等操作。
+
+这些预览由 SimpleCC 向当前语言服务器请求。全文格式化、选区格式化和整理导入
+的支持情况各自独立。没有可用操作或响应中包含命令时，预览不会执行命令。
+原有的 =Space lf= 直接格式化、=Space la= 代码操作和项目保存策略继续生效。
+
+在 Python 或 Shell 文件中按 =Space lA= 或执行 =:VimrcFixPreview=，会将当前
+缓冲区内容通过标准输入交给本地工具。Ruff 只列出标为 =safe= 的修复，
+ShellCheck 使用 =--norc= 和 =json1= 输出。工具不直接修改源文件，也不依赖
+SimpleCC 正在运行。列表先定位到最靠近光标的建议，下方显示该位置的源码。
+
+| 建议列表键位 | 操作 |
+|-
+| =j/k=、上下键、=Home/End= | 移动到下一项、上一项或首末项 |
+| =x= / 空格 | 切换当前建议的勾选状态 |
+| =f= / =A= | 切换同一规则的全部建议 / 文件中的全部建议 |
+| =Enter= | 预览已勾选项。没有勾选时只预览当前项。重叠建议需分开处理 |
+| =Esc= / =q= | 取消，不修改文件 |
+
+例如，ShellCheck 对多处未加引号的变量给出 =SC2086= 时，选中其中一条，
+按 =f= 再按 =Enter=，就能只对比这条规则涉及的修改。
+
+在双栏对比中，用 =[c= 和 =]c= 查看修改块。按 =q= 返回，快速修复会保留勾选。
+在任意一栏按 =a= 再按 =Enter=，确认应用到缓冲区，按 =Esc= 可退出确认。
+全文或选区格式化支持先按 =x= 勾选改动块，按 =[h= / =]h= 连续选择，再按 =a=
+预览合成结果。整理导入和同一条修复建议涉及的多处编辑会一同应用，避免拆开相互依赖的修改。
+之后可用 =Space su= 撤回或 =Space sc= 审阅保存。源文件、缩进选项或任一对比
+快照变化后需要重新预览。=:VimrcDocumentCancel= 可以关闭整个流程。
+
+这些预览仅支持项目内已存在的本地可写 UTF-8 普通文件。单文件须小于 5 MiB、
+10 万行，单行小于 20000 字节，每次最多 4096 项编辑。本地工具输出限 4 MiB、
+512 条修复建议。默认等候 10 秒，可用 =g:vimrc_preview_timeout= 调整，单位为
+毫秒。超时或取消后忽略迟到的结果。
+
+*** 在项目问题面板里定位和修复
+
+在代码文件中按 =Space lD=，输入文件名、路径片段或诊断内容。比如输入
+=api 类型=，用上下键查看各处源码，按 =Ctrl-A= 跳到选中的位置并请求代码操作。
+修复后用 =Ctrl-O= 回到之前的编辑位置。=Space lE= 直接查看错误，也可以用
+=:VimrcProblems warning= 单看警告。
+
+| 面板键位 | 功能 |
+|-
+| =↑= / =↓=、=Ctrl-P= / =Ctrl-N=、=Shift-Tab= / =Tab= | 移动选择并更新源码预览 |
+| =Ctrl-F= | 循环切换 all、error、warning、info、hint |
+| =Ctrl-U= / =Ctrl-R= | 清空搜索并显示所有级别 / 立即重读缓存 |
+| =Enter= / =Ctrl-V= | 跳到诊断并展开折叠 / 在竖分屏中打开 |
+| =Ctrl-A= | 跳转，再按目标文件的可写状态和工作台设置请求 SimpleCC 代码操作 |
+| =Ctrl-X= | 跳到本地 Python 或 Shell 诊断位置，重新检查当前文件并预览附近的快速修复 |
+| =Esc= | 取消并保留原视图 |
+
+面板只读取当前项目目录下已加载、列入缓冲区列表且未受大文件保护的文件。
+虚拟远程文件仅纳入同一有效连接、同一工作区内已读完的文件。诊断来自
+SimpleCC 已发布的快照，每个文件最多 256 条，面板合计最多 1024 条，
+标题的 =+= 表示结果可能被截断。空面板也可能表示语言服务器尚未发布诊断。
+面板按发布事件合并刷新，跳转前再次核对目标文件和诊断。不会启动全项目扫描，
+也不会改写 quickfix 或位置列表。终端不足 18 行时隐藏源码预览。
 
 ** 代码 buffer 的现代语义键位
 
@@ -815,6 +1189,11 @@ SimpleCC 直接经 SimpleRemote agent 启动，=remote://= buffer 的补全、�
 |-
 | =[g= / =]g= | 上一个 / 下一个 Git hunk |
 | =<leader>gs/gb/gd= | Git 状态 / blame 侧栏 / diff |
+| =<leader>gR= / =gS= | 分层审阅 Git 改动 / 只看已暂存的改动 |
+| =<leader>gC= / =gM= | 只看 Git 冲突 / 三窗合并当前文件的文本冲突 |
+| =[x= / =]x= | 在源码中循环跳到上一处 / 下一处冲突起始标记，支持次数前缀 |
+| =<leader>gT= | 打开文件时间线，比较 Git 提交和 Vim 撤销记录 |
+| =<leader>gI= / =gB= | 从暂存区 / HEAD 按块恢复编辑区正文，支持可视选区 |
 | =<leader>gh/gm/gt= | 文件历史 / 行 blame / 行内注解开关 |
 | =<leader>gp/ga/gu= | 预览 / stage / undo hunk |
 | =<leader>cc= | 注释当前行或可视范围 |
@@ -829,12 +1208,142 @@ SimpleCC 直接经 SimpleRemote agent 启动，=remote://= buffer 的补全、�
 | =<leader>pr/ps/ph= | 预览重绘 / 切换装饰字符 / 健康检查 |
 | =<leader>pb/pB/pq= | 浏览器预览开关 / 静态渲染一次 / 停掉全部（插件自带服务） |
 | =<leader>pn/pz/pu= | 预览开关：代码行号 / 表格斑马纹 / 链接目标 |
-| =<leader>pvs/pvo/pvi/pvx= | Web/TSX 项目：启动 dev server / 打开浏览器 / 状态 / 停止 |
+| =<leader>pvs/pvo/pvi/pvl/pvx= | Web/TSX 项目启动 dev server / 打开浏览器 / 状态 / 日志 / 停止 |
 | =<leader>tt/tn/tp/tN= | 终端开关 / 新建 / 上一个 / 下一个 |
 | =<leader>tk/tl= | 关闭当前终端 / 列出全部终端会话 |
 | =<leader>tx= | 把当前行 / 可视行发进当前终端会话（REPL 用法） |
 | =<leader>y= | 复制到系统剪贴板 |
 | =<leader>1= … =<leader>0= | 跳到 SimpleLine 显示的 buffer 索引 |
+
+*** 提交前按层审阅 Git 改动
+
+按 =Space gS= 或执行 =:VimrcGitReview staged=，只查看已经放入暂存区的内容。
+按 =Space gR= 或执行 =:VimrcGitReview= 打开完整列表。在 =Space gs= 的
+SimpleGit 状态页也可以使用这两个键，审阅会优先定位光标所在的文件。
+
+例如，暂存 =api.py= 后又修改并保存了一次，接着在 Vim 中继续编辑。打开完整
+列表，按 =/= 输入 =api.py= 并回车。这个文件会出现三次。按 =d= 查看第一组
+差异，再按两次 =]f=，依次核对本次要提交的内容、磁盘上尚未暂存的修改和仍留在
+编辑区的修改。按 =q= 返回列表，保留筛选和当前位置。
+
+| 列表分组 | 命令参数 | 左侧 | 右侧 |
+|-
+| 已暂存 | =staged= | HEAD | 暂存区 |
+| 工作区 | =working= | 暂存区 | 磁盘上的文件 |
+| 未跟踪 | =untracked= | 空 | 磁盘上的新文件 |
+| 未保存 | =unsaved= | 磁盘上的文件 | Vim 编辑区 |
+| 冲突 | =conflict= | Git 索引阶段 2（ours） | Git 索引阶段 3（theirs） |
+
+| 键位 | 功能 |
+|-
+| =Enter= / =d= | 在独立标签页只读对比光标所在项 |
+| 冲突行 =g2= / =g3= | 对比共同基线（索引阶段 1）与我方 / 对方。=[f=、=]f= 保持对比方式 |
+| 冲突行 =m= | 打开文件，从第一处文本冲突开始合并 |
+| =Tab= / =Shift-Tab= | 前后切换分组，跳过空组，循环回到全部 |
+| =/= / =Ctrl-U= | 按路径筛选 / 清空筛选和分组。重命名前后的路径均可查找 |
+| =o= | 回原编辑窗口打开当前文件。用 =Space gR= 回到列表 |
+| =t= | 打开所选文件的只读时间线。按 =q= 退回审阅列表 |
+| =r= | 重新读取 Git 状态和未保存文件，尽量保留当前项 |
+| =q= / =Esc= | 关闭当前对比或审阅面板 |
+| 对比页 =[c= / =]c= | 同一文件内的上一处 / 下一处差异 |
+| 对比页 =[f= / =]f= | 当前列表中的上一项 / 下一项，包括同一文件的不同分组 |
+
+审阅保持 Git 索引和提交不变。可回到 =Space gs= 状态页管理暂存。
+权限变化会标出文件模式，冲突中缺失的一方会标为已删除，缺少共同基线会标为无此文件。
+HEAD、暂存区和冲突版本按扫描时记录的 Git 对象读取，磁盘和编辑区在对比时
+读取。外部操作后按 =r= 刷新。未保存分组来自本仓库已载入、列在缓冲区列表中
+的普通文件，因此可能包含 Git 忽略的文件。
+
+仅用于可信的本地 Git 仓库，支持 linked worktree。后台调用 =git status= 时
+关闭可选索引写入和文件系统监视器，仍会遵循仓库属性和 Git 配置的 clean 过滤器。
+连接 SimpleRemote 工作区时禁用。跳过子模块、符号链接及含控制字符的路径。
+Git 扫描最多显示 1000 项，输出限 4 MiB，含编辑区共最多 2000 项，标题的 =+=
+表示结果可能不完整。只对比小于 5 MiB 的 UTF-8 文本，行数和行长限制同磁盘对比。
+扫描和读取对象的默认超时分别为 10 秒和 5 秒，可用 =g:vimrc_git_scan_timeout=
+和 =g:vimrc_git_diff_timeout= 按毫秒调整。
+
+*** 逐块合并文本冲突
+
+在源码或 SimpleGit 状态页按 =Space gC= 打开冲突列表。先按 =g2= 看我方的改动，
+按 =q= 返回，再用 =g3= 看对方的改动。按 =q= 返回后，用 =m= 打开合并页。
+已在编辑文件时可直接按 =Space gM= 或执行 =:VimrcMerge=，从光标所在的冲突
+或其下方第一块开始。合并页读取当前编辑区，保留已经手工修改的内容。
+
+上面两窗对比当前块，下面显示选择结果和附近正文。比如第一块保留我方，第二块
+先放双方内容再改写，依次按 =o=、=n=、=b=、=e=。手工编辑结束后回到普通模式，
+按 =Enter= 采纳这一块。按 =a= 核对整个文件，确认后再按 =Enter= 写回编辑区。
+
+| 合并页键位 | 操作 |
+|-
+| =[x= / =]x=，=p= / =n= | 循环切换上一块 / 下一块，或只切换待定块 |
+| =o= / =t= | 取我方 / 对方，始终对应冲突标记内第一方和第二方 |
+| =b= / =B= | 保留双方，按我方在先 / 对方在先的顺序拼接 |
+| =c= / =d= | 取共同基线 / 轮换双方、基线与我方、基线与对方。需要块内带基线 |
+| =e= | 手工编辑本块，待定时以双方内容起步。普通模式 =Enter= 采纳，=q= 或 =Esc= 放弃 |
+| =D= / =x= | 删除整个块 / 恢复待定。空白行与删除整块有区别 |
+| =O= / =T= | 为所有待定块选择我方 / 对方，保留已经做出的选择 |
+| =u= / =Ctrl-R= | 撤销 / 重做选择，保留最近 30 次操作 |
+| =a= | 对比原文和结果。=Esc= 或 =q= 返回保留选择，=Enter= 应用到编辑区 |
+| =?= / =q= | 切换帮助 / 退出合并页并放弃草稿。也可用 =:VimrcMergeCancel= 退出 |
+
+允许只处理一部分，待定块原样保留，应用后光标移到下一处未决标记。=Space su=
+可撤回本次应用。=Space sc= 会跳过仍有未决块或合并前已有修改的文件。
+打开过合并页的文件会在 SimpleLine 中提示未决数。用 =Space gC= 回到列表，
+可同时核对 Git 索引状态和各文件的编辑区进度。手工修改正文后旧计数失效。
+合并不会自动写盘、暂存或继续 Git 操作。确认结果后另行保存、暂存，再回到
+冲突列表按 =r= 刷新。变基时请按实际标记和内容判断双方的含义。
+
+支持本地可读写的 UTF-8 普通文件，识别行首完整的 merge、diff3 和 zdiff3
+标记，块内标记宽度须一致且至少 3 个字符。最多 1000 块，文件大小与行长限制
+同磁盘对比。嵌套、残缺或混合行尾会停止预览。删除与修改冲突等没有文本标记
+的情况可用列表对比。确认时会复核源窗口、编辑选项、编辑区版本和磁盘内容。
+
+*** 在文件时间线中找回旧代码
+
+在编辑窗口按 =Space gT= 或执行 =:VimrcTimeline=。Git 仓库内先列出这个文件的
+提交，仓库外直接列出 Vim 撤销记录。=Space fU= 或 =:VimrcTimeline undo=
+直接查看撤销记录，能看到当前版本、保存点和从其他编辑路径分出的记录。
+
+例如，撤销了一段代码后又写了新的实现，想对照之前的写法。按 =Space fU=，
+选中标有“分支”的那一行，按 =Enter=，左侧是当前编辑区，右侧是旧实现。
+要与某次提交比较，按 =q= 返回，在这条记录上按 =m=，再按 =Tab= 切到
+Git 历史，选中提交后按 =Enter=。这时左侧保留刚才标记的版本。
+
+| 键位 | 操作 |
+|-
+| =Enter= / =d= | 用当前编辑区或标记的版本对比所选版本 |
+| =p= | 只看这次变更，左边显示第一父提交中的文件或该撤销分支的上一步 |
+| =m= / =M= | 设置比较基准 / 清除基准。再次标记同一项也可清除 |
+| =Tab= | 在 Git 和撤销记录之间切换，保留基准，清空筛选 |
+| =/= / =Ctrl-U= | 按作者、日期、提交说明、路径、提交号或撤销编号筛选 / 清空筛选 |
+| =r= | 刷新记录并清除基准。编辑区有新改动时请先刷新 |
+| 差异页 =[c= / =]c= | 跳到上一处 / 下一处差异 |
+| 差异页 =[f= / =]f= | 在筛选结果中逐项对比，沿用当前比较方式 |
+| =q= | 从差异页返回列表，再按一次回到原窗口 |
+
+要恢复正文，先清除基准，再用 =Enter= 打开对比。状态栏出现恢复提示后，
+可以按 =x= 只勾选需要的改动块，再按 =a= 检查结果。直接按 =a= 会预览整份正文。
+按 =Enter= 才会把右侧结果应用到原编辑区，=Esc= 取消确认。
+恢复保留当前文件名、行尾策略、BOM 和权限，不写入文件，也不改动暂存区。
+预览后若编辑区、磁盘文件或差异快照发生变化，须重新对比。可用 =Space su=
+撤回本次恢复，包括找回之前尚未保存的编辑。=Space sc= 只允许勾选恢复前干净的文件，
+原先已有修改时请用 =Space fc= 审阅全部内容再决定是否保存。
+
+在 SimpleGit 状态页（=Space gs=）、文件历史（=Space gh=）或分层审阅里也可以
+按 =Space gT=。从这些列表进入时，以磁盘文件为参照，只读比较。要包含未保存内容
+或恢复正文，请从文件的编辑窗口进入。
+
+- Git 历史沿第一父提交追溯，跟随 Git 识别到的重命名，包含已暂存的改名。
+  默认显示最近 200 条记录，=+= 表示还有记录。=g:vimrc_timeline_limit= 对两种
+  历史都生效，最大 1000。Git 历史输出上限 4 MiB，默认超时 10 秒，
+  可用 =g:vimrc_timeline_timeout= 按毫秒调整。
+- 撤销记录来自 Vim 当前保留的撤销树，=#0= 是这棵树能回溯到的起点。读取旧版本时
+  用 =:wundo= 在私有临时目录写一份撤销副本，再用隐藏缓冲区读取，完成后删除。
+  两个版本共用一份副本，原编辑窗口的撤销位置不动。副本写出后若超过 16 MiB，
+  会停止读取并清理。尚未结束的编辑块需先结束编辑再对比。
+- 仅支持可信的本地 UTF-8 普通文件，大小、行数和行长限制同磁盘对比。远程工作区、
+  加密缓冲区、符号链接和受大文件保护的文件不可用。恢复还要求文件已存在、可写、
+  启用撤销且位于项目目录内。已删除的版本只用于对比。
 
 ** 键位提示
 
@@ -881,7 +1390,7 @@ filetypes、rootPatterns、priority 或 initializationOptions 后使用
 
 SimplePreview 独立于 Markdown 预览。进入已有本地项目中的文件后，按
 =Space p v s= 显式运行 =npm run dev=，等 =Space p v i= 显示本机 URL，
-再按 =Space p v o= 打开浏览器；=Space p v x= 停止服务。
+再按 =Space p v o= 打开浏览器。=Space p v l= 查看日志，=Space p v x= 停止服务。
 
 需要 Python 3、已安装依赖的 Web 项目及可用的 dev 脚本。配置不自动安装
 项目依赖，不自动运行脚本或打开页面；仅接受带端口的 loopback URL。
@@ -897,7 +1406,18 @@ SimplePreview 独立于 Markdown 预览。进入已有本地项目中的文件�
 g:simplepreview_command = ['pnpm', 'run', 'dev']
 #+end_src
 
+本地图片或视频可通过 =:VimrcActions 预览本地图片= 或 =:VimrcActions 播放本地视频=
+交给外部 =ffplay=。支持 PNG、JPEG、WebP、BMP 和 MP4、M4V、MOV、MKV、WebM、AVI。
+只对未修改的本地文件显示，实际播放还需要可读文件、POSIX、Python 3 和 =ffplay=。
+播放中可搜索 =停止媒体播放=。浏览动作不会启动项目、播放器或浏览器。
+
 * 检查与排障
+
+=:VimrcHealth!= 按插件列出 21 个诊断入口及 11 个本地后端的检查结果。
+可用 =:echo g:VimrcPluginHealth().simplegit= 单独查看一项。检查只读取安装文件、
+已注册命令和后端路径，支持显式的 =g:*_daemon_path=，不启动后端或连接远程。
+缺少插件、命令未加载、构建缺失分别提示 =:PlugInstall=、=:VimrcReload=、
+=:PlugHook= 或应检查的配置项。需要验证进程和服务状态时，再运行该行的插件命令。
 
 默认检查不需要插件，也不联网：
 
@@ -934,20 +1454,22 @@ SimpleRemote 联合测试已通过；默认检查和已有 =--full= 用法不变
 此入口先严格预检，再从已验证的 SimplePlug 源码用 =cargo build --locked
 --offline= 构建临时 daemon。预检通过后复制到一次性 HOME，构建和测试只使用副本，
 并隔离 XDG 状态。结束时重新核对 ref 和工作树，删除测试副本。Cargo 从
-=PATH= 取得，使用可信的 =CARGO_HOME=（默认调用者的 =~/.cargo=）。
+=PATH= 取得，构建使用可信的 =CARGO_HOME= 与 =RUSTUP_HOME=，
+分别默认指向调用者的 =~/.cargo= 和 =~/.rustup=。
 这个入口不安装其他插件后端，不替代 =simpleremote= 的真正联合测试或原生验收。
 
-回归用固定组合见 [[file:test/snapshots/vim9-local-v2.json][Vim9 本地烟测快照 v2]]；
-[[file:test/snapshots/vim9-local-v1.json][v1]] 保留用于重现旧组合。
+回归用固定组合见 [[file:test/snapshots/vim9-local-v3.json][Vim9 本地烟测快照 v3]]。
+相较 [[file:test/snapshots/vim9-local-v2.json][v2]]，更新了 SimpleEditorConfig 的重读行尾处理、SimpleFinder 的远程搜索
+定位及 SimpleRemote 的异步 Docker 发现。[[file:test/snapshots/vim9-local-v1.json][v1]] 和 v2 仍保留用于重现旧组合。
 它列出 21 个精确提交，供在隔离 HOME 重跑上述烟测，不会改变日常安装或自动更新的版本。
 可以从快照的 =plugins= 字段逐个克隆 =url=，并以 detached HEAD 检出 =commit=；
 不要用已有的日常 HOME。
 
 #+begin_src sh
-./utils/check.sh --pinned-full test/snapshots/vim9-local-v2.json /path/to/private-test-home
+./utils/check.sh --pinned-full test/snapshots/vim9-local-v3.json /path/to/private-test-home
 #+end_src
 
-此快照通过过 Vim 9.2 的本地启动与集成烟测。默认 CI 只校验快照格式和插件清单，
+v3 在 Vim 9.1 下通过本地启动与集成烟测。默认 CI 只校验快照格式和插件清单，
 不下载该组合。快照不是完整联合发布：未覆盖 SimpleRemote 的强制联合回归、
 真实 SSH 或原生终端验收。
 
@@ -965,8 +1487,22 @@ SimpleRemote 联合测试已通过；默认检查和已有 =--full= 用法不变
 - 多窗口/跨标签页大文件恢复、行数/长行阈值、内存增长和手动策略；
 - Markdown 硬换行、范围清理、用户映射所有权与带逗号/空格的恢复目录；
 - 真实 ripgrep 搜索、Unicode、结果上限、超时/取消和 quickfix 所有权；
+- 项目替换的内存与磁盘扫描、逐行选择、冲突拒绝、整批撤回和隐藏文件诊断同步；
+- 改动面板的项目隔离、混合编辑保护、只读对比、选择保存、部分失败和超时响应；
+- Git 分层审阅的暂存与未保存隔离、冲突双方、权限、重命名、跨文件对比和索引保护；
+- 冲突基线对比、三窗合并、真实按键、手工结果、部分合并的保存限制、过期确认和撤回；
+- 文件时间线的首父提交、暂存改名、撤销分支、跨来源对比、恢复与撤回、临时副本清理；
+- 磁盘与 Git 选块恢复、选区预选、纯插删、随机差异重建、空白与大小写、跳转标记和文本属性保留；
 - 配置更新任务的超时/取消、迟到输出、热重载和退出清理；
 - 健康报告、模块加载耗时和重复打开报告；
+- 中英文动作筛选、缩写和模糊查询、最近动作排序、用户键位与 SimplePairs 命令兼容；
+- 问题面板的跨文件跳转、远程连接隔离、异步刷新、过期选择保护及 Unicode 列预览；
+- 符号预览的四种请求、乱序回复、超时与重载、隐藏文件、UTF-16 范围和跳转前复核；
+- 符号重命名的异步输入、取消和迟到响应、跨文件多行编辑、冲突拒绝、差异审阅与整批撤回；
+- 全文和反向选区格式化、整理导入、末尾换行、BOM、CRLF、快照失效与插件清理时的错误提示；
+- Ruff 与 ShellCheck 的参数、标准输入、Unicode 列转换、按规则勾选、冲突拒绝和从问题面板定位；
+- 独立 Vim 进程通过标准输入接收按键，验证异步弹窗关闭后的首键、确认应用、勾选与撤回；
+- 项目任务的参数传递、停止与超时、日志上限、项目路径检查和编译错误跳转；
 - 配置连续 source 两次；
 - simpleremote/2 agent 字节协议、错误码、权限、符号链接和长文件名；
   （传输与端到端集成测试由 beamiter/simpleremote 仓库自带）
@@ -1018,6 +1554,44 @@ set ambiwidth=double
 g:simpleline_nerdfont = 0
 g:simpletree_use_nerdfont = 0
 #+end_src
+
+* 在 Vim 内运行项目测试和构建
+
+把常用命令放进个人配置 =~/.vimrc.local=。例如给这份 vimrc 仓库加一个离线检查，
+再为自己的 Rust 项目各加一个测试和构建任务。下面使用传统 Vimscript 语法。
+
+#+begin_src vim
+let g:vimrc_tasks = get(g:, 'vimrc_tasks', {})
+let g:vimrc_tasks[g:vimrc_root] = {'check': ['./utils/check.sh']}
+let g:vimrc_tasks[resolve(expand('~/src/my-app'))] = {
+      \ 'test': ['cargo', 'test', '--workspace'],
+      \ 'build': ['cargo', 'build']}
+#+end_src
+
+重载配置，打开相应项目的源码，按 =Space tr= 选择任务，输入编号并回车。
+也可以用 =:VimrcTask check= 直接运行，任务名支持 Tab 补全。
+任务在项目根目录后台运行，SimpleLine 显示运行中的任务名。若要测试刚编辑的
+文件，请先保存。任务不会代你写入缓冲区。
+
+| 快捷键 | 命令 | 用法 |
+|-
+| =Space tr= | =:VimrcTask= | 列出本项目任务，输入 0 取消 |
+| =Space tR= | =:VimrcTaskRerun= | 上次任务的根目录、名称和参数均相同时重跑 |
+| =Space tL= | =:VimrcTaskLog= | 查看最近一次输出，停在末行时自动跟随，=q= 关闭 |
+| =Space tX= | =:VimrcTaskStop= | 终止当前任务，保留已经收到的日志 |
+
+在日志中按 =Enter= 可以打开项目目录内的现有文件。支持 =file:line[:col]=、
+Rust 的 =--> file:line:col=、Pyright 的 =file:line:col - error= 和 TypeScript
+的 =file(line,col):=。后两种格式按 UTF-16 换算列，其他格式按字节列处理。
+日志在内存中保留最后 1000 行，每行最多 1024 个字符，截断时标题会提示。
+查看任务输出或从中跳转会保留已有的 quickfix 和位置列表。
+
+每次只运行一个任务，默认超时 10 分钟，可在个人配置设置
+=g:vimrc_task_timeout= 为正整数毫秒数。重载或退出时会停止任务。执行前会按
+当前文件重新确认项目根目录，需与配置中的绝对路径完全一致。任务名支持
+1 到 48 个英文字母、数字、点、冒号、下划线或连字符。命令和各个参数分开传给
+Vim job，不会自动解析 shell 语法，也不会自动加载仓库中的任务定义。
+只为信任的项目配置任务。连接 SimpleRemote 工作区期间禁用本地任务启动。
 
 * 按项目启用保存流程
 

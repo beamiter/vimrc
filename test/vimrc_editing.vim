@@ -222,16 +222,94 @@ unlet g:simplefinder_root_markers
 execute 'source ' .. fnameescape(ROOT .. '/config/plugins.vim')
 assert_equal(markers, g:simplefinder_root_markers)
 
+# Before SimpleLine is built, keep SimpleGit's branch without repeated
+# missing-daemon prompts. A successful build restores the default providers.
+var old_path = $PATH
+var old_home = g:vimrc_context.plugin_home
+var line_home = scratch .. '/line plugins'
+var binary = line_home .. '/simpleline/lib/simpleline-daemon'
+mkdir(fnamemodify(binary, ':h'), 'p')
+g:vimrc_context.plugin_home = line_home
+g:vimrc_context.plugins_enabled = true
+g:vimrc_simpleplug_auto_bootstrap = 0
+$PATH = line_home
+execute 'source ' .. fnameescape(ROOT .. '/config/plugins.vim')
+assert_equal('simplegit', g:simpleline_git_provider)
+assert_equal(0, g:simpletabline_git_status)
+writefile(['#!/bin/sh', 'exit 1'], binary)
+setfperm(binary, 'rwx------')
+doautocmd vimrc_simpleline_git User SimplePlugComplete
+assert_equal('auto', g:simpleline_git_provider)
+assert_equal(1, g:simpletabline_git_status)
+g:simpleline_git_provider = 'daemon'
+g:simpletabline_git_status = 0
+delete(binary)
+doautocmd vimrc_simpleline_git User SimplePlugComplete
+assert_equal('daemon', g:simpleline_git_provider)
+g:simpleline_daemon_path = v:progpath
+doautocmd vimrc_simpleline_git User SimplePlugComplete
+assert_equal(0, g:simpletabline_git_status)
+unlet g:simpleline_git_provider g:simpletabline_git_status g:simpleline_daemon_path
+g:vimrc_context.plugin_home = old_home
+g:vimrc_context.plugins_enabled = false
+$PATH = old_path
+execute 'source ' .. fnameescape(ROOT .. '/config/plugins.vim')
+
+# SimpleEdit's Ctrl-X Ctrl-U provider follows the same settings as UnicodeTab,
+# including a disabled list, mixed-case entries and malformed overrides.
+enew!
+g:loaded_simpleedit = 1
+noautocmd setlocal filetype=julia
+g:VimrcConfigureFiletype()
+assert_equal('simpleedit#UnicodeComplete', &l:completefunc)
+g:simpleedit_unicode_filetypes = []
+g:VimrcConfigureFiletype()
+assert_equal('', &l:completefunc)
+g:simpleedit_unicode_filetypes = 'invalid'
+g:VimrcConfigureFiletype()
+assert_equal('simpleedit#UnicodeComplete', &l:completefunc)
+g:simpleedit_unicode_filetypes = [0, 'PyTHon']
+g:VimrcConfigureFiletype()
+assert_equal('', &l:completefunc)
+setlocal filetype=python
+assert_equal('simpleedit#UnicodeComplete', &l:completefunc)
+VimrcLargeFile on
+assert_equal('', &l:completefunc)
+VimrcLargeFile off
+assert_equal('simpleedit#UnicodeComplete', &l:completefunc)
+setlocal completefunc=UserProvidedComplete
+VimrcLargeFile on
+assert_equal('UserProvidedComplete', &l:completefunc)
+VimrcLargeFile off
+assert_equal('UserProvidedComplete', &l:completefunc)
+g:simpleedit_unicode_filetypes = []
+setlocal completefunc=simpleedit#UnicodeComplete
+g:VimrcConfigureFiletype()
+assert_equal('simpleedit#UnicodeComplete', &l:completefunc, 'explicit user provider')
+unlet g:loaded_simpleedit g:simpleedit_unicode_filetypes
+
 # Compatibility can be installed late, as during one-launch bootstrap. No
 # server is started here: only the plugins' documented mapping boundary is
 # enabled, which is sufficient to exercise ownership and stale-map removal.
 g:loaded_simplecc = 1
 g:loaded_simplepairs = 1
 g:vimrc_context.plugins_ready = true
+command! SimplePairsEnable let b:simplepairs_disable = 0
+command! SimplePairsDisable let b:simplepairs_disable = 1
+command! SimplePairsToggle g:personal_pairs = true
 execute 'source ' .. fnameescape(ROOT .. '/config/compat.vim')
 doautocmd VimEnter
 sleep 10m
 enew!
+SimplePairsDisable
+assert_true(b:simplepairs_disable)
+SimplePairsEnable
+assert_false(b:simplepairs_disable)
+SimplePairsToggle
+assert_true(get(g:, 'personal_pairs', false), 'a custom toggle must survive compatibility setup')
+delcommand SimplePairsEnable
+delcommand SimplePairsDisable
+delcommand SimplePairsToggle
 # The LSP layer also preserves user mappings and releases only its own maps
 # when protection activates; returning to a small file installs them again.
 noautocmd setlocal filetype=rust
@@ -251,6 +329,24 @@ doautocmd User VimrcLargeFileChanged
 assert_equal('<Plug>(simplecc-references)', maparg('gr', 'n'))
 nunmap gd
 nunmap <buffer> K
+# Identical RHS does not transfer ownership to the configuration. Preserve
+# global scope as well as local noremap/silent choices across mode changes.
+nnoremap <buffer> gd <Plug>(simplecc-definition)
+inoremap <buffer> <Tab> <Plug>(simplecc-select-tab)
+nmap gi <Plug>(simplecc-implementation)
+var personal_gd = maparg('gd', 'n', false, true)
+var personal_tab = maparg('<Tab>', 'i', false, true)
+g:VimrcConfigureFiletype()
+assert_equal(0, maparg('gi', 'n', false, true).buffer)
+assert_equal(personal_gd, maparg('gd', 'n', false, true))
+assert_equal(personal_tab, maparg('<Tab>', 'i', false, true))
+VimrcLargeFile on
+assert_equal(personal_gd, maparg('gd', 'n', false, true))
+assert_equal(personal_tab, maparg('<Tab>', 'i', false, true))
+VimrcLargeFile off
+nunmap <buffer> gd
+iunmap <buffer> <Tab>
+nunmap gi
 # Modern keys are local, optional and never replace user bindings.
 command! SimpleCCDefinition echo ''
 command! SimpleCCReferences echo ''

@@ -51,8 +51,9 @@ command! SimpleTree call Called('tree')
 command! SimpleLineToggle g:vimrc_service_line_enabled = !g:vimrc_service_line_enabled
 
 # Even with a discoverable runtime provider, a read must not autoload it.
-writefile(['vim9script', 'g:vimrc_service_plug_loaded = true',
+writefile(['vim9script', 'g:vimrc_service_plug_loaded = true', 'g:vimrc_plug_reads = 0',
   'export def WorkbenchState(): any',
+  '  g:vimrc_plug_reads += 1',
   "  if get(g:, 'vimrc_service_provider_throws', false)",
   "    throw 'fixture provider failure'", '  endif',
   "  return get(g:, 'vimrc_service_plug', {})", 'enddef'], TMP .. '/autoload/simpleplug.vim')
@@ -66,6 +67,7 @@ assert_equal('', Act('simple_plugin_status'), 'older managers keep their own con
 execute 'source ' .. fnameescape(TMP .. '/autoload/simpleplug.vim')
 g:vimrc_service_plug = {known: true, running: false}
 assert_false(Has('simple_plugin_stop'))
+assert_equal(1, g:vimrc_plug_reads, 'one manager snapshot for the entire action list')
 g:vimrc_service_plug = {known: true, running: true, operation: "update\nfixture",
   total: 9, completed: 4, installed: -3, updated: 1000001, errors: 'invalid'}
 snapshot = g:VimrcWorkbenchState()

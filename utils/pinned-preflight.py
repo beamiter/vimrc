@@ -211,12 +211,11 @@ def run_full(snapshot, home, verified):
         build = {**common, "CARGO_TARGET_DIR": str(private / "target")}
         # Do not modify PRIVATE_HOME by initializing Cargo's cache there.
         # The caller chooses a trusted, already populated registry/toolchain.
-        for key in ("CARGO_HOME", "RUSTUP_HOME"):
+        # Cargo can be a rustup proxy. Both defaults need to follow the
+        # caller's HOME, even when neither variable is explicitly exported.
+        for key, default in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")):
             path = os.environ.get(key)
-            if path:
-                build[key] = str(Path(path).resolve())
-        if "CARGO_HOME" not in build:
-            build["CARGO_HOME"] = str(Path.home() / ".cargo")
+            build[key] = str(Path(path).resolve() if path else Path.home() / default)
         subprocess.run(
             ["cargo", "build", "--release", "--locked", "--offline",
              "--bin", "simpleplug-daemon"],

@@ -112,7 +112,14 @@ printf 'vimrc core smoke: OK\n'
 
 # Keep new regression suites isolated and retain verbose diagnostics only when
 # a suite fails; -es alone can otherwise hide a Vim9 compile/runtime error.
-for suite in editing workflow search update plughelp reports native_ide workbench workbench_services save save_ack buffers batch_save remote_reopen; do
+for suite in editing workflow search replace_scan replace_edit replace \
+    rename_plan rename_apply rename_preview rename_keys \
+    format_request format_plan document_preview fix_request fix_preview fix_keys \
+    changes diskdiff selected_save git_status git_diff git_review merge_plan merge merge_keys \
+    timeline_git timeline_undo timeline timeline_keys hunk_plan restore_git restore restore_keys \
+    update plughelp reports native_ide workbench \
+    workbench_services palette problems peek_request peek_target peek tasks \
+    save save_ack buffers batch_save remote_reopen; do
   mkdir -p "$tmp/$suite-home" "$tmp/$suite-state"
   if HOME="$tmp/$suite-home" \
     XDG_STATE_HOME="$tmp/$suite-state" \

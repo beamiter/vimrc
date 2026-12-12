@@ -41,6 +41,36 @@ if filereadable(LOCAL_BEFORE)
   execute 'source ' .. fnameescape(LOCAL_BEFORE)
 endif
 
+# Close the picker while its filter and pending refresh still belong to the
+# current script. Re-sourcing a Vim9 script discards script-local state.
+if exists('*g:VimrcCloseProblems')
+  execute 'call g:VimrcCloseProblems()'
+endif
+if exists('*g:VimrcClosePeek')
+  execute 'call g:VimrcClosePeek()'
+endif
+if exists('*g:VimrcCancelRename')
+  execute 'call g:VimrcCancelRename()'
+endif
+if exists('*g:VimrcCancelDocument')
+  execute 'call g:VimrcCancelDocument()'
+endif
+if exists('*g:VimrcCloseMerge')
+  execute 'call g:VimrcCloseMerge()'
+endif
+if exists('*g:VimrcCancelReplace')
+  execute 'call g:VimrcCancelReplace()'
+endif
+if exists('*g:VimrcCloseChanges')
+  execute 'call g:VimrcCloseChanges()'
+endif
+if exists('*g:VimrcCloseTimeline')
+  execute 'call g:VimrcCloseTimeline()'
+endif
+if exists('*g:VimrcCloseGitReview')
+  execute 'call g:VimrcCloseGitReview()'
+endif
+
 if !exists('g:mapleader')
   g:mapleader = ' '
 endif
@@ -112,9 +142,39 @@ for module in [
   'workflow.vim',
   'buffers.vim',
   'save.vim',
+  'selected_save.vim',
+  'diskdiff.vim',
+  'git_status.vim',
+  'git_diff.vim',
+  'git_review.vim',
   'search.vim',
+  'replace_scan.vim',
+  'replace_edit.vim',
+  'replace.vim',
+  'changes.vim',
   'remote.vim',
   'workbench.vim',
+  'tasks.vim',
+  'source_preview.vim',
+  'problems.vim',
+  'peek_request.vim',
+  'format_request.vim',
+  'fix_request.vim',
+  'peek_target.vim',
+  'peek.vim',
+  'rename_plan.vim',
+  'rename_preview.vim',
+  'hunk_plan.vim',
+  'hunk_review.vim',
+  'document_preview.vim',
+  'merge_plan.vim',
+  'merge.vim',
+  'restore_git.vim',
+  'restore.vim',
+  'timeline_git.vim',
+  'timeline_undo.vim',
+  'timeline.vim',
+  'palette.vim',
   'mappings.vim',
   'update.vim',
 ]
@@ -133,6 +193,33 @@ for module in [
   elseif module ==# 'search.vim'
         && exists('*g:VimrcConfigureSearch') == 1
     execute 'call g:VimrcConfigureSearch()'
+  elseif module ==# 'replace_scan.vim'
+        && exists('*g:VimrcConfigureReplaceScan') == 1
+    execute 'call g:VimrcConfigureReplaceScan()'
+  elseif module ==# 'tasks.vim'
+        && exists('*g:VimrcConfigureTasks') == 1
+    execute 'call g:VimrcConfigureTasks()'
+  elseif module ==# 'peek_request.vim'
+        && exists('*g:VimrcConfigurePeekRequest') == 1
+    execute 'call g:VimrcConfigurePeekRequest()'
+  elseif module ==# 'format_request.vim'
+        && exists('*g:VimrcConfigureFormatRequest') == 1
+    execute 'call g:VimrcConfigureFormatRequest()'
+  elseif module ==# 'fix_request.vim'
+        && exists('*g:VimrcConfigureFixRequest') == 1
+    execute 'call g:VimrcConfigureFixRequest()'
+  elseif module ==# 'git_status.vim'
+        && exists('*g:VimrcConfigureGitScan') == 1
+    execute 'call g:VimrcConfigureGitScan()'
+  elseif module ==# 'git_diff.vim'
+        && exists('*g:VimrcConfigureGitDiff') == 1
+    execute 'call g:VimrcConfigureGitDiff()'
+  elseif module ==# 'restore_git.vim'
+        && exists('*g:VimrcConfigureRestoreGit') == 1
+    execute 'call g:VimrcConfigureRestoreGit()'
+  elseif module ==# 'timeline_git.vim'
+        && exists('*g:VimrcConfigureTimelineGit') == 1
+    execute 'call g:VimrcConfigureTimelineGit()'
   elseif module ==# 'update.vim'
         && exists('*g:VimrcConfigureUpdates') == 1
     execute 'call g:VimrcConfigureUpdates()'

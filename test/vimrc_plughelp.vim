@@ -22,7 +22,17 @@ def Git(arguments: list<string>): list<string>
 enddef
 
 def Generate()
-  execute 'silent helptags ' .. fnameescape(DOC)
+  # Early Vim 9.1 cannot glob an absolute :helptags path containing an
+  # apostrophe. Keep that path for the checkout, cache and :help assertions.
+  var previous = chdir(DOC)
+  if empty(previous)
+    throw 'Cannot enter help fixture directory: ' .. DOC
+  endif
+  try
+    silent helptags .
+  finally
+    chdir(previous)
+  endtry
 enddef
 
 def Reset()

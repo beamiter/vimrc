@@ -1,0 +1,200 @@
+vim9script
+
+var recent: list<string> = []
+
+# Keep the picker out of the window layout and out of SimpleFinder's search
+# history. Filter a fixed snapshot locally, then dispatch by ID in the source.
+def ClosePalette()
+  if has('popupwin')
+    for id in popup_list()
+      if getwinvar(id, 'vimrc_actions', false)
+        popup_close(id)
+      endif
+    endfor
+  endif
+enddef
+
+def Source(): list<any>
+  return [win_getid(), bufnr(), bufname(), b:changedtick, line('.'), col('.')]
+enddef
+
+# Read direct Normal mappings once per opening, including local overrides.
+# Never evaluate an expression or guess what an arbitrary <Plug> chain does.
+def Shortcuts(): dict<string>
+  var hints: dict<string> = {}
+  for m in maplist()
+    if m.expr || !and(m.mode_bits, 1) || m.lhs =~? '^<\%(Plug\|SNR\)>' || m.rhs !~# '^<Cmd>.*<CR>$'
+      continue
+    endif
+    var active = maparg(m.lhs, 'n', false, true)
+    if empty(active) || active.expr || active.rhs !=# m.rhs
+      continue
+    endif
+    var key = trim(substitute(m.lhs, '<Space>', 'Space ', 'g'))
+    if strdisplaywidth(key) <= 11
+        && (!has_key(hints, m.rhs) || strdisplaywidth(key) < strdisplaywidth(hints[m.rhs]))
+      hints[m.rhs] = key
+    endif
+  endfor
+  return hints
+enddef
+
+def Remember(action: string)
+  filter(recent, (_, previous) => previous !=# action)
+  insert(recent, action)
+  if len(recent) > 5
+    remove(recent, -1)
+  endif
+enddef
+
+def ExactScore(row: dict<any>, raw: string, query: string): number
+  if row.id ==# query
+    return 4
+  elseif row.command ==# query
+    return 3
+  elseif row.hint ==# raw
+    return 2
+  elseif strlen(query) >= 2 && index(row.initials, query) >= 0
+    return 1
+  endif
+  return 0
+enddef
+
+# Fuzzy matching stays within one field, never stitching together unrelated fragments.
+def FuzzyMatch(row: dict<any>, words: list<string>): bool
+  row.fuzzy = 0
+  row.score = 0
+  for word in words
+    if stridx(row.search, word) >= 0
+      continue
+    endif
+    var scores = matchfuzzypos(row.fields, word)[2]
+    if empty(scores)
+      return false
+    endif
+    row.fuzzy += 1
+    row.score += max(scores)
+  endfor
+  return true
+enddef
+
+def Render(id: number, menu: dict<any>)
+  var raw = trim(menu.query)
+  var query = tolower(raw)
+  var rows = copy(menu.all)
+  if !empty(query)
+    var words = split(query)
+    for word in words
+      filter(rows, (_, row) => stridx(row.search, word) >= 0)
+    endfor
+    # Vim's stable sort retains recent and catalog order for equal matches.
+    if empty(rows)
+      rows = filter(copy(menu.all), (_, row) => FuzzyMatch(row, words))
+      sort(rows, (a, b) => a.fuzzy == b.fuzzy ? b.score - a.score : a.fuzzy - b.fuzzy)
+    else
+      for row in rows
+        row.score = ExactScore(row, raw, query)
+      endfor
+      sort(rows, (a, b) => b.score - a.score)
+    endif
+  endif
+  menu.rows = rows
+  var heading = empty(menu.query) ? '输入搜索  ↑↓ 选择  Enter 执行  Esc 取消' : '> ' .. menu.query
+  popup_setoptions(id, {title: printf(' Simple  %d/%d  %s ', len(rows), len(menu.all), heading)})
+  popup_settext(id, empty(rows) ? ['无匹配动作，按 Ctrl-U 清空搜索'] : mapnew(rows, (_, row) => row.display))
+  win_execute(id, 'call cursor(1, 1)')
+enddef
+
+def HandleKey(menu: dict<any>, id: number, key: string): bool
+  if key ==# "\<Esc>"
+    ClosePalette()
+  elseif key ==# "\<CR>" || key ==# "\<kEnter>"
+    var selected = line('.', id) - 1
+    if selected >= 0 && selected < len(menu.rows)
+      var action = menu.rows[selected].id
+      ClosePalette()
+      if menu.source !=# Source()
+        g:VimrcWarn('源窗口或内容已变化，请重新打开动作面板')
+        return true
+      endif
+      try
+        if g:VimrcWorkbenchAction(action)
+          Remember(action)
+        endif
+      catch
+        g:VimrcWarn(substitute(v:exception, '^\[vimrc\] ', '', ''))
+      endtry
+    endif
+  elseif index(["\<Down>", "\<C-N>", "\<Tab>"], key) >= 0
+    popup_filter_menu(id, "\<Down>")
+  elseif index(["\<Up>", "\<C-P>", "\<S-Tab>"], key) >= 0
+    popup_filter_menu(id, "\<Up>")
+  elseif key ==# "\<Home>" || key ==# "\<End>"
+    win_execute(id, key ==# "\<Home>" ? 'call cursor(1, 1)' : "call cursor(line('$'), 1)")
+  else
+    if key ==# "\<BS>" || key ==# "\<C-H>" || key ==# "\<Del>"
+      menu.query = strcharpart(menu.query, 0, max([0, strchars(menu.query) - 1]))
+    elseif key ==# "\<C-W>"
+      menu.query = substitute(menu.query, '\S*\s*$', '', '')
+    elseif key ==# "\<C-U>"
+      menu.query = ''
+    elseif key =~# '^[[:print:]]$' && strchars(menu.query) < 80
+      menu.query ..= key
+    else
+      return true
+    endif
+    Render(id, menu)
+  endif
+  return true
+enddef
+
+def OpenPalette(query: string)
+  if !has('popupwin')
+    g:VimrcWarn('当前 Vim 不支持弹窗，请使用 :VimrcAction 和 Tab 补全')
+    return
+  endif
+  ClosePalette()
+  var actions = g:VimrcWorkbenchActions()
+  if empty(actions)
+    g:VimrcWarn('当前没有可用的工作台动作')
+    return
+  endif
+  var hints = Shortcuts()
+  var rows: list<dict<any>> = []
+  for entry in actions
+    var command = trim(entry.command .. ' ' .. entry.argument)
+    var hint = get(hints, '<Cmd>VimrcAction ' .. entry.id .. '<CR>', '')
+    # Sending requires the workbench's workspace-aware terminal routing.
+    if empty(hint) && entry.id !=# 'simple_terminal_send_line'
+      hint = get(hints, '<Cmd>' .. command .. '<CR>', '')
+    endif
+    var fields = [entry.id, entry.label, entry.title, command]
+    var initials = [tolower(substitute(entry.command, '\C[^A-Z]', '', 'g'))]
+    if entry.command =~# '^Simple'
+      add(initials, initials[0][1 :])
+    endif
+    var rank = index(recent, entry.id)
+    add(rows, {
+      id: entry.id, command: tolower(command), fields: fields, initials: initials,
+      hint: hint, search: tolower(join(fields + initials + [hint])),
+      priority: rank < 0 ? len(recent) : rank,
+      display: trim(printf('%s %-28S  %-30S  %s', rank < 0 ? ' ' : '*', entry.label, command, hint), ' ', 2),
+    })
+  endfor
+  sort(rows, (a, b) => a.priority - b.priority)
+  var menu = {
+    all: rows, source: Source(), rows: [],
+    query: substitute(strcharpart(query, 0, 80), '[[:cntrl:]]', ' ', 'g'),
+  }
+  var width = max([1, min([75, &columns - 5])])
+  var id = popup_menu([''], {
+    minwidth: width, maxwidth: width, maxheight: max([1, min([16, &lines - 5])]),
+    filter: function(HandleKey, [menu]), mapping: false, drag: false,
+  })
+  setwinvar(id, 'vimrc_actions', true)
+  Render(id, menu)
+enddef
+
+# A pending popup must not retain a filter from the old script after reload.
+ClosePalette()
+command! -nargs=* VimrcActions call OpenPalette(<q-args>)

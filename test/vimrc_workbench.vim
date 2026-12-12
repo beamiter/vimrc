@@ -139,7 +139,15 @@ command! SimpleMarkdown call Called('markdown')
 command! SimpleWhichKey call Called('keys')
 
 var capabilities = g:VimrcWorkbenchCapabilities()
-assert_equal(39, len(capabilities), 'Markdown stays hidden; cached errors add three focused actions')
+assert_equal(49, len(capabilities), 'named source in a Git repository')
+assert_true(index(capabilities, 'simple_restore_index') >= 0)
+assert_true(index(capabilities, 'simple_restore_head') >= 0)
+assert_equal(-1, index(capabilities, 'simple_restore_disk'))
+assert_true(index(capabilities, 'simple_timeline') >= 0)
+assert_true(index(capabilities, 'simple_timeline_undo') >= 0)
+assert_true(index(capabilities, 'simple_replace') >= 0)
+assert_true(index(capabilities, 'simple_changes') >= 0)
+assert_equal(-1, index(capabilities, 'simple_disk_diff'))
 assert_equal(-1, index(capabilities, 'rename'), 'typed rename must not become a prompt')
 assert_true(index(capabilities, 'simple_rename') >= 0)
 
@@ -164,7 +172,7 @@ for entry in NAVIGATION
   execute 'command! ' .. entry.command .. ' call Called(' .. string(entry.id) .. ')'
 endfor
 
-assert_equal(['simple_git_status', 'simple_git_diff', 'simple_git_hunk'],
+assert_equal(['simple_git_status', 'simple_git_review', 'simple_git_review_staged', 'simple_git_diff', 'simple_git_hunk'],
   getcompletion('VimrcAction simple_git_', 'cmdline'))
 for [action, expected] in [
     ['simple_recent', 'recent'], ['simple_tree_toggle', 'tree-local'],

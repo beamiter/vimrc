@@ -12,6 +12,29 @@ g:vimrc_compat_timer = -1
 const COMPLETION_ENTER =
       'pumvisible() ? simplecc#SelectEnterKey() : simplepairs#Enter()'
 
+# Some SimplePairs versions define :let commands in a vim9script, which
+# fails with E1126 on invocation. Replace only the three exact legacy bodies.
+# Never evaluate the output of :command, or override a newer/user definition.
+def RepairPairCommands()
+  if !exists('g:loaded_simplepairs')
+    return
+  endif
+  for [suffix, value] in items({
+    Enable: '0', Disable: '1', Toggle: "!get(b:, 'simplepairs_disable', 0)",
+  })
+    var name = 'SimplePairs' .. suffix
+    var assignment = 'b:simplepairs_disable = ' .. value
+    if exists(':' .. name) == 2
+      for row in split(execute('command ' .. name), "\n")
+        if substitute(row, '^\s*' .. name .. '\s\+0\s\+', '', '') ==# 'let ' .. assignment
+          execute 'command! ' .. name .. ' ' .. assignment
+          break
+        endif
+      endfor
+    endif
+  endfor
+enddef
+
 # ============================================================================
 # 插件兼容层
 # ============================================================================
@@ -101,9 +124,14 @@ enddef
 augroup vimrc_plugin_compat_boot
   autocmd!
   if C.plugins_ready
+    autocmd SourcePost */plugin/simplepairs.vim call RepairPairCommands()
     autocmd VimEnter * ++once call SchedulePluginCompatibility()
   endif
 augroup END
+
+if C.plugins_ready
+  RepairPairCommands()
+endif
 
 if !C.plugins_ready
   augroup vimrc_plugin_compat
