@@ -1,6 +1,12 @@
-.PHONY: check defcompile test mappings nomappings perf replace julia-quotes
+.PHONY: check defcompile test mappings nomappings perf replace julia-quotes surround vim-multi
 
-check: defcompile test mappings nomappings perf replace julia-quotes
+check: defcompile test mappings nomappings perf replace julia-quotes surround
+
+surround:
+	vim -N -u NONE -n -i NONE -es -S tests/surround.vim
+
+vim-multi:
+	SIMPLEPAIRS_TEST_MULTI=1 vim -N -u NONE -n -i NONE -es -S tests/surround.vim
 
 defcompile:
 	vim -N -u NONE -n -i NONE -es -S tests/defcompile.vim

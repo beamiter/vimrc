@@ -10,6 +10,20 @@ without pairing, skipping, or paired deletion, preserving replaced source text.
 :SimplePairsToggle      Toggle the current buffer.
 :SimplePairsHealth      Show current state.
 
+                                                *:SimplePairsSurround*
+:[range]SimplePairsSurround [pair]
+        Wrap active SimpleMulti selections or the word under the cursor.
+        Pass a bracket, quote or full pair, e.g. ] or []. Without an
+        argument press a delimiter, or Escape to cancel. This action also
+        accepts <>, （）, 【】, 《》, 「」, 『』, “” and ‘’.
+
+        Map <Plug>(simplepairs-surround) in Normal or Visual mode to
+        prompt for the pair. Characterwise selections can cross lines.
+        A linewise range is wrapped once after the first line's indentation.
+        A block wraps the text on each intersecting line, including whole
+        tabs and wide characters, without padding short lines. One undo
+        restores the original text. The registers are preserved.
+
                                                         *simplepairs-mappings*
 By default simplepairs maps eleven insert-mode keys: ( [ { " ' ` ) ] } <BS>
 and <CR>.  Each is installed only if nothing is mapped to it already and its

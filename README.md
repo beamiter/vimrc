@@ -17,6 +17,24 @@ installed -- so one key can be moved without giving up the other ten. Set
 `:SimplePairsEnable`, `:SimplePairsDisable` and `:SimplePairsToggle` control
 the current buffer.
 
+## Surround existing text
+
+`:SimplePairsSurround ]` wraps the word under the cursor in square brackets.
+Either end or the whole pair works. Omit the argument to press one key, or
+press Escape to cancel. Brackets, quotes, backticks, angle brackets and
+Chinese punctuation such as `“”` and `【】` are supported.
+
+```vim
+nmap <leader>sa <Plug>(simplepairs-surround)
+xmap <leader>sa <Plug>(simplepairs-surround)
+```
+
+In Visual mode, wrap a character range, a group of lines or each row of a
+block. In Normal mode, active SimpleMulti selections take priority over the
+word under the cursor. An empty vertical cursor inserts both delimiters.
+One undo removes the whole change. No registers or default mappings are used
+by this action. Run `make vim-multi` to test with a sibling SimpleMulti checkout.
+
 `g:simplepairs_disabled_filetypes` defaults to help, quickfix, terminal and the
 simple* UI buffers. Configuration is type-checked at load and again on each
 expression mapping, so a later malformed assignment cannot break insert mode.

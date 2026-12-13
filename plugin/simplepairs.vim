@@ -40,10 +40,14 @@ g:simplepairs_disabled_filetypes = Filetypes(
   get(g:, 'simplepairs_disabled_filetypes', DEFAULT_DISABLED_FILETYPES),
   DEFAULT_DISABLED_FILETYPES)
 
-command! SimplePairsEnable let b:simplepairs_disable = 0
-command! SimplePairsDisable let b:simplepairs_disable = 1
-command! SimplePairsToggle let b:simplepairs_disable = !get(b:, 'simplepairs_disable', 0)
+command! SimplePairsEnable b:simplepairs_disable = 0
+command! SimplePairsDisable b:simplepairs_disable = 1
+command! SimplePairsToggle b:simplepairs_disable = !get(b:, 'simplepairs_disable', 0)
 command! SimplePairsHealth simplepairs#Health()
+command! -range -nargs=? SimplePairsSurround simplepairs#Surround(<q-args>, <range> == 0 ? 0 : <line1>, <line2>)
+
+nnoremap <silent> <Plug>(simplepairs-surround) <ScriptCmd>simplepairs#Surround()<CR>
+xnoremap <silent> <Plug>(simplepairs-surround) <ScriptCmd>simplepairs#Surround()<CR>
 
 # Every key simplepairs would take has a <Plug> target, defined whether or not
 # the defaults are installed.  Without them the only control a user had over

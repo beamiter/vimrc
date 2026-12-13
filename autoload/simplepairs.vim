@@ -115,6 +115,148 @@ def DisableReason(): string
   return ''
 enddef
 
+# These are explicit surrounds only. Angle brackets, for example, should
+# never turn an ordinary comparison into a pair in Insert mode.
+const SURROUNDS = extendnew(PAIRS, {'<': '>', '（': '）', '【': '】', '《': '》',
+  '「': '」', '『': '』', '“': '”', '‘': '’'})
+
+def ReadPair(argument: string): list<string>
+  var key = argument
+  if key ==# ''
+    try
+      echo '[SimplePairs] Surround with…'
+      key = getcharstr()
+    catch /^Vim:Interrupt$/
+      return []
+    finally
+      echo ''
+    endtry
+  endif
+  for [left, right] in items(SURROUNDS)
+    if key ==# left || key ==# right || key ==# left .. right
+      return [left, right]
+    endif
+  endfor
+  if key !=# "\<Esc>" && key !=# "\<C-c>"
+    echo '[SimplePairs] Choose a bracket or quote'
+  endif
+  return []
+enddef
+
+def WrapWord(pair: list<string>)
+  var word = expand('<cword>')
+  if word !~# '^\k\+$'
+    return
+  endif
+  var text = getline('.')
+  var hit = matchstrpos(text, '\C\V\<' .. escape(word, '\') .. '\>',
+    max([0, col('.') - strlen(word)]), 1)
+  # <cword> can refer to the next word when the cursor is on whitespace.
+  if hit[1] >= 0 && hit[1] < col('.') && col('.') <= hit[2]
+    setline('.', strpart(text, 0, hit[1]) .. pair[0] .. word .. pair[1] .. strpart(text, hit[2]))
+    cursor(line('.'), hit[1] + strlen(pair[0]) + 1)
+  endif
+enddef
+
+def WrapBlock(pair: list<string>, a: list<number>, bpos: list<number>)
+  var a_cols = virtcol(a[1 : 2], true)
+  var b_cols = virtcol(bpos[1 : 2], true)
+  var left = min([a_cols[0], b_cols[0]])
+  var right = max([a_cols[1], b_cols[1]])
+  if &selection ==# 'exclusive' && a_cols[0] != b_cols[0]
+    right = max([a_cols[0], b_cols[0]]) - 1
+  endif
+  # Work in display cells, then round the edges out to whole glyphs. Do not
+  # pad a short line or replace a tab with spaces to manufacture a rectangle.
+  var joined = false
+  for lnum in range(a[1], bpos[1])
+    if left >= virtcol([lnum, '$'])
+      continue
+    endif
+    var text = getline(lnum)
+    var start = virtcol2col(0, lnum, left) - 1
+    var stop = virtcol2col(0, lnum, right) - 1
+    if start < 0 || stop < start
+      continue
+    endif
+    stop += strlen(matchstr(text, '.', stop))
+    if joined
+      undojoin
+    endif
+    setline(lnum, strpart(text, 0, start) .. pair[0]
+      .. strpart(text, start, stop - start) .. pair[1] .. strpart(text, stop))
+    joined = true
+  endfor
+enddef
+
+def WrapRegion(pair: list<string>, first: number, last: number, live: bool)
+  var a = getpos(live ? 'v' : "'<")
+  var bpos = getpos(live ? '.' : "'>")
+  var kind = live ? mode() : visualmode()
+  if a[1] > bpos[1] || (a[1] == bpos[1] && a[2] > bpos[2])
+    [a, bpos] = [bpos, a]
+  endif
+  if !live && (a[1] != first || bpos[1] != last || kind ==# '')
+    a = [0, first, 1, 0]
+    bpos = [0, last, 1, 0]
+    kind = 'V'
+  endif
+  if a[1] < 1 || bpos[1] > line('$')
+    return
+  endif
+  if live
+    execute "normal! \<Esc>"
+  endif
+  if kind ==# "\<C-v>"
+    WrapBlock(pair, a, bpos)
+    return
+  endif
+  var head = getline(a[1])
+  var tail = getline(bpos[1])
+  var start = kind ==# 'V' ? strlen(matchstr(head, '^\s*')) : min([strlen(head), a[2] - 1])
+  var stop = kind ==# 'V' ? strlen(tail) : min([strlen(tail), bpos[2] - 1])
+  if stop < strlen(tail) && (&selection !=# 'exclusive' || a[1 : 2] == bpos[1 : 2])
+    stop += strlen(matchstr(tail, '.', stop))
+  endif
+  if start < 0 || stop < 0
+    return
+  endif
+  if a[1] == bpos[1]
+    setline(a[1], strpart(head, 0, start) .. pair[0] .. strpart(head, start, stop - start)
+      .. pair[1] .. strpart(head, stop))
+  else
+    setline(a[1], strpart(head, 0, start) .. pair[0] .. strpart(head, start))
+    undojoin
+    setline(bpos[1], strpart(tail, 0, stop) .. pair[1] .. strpart(tail, stop))
+  endif
+  cursor(a[1], start + strlen(pair[0]) + 1)
+enddef
+
+export def Surround(argument: string = '', first: number = 0, last: number = 0)
+  if Disabled()
+    return
+  endif
+  var live = index(['v', 'V', "\<C-v>"], mode()) >= 0
+  var origin = [win_getid(), bufnr(), b:changedtick, line('.'), col('.')]
+  var multi = !live && first == 0 && exists('*simplemulti#Surround')
+    && !empty(simplemulti#Summary())
+  var before = multi ? simplemulti#GetState().items : []
+  var pair = ReadPair(argument)
+  if empty(pair) || origin != [win_getid(), bufnr(), b:changedtick, line('.'), col('.')]
+      || Disabled()
+    return
+  endif
+  if live || first > 0
+    WrapRegion(pair, first, last, live)
+  elseif multi
+    if before == simplemulti#GetState().items
+      simplemulti#Surround(pair[0], pair[1])
+    endif
+  else
+    WrapWord(pair)
+  endif
+enddef
+
 # Everything Open() decides about the text behind the cursor, it decides from
 # the last few characters of it, so it works from a bounded tail and never from
 # the whole prefix.  Four separate costs grew with the length of that prefix,
