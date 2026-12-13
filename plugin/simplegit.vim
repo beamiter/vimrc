@@ -118,6 +118,8 @@ command! SimpleGitBlameLine simplegit#BlameLine()
 command! SimpleGitToggleLineBlame simplegit#ToggleLineBlame()
 command! SimpleGitHistory simplegit#History()
 command! SimpleGitLog simplegit#Log()
+command! -nargs=* SimpleGitPickStatus simplegit#PickStatus(<q-args>)
+nnoremap <silent> <Plug>(simplegit-pick-status) <Cmd>SimpleGitPickStatus<CR>
 command! SimpleGitStatus simplegit#Status()
 command! SimpleGitStageAll simplegit#StageAll()
 command! SimpleGitUnstageAll simplegit#UnstageAll()

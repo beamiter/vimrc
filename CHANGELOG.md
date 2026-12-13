@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Search repository changes by path and state with `:SimpleGitPickStatus`.
+
 ### Search and preview hunks
 
 - `:SimpleGitPickHunk [query]` opens a searchable current-file diff in

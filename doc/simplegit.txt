@@ -133,6 +133,13 @@ COMMANDS                                                   *simplegit-commands*
   refresh has answered, the jump is queued and runs as soon as it does, rather
   than being lost.
 
+                                                      *:SimpleGitPickStatus*
+:SimpleGitPickStatus [query]                   *<Plug>(simplegit-pick-status)*
+        Search local Git status in SimpleFinder by path, status code or
+        keyword (staged, modified, conflict, untracked, renamed, deleted).
+        Preview and open available files without changing the index.
+        Use :SimpleGitStatus for remote repositories.
+
 :SimpleGitPickHunk [query]                               *:SimpleGitPickHunk*
   Browse this file's unstaged changes with SimpleFinder. Search by hunk
   type (add, change, delete), counts or first nonblank added/removed text.

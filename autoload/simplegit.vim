@@ -3237,6 +3237,11 @@ def OnStatus(ctx: dict<any>, ev: dict<any>)
     endif
   endif
 
+  if has_key(ctx, 'pick_query')
+    ShowStatusPicker(entries, root, ctx.pick_query)
+    return
+  endif
+
   var target_bufnr = OpenScratch(STATUS_BUF, height)
   var landed_generation = get(ctx, 'status_generation', 0)
   if landed_generation > 0
@@ -3633,6 +3638,66 @@ def StatusOpen(diff_it: bool)
   execute 'edit ' .. fnameescape(full)
   if diff_it
     Diff('')
+  endif
+enddef
+
+def ShowStatusPicker(entries: list<any>, root: string, query: string)
+  if empty(root) || !isdirectory(root)
+    Warn('the daemon did not report a local repository root')
+    return
+  endif
+  var rows: list<dict<any>> = []
+  for entry in entries
+    if !ValidStatusEntry(entry) || empty(entry.path)
+      continue
+    endif
+    var xy = entry.xy
+    var label = xy ==# '??' ? 'untracked' : xy =~# '^u' ? 'conflict'
+      : trim((xy[0] =~# '[A-Z]' ? 'staged ' : '') .. (xy[1] =~# '[A-Z]' ? 'modified' : ''))
+    var path = JoinPath(root, entry.path)
+    var name = strtrans(entry.path)
+    var orig = get(entry, 'orig', '')
+    if type(orig) == v:t_string && !empty(orig)
+      name ..= ' ← ' .. strtrans(orig)
+      label ..= ' renamed'
+    endif
+    if xy =~# 'D'
+      label ..= ' deleted'
+    endif
+    add(rows, {path: path, display: printf('%s  %s  %s', xy, label, name)})
+  endfor
+  if empty(rows)
+    echo '[SimpleGit] Working tree clean'
+    return
+  endif
+  simplefinder#Pick({title: 'Git status', query: query, items: rows,
+    Accept: (row, verb) => {
+      if !filereadable(row.path)
+        Warn('file is no longer available')
+      elseif index(['edit', 'split', 'vsplit', 'tabedit'], verb) >= 0
+        # A status row describes the worktree. Opening the current file
+        # again with :edit can discard its local state or refuse unsaved text.
+        if verb !=# 'edit' || expand('%:p') !=# row.path
+          execute verb .. ' ' .. fnameescape(row.path)
+        endif
+      endif
+    }})
+enddef
+
+export def PickStatus(query: string = '')
+  if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
+    Warn('SimpleGitPickStatus requires SimpleFinder')
+    return
+  endif
+  var dir = CurrentBufferDir()
+  if IsRemotePath(dir)
+    Warn('use :SimpleGitStatus for remote repositories')
+    return
+  endif
+  var context = InitialStatusContext(dir)
+  context.pick_query = query
+  if !Dispatch({type: 'status', path: dir}, context)
+    Warn('daemon unavailable; run ./install.sh')
   endif
 enddef
 
