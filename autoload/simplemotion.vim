@@ -242,6 +242,46 @@ export def FindTargets(text: string, all_windows: bool = true): list<dict<any>>
   return targets
 enddef
 
+export def SelectionTargets(): list<dict<any>>
+  var maximum = MaxTargets()
+  if maximum == 0 || !exists('*simplemulti#SelectionSnapshot') || !exists('*simplemulti#FocusAt')
+    return []
+  endif
+  var targets: list<dict<any>> = []
+  var snapshots: dict<dict<any>> = {}
+  for info in getwininfo()
+    if info.tabnr != tabpagenr() || !JumpableBuffer(info.bufnr)
+      continue
+    endif
+    if !has_key(snapshots, info.bufnr)
+      snapshots[info.bufnr] = simplemulti#SelectionSnapshot(info.bufnr)
+    endif
+    var snap = snapshots[info.bufnr]
+    if empty(snap)
+      continue
+    endif
+    var visible: dict<bool> = {}
+    for lnum in VisibleLines(info.winid, info.topline, info.botline)
+      visible[lnum] = true
+    endfor
+    for span in snap.items
+      if !has_key(visible, span.lnum)
+        continue
+      endif
+      probed += 1
+      var screen = screenpos(info.winid, span.lnum, span.col)
+      if get(screen, 'row', 0) > 0 && get(screen, 'col', 0) > 0
+        add(targets, {winid: info.winid, bufnr: info.bufnr, lnum: span.lnum,
+          col: span.col, revision: snap.revision})
+        if len(targets) >= maximum
+          return targets
+        endif
+      endif
+    endfor
+  endfor
+  return targets
+enddef
+
 export def LineTargets(direction: string): list<dict<any>>
   var info = getwininfo(win_getid())[0]
   var current = line('.')
@@ -438,6 +478,8 @@ def TargetValid(target: dict<any>): bool
   return !empty(info) && info[0].tabnr == tabpagenr()
     && info[0].bufnr == target.bufnr
     && getbufvar(target.bufnr, 'changedtick', -1) == target.tick
+    && (!has_key(target, 'revision')
+      || target.revision == getbufvar(target.bufnr, 'simplemulti_revision', 0))
 enddef
 
 def GoToTarget(target: dict<any>)
@@ -445,7 +487,11 @@ def GoToTarget(target: dict<any>)
     return
   endif
   if win_getid() == target.winid && TargetValid(target)
-    cursor(target.lnum, target.col)
+    if has_key(target, 'revision')
+      simplemulti#FocusAt(target.lnum, target.col, target.revision)
+    else
+      cursor(target.lnum, target.col)
+    endif
   endif
 enddef
 
@@ -459,6 +505,8 @@ export def Jump(kind: string)
     targets = FindTargets(needle, true)
   elseif kind ==# 'down' || kind ==# 'up'
     targets = LineTargets(kind)
+  elseif kind ==# 'selections'
+    targets = SelectionTargets()
   else
     return
   endif

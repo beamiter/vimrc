@@ -8,6 +8,12 @@ The plugin exposes `<Plug>(simplemotion-overwin-f2)`,
 untouched. It operates on displayed Vim buffers, so local and SimpleRemote
 buffers behave identically.
 
+With SimpleMulti, use `:SimpleMotionSelections` to label visible selections
+across the current tab. Pick a label to make that range primary, then
+`:SimpleMultiRemove` to exclude it from the next edit. Closed folds and
+off-screen columns get no labels. Escape cancels. The mapping target is
+`<Plug>(simplemotion-selections)`.
+
 Configure it before the plugin loads:
 
 ```vim

@@ -19,11 +19,13 @@ g:simplemotion_max_targets = get(g:, 'simplemotion_max_targets', 500)
 command! SimpleMotion simplemotion#Jump('f2')
 command! SimpleMotionDown simplemotion#Jump('down')
 command! SimpleMotionUp simplemotion#Jump('up')
+command! SimpleMotionSelections simplemotion#Jump('selections')
 command! SimpleMotionHealth simplemotion#Health()
 
 nnoremap <silent> <Plug>(simplemotion-overwin-f2) <ScriptCmd>simplemotion#Jump('f2')<CR>
 nnoremap <silent> <Plug>(simplemotion-down) <ScriptCmd>simplemotion#Jump('down')<CR>
 nnoremap <silent> <Plug>(simplemotion-up) <ScriptCmd>simplemotion#Jump('up')<CR>
+nnoremap <silent> <Plug>(simplemotion-selections) <ScriptCmd>simplemotion#Jump('selections')<CR>
 
 highlight default SimpleMotionLabel cterm=bold ctermfg=Black ctermbg=Yellow gui=bold guifg=#282828 guibg=#ffcc66
 

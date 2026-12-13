@@ -3,6 +3,12 @@
 :SimpleMotion          Type two characters and jump across visible windows.
 :SimpleMotionDown      Jump to a visible line below the cursor.
 :SimpleMotionUp        Jump to a visible line above the cursor.
+:SimpleMotionSelections                           *:SimpleMotionSelections*
+        Label visible SimpleMulti selections across this tab. Choose a
+        label to make its selection primary. :SimpleMultiRemove can then
+        drop it from the batch. Escape cancels. A changed selection set
+        invalidates the label even if the buffer text is unchanged.
+        Map <Plug>(simplemotion-selections) to choose a shortcut.
 :SimpleMotionHealth    Show configuration health.
 
 Map the corresponding <Plug> targets to preferred keys.  Target labels come
@@ -29,7 +35,7 @@ g:simplemotion_smartcase
         case-sensitive and any other needle ignores case.
 
 g:simplemotion_max_targets
-        Hard cap shared by two-character searches and line motions.  Default
+        Hard cap shared by searches, line and selection motions.  Default
         500.  Negative values are treated as 0, which disables target
         collection; an invalid type falls back to 500.
 

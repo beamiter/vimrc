@@ -72,6 +72,19 @@ qa!
     def test_unchanged_target_jumps(self):
         self.run_case('  # no change', 2)
 
+    @unittest.skipUnless(os.environ.get('SIMPLEMOTION_TEST_MULTI') == '1', 'requires SimpleMulti checkout')
+    def test_selection_replaced_during_hint(self):
+        setup = f"""
+execute 'set runtimepath^=' .. fnameescape({str(ROOT.parent / 'simplemulti')!r})
+runtime plugin/simplemulti.vim
+cursor(2, 1)
+SimpleMultiAll
+cursor(1, 1)
+"""
+        self.run_case(
+            '  SimpleMultiClear\n  cursor(3, 1)\n  SimpleMultiNext\n  cursor(1, 1)',
+            1, setup=setup, kind='selections')
+
     def test_changed_text_cancels(self):
         self.run_case("  setline(2, 'different')", 1)
 

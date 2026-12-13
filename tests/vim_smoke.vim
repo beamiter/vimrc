@@ -7,6 +7,9 @@ execute 'set runtimepath^=' .. fnameescape(ROOT)
 execute 'source ' .. fnameescape(ROOT .. '/plugin/simplemotion.vim')
 
 new
+assert_equal([], simplemotion#SelectionTargets(), 'no SimpleMulti dependency')
+assert_match('no visible target', execute('SimpleMotionSelections'))
+assert_match('selections', maparg('<Plug>(simplemotion-selections)', 'n'))
 setline(1, ['ab one ab', 'nothing', 'AB smartcase', 'ab last'])
 var targets = simplemotion#FindTargets('ab', false)
 assert_equal([[1, 1], [1, 8], [3, 1], [4, 1]],

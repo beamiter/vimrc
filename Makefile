@@ -19,8 +19,12 @@ test-lifecycle:
 	python3 tests/jump_lifecycle.py
 
 # Explicit checkout dependency: local runs never clone or silently skip tests.
-.PHONY: check-integration test-whichkey
-check-integration: check test-whichkey
+.PHONY: check-integration test-whichkey vim-multi
+check-integration: check test-whichkey vim-multi
+
+vim-multi:
+	vim -N -u NONE -n -i NONE -es -S tests/vim_selections.vim
+	SIMPLEMOTION_TEST_MULTI=1 python3 tests/jump_lifecycle.py JumpLifecycle.test_selection_replaced_during_hint
 
 test-whichkey:
 	python3 tests/whichkey_interaction.py
