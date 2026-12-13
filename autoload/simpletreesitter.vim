@@ -3755,12 +3755,9 @@ def ScheduleScopePrefetch()
   })
 enddef
 
-# 把 [lnum, col, end_lnum, end_col)（end_col 为最后一个字节之后一列）变成一次
-# 字符可视选择。区间为空时返回 false —— 宁可什么都不选，也不要让算子作用在一个
-# 靠猜出来的位置上。
-def SelectRangeInBuffer(lnum: number, col: number, end_lnum: number, end_col: number): bool
+def ScopeLastPosition(lnum: number, col: number, end_lnum: number, end_col: number): list<number>
   if lnum <= 0 || end_lnum <= 0 || lnum > line('$')
-    return false
+    return []
   endif
   var last_lnum = end_lnum > line('$') ? line('$') : end_lnum
   var last_col = end_lnum > line('$') ? strlen(getline(last_lnum)) : end_col - 1
@@ -3770,6 +3767,37 @@ def SelectRangeInBuffer(lnum: number, col: number, end_lnum: number, end_col: nu
     last_col = strlen(getline(last_lnum))
   endwhile
   if last_col < 1 || last_lnum < lnum || (last_lnum == lnum && last_col < col)
+    return []
+  endif
+  return [last_lnum, last_col]
+enddef
+
+export def ScopeBoundary(at_end: number, count: number = 1)
+  var buf = bufnr()
+  if !ScopeCacheValid(buf, line('.'), col('.'))
+    RequestScopeNow(buf, line('.'), col('.'))
+    echo '[SimpleTreesitter] Scope not cached. Try again after parsing.'
+    return
+  endif
+  var chain = s_scope_cache[buf].chain
+  if count < 1 || count > len(chain)
+    return
+  endif
+  var node = chain[count - 1]
+  var last = ScopeLastPosition(node.lnum, node.col, node.end_lnum, node.end_col)
+  if !empty(last)
+    normal! m'
+    cursor(at_end ? last[0] : node.lnum, at_end ? last[1] : node.col)
+    normal! zv
+  endif
+enddef
+
+# 把 [lnum, col, end_lnum, end_col)（end_col 为最后一个字节之后一列）变成一次
+# 字符可视选择。区间为空时返回 false —— 宁可什么都不选，也不要让算子作用在一个
+# 靠猜出来的位置上。
+def SelectRangeInBuffer(lnum: number, col: number, end_lnum: number, end_col: number): bool
+  var endpos = ScopeLastPosition(lnum, col, end_lnum, end_col)
+  if empty(endpos)
     return false
   endif
   # 'selection' 为 exclusive 时右端点不含最后一个字符。临时切回 inclusive，
@@ -3783,7 +3811,7 @@ def SelectRangeInBuffer(lnum: number, col: number, end_lnum: number, end_col: nu
   endif
   cursor(lnum, col)
   normal! v
-  cursor(last_lnum, last_col)
+  cursor(endpos[0], endpos[1])
   return true
 enddef
 

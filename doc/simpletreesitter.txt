@@ -131,6 +131,13 @@ Build or update the daemon from the plugin directory: >
                         untouched unless explicitly exported. Leaving the
                         split or editing cancels a pending picker.
 
+                                           *:TsHlScopeStart* *:TsHlScopeEnd*
+:[count]TsHlScopeStart                  *<Plug>(simpletreesitter-scope-start)*
+:[count]TsHlScopeEnd                      *<Plug>(simpletreesitter-scope-end)*
+        Jump to the first or last character of the enclosing syntax scope.
+        Count 1 uses the innermost scope, 2 its parent, and so on. A cold
+        cache requests parsing without moving. Repeat after it is ready.
+
                                                 *:TsHlNextSymbol*
 :TsHlNextSymbol         Jump to the next configured structural symbol and
                         wrap at the end.  A command count skips multiple

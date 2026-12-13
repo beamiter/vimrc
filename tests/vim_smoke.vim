@@ -942,6 +942,12 @@ call assert_false(empty(s:scope), 'cursor idle did not prefetch a scope chain')
 call assert_equal(s:Revision(s:to), s:scope.revision,
       \ 'prefetched scope chain is not keyed by the live revision')
 call assert_true(len(s:scope.chain) >= 3, 'scope chain is implausibly short')
+let s:outer = s:scope.chain[-1]
+execute len(s:scope.chain) .. 'TsHlScopeStart'
+call assert_equal([s:outer.lnum, s:outer.col], getpos('.')[1:2])
+call cursor(2, 9)
+execute len(s:scope.chain) .. 'TsHlScopeEnd'
+call assert_equal([4, 1], getpos('.')[1:2], 'exclusive end at next line maps to closing brace')
 
 call cursor(2, 9)
 call simpletreesitter#TextObject('function.outer')

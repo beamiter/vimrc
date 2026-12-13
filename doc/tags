@@ -14,10 +14,14 @@
 :TsHlPickSymbol	simpletreesitter.txt	/*:TsHlPickSymbol*
 :TsHlPrevSymbol	simpletreesitter.txt	/*:TsHlPrevSymbol*
 :TsHlRestart	simpletreesitter.txt	/*:TsHlRestart*
+:TsHlScopeEnd	simpletreesitter.txt	/*:TsHlScopeEnd*
+:TsHlScopeStart	simpletreesitter.txt	/*:TsHlScopeStart*
 :TsHlSelect	simpletreesitter.txt	/*:TsHlSelect*
 :TsHlStatus	simpletreesitter.txt	/*:TsHlStatus*
 :TsHlSymbols	simpletreesitter.txt	/*:TsHlSymbols*
 :TsHlToggle	simpletreesitter.txt	/*:TsHlToggle*
+<Plug>(simpletreesitter-scope-end)	simpletreesitter.txt	/*<Plug>(simpletreesitter-scope-end)*
+<Plug>(simpletreesitter-scope-start)	simpletreesitter.txt	/*<Plug>(simpletreesitter-scope-start)*
 g:simpletreesitter_inspect_popup	simpletreesitter.txt	/*g:simpletreesitter_inspect_popup*
 g:simpletreesitter_scope_debounce	simpletreesitter.txt	/*g:simpletreesitter_scope_debounce*
 g:simpletreesitter_scope_prefetch	simpletreesitter.txt	/*g:simpletreesitter_scope_prefetch*
