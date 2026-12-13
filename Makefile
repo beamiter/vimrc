@@ -1,6 +1,6 @@
 .PHONY: check defcompile test test-folds test-lifecycle
 
-check: defcompile test test-folds test-lifecycle
+check: defcompile test test-folds test-lifecycle diagnostics
 
 defcompile:
 	vim -N -u NONE -n -i NONE -es -S tests/defcompile.vim
@@ -28,3 +28,7 @@ vim-multi:
 
 test-whichkey:
 	python3 tests/whichkey_interaction.py
+
+.PHONY: diagnostics
+diagnostics:
+	vim -N -u NONE -n -i NONE -es -S tests/diagnostics.vim

@@ -243,8 +243,17 @@ export def FindTargets(text: string, all_windows: bool = true): list<dict<any>>
 enddef
 
 export def SelectionTargets(): list<dict<any>>
+  return SnapshotTargets(false)
+enddef
+
+export def DiagnosticTargets(): list<dict<any>>
+  return SnapshotTargets(true)
+enddef
+
+def SnapshotTargets(diagnostics: bool): list<dict<any>>
   var maximum = MaxTargets()
-  if maximum == 0 || !exists('*simplemulti#SelectionSnapshot') || !exists('*simplemulti#FocusAt')
+  if maximum == 0 || (diagnostics ? !exists('*simplecc#DiagnosticSnapshot')
+      : (!exists('*simplemulti#SelectionSnapshot') || !exists('*simplemulti#FocusAt')))
     return []
   endif
   var targets: list<dict<any>> = []
@@ -254,7 +263,8 @@ export def SelectionTargets(): list<dict<any>>
       continue
     endif
     if !has_key(snapshots, info.bufnr)
-      snapshots[info.bufnr] = simplemulti#SelectionSnapshot(info.bufnr)
+      snapshots[info.bufnr] = diagnostics ? simplecc#DiagnosticSnapshot(info.bufnr)
+        : simplemulti#SelectionSnapshot(info.bufnr)
     endif
     var snap = snapshots[info.bufnr]
     if empty(snap)
@@ -264,15 +274,23 @@ export def SelectionTargets(): list<dict<any>>
     for lnum in VisibleLines(info.winid, info.topline, info.botline)
       visible[lnum] = true
     endfor
+    var seen: dict<bool> = {}
     for span in snap.items
-      if !has_key(visible, span.lnum)
+      var row = diagnostics ? span.line : span.lnum
+      var column = diagnostics ? span.column : span.col
+      var key = $'{row}:{column}'
+      if !has_key(visible, row) || has_key(seen, key)
         continue
       endif
+      seen[key] = true
       probed += 1
-      var screen = screenpos(info.winid, span.lnum, span.col)
+      var screen = screenpos(info.winid, row, column)
       if get(screen, 'row', 0) > 0 && get(screen, 'col', 0) > 0
-        add(targets, {winid: info.winid, bufnr: info.bufnr, lnum: span.lnum,
-          col: span.col, revision: snap.revision})
+        var target: dict<any> = {winid: info.winid, bufnr: info.bufnr, lnum: row, col: column}
+        if !diagnostics
+          target.revision = snap.revision
+        endif
+        add(targets, target)
         if len(targets) >= maximum
           return targets
         endif
@@ -505,6 +523,8 @@ export def Jump(kind: string)
     targets = FindTargets(needle, true)
   elseif kind ==# 'down' || kind ==# 'up'
     targets = LineTargets(kind)
+  elseif kind ==# 'diagnostics'
+    targets = DiagnosticTargets()
   elseif kind ==# 'selections'
     targets = SelectionTargets()
   else

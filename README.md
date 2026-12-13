@@ -8,6 +8,10 @@ The plugin exposes `<Plug>(simplemotion-overwin-f2)`,
 untouched. It operates on displayed Vim buffers, so local and SimpleRemote
 buffers behave identically.
 
+With SimpleCC, `:SimpleMotionDiagnostics` labels visible diagnostic locations
+across the tab. Messages at the same position share a label. The optional
+mapping target is `<Plug>(simplemotion-diagnostics)`.
+
 With SimpleMulti, use `:SimpleMotionSelections` to label visible selections
 across the current tab. Pick a label to make that range primary, then
 `:SimpleMultiRemove` to exclude it from the next edit. Closed folds and
