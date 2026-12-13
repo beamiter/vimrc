@@ -594,6 +594,12 @@ def OnBackendEvent(ev: dict<any>)
     if id > 0 && has_key(s_navigation_contexts, string(id))
       remove(s_navigation_contexts, string(id))
     endif
+    if has_key(s_dochl_requests, string(id))
+      var request = remove(s_dochl_requests, string(id))
+      if request.select !=# '' && CurrentHighlight(request)
+        echom '[SimpleCC] Could not select references: ' .. get(ev, 'message', 'request failed')
+      endif
+    endif
     for contexts in [s_inlay_requests, s_codelens_requests, s_codelens_executions]
       if has_key(contexts, string(id))
         remove(contexts, string(id))
@@ -612,6 +618,11 @@ enddef
 
 export def ByteOffsetToUtf16(text: string, byte_offset: number): number
   var target = max([0, min([byte_offset, strlen(text)])])
+  # Count combining codepoints separately, as LSP does. Use the same
+  # rounding as the fallback when the byte is inside a UTF-8 character.
+  if exists('*utf16idx')
+    return utf16idx(text, target, true)
+  endif
   var byte_index = 0
   var char_index = 0
   var utf16_offset = 0
@@ -631,6 +642,13 @@ enddef
 
 export def Utf16ToByteOffset(text: string, utf16_offset: number): number
   var target = max([0, utf16_offset])
+  if target >= strlen(text)
+    return strlen(text)
+  endif
+  if exists('*utf16idx')
+    var index = byteidxcomp(text, target, true)
+    return index < 0 ? strlen(text) : index
+  endif
   var byte_offset = 0
   var utf16_index = 0
   var char_index = 0
@@ -1707,7 +1725,11 @@ enddef
 export def OnCursorMoved()
   PrunePopupRequests()
   SnippetCheckRange()
-  DocumentHighlightClear()
+  # A CursorMoved for the position just requested can arrive after the
+  # mapping. Only a different anchor invalidates an in-flight reply.
+  if empty(s_dochl_requests) || !CurrentHighlight(values(s_dochl_requests)[0])
+    DocumentHighlightClear()
+  endif
 enddef
 
 # Document highlights belong to the cursor position that requested them; leaving
@@ -2645,6 +2667,7 @@ enddef
 # Also used for WinLeave: even another split of the same buffer owns a
 # different popup anchor. Cancel a debounce before it can request in that split.
 export def OnPopupContextLeave()
+  s_dochl_requests = {}
   CloseActionMenu()
   s_action_requests = {}
   s_action_executions = {}
@@ -6075,12 +6098,22 @@ var s_dochighlight_bufnr: number = -1
 const DOCHL_PROP_TYPES = ['SimpleCCDocHighlightText', 'SimpleCCDocHighlightRead',
     'SimpleCCDocHighlightWrite']
 
-export def DocumentHighlight()
+def CurrentHighlight(req: dict<any>): bool
+  return req.bufnr == bufnr() && req.winid == win_getid()
+    && req.position == getcurpos()[1 : 2] && LiveDecorationContext(req)
+enddef
+
+def RequestHighlights(select: string)
   if !s_initialized
     return
   endif
+  SyncDecorationDocument(bufnr())
   var id = NextId()
-  s_dochl_requests = {[string(id)]: {bufnr: bufnr('%'), changedtick: b:changedtick}}
+  var context = DecorationContext(bufnr())
+  context.winid = win_getid()
+  context.position = getcurpos()[1 : 2]
+  context.select = select
+  s_dochl_requests = {[string(id)]: context}
   Send({
     type: 'textDocument/documentHighlight',
     id: id,
@@ -6091,7 +6124,35 @@ export def DocumentHighlight()
   })
 enddef
 
+export def DocumentHighlight()
+  RequestHighlights('')
+enddef
+
+export def CompleteReferenceKind(lead: string, _line: string, _pos: number): list<string>
+  return filter(['all', 'read', 'write'], (_, name) => stridx(name, lead) == 0)
+enddef
+
+export def SelectReferences(kind: string = '')
+  if !exists('*simplemulti#SelectRanges')
+    echo '[SimpleCC] SelectReferences requires SimpleMulti with SelectRanges()'
+  elseif index(['', 'all', 'read', 'write'], kind) < 0
+    echo '[SimpleCC] Expected all, read or write'
+  elseif !s_initialized || BufFt() ==# '' || BufUri() ==# 'file://'
+    echo '[SimpleCC] Open a file with a running language server first'
+  elseif !&l:modifiable || &l:readonly
+    echo '[SimpleCC] This buffer is not editable'
+  else
+    RequestHighlights(kind ==# '' ? 'all' : kind)
+  endif
+enddef
+
+export def OnSelectionsChanged()
+  # A manual selection wins even if neither cursor nor changedtick moved.
+  filter(s_dochl_requests, (_, req) => req.select ==# '' || req.bufnr != bufnr())
+enddef
+
 export def DocumentHighlightClear()
+  s_dochl_requests = {}
   if s_dochighlight_bufnr < 0
     return
   endif
@@ -6106,21 +6167,77 @@ export def DocumentHighlightClear()
   s_dochighlight_bufnr = -1
 enddef
 
+# Document highlights can also describe paired keywords or whole blocks.
+# Only hand off single-line ranges spelling the token under this cursor.
+# Offset round trips reject truncated columns and half-surrogate positions.
+def SelectHighlightRanges(raw: any, kind: string)
+  if type(raw) != v:t_list || empty(raw)
+    echo '[SimpleCC] No document references'
+    return
+  endif
+  var ranges: list<dict<any>> = []
+  var anchor = ''
+  var seen: dict<bool> = {}
+  for h in raw
+    if type(h) != v:t_dict || type(get(h, 'line', '')) != v:t_number
+        || type(get(h, 'end_line', '')) != v:t_number || h.line != h.end_line
+        || type(get(h, 'character', '')) != v:t_number
+        || type(get(h, 'end_character', '')) != v:t_number
+        || h.line < 0 || h.line >= line('$') || h.character < 0
+        || h.end_character <= h.character || type(get(h, 'kind', 'text')) != v:t_string
+      echo '[SimpleCC] Expected single-line document references'
+      return
+    endif
+    var lnum = h.line + 1
+    var text = getline(lnum)
+    var start = Utf16ToByteOffset(text, h.character)
+    var stop = Utf16ToByteOffset(text, h.end_character)
+    if ByteOffsetToUtf16(text, start) != h.character
+        || ByteOffsetToUtf16(text, stop) != h.end_character
+      echo '[SimpleCC] Invalid reference position'
+      return
+    endif
+    var token = strpart(text, start, stop - start)
+    if lnum == line('.') && col('.') > start && col('.') <= stop
+      anchor = token
+    endif
+    var key = $'{lnum}:{start}:{stop}'
+    if !has_key(seen, key) && (kind ==# 'all' || get(h, 'kind', 'text') ==# kind)
+      seen[key] = true
+      add(ranges, {lnum: lnum, col: start + 1, length: stop - start, text: token})
+    endif
+  endfor
+  if empty(anchor) || empty(ranges) || !empty(filter(copy(ranges), (_, r) => r.text !=# anchor))
+    echo '[SimpleCC] No matching set of references for this spelling'
+  elseif !simplemulti#SelectRanges(ranges)
+    echo '[SimpleCC] Cannot select these ranges. Check overlap, buffer state and the selection limit'
+  else
+    echo $'[SimpleCC] Selected {len(ranges)} references · :SimpleMultiReplace to edit'
+  endif
+enddef
+
 def OnDocumentHighlightResult(ev: dict<any>)
-  DocumentHighlightClear()
   var key = string(get(ev, 'id', 0))
   if !has_key(s_dochl_requests, key)
     return
   endif
   var req = remove(s_dochl_requests, key)
   var bnr = req.bufnr
-  # Highlights are position-sensitive: drop the reply when the buffer is gone
-  # or was edited during the round-trip.
-  if !bufexists(bnr) || getbufvar(bnr, 'changedtick', -1) != req.changedtick
+  if !CurrentHighlight(req)
     return
   endif
+  DocumentHighlightClear()
   var highlights = get(ev, 'highlights', [])
-  if empty(highlights)
+  if req.select !=# ''
+    # Only idle Normal/Ex contexts can receive a new selection. Select,
+    # blockwise Visual and operator-pending modes can keep the same cursor.
+    if index(['n', 'c', 'ce', 'cv'], mode(1)) >= 0 && getcmdtype() ==# ''
+        && &l:modifiable && !&l:readonly
+      SelectHighlightRanges(highlights, req.select)
+    endif
+    return
+  endif
+  if type(highlights) != v:t_list || empty(highlights)
     return
   endif
   for ptype in DOCHL_PROP_TYPES

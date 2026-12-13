@@ -15,6 +15,15 @@ clippy:
 test:
 	cargo test --locked
 
+.PHONY: vim-pyright workbench
+vim-pyright:
+	cargo build --locked --bin simplecc-daemon
+	vim -Nu NONE -n -i NONE -es -S test/pyright_selections.vim
+
+# Run the installed suite against a temporary project and a real Git index.
+workbench:
+	SIMPLECC_TEST_WORKBENCH=1 python3 ../simplemulti/tests/with_tty.py test/pyright_selections.vim
+
 vim-test:
 	vim -Nu NONE -n -i NONE -es -S test/file_rename.vim
 	vim -Nu NONE -n -i NONE -es -S test/vim9_smoke.vim
@@ -37,6 +46,7 @@ vim-test:
 	vim -Nu NONE -n -i NONE -es -S test/documentation_viewer.vim
 	vim -Nu NONE -n -i NONE -es -S test/popup_request_lifecycle.vim
 	vim -Nu NONE -n -i NONE -es -S test/decorations.vim
+	vim -Nu NONE -n -i NONE -es -S test/reference_selection.vim
 	vim -Nu NONE -n -i NONE -es -S test/health_doctor.vim
 	vim -Nu NONE -n -i NONE -es -S test/change_sync.vim
 	vim -Nu NONE -n -i NONE -es -S test/remote_paths.vim

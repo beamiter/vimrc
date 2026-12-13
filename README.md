@@ -307,6 +307,7 @@ behavior, or pass explicit interpreter and LSP paths for a custom setup.
 | <code>:SimpleCCWorkspaceSymbol [query]</code> | Search workspace symbols |
 | <code>:SimpleCCWorkspaceSymbolLive</code> | Open live workspace-symbol search |
 | <code>:SimpleCCHighlight</code> | Highlight references under the cursor |
+| <code>:SimpleCCSelectReferences [all/read/write]</code> | Select this symbol's in-buffer references with SimpleMulti |
 | <code>:SimpleCCHighlightClear</code> | Clear document highlights |
 | <code>:SimpleCCIncomingCalls</code> | Show incoming calls |
 | <code>:SimpleCCOutgoingCalls</code> | Show outgoing calls |
@@ -634,3 +635,27 @@ a 500 ms deadline and at most four outstanding workers; timeout or saturation
 also keeps lexical matching, and late results cannot change the registration.
 Remote server registrations never resolve paths using the local filesystem.
 Notification URIs are not rewritten.
+
+### Edit local references as a group
+
+With SimpleMulti loaded, run `:SimpleCCSelectReferences` on a symbol.
+The server must support document highlights. The optional argument
+`read` or `write` selects only references the server tagged that way.
+Review with `:SimpleMultiFocusNext`, drop an occurrence with
+`:SimpleMultiRemove` and preview a change with `:SimpleMultiReplace`.
+A single undo reverts the edit. The command keeps quickfix and other files
+untouched. Use `:SimpleCCRename` for project-wide rename.
+
+The request is tied to the source window, cursor position, buffer version
+and server session. Only single-line ranges spelling the highlighted token
+are accepted. There is no text-search fallback. Map
+`<Plug>(simplecc-select-references)` if desired.
+
+Run `make vim-pyright` for an end-to-end test with a sibling SimpleMulti
+checkout and `pyright-langserver` on PATH.
+
+With SimpleCC, SimpleGit and SimpleTreeSitter daemons installed, `make workbench`
+also checks the Chinese action picker, status line, replacement, unsaved Git
+diff, symbol jump and undo in one temporary Python project. It needs Git,
+Pyright, Python 3 and sibling SimpleMulti, SimpleWhichKey, SimpleLine and
+SimpleFinder checkouts alongside those three plugins.

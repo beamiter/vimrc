@@ -194,6 +194,15 @@ Navigation ~
 
 Editing and language features ~
 
+*:SimpleCCSelectReferences* [all|read|write]
+    Select same-spelling references in this buffer via the language server's
+    document highlights and SimpleMulti. The response must include the
+    cursor token. Reads or writes require server-provided kinds. Moving away,
+    editing or changing selections discards a pending result. The command
+    changes no text. Review with :SimpleMultiFocusNext and :SimpleMultiRemove,
+    then use :SimpleMultiReplace to preview the edit. :SimpleCCHighlightClear
+    cancels a pending selection. :SimpleMultiClear dismisses an accepted one.
+
 *:SimpleCCRename*                Rename the symbol under the cursor.
 *:SimpleCCFormat*                Format the current buffer. Accepts a range:
                                 over a selection it uses
@@ -299,6 +308,7 @@ with |g:simplecc_no_default_maps| does not mean typing command names in full:
   <Plug>(simplecc-code-action)              |:SimpleCCAction|    (Normal, Visual)
   <Plug>(simplecc-format)                   |:SimpleCCFormat|    (Normal, Visual)
   <Plug>(simplecc-signature-help)           |:SimpleCCSignatureHelp|
+  <Plug>(simplecc-select-references)        |:SimpleCCSelectReferences|
   <Plug>(simplecc-document-highlight)       |:SimpleCCHighlight|
   <Plug>(simplecc-document-highlight-clear) |:SimpleCCHighlightClear|
   <Plug>(simplecc-incoming-calls)           |:SimpleCCIncomingCalls|

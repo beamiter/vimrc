@@ -135,6 +135,7 @@ command! -nargs=0 SimpleCCTypeDef       simplecc#TypeDefinition()
 command! -nargs=0 SimpleCCOutline       simplecc#DocumentSymbol()
 command! -nargs=? SimpleCCWorkspaceSymbol simplecc#WorkspaceSymbol(<q-args>)
 command! -nargs=0 SimpleCCHighlight     simplecc#DocumentHighlight()
+command! -nargs=? -complete=customlist,simplecc#CompleteReferenceKind SimpleCCSelectReferences simplecc#SelectReferences(<q-args>)
 command! -nargs=0 SimpleCCHighlightClear simplecc#DocumentHighlightClear()
 command! -nargs=0 SimpleCCInlayHints    simplecc#InlayHintsToggle()
 command! -nargs=0 SimpleCCIncomingCalls simplecc#IncomingCalls()
@@ -181,6 +182,7 @@ xnoremap <silent> <Plug>(simplecc-selection-shrink) :SimpleCCSelShrink<CR>
 # plugin only by typing command names in full.
 nnoremap <silent> <Plug>(simplecc-signature-help) <Cmd>SimpleCCSignatureHelp<CR>
 nnoremap <silent> <Plug>(simplecc-document-highlight) <Cmd>SimpleCCHighlight<CR>
+nnoremap <silent> <Plug>(simplecc-select-references) <Cmd>SimpleCCSelectReferences<CR>
 nnoremap <silent> <Plug>(simplecc-document-highlight-clear) <Cmd>SimpleCCHighlightClear<CR>
 nnoremap <silent> <Plug>(simplecc-incoming-calls) <Cmd>SimpleCCIncomingCalls<CR>
 nnoremap <silent> <Plug>(simplecc-outgoing-calls) <Cmd>SimpleCCOutgoingCalls<CR>
@@ -314,6 +316,7 @@ augroup simplecc
   autocmd TextChanged,TextChangedI * simplecc#OnTextChanged()
   autocmd CursorMovedI * simplecc#OnCursorMovedI()
   autocmd CursorMoved * simplecc#OnCursorMoved()
+  autocmd User SimpleMultiChanged simplecc#OnSelectionsChanged()
   autocmd InsertLeave * simplecc#OnInsertLeave()
   # CTRL-C leaves insert mode without firing InsertLeave; ModeChanged still
   # fires and OnInsertLeave is idempotent for the Esc path.
