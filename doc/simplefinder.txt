@@ -66,6 +66,14 @@ Requires Vim 9.0+ with |+job|, |+channel|, |+timers|, |+textprop| and
                              Honours |g:simplefinder_include_globs| and
                              |g:simplefinder_exclude_globs|.
 
+Append :line or :line:column to a file query, e.g. main.rs:42:7. Both are
+one-based, with columns in bytes. Use :42 on its own in the Files panel to
+preview the current buffer, even before saving it. Buffers, Recent and Git
+files also accept the suffix. Type report::42 to find a literal report:42.
+Changing only the location keeps the focused file. Preview, open, resume,
+marks and list export all use the location, including separate positions
+marked in the same file.
+
                                                            *:SimpleFinderGrep*
 :SimpleFinderGrep [text]     Grep project text (prompts if no argument).
                              Path globs are applied before files are read.
@@ -220,6 +228,12 @@ inspected: everything crosses through SimpleRemote's functions, so a kind
 this plugin has never heard of works like ssh. The panel title shows
 `[kind:target]` whenever a search runs through the transport.
 
+Two hosts can have the same remote:// filename. If the buffer there still
+belongs to an earlier connection or was renamed while hidden, Finder uses
+the current host for the preview and refuses to jump, select or export
+that result. Review older buffers with :SimpleFinderBuffers and preserve
+any edits before reopening the file in the current workspace.
+
 When `rg` exists remotely it supplies ignore, hidden, and path-glob semantics.
 Without it, file search falls back to Git/find and text search to grep. File
 names are enumerated across the transport and fuzzy-filtered locally, so each
@@ -318,6 +332,11 @@ Navigation and opening~
   <C-k> <C-p> <Up>     previous result
   <Esc> <C-c>     close the panel
 
+An immediate open, mark, or export after typing waits for the current
+query. A new key or leaving the panel cancels a pending action. Once a
+streaming search has shown a batch for this query you can open a visible
+row immediately. Exporting all results waits for the final batch.
+
 Multi-select and quickfix/location lists~
   <Tab>           toggle mark on the current result, then move down
   <S-Tab>         toggle mark, then move up
@@ -330,6 +349,21 @@ Multi-select and quickfix/location lists~
                   in another tab from the panel, the panel remains focused
                   and reports an error; SimpleFinder never writes or opens
                   the list in a replacement context.
+
+  <C-b>           in Grep or IGrep, select all matches in the focused file
+                  with SimpleMulti. Mark rows in one file with <Tab> to
+                  restrict the selection. This does not change any text.
+                  Review the ranges, then use :SimpleMultiReplace to edit
+                  them in one undo step.
+
+Pressing <C-b> before the first result waits for the final batch. If a
+partial batch is already visible, finish the search before pressing <C-b>
+so the focused file is unambiguous. Capped results require explicit marks.
+Every selected line must still match the buffer exactly. Lines over 512
+bytes, more than 64 matches per line, empty matches and missing spans
+cancel the whole selection. Rebuild the local daemon with ./install.sh
+and restart Vim after upgrading. Virtual remote buffers require rg JSON
+output. Basic navigation also works with older backends.
 
 Marks use stable result identities, not screen indices. Query refinement,
 option changes, and asynchronous result reordering therefore cannot move a
@@ -697,6 +731,13 @@ simplefinder#Pick({spec})
           items   list of dictionaries, one per row (required)
           title   panel title (default "List")
           key     which field the fuzzy filter matches (default "display")
+          exact_key
+                  optional name of a list field containing aliases. Within
+                  fuzzy results, rows with an alias equal to the full query
+                  come first. Include aliases in the searchable field too.
+          query   initial filter text (default "")
+          hint    optional single-line key hints, shown below the results.
+                  Notices and errors take priority. Resume keeps this text.
           Accept  Funcref called as Accept({item}, {openmode}) when a row is
                   chosen, where {openmode} is "edit", "split", "vsplit" or
                   "tabedit". It runs after the panel has closed and focus is
@@ -709,6 +750,15 @@ simplefinder#Pick({spec})
         with them and no Accept, <CR> opens it, the preview popup shows it,
         and <C-q>/<C-l> export it to the quickfix or location list -- all
         without a line of source-specific code.
+
+        For snapshot positions, add `changedtick` to the row alongside
+        `bufnr`. If that buffer is unloaded or changed, opening and list
+        export refuse the stale row. This also covers marks and resume.
+
+        An optional nonempty `preview_lines` list supplies literal text
+        instead of a file preview. Set `preview_title` to label it and
+        `preview_syntax` to "diff" for patch highlighting. Other values
+        use plain text. Page keys scroll within the snapshot.
 
         A colour-scheme picker, in full: >
 

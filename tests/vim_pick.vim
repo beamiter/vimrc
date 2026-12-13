@@ -64,6 +64,7 @@ call simplefinder#Pick({
 call assert_true(s:Visible(), 'Pick() opens the panel')
 call assert_match('Colours', s:Panel(), 'the picker title is the panel title')
 call assert_match('crimson', s:Panel(), 'the rows are drawn')
+call assert_notmatch(' qf ', getline('$'), 'non-location actions do not advertise quickfix')
 
 " Typing narrows through the same fuzzy filter every local source uses.
 call feedkeys('ochr', 'xt')
@@ -76,6 +77,39 @@ call assert_equal([['ochre', 'edit']], g:pick_accepted,
       \ 'Accept receives the chosen item and how it was opened')
 call assert_false(s:Visible(), 'the panel closes on select')
 
+" A symbol picker can supply a first query. Accepting immediately after
+" typing through the debounce must use the final query, including on resume.
+let g:simplefinder_debounce_ms = 250
+call simplefinder#Pick({'title': 'Kinds', 'query': 'item', 'hint': "Pick kind\nliteral",
+      \ 'items': [{'display': 'other'}, {'display': 'item1'}, {'display': 'item2'}],
+      \ 'Accept': function('PickAccept')})
+call assert_notmatch('other', s:Panel())
+call feedkeys("2\<CR>", 'xt')
+call assert_equal(['item2', 'edit'], g:pick_accepted[-1])
+SimpleFinderResume
+call assert_match('item2', s:Panel())
+call assert_equal(' Pick kind^@literal', getline('$'))
+call assert_notmatch('item1', s:Panel())
+call feedkeys("\<Esc>", 'xt')
+unlet g:simplefinder_debounce_ms
+
+" A term after a long shortcut should beat a fuzzy prefix. Alias lists are
+" snapshots too. Resuming and typing a fresh filter keep the same priority.
+let s:aliases = ['map']
+call simplefinder#Pick({'title': 'Actions', 'key': 'search', 'exact_key': 'aliases',
+      \ 'items': [{'display': 'maps', 'search': 'maps'},
+      \           {'display': 'map settings', 'search': 'map settings', 'aliases': 'map'},
+      \           {'display': 'toggle', 'search': 'toggle mini map', 'aliases': s:aliases}],
+      \ 'Accept': function('PickAccept')})
+let s:aliases[0] = 'replaced'
+call feedkeys("map\<CR>", 'xt')
+call assert_equal(['toggle', 'edit'], g:pick_accepted[-1])
+SimpleFinderResume
+call assert_match('toggle', getline(4))
+call assert_match('maps', getline(5))
+call feedkeys("s\<CR>", 'xt')
+call assert_equal(['maps', 'edit'], g:pick_accepted[-1])
+
 " A picker without an Accept jumps to the location its rows carry -- no
 " source-specific code involved.
 execute 'edit! ' .. fnameescape(s:file)
@@ -83,8 +117,23 @@ call simplefinder#Pick({
       \ 'title': 'Places',
       \ 'items': [{'display': 'third', 'bufnr': s:bufnr, 'lnum': 3, 'col': 1}],
       \ })
+call assert_match('open', getline('$'), 'a fresh picker uses its own footer')
 call feedkeys("\<CR>", 'xt')
 call assert_equal(3, line('.'), 'a location row opens at its line')
+
+" Snapshot providers can guard against stale jumps or partially exported
+" locations after another window changes the buffer.
+call simplefinder#Pick({'title': 'Snapshot', 'items': [
+      \ {'display': 'line 1', 'bufnr': s:bufnr, 'lnum': 1, 'changedtick': b:changedtick},
+      \ {'display': 'line 3', 'bufnr': s:bufnr, 'lnum': 3, 'changedtick': b:changedtick}]})
+let s:before = getqflist()
+call setbufline(s:bufnr, 1, 'alpha line')
+call feedkeys("\<C-q>\<CR>", 'xt')
+call assert_true(s:Visible(), 'stale selection keeps the panel open')
+call assert_match('Buffer changed', s:Panel())
+call assert_equal(s:before, getqflist(), 'stale exports never replace quickfix')
+call feedkeys("\<Esc>", 'xt')
+setlocal nomodified
 
 " Rows with neither display nor location still render: `text` and `path` are
 " the obvious fallbacks, and nothing throws when <CR> has nowhere to go.

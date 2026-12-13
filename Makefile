@@ -60,6 +60,11 @@ check-guards:
 	done; \
 	echo "guards: every gated suite reports its own absence"
 
+.PHONY: vim-multi
+vim-multi:
+	cargo build --locked
+	SIMPLEFINDER_TEST_MULTI=1 vim -Nu NONE -n -i NONE -es -S tests/vim_batch.vim
+
 vim-test:
 	cargo build --locked
 	vim -Nu NONE -n -i NONE -es -S tests/vim_smoke.vim
@@ -69,6 +74,8 @@ vim-test:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_grep.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_stream.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_prompt.vim
+	vim -Nu NONE -n -i NONE -es -S tests/vim_locations.vim
+	vim -Nu NONE -n -i NONE -es -S tests/vim_batch.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_preview.vim
 	python3 tests/preview_special.py
 	vim -Nu NONE -n -i NONE -es -S tests/vim_pick.vim

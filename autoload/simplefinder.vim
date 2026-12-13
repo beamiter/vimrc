@@ -25,6 +25,8 @@ var s_source_winid: number = 0
 var s_source_bufnr: number = 0
 var s_mode: string = ''          # 'files' | 'gitfiles' | 'grep' | 'igrep' | 'symbols' | 'recent' | 'buffers' | 'lines' | 'help'
 var s_query: string = ''
+var s_file_target: dict<any> = {query: '', suffix: '', lnum: 0, col: 0}
+var s_pending_key = ''
 var s_query_cursor: number = 0   # insertion point, in characters, within s_query
 var s_items: list<dict<any>> = []
 var s_cursor_idx: number = 0
@@ -39,6 +41,7 @@ var s_eff_width: number = 50
 var s_eff_height: number = 20
 var s_loading: bool = false
 var s_error: string = ''
+var s_notice: string = ''  # transient panel action failure, search rows are still valid
 var s_elapsed_ms: number = 0
 var s_capped: bool = false
 var s_total_exact: bool = true  # false once the daemon stopped counting matches
@@ -244,6 +247,7 @@ enddef
 
 # A daemon that dies mid-search must not leave the panel spinning forever.
 def OnDaemonExit(code: number, restarting: bool)
+  s_pending_key = ''
   if s_current_id <= 0
     return
   endif
@@ -288,6 +292,7 @@ def OnDaemonEvent(ev: dict<any>)
   elseif ev.type ==# 'grep_result'
     OnGrepResult(ev)
   elseif ev.type ==# 'error'
+    s_pending_key = ''
     s_loading = false
     s_error = get(ev, 'message', 'Unknown backend error')
     s_current_id = 0
@@ -297,6 +302,7 @@ def OnDaemonEvent(ev: dict<any>)
 enddef
 
 export def Stop()
+  s_pending_key = ''
   CancelTreeRefresh()
   SetupCore()
   CancelNegotiation()
@@ -1065,6 +1071,7 @@ def OnFilesResult(ev: dict<any>)
   s_cursor_idx = 0
   s_scroll_off = 0
   PanelRender()
+  RunPendingKey()
 enddef
 
 def OnGrepResult(ev: dict<any>)
@@ -1098,6 +1105,7 @@ def OnGrepResult(ev: dict<any>)
       lnum: CoerceNumber(get(item, 'lnum', 0), 0),
       col: CoerceNumber(get(item, 'col', 0), 0),
       col_end: CoerceNumber(get(item, 'col_end', 0), 0),
+      spans: get(item, 'spans', []),
       text: get(item, 'text', ''),
     })
   endfor
@@ -1129,6 +1137,9 @@ def OnGrepResult(ev: dict<any>)
     endif
   endif
   PanelRender()
+  if done
+    RunPendingKey()
+  endif
 enddef
 
 # =============================================================
@@ -1389,7 +1400,13 @@ enddef
 # =============================================================
 
 def PanelOpen(mode: string, initial_query: string = '', keep_options: bool = false)
-  CancelTreeRefresh()
+  CancelActiveSearch()
+  s_deferred = false
+  s_notice = ''
+  if s_debounce_timer > 0
+    timer_stop(s_debounce_timer)
+    s_debounce_timer = 0
+  endif
   # Whatever the panel was searching for is now history, even when the user
   # went straight from one source to another without closing it.
   RecordHistory()
@@ -1440,6 +1457,7 @@ def PanelOpen(mode: string, initial_query: string = '', keep_options: bool = fal
     s_error = s_glob_error
   endif
   s_preview_on = ConfigFlag('preview', true)
+  s_preview_key = ''
   s_preview_scroll = 0
   s_remote_workspace = CurrentRemoteWorkspace()
   s_project_root = FindProjectRoot()
@@ -1498,6 +1516,7 @@ def EnsurePanel()
 enddef
 
 def PanelClose()
+  s_pending_key = ''
   CancelTreeRefresh()
   RecordHistory()
   PreviewClose()
@@ -1553,6 +1572,7 @@ def ItemIdentityBase(item: dict<any>): string
     get(item, 'lnum', 0),
     get(item, 'col', 0),
     get(item, 'col_end', 0),
+    get(item, 'spans', []),
     get(item, 'text', ''),
   ])
 enddef
@@ -1579,7 +1599,7 @@ enddef
 
 def ItemIdentity(item: dict<any>): string
   var identity = get(item, '_simplefinder_mark_id', '')
-  return type(identity) == v:t_string ? identity : ''
+  return type(identity) == v:t_string && identity !=# '' ? identity .. s_file_target.suffix : ''
 enddef
 
 # Truncate a string to a maximum display width (handles wide/ambiguous glyphs),
@@ -1645,7 +1665,7 @@ def PanelRender()
     # so say how much is on screen as well as that more is coming.
     count_str = empty(s_items)
       ? 'searching…'
-      : printf('%d results · searching…', len(s_items))
+      : printf('%d %s · searching…', len(s_items), len(s_items) == 1 ? 'result' : 'results')
   elseif s_error !=# ''
     count_str = 'error'
   elseif s_capped && s_total > len(s_items)
@@ -1658,7 +1678,7 @@ def PanelRender()
   elseif s_total != len(s_items)
     count_str = string(len(s_items)) .. '/' .. string(s_total) .. ' results'
   else
-    count_str = string(s_total) .. ' results'
+    count_str = string(s_total) .. (s_total == 1 ? ' result' : ' results')
   endif
   if !s_loading && s_error ==# '' && s_elapsed_ms > 0
     count_str ..= ' · ' .. string(s_elapsed_ms) .. 'ms'
@@ -1762,8 +1782,17 @@ def PanelRender()
   var help = " \u23ce open  \u21e5 mark  ^f edit  ^q qf  ^l loc  ^e preview  esc"
   if s_error !=# '' && !empty(s_items)
     help = ' ! ' .. s_error
+  elseif s_notice !=# ''
+    help = ' ! ' .. s_notice
+  elseif s_mode ==# 'list' && has_key(s_list_hooks, 'hint')
+    help = ' ' .. s_list_hooks.hint
+  elseif s_mode ==# 'list' && has_key(s_list_hooks, 'Accept')
+      && !empty(s_items) && get(s_items[s_cursor_idx], 'path', '') ==# ''
+      && get(s_items[s_cursor_idx], 'bufnr', 0) <= 0
+    help = " \u23ce choose  ^f edit  ^e preview  esc"
   elseif s_mode ==# 'grep' || s_mode ==# 'igrep'
-    help = ' ^f edit  ^r regex  ^a case  ^o hidden  ^g ignores  ^q qf  ^l loc'
+    help = (exists('*simplemulti#SelectRanges') ? ' ^b select' : '')
+      .. ' ^f edit  ^r regex  ^a case  ^o hidden  ^g ignores  ^q qf  ^l loc'
   elseif s_mode ==# 'buffers'
     help = " \u23ce open  \u21e5 mark  ^f edit  ^d bdelete  ^q qf  ^l loc  esc"
   endif
@@ -1829,7 +1858,7 @@ def FormatItemLine(idx: number, width: number): string
   var line = ''
 
   if s_mode ==# 'files' || s_mode ==# 'recent' || s_mode ==# 'gitfiles'
-    line = marker .. get(item, 'path', '')
+    line = marker .. get(item, 'path', '') .. s_file_target.suffix
   elseif s_mode ==# 'grep' || s_mode ==# 'igrep' || s_mode ==# 'symbols'
     var path = get(item, 'path', '')
     var lnum = get(item, 'lnum', 0)
@@ -1839,7 +1868,7 @@ def FormatItemLine(idx: number, width: number): string
     var path = get(item, 'path', '')
     var mod = get(item, 'modified', 0) ? ' [+]' : ''
     var remote = get(item, 'remote', false) ? ' [remote]' : ''
-    line = marker .. path .. mod .. remote
+    line = marker .. path .. s_file_target.suffix .. mod .. remote
   elseif s_mode ==# 'lines'
     line = marker .. string(get(item, 'lnum', 0)) .. ': ' .. get(item, 'text', '')
   elseif s_mode ==# 'help'
@@ -1852,6 +1881,16 @@ def FormatItemLine(idx: number, width: number): string
   endif
 
   return TruncDisplay(line, width)
+enddef
+
+# Older daemons only report the first match. That is enough to navigate and
+# highlight, but not enough to promise an entire line for a batch edit.
+def DisplaySpans(item: dict<any>): list<any>
+  var spans = index(['grep', 'igrep', 'symbols'], s_mode) >= 0 ? get(item, 'spans', []) : []
+  if type(spans) == v:t_list && !empty(spans)
+    return spans
+  endif
+  return [[get(item, 'col', 0), get(item, 'col_end', 0)]]
 enddef
 
 # Add match-highlight text properties for one visible item row.
@@ -1871,13 +1910,15 @@ def AddItemProps(idx: number)
       endif
       var prefix = ItemMarker(idx) .. get(item, 'path', '') .. ':'
         .. string(get(item, 'lnum', 0)) .. ': '
-      var start = strlen(prefix) + col - 1     # 0-based byte offset in line
-      var maxb = strlen(line)
-      if start >= maxb
-        return
-      endif
-      var length = min([col_end - col, maxb - start])
-      prop_add(bufline, start + 1, {type: 'sf_match', bufnr: s_panel_bufnr, length: length})
+      var maxb = strlen(line) - (line =~# '…$' ? strlen('…') : 0)
+      for span in DisplaySpans(item)
+        var start = strlen(prefix) + span[0] - 1
+        if start >= maxb
+          break
+        endif
+        var length = min([span[1] - span[0], maxb - start])
+        prop_add(bufline, start + 1, {type: 'sf_match', bufnr: s_panel_bufnr, length: length})
+      endfor
     else
       var truncated = line =~# "\u2026$"
       var last_ci = strchars(line) - 1
@@ -2115,6 +2156,25 @@ def LoadedBufferFor(path: string): number
   return 0
 enddef
 
+# remote:// names contain no host. After a reconnect (or a rename while
+# hidden) the buffer under that name may belong to a different file.
+# A provider without identity metadata keeps its existing behavior.
+def RemoteBufferConflict(buf: number, path: string): bool
+  if buf <= 0 || empty(s_remote_workspace) || path !~# '^remote://'
+      || index(['files', 'gitfiles', 'grep', 'igrep', 'symbols'], s_mode) < 0
+    return false
+  endif
+  for key in ['vimrc_remote_read', 'vimrc_remote_deferred', 'vimrc_remote']
+    var info = getbufvar(buf, key, {})
+    if type(info) == v:t_dict && has_key(info, 'generation')
+      return (has_key(s_remote_workspace, 'id')
+          && !SameRemoteId(s_remote_workspace, {id: info.generation}))
+        || (has_key(info, 'path') && 'remote://' .. info.path !=# path)
+    endif
+  endfor
+  return false
+enddef
+
 def RemotePreviewKey(path: string): string
   return json_encode([
     get(s_remote_workspace, 'kind', ''),
@@ -2305,7 +2365,9 @@ def PreviewUpdate()
     PreviewClose()
     return
   endif
-  var item = s_items[s_cursor_idx]
+  var item = Located(s_items[s_cursor_idx])
+  var supplied = s_mode ==# 'list' && type(get(item, 'preview_lines', 0)) == v:t_list
+    && !empty(item.preview_lines)
   # No expand() here: it is a wildcard, environment-variable and %/#-special
   # expander pointed at a file name, and a name is not an expression.
   # fnamemodify(':p') resolves '~' and relative paths, which is all that is
@@ -2314,10 +2376,15 @@ def PreviewUpdate()
   var remote_path = raw_path =~# '^remote://'
   var path = raw_path ==# '' || remote_path ? raw_path : fnamemodify(raw_path, ':p')
   var buf = get(item, 'bufnr', 0)
-  if buf <= 0 || !bufloaded(buf)
+  if !supplied && (buf <= 0 || !bufloaded(buf))
     buf = LoadedBufferFor(path)
   endif
-  if buf <= 0 && !remote_path && !PreviewDiskFile(path)
+  if !supplied && remote_path && RemoteBufferConflict(buf, path)
+    # Preview the active target through its transport, never another
+    # connection's hidden buffer. Opening still requires resolving the clash.
+    buf = 0
+  endif
+  if !supplied && buf <= 0 && !remote_path && !PreviewDiskFile(path)
     PreviewClose()
     return
   endif
@@ -2347,7 +2414,8 @@ def PreviewUpdate()
   # Repainting an identical popup is the common case while typing (the cursor
   # stays pinned on the first result): same target, same line, same geometry,
   # same scroll.  Skip the stats, the slice and the popup calls in that case.
-  var preview_key = join([path, lnum, buf, width, height, s_preview_scroll,
+  var preview_key = join([path, lnum, string(DisplaySpans(item)), supplied ? ItemIdentity(item) : '',
+    buf, buf > 0 ? getbufvar(buf, 'changedtick', 0) : 0, width, height, s_preview_scroll,
     len(s_items)], "\n")
   if preview_key ==# s_preview_key && s_preview_winid > 0
       && !empty(popup_getpos(s_preview_winid))
@@ -2359,14 +2427,23 @@ def PreviewUpdate()
   var syntax = ''
   # An unsaved buffer is read from memory, so its size on disk says nothing
   # about the cost of previewing it.
-  var fsize = buf > 0 && bufloaded(buf) ? 0
+  var fsize = supplied || (buf > 0 && bufloaded(buf)) ? 0
     : remote_path ? 0 : getfsize(path)
   var max_bytes = ConfigNumber('preview_max_bytes', 2097152)
-  if remote_path && buf <= 0
+  if supplied
+    # Literal snapshots are useful for diffs, deleted lines and command help.
+    # Only the visible slice is materialised. Never execute provider text.
+    var highest = max([0, len(item.preview_lines) - height])
+    s_preview_scroll = max([0, min([s_preview_scroll, highest])])
+    var start = s_preview_scroll
+    lines = mapnew(item.preview_lines[start : start + height - 1], (_, text) => AsString(text))
+    syntax = AsString(get(item, 'preview_syntax', '')) ==# 'diff' ? 'diff' : ''
+  elseif remote_path && buf <= 0
     var preview = RemotePreview(path)
     lines = preview.lines
     if get(preview, 'ready', false)
       var total = len(lines)
+      lnum = min([lnum, total])
       var start = 1
       if lnum > 0
         start = max([1, lnum - height / 2])
@@ -2386,6 +2463,7 @@ def PreviewUpdate()
     s_preview_scroll = 0
   else
     var total = PreviewLineCount(path, buf)
+    lnum = min([lnum, total])
     var start = 1
     if lnum > 0
       start = max([1, lnum - height / 2])
@@ -2407,7 +2485,15 @@ def PreviewUpdate()
     endif
   endif
 
-  var title = ' ' .. TruncDisplay(get(item, 'path', ''), width - 4) .. ' '
+  var label = supplied ? AsString(get(item, 'preview_title', '')) : ''
+  if label ==# ''
+    label = get(item, 'path', '')
+    if label ==# '' && buf > 0
+      label = bufname(buf)
+    endif
+  endif
+  var title = ' ' .. TruncDisplay(label,
+    max([1, width - 4 - strlen(s_file_target.suffix)])) .. s_file_target.suffix .. ' '
   if s_preview_winid <= 0 || empty(popup_getpos(s_preview_winid))
     s_preview_winid = popup_create(lines, {
       line: 2,
@@ -2448,6 +2534,17 @@ def PreviewUpdate()
   win_execute(s_preview_winid, 'call clearmatches()')
   if hl_line > 0
     win_execute(s_preview_winid, 'call matchaddpos("SFinderPreviewLine", [' .. hl_line .. '])')
+    if hl_line <= len(lines) && get(item, 'col', 0) > 0 && lines[hl_line - 1] !=# ''
+      var text = lines[hl_line - 1]
+      var positions: list<list<number>> = []
+      for span in DisplaySpans(item)
+        var byte = min([span[0] - 1, strlen(text) - 1])
+        var start = byteidx(text, charidx(text, byte))
+        var length = max([strlen(matchstr(text, '.', start)), span[1] - start - 1])
+        add(positions, [hl_line, start + 1, length])
+      endfor
+      matchaddpos('SFinderMatch', positions, 20, -1, {window: s_preview_winid})
+    endif
   endif
 enddef
 
@@ -2481,6 +2578,7 @@ def SetupMappings()
   nnoremap <silent><buffer> <C-g> <ScriptCmd>PanelHandleKey(0, '<lt>C-g>')<CR>
   nnoremap <silent><buffer> <C-e> <ScriptCmd>PanelHandleKey(0, '<lt>C-e>')<CR>
   nnoremap <silent><buffer> <C-q> <ScriptCmd>PanelHandleKey(0, '<lt>C-q>')<CR>
+  nnoremap <silent><buffer> <C-b> <ScriptCmd>PanelHandleKey(0, '<lt>C-b>')<CR>
   nnoremap <silent><buffer> <C-l> <ScriptCmd>PanelHandleKey(0, '<lt>C-l>')<CR>
   nnoremap <silent><buffer> <C-d> <ScriptCmd>PanelHandleKey(0, '<lt>C-d>')<CR>
   nnoremap <silent><buffer> <C-f> <ScriptCmd>PanelHandleKey(0, '<lt>C-f>')<CR>
@@ -2502,7 +2600,27 @@ enddef
 
 # ─────────────────── Panel key handling ───────────────────
 
+export def CancelPendingOpen()
+  s_pending_key = ''
+enddef
+
+def RunPendingKey()
+  if s_pending_key ==# ''
+    return
+  endif
+  var key = s_pending_key
+  s_pending_key = ''
+  if win_getid() == s_panel_winid && bufnr() == s_panel_bufnr
+      && win_id2win(s_source_winid) > 0 && winbufnr(s_source_winid) == s_source_bufnr
+      && s_debounce_timer == 0 && s_error ==# '' && !s_loading
+      && index(['n', 'c', 'ce', 'cv'], mode(1)) >= 0 && getcmdtype() ==# ''
+    PanelHandleKey(0, key)
+  endif
+enddef
+
 def PanelHandleKey(winid: number, key: string): bool
+  s_pending_key = ''
+  s_notice = ''
   # TextChanged is normally delivered before the next key, but command
   # mappings can run first on some Vim builds.  Never let that key's render
   # overwrite a literal paste that is still sitting in the scratch buffer.
@@ -2544,6 +2662,7 @@ def PanelHandleKey(winid: number, key: string): bool
     '<C-g>': "\<C-g>",
     '<C-e>': "\<C-e>",
     '<C-q>': "\<C-q>",
+    '<C-b>': "\<C-b>",
     '<C-l>': "\<C-l>",
     '<C-d>': "\<C-d>",
     '<C-f>': "\<C-f>",
@@ -2566,20 +2685,29 @@ def PanelHandleKey(winid: number, key: string): bool
     return true
   endif
 
-  if k ==# "\<CR>"
-    AcceptItem('edit')
-    return true
+  var open = k ==# "\<CR>" ? 'edit' : k ==# "\<C-v>" ? 'vsplit'
+    : k ==# "\<C-x>" || k ==# "\<C-s>" ? 'split' : k ==# "\<C-t>" ? 'tabedit' : ''
+  var export_all = empty(s_mark_order) && (k ==# "\<C-q>" || k ==# "\<C-l>")
+  var batch = k ==# "\<C-b>" && (s_mode ==# 'grep' || s_mode ==# 'igrep')
+  if open !=# '' || export_all || batch || k ==# "\<Tab>" || k ==# "\<S-Tab>"
+      || (k ==# "\<C-d>" && s_mode ==# 'buffers')
+    # A fast Enter can arrive before debounce, or while the old rows are
+    # still visible. A partial batch is actionable only for its own request.
+    if s_debounce_timer > 0
+      DispatchSearch()
+    endif
+    var current_batch = s_current_id > 0 && s_stream_id == s_current_id && !empty(s_items)
+    if s_error !=# '' || (s_loading && (!current_batch || export_all))
+      if s_loading && !s_remote_switching && s_error ==# '' && k !=# "\<C-d>"
+        # Replay only the last explicit result action after the final batch.
+        # Query edits, focus changes and Escape all cancel this intent.
+        s_pending_key = k
+      endif
+      return true
+    endif
   endif
-  if k ==# "\<C-v>"
-    AcceptItem('vsplit')
-    return true
-  endif
-  if k ==# "\<C-x>" || k ==# "\<C-s>"
-    AcceptItem('split')
-    return true
-  endif
-  if k ==# "\<C-t>"
-    AcceptItem('tabedit')
+  if open !=# ''
+    AcceptItem(open)
     return true
   endif
 
@@ -2630,6 +2758,12 @@ def PanelHandleKey(winid: number, key: string): bool
   endif
   if k ==# "\<C-q>"
     SendToList(false)
+    return true
+  endif
+  if k ==# "\<C-b>"
+    if s_mode ==# 'grep' || s_mode ==# 'igrep'
+      SelectGrepMatches()
+    endif
     return true
   endif
   if k ==# "\<C-l>"
@@ -2769,10 +2903,73 @@ def MoveQueryCursor(delta: number)
   PanelRender()
 enddef
 
+# A file query has two independent parts. Keep the exact prompt for history,
+# but pass only the filename to fuzzy matchers. A trailing colon is also a
+# valid intermediate state while typing a line or column.
+def FileSource(): bool
+  return index(['files', 'buffers', 'recent', 'gitfiles'], s_mode) >= 0
+enddef
+
+def FileTarget(text: string): dict<any>
+  var plain = {query: text, suffix: '', lnum: 0, col: 0}
+  if !FileSource() || stridx(text, ':') < 0
+    return plain
+  endif
+  var found = matchlist(text, ':\(\d*\)\%(:\(\d*\)\)\?$')
+  if empty(found)
+    return plain
+  endif
+  var base = strpart(text, 0, strlen(text) - strlen(found[0]))
+  # Double the separator to match literal numeric suffixes (report::42).
+  if found[0] =~# '^::' || base =~# ':$'
+    plain.query = base .. strpart(found[0], 1)
+    return plain
+  endif
+  if found[1] ==# '' && found[2] ==# ''
+    plain.query = base
+    return plain
+  endif
+  if found[1] !~# '^[1-9]\d\{0,8}$'
+      || (found[2] !=# '' && found[2] !~# '^[1-9]\d\{0,8}$')
+    return plain
+  endif
+  return {query: base, suffix: substitute(found[0], ':$', '', ''),
+    lnum: str2nr(found[1]), col: max([1, str2nr(found[2])])}
+enddef
+
+# Do not mutate file caches or earlier mark snapshots on each digit.
+def Located(item: dict<any>): dict<any>
+  return s_file_target.lnum > 0
+    ? extendnew(item, {lnum: s_file_target.lnum, col: s_file_target.col}) : item
+enddef
+
+def CurrentFileOnly(target: dict<any>): bool
+  return s_mode ==# 'files' && target.query ==# '' && target.lnum > 0
+enddef
+
 # Set the whole query at once (command-line edit, history recall, resume).
 def SetQuery(text: string)
   s_query = text
   s_query_cursor = strchars(text)
+  s_file_target = FileTarget(text)
+enddef
+
+def QueryChanged(before: dict<any>)
+  s_pending_key = ''
+  s_preview_scroll = 0
+  if FileSource() && before.query ==# s_file_target.query
+      && CurrentFileOnly(before) == CurrentFileOnly(s_file_target)
+    PanelRender()
+    return
+  endif
+  s_cursor_idx = 0
+  s_scroll_off = 0
+  if CurrentFileOnly(s_file_target)
+    DispatchSearch()
+    return
+  endif
+  DebouncedSearch()
+  PanelRender()
 enddef
 
 # The single place the query text changes while the panel is open: replaces the
@@ -2786,13 +2983,11 @@ def ReplaceQueryRange(from: number, to: number, text: string)
   if lo == hi && text ==# ''
     return
   endif
-  s_query = strcharpart(s_query, 0, lo) .. text .. strcharpart(s_query, hi)
+  var before = s_file_target
+  SetQuery(strcharpart(s_query, 0, lo) .. text .. strcharpart(s_query, hi))
   s_query_cursor = lo + strchars(text)
   s_history_idx = -1
-  s_cursor_idx = 0
-  s_scroll_off = 0
-  DebouncedSearch()
-  PanelRender()
+  QueryChanged(before)
 enddef
 
 # Splice a register into the query at the cursor.
@@ -2884,6 +3079,7 @@ def RecallHistory(delta: number)
   if idx >= len(entries)
     return
   endif
+  var before = s_file_target
   if idx < 0
     idx = -1
     SetQuery(s_history_stash)
@@ -2891,10 +3087,7 @@ def RecallHistory(delta: number)
     SetQuery(entries[idx])
   endif
   s_history_idx = idx
-  s_cursor_idx = 0
-  s_scroll_off = 0
-  DebouncedSearch()
-  PanelRender()
+  QueryChanged(before)
 enddef
 
 # Hand the query to Vim's command line for one edit.
@@ -2925,12 +3118,10 @@ def EditQueryLine()
   if edited ==# '' || edited ==# s_query
     return
   endif
+  var before = s_file_target
   SetQuery(edited)
   s_history_idx = -1
-  s_cursor_idx = 0
-  s_scroll_off = 0
-  DebouncedSearch()
-  PanelRender()
+  QueryChanged(before)
 enddef
 
 # ─────────────────── Debounced search ───────────────────
@@ -2953,8 +3144,26 @@ enddef
 
 def DispatchSearch(may_start: bool = true)
   CancelTreeRefresh()
+  if s_debounce_timer > 0
+    timer_stop(s_debounce_timer)
+    s_debounce_timer = 0
+  endif
   if s_mode ==# 'files'
-    SendFilesRequest(s_query, may_start)
+    if CurrentFileOnly(s_file_target)
+      CancelActiveSearch()
+      var path = bufname(s_source_bufnr)
+      s_items = bufloaded(s_source_bufnr) ? [{bufnr: s_source_bufnr,
+        path: path ==# '' ? '[No Name]' : path =~# '^remote://' ? path
+          : fnamemodify(path, ':p')}] : []
+      s_total = len(s_items)
+      s_error = empty(s_items) ? 'source buffer unavailable' : ''
+      s_loading = false
+      s_capped = false
+      s_elapsed_ms = 0
+      PanelRender()
+    else
+      SendFilesRequest(s_file_target.query, may_start)
+    endif
   elseif s_mode ==# 'grep'
     SendGrepRequest(s_query, may_start)
   elseif s_mode ==# 'igrep'
@@ -3429,11 +3638,14 @@ def OnRemoteStdout(id: number, _channel: channel, line: string)
       var text = substitute(get(get(data, 'lines', {}), 'text', ''), '\r\?\n$', '', '')
       var matches = get(data, 'submatches', [])
       var first = empty(matches) ? {} : matches[0]
+      var spans = len(matches) > 64 || strlen(text) > 512 ? []
+        : mapnew(matches, (_, m) => [m.start + 1, m.end + 1])
       AddRemoteGrepMatch(id, {
         path: path,
         lnum: CoerceNumber(get(data, 'line_number', 0), 0),
         col: CoerceNumber(get(first, 'start', 0), 0) + 1,
         col_end: CoerceNumber(get(first, 'end', 0), 0) + 1,
+        spans: spans,
         text: text,
       })
     catch
@@ -3486,6 +3698,7 @@ def FilterRemoteFiles(query: string)
   s_current_id = 0
   RestoreRemoteCursor(snap[0], snap[1])
   PanelRender()
+  RunPendingKey()
 enddef
 
 def FinishRemoteFiles(id: number, key: string)
@@ -3498,7 +3711,7 @@ def FinishRemoteFiles(id: number, key: string)
     endif
   endfor
   s_remote_file_cache = {key: key, items: items}
-  FilterRemoteFiles(s_query)
+  FilterRemoteFiles(s_file_target.query)
 enddef
 
 def FinishRemoteGitFiles()
@@ -3515,6 +3728,7 @@ def FinishRemoteGitFiles()
   s_error = ''
   s_current_id = 0
   FilterGitFiles()
+  RunPendingKey()
 enddef
 
 def OnRemoteExit(id: number, _job: job, status: number)
@@ -3539,6 +3753,7 @@ def OnRemoteExit(id: number, _job: job, status: number)
   s_elapsed_ms = empty(s_remote_started) ? 0
     : float2nr(reltimefloat(reltime(s_remote_started)) * 1000.0)
   if effective_status != 0 && !s_remote_cap_stopped
+    s_pending_key = ''
     s_loading = false
     s_current_id = 0
     s_error = empty(s_remote_stderr)
@@ -3558,6 +3773,7 @@ def OnRemoteExit(id: number, _job: job, status: number)
     s_current_id = 0
     s_stream_id = 0
     PanelRender()
+    RunPendingKey()
   endif
 enddef
 
@@ -3836,7 +4052,7 @@ def ToggleMark(idx: number)
     filter(s_mark_order, (_, identity) => identity !=# key)
   else
     s_marked[key] = true
-    s_marked_items[key] = deepcopy(item)
+    s_marked_items[key] = deepcopy(Located(item))
     add(s_mark_order, key)
   endif
 enddef
@@ -3878,12 +4094,7 @@ def ResolvePath(item: dict<any>): string
   return path
 enddef
 
-# Send marked items (or all items when none are marked) to quickfix, or to the
-# location list owned by the exact window+buffer that launched the panel.
-def SendToList(location: bool)
-  if empty(s_items) && empty(s_mark_order)
-    return
-  endif
+def SelectedRows(): list<dict<any>>
   var selected: list<dict<any>> = []
   if !empty(s_mark_order)
     for key in s_mark_order
@@ -3894,9 +4105,55 @@ def SendToList(location: bool)
   else
     selected = s_items
   endif
+  return selected
+enddef
 
+# Providers with revision-sensitive positions (e.g. syntax trees) opt in by
+# attaching the originating buffer's tick. This applies to saved marks and
+# resumed pickers too, even if a different split edited the source meanwhile.
+def PickLocationValid(item: dict<any>): bool
+  if s_mode !=# 'list' || !has_key(item, 'changedtick')
+    return true
+  endif
+  var buf = get(item, 'bufnr', 0)
+  if type(buf) == v:t_number && buf > 0 && bufloaded(buf)
+      && type(item.changedtick) == v:t_number && item.changedtick == getbufvar(buf, 'changedtick')
+    return true
+  endif
+  s_notice = 'Buffer changed. Reopen the picker to refresh.'
+  PanelRender()
+  return false
+enddef
+
+# Send marked items (or all items when none are marked) to quickfix, or to the
+# location list owned by the exact window+buffer that launched the panel.
+def SendToList(location: bool)
+  var selected = SelectedRows()
   var qf: list<dict<any>> = []
-  for item in selected
+  # Resolve conflicting names once, even for thousands of grep results.
+  var conflicts: dict<bool> = {}
+  if RemoteTransportActive() && empty(get(s_remote_workspace, 'local_root', ''))
+    for info in getbufinfo({bufloaded: 1})
+      if RemoteBufferConflict(info.bufnr, info.name)
+        conflicts[info.name] = true
+      endif
+    endfor
+  endif
+  for original in selected
+    var item = empty(s_mark_order) ? Located(original) : original
+    if !PickLocationValid(item)
+      return
+    endif
+    if !empty(conflicts) && has_key(conflicts, ResolvePath(item))
+      s_notice = 'Remote file changed connection or path. List not updated.'
+      PanelRender()
+      return
+    endif
+    if s_mode ==# 'list' && get(item, 'bufnr', 0) <= 0 && get(item, 'path', '') ==# ''
+      s_notice = 'The selection contains actions without file locations.'
+      PanelRender()
+      return
+    endif
     # Prefer the buffer number when the source recorded one.  An unnamed
     # buffer has no path at all, so a filename-only entry becomes bufnr 0 and
     # neither :cc nor <CR> in the list goes anywhere; AcceptItem already
@@ -3923,19 +4180,19 @@ def SendToList(location: bool)
   if location
     var source_info = getwininfo(s_source_winid)
     if len(source_info) != 1 || get(source_info[0], 'bufnr', -1) != s_source_bufnr
-      s_error = 'source window changed buffer; location list not updated'
+      s_notice = 'source window changed buffer; location list not updated'
       PanelRender()
       return
     endif
     if get(source_info[0], 'tabnr', -1) != tabpagenr()
-      s_error = 'source window is in another tab; location list not updated'
+      s_notice = 'source window is in another tab; location list not updated'
       PanelRender()
       return
     endif
     # setloclist() accepts a stable window ID, so no temporary win_gotoid()
     # can leak events or edit the wrong split.
     if setloclist(s_source_winid, [], ' ', {title: title, items: qf}) != 0
-      s_error = 'could not update source location list'
+      s_notice = 'could not update source location list'
       PanelRender()
       return
     endif
@@ -3946,6 +4203,104 @@ def SendToList(location: bool)
     PanelClose()
     copen
   endif
+enddef
+
+def BatchNotice(message: string)
+  echohl WarningMsg
+  echomsg '[SimpleFinder] ' .. message
+  echohl None
+enddef
+
+# The transport result is a snapshot, not an instruction to edit the file.
+# Validate all lines again after BufReadCmd, modelines and user autocmds.
+def MatchesCurrent(rows: list<dict<any>>, buf: number): bool
+  if !bufloaded(buf) || getbufvar(buf, '&readonly') || !getbufvar(buf, '&modifiable')
+    return false
+  endif
+  for row in rows
+    if getbufline(buf, row.lnum) !=# [row.text]
+      return false
+    endif
+  endfor
+  return true
+enddef
+
+def ApplyGrepSelection(rows: list<dict<any>>, path: string)
+  if LoadedBufferFor(path) != bufnr() || RemoteBufferConflict(bufnr(), path)
+      || !MatchesCurrent(rows, bufnr())
+    BatchNotice('Buffer changed or unavailable. Search again before selecting.')
+    return
+  endif
+  var ranges: list<dict<any>> = []
+  var seen: dict<bool> = {}
+  for row in rows
+    for [start, stop] in row.spans
+      var key = $'{row.lnum}:{start}:{stop}'
+      if !has_key(seen, key)
+        ranges->add({lnum: row.lnum, col: start, length: stop - start})
+        seen[key] = true
+      endif
+    endfor
+  endfor
+  if !simplemulti#SelectRanges(ranges)
+    BatchNotice('Selection refused. Check for overlaps or the SimpleMulti limit.')
+  else
+    echo $'[SimpleFinder] Selected {len(ranges)} matches · :SimpleMultiReplace to edit'
+  endif
+enddef
+
+def SelectGrepMatches()
+  if !exists('*simplemulti#SelectRanges')
+    BatchNotice('Install SimpleMulti with SelectRanges() to select matches.')
+    return
+  endif
+  if s_debounce_timer > 0 || s_loading || s_error !=# ''
+    BatchNotice('Wait for a completed search before selecting matches.')
+    return
+  endif
+  var rows = SelectedRows()
+  if empty(rows)
+    return
+  endif
+  var marked = !empty(s_mark_order)
+  if !marked && (s_capped || !s_total_exact)
+    BatchNotice('Results are incomplete. Refine the search or mark specific rows.')
+    return
+  endif
+  var target = marked ? rows[0] : s_items[s_cursor_idx]
+  if !marked
+    rows = filter(copy(rows), (_, row) => row.path ==# target.path)
+  endif
+  for row in rows
+    if row.path !=# target.path
+      BatchNotice('Mark rows in one file at a time.')
+      return
+    endif
+    if empty(get(row, 'spans', [])) || row.lnum < 1
+      BatchNotice('No complete ranges. Check long or empty matches, daemon version and remote rg.')
+      return
+    endif
+    for span in row.spans
+      if type(span) != v:t_list || len(span) != 2 || type(span[0]) != v:t_number
+          || type(span[1]) != v:t_number || span[0] < 1 || span[1] <= span[0]
+          || span[1] > strlen(row.text) + 1
+        BatchNotice('Cannot select a missing or empty match.')
+        return
+      endif
+    endfor
+  endfor
+  var path = ResolvePath(target)
+  var buf = LoadedBufferFor(path)
+  if buf > 0 && !MatchesCurrent(rows, buf)
+    BatchNotice('Buffer changed or unavailable. Search again before selecting.')
+    return
+  endif
+  if win_id2win(s_source_winid) <= 0 || winbufnr(s_source_winid) != s_source_bufnr
+    BatchNotice('Source window changed. Reopen the search.')
+    return
+  endif
+  var split = !&hidden && buf != s_source_bufnr && getbufvar(s_source_bufnr, '&modified')
+  AcceptItem(split ? 'split' : 'edit', buf > 0 ? extendnew(target, {bufnr: buf}) : target, rows)
 enddef
 
 def DeleteCurrentBuffer()
@@ -3959,7 +4314,7 @@ def DeleteCurrentBuffer()
   try
     execute 'bdelete ' .. bufnr
   catch
-    s_error = 'Cannot delete buffer ' .. bufnr .. ' (unsaved changes?)'
+    s_notice = 'Cannot delete buffer ' .. bufnr .. ' (unsaved changes?)'
     PanelRender()
     return
   endtry
@@ -3974,7 +4329,7 @@ enddef
 
 export def Files(query: string = '')
   PanelOpen('files', query)
-  SendFilesRequest(query)
+  DispatchSearch()
 enddef
 
 export def Grep(pattern: string = '')
@@ -4125,10 +4480,8 @@ export def Resume()
   if mode ==# 'list'
     # A picker's rows were collected once by whoever called Pick(); resuming
     # re-opens that same collection rather than guessing how to gather it again.
-    Pick(extendnew({title: s_list_title, items: s_list_all, key: s_list_key},
+    Pick(extendnew({title: s_list_title, items: s_list_all, key: s_list_key, query: query},
       s_list_hooks))
-    SetQuery(query)
-    FilterList()
     return
   endif
   PanelOpen(mode, query, true)
@@ -4253,7 +4606,7 @@ export def Buffers()
 enddef
 
 def FilterBuffers()
-  s_items = FuzzyFilterLocal(s_all_buffers, s_query)
+  s_items = FuzzyFilterLocal(s_all_buffers, s_file_target.query)
   s_total = len(s_items)
   s_cursor_idx = 0
   s_scroll_off = 0
@@ -4599,7 +4952,7 @@ export def GitFiles()
 enddef
 
 def FilterGitFiles()
-  s_items = FuzzyFilterLocal(s_all_gitfiles, s_query)
+  s_items = FuzzyFilterLocal(s_all_gitfiles, s_file_target.query)
   s_total = len(s_items)
   s_cursor_idx = 0
   s_scroll_off = 0
@@ -4650,7 +5003,7 @@ export def RecentFiles()
 enddef
 
 def FilterRecentFiles()
-  s_items = FuzzyFilterLocal(s_all_recent, s_query)
+  s_items = FuzzyFilterLocal(s_all_recent, s_file_target.query)
   s_total = len(s_items)
   s_cursor_idx = 0
   s_scroll_off = 0
@@ -4689,7 +5042,7 @@ enddef
 # that is the moment the file was really visited.
 def JumpToResult(lnum: number, col: number)
   cursor(lnum, max([1, col]))
-  normal! zz
+  normal! zvzz
 enddef
 
 # A pending result is scoped to the destination window and is canceled if
@@ -4712,6 +5065,9 @@ def FinishRemoteResultJump(event: dict<any>)
       && SameRemoteConnection(jump.workspace, read_workspace)
       && SameRemoteConnection(jump.workspace, ActiveRemoteWorkspace())
     JumpToResult(jump.lnum, jump.col)
+    if !empty(get(jump, 'matches', []))
+      ApplyGrepSelection(jump.matches, jump.uri)
+    endif
   endif
 enddef
 
@@ -4765,6 +5121,9 @@ enddef
 #   title   string                 panel title                (default 'List')
 #   items   list<dict<any>>        rows; see above
 #   key     string                 which field to match on    (default 'display')
+#   exact_key string               field of aliases to prefer on a full match
+#   query   string                 initial filter             (default '')
+#   hint    string                 optional one-line footer for picker keys
 #   Accept  func(item, openmode)   what <CR> and friends do   (default: jump to
 #                                  the item's location)
 export def Pick(spec: dict<any>)
@@ -4775,6 +5134,7 @@ export def Pick(spec: dict<any>)
     echohl None
     return
   endif
+  var exact_key = AsString(get(spec, 'exact_key', ''))
   var items: list<dict<any>> = []
   for entry in raw
     if type(entry) != v:t_dict
@@ -4791,6 +5151,16 @@ export def Pick(spec: dict<any>)
       display = AsString(get(item, 'path', ''))
     endif
     item.display = display
+    if type(get(item, 'preview_lines', 0)) == v:t_list
+      item.preview_lines = copy(item.preview_lines)
+    endif
+    if exact_key !=# '' && type(get(item, exact_key, 0)) == v:t_list
+      item[exact_key] = copy(item[exact_key])
+    endif
+    # A picker has one immutable collection per session. Its original index
+    # follows the item through every fuzzy reorder, even for duplicate rows.
+    # No need to serialize every path and long piece of text to build an id.
+    item._simplefinder_mark_id = 'list/' .. len(items)
     add(items, item)
   endfor
 
@@ -4799,21 +5169,41 @@ export def Pick(spec: dict<any>)
   var key = AsString(get(spec, 'key', ''))
   s_list_key = key ==# '' ? 'display' : key
   s_list_hooks = {}
+  if exact_key !=# ''
+    s_list_hooks.exact_key = exact_key
+  endif
+  var hint = AsString(get(spec, 'hint', ''))
+  if hint !=# ''
+    s_list_hooks.hint = strtrans(hint)
+  endif
   var Accept = get(spec, 'Accept', null_function)
   if type(Accept) == v:t_func && Accept != null_function
     s_list_hooks.Accept = Accept
   endif
   s_list_all = items
 
-  AssignItemIdentities(s_list_all)
-  PanelOpen('list')
-  s_items = copy(s_list_all)
-  s_total = len(s_items)
-  PanelRender()
+  PanelOpen('list', AsString(get(spec, 'query', '')))
+  FilterList()
 enddef
 
 def FilterList()
-  s_items = FuzzyFilterLocal(s_list_all, s_query, s_list_key)
+  s_items = s_query ==# '' ? copy(s_list_all) : FuzzyFilterLocal(s_list_all, s_query, s_list_key)
+  # Keep Vim's scores and highlighted character offsets within both groups.
+  # An exact action name wins even if a shorter binding or description
+  # happens to contain that name earlier in its search field.
+  if s_query !=# '' && has_key(s_list_hooks, 'exact_key')
+    var exact: list<dict<any>> = []
+    var rest: list<dict<any>> = []
+    for item in s_items
+      var names = get(item, s_list_hooks.exact_key, 0)
+      if type(names) == v:t_list && index(names, s_query) >= 0
+        add(exact, item)
+      else
+        add(rest, item)
+      endif
+    endfor
+    s_items = extend(exact, rest)
+  endif
   s_total = len(s_items)
   s_cursor_idx = 0
   s_scroll_off = 0
@@ -5058,11 +5448,14 @@ enddef
 # Open item
 # =============================================================
 
-def AcceptItem(mode: string)
-  if len(s_items) == 0 || s_cursor_idx >= len(s_items)
+def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = [])
+  if empty(chosen) && (len(s_items) == 0 || s_cursor_idx >= len(s_items))
     return
   endif
-  var item = s_items[s_cursor_idx]
+  var item = empty(chosen) ? Located(s_items[s_cursor_idx]) : chosen
+  if !PickLocationValid(item)
+    return
+  endif
 
   # Help tags open with :help instead of :edit.
   if s_mode ==# 'help'
@@ -5083,6 +5476,11 @@ def AcceptItem(mode: string)
   var path = ResolvePath(item)
   var lnum = get(item, 'lnum', 0)
   var col = get(item, 'col', 0)
+  if path =~# '^remote://' && RemoteBufferConflict(LoadedBufferFor(path), path)
+    s_notice = 'Remote file changed connection or path. Check :SimpleRemoteBuffers.'
+    PanelRender()
+    return
+  endif
 
   if ConfigFlag('close_on_select', true)
     PanelClose()
@@ -5108,10 +5506,16 @@ def AcceptItem(mode: string)
   endif
 
   var remote = path =~# '^remote://' ? ActiveRemoteWorkspace() : {}
-  # For buffers and buffer lines, prefer bufnr so unnamed buffers work too.
+  # Open the same snapshot the preview used. In particular :edit on the
+  # current file would reload it, dropping local options or refusing E37.
   var bufnr = get(item, 'bufnr', -1)
+  if bufnr <= 0 && path !=# ''
+    bufnr = LoadedBufferFor(path)
+  endif
   if bufnr > 0 && mode ==# 'edit'
-    execute 'buffer ' .. bufnr
+    if bufnr != bufnr('%')
+      execute 'buffer ' .. bufnr
+    endif
   elseif bufnr > 0
     execute mode
     execute 'buffer ' .. bufnr
@@ -5125,9 +5529,12 @@ def AcceptItem(mode: string)
         && !empty(get(b:, 'vimrc_remote_read', {}))
         && SameRemoteConnection(remote, ActiveRemoteWorkspace())
       w:simplefinder_remote_result_jump = {buf: bufnr(), uri: path,
-        workspace: remote, cursor: getcurpos()[1 : 3], lnum: lnum, col: col}
+        workspace: remote, cursor: getcurpos()[1 : 3], lnum: lnum, col: col, matches: matches}
     else
       JumpToResult(lnum, col)
+      if !empty(matches)
+        ApplyGrepSelection(matches, path)
+      endif
     endif
   endif
 
@@ -5185,6 +5592,7 @@ def ClearRemoteCaches()
 enddef
 
 def CancelActiveSearch()
+  s_pending_key = ''
   CancelTreeRefresh()
   if s_remote_job_id > 0
     CancelRemoteJob()

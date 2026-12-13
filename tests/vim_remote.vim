@@ -249,7 +249,7 @@ call feedkeys("\<Esc>", 'xt')
 " A virtual result previews through SimpleRemoteReadFile and opens through the
 " remote:// BufReadCmd boundary.
 let g:simplefinder_preview = 1
-SimpleFinderFiles alpha
+SimpleFinderFiles alpha:2:4
 call s:WaitFor({-> s:SearchDone('src/alpha.rs')}, 'preview file search')
 call s:WaitFor({-> g:remote_preview_reads > 0}, 'remote preview read')
 call s:WaitFor({-> !empty(popup_list())
@@ -259,6 +259,28 @@ call feedkeys("\<CR>", 'xt')
 call assert_equal('remote://' .. s:first .. '/src/alpha.rs', bufname())
 call assert_equal('needle remote', getline(2))
 call assert_equal('acwrite', &buftype, 'the fixture opens remote files like SimpleRemote does')
+call assert_equal([2, 4], getcurpos()[1:2], "remote file query retained its location")
+
+" A second host can have exactly the same absolute path. Its results must
+" not open or preview the previous connection's buffer or export its number.
+let b:vimrc_remote = {'generation': 0, 'path': s:first .. '/src/alpha.rs'}
+call setline(1, 'private-other-host')
+let s:before_qf = getqflist()
+SimpleFinderFiles alpha
+call s:WaitFor({-> s:SearchDone('src/alpha.rs')}, 'same name on another connection')
+call s:WaitFor({-> !empty(popup_list())
+      \ && join(getbufline(winbufnr(popup_list()[0]), 1, '$'), "\n") =~# 'fn alpha'},
+      \ 'preview ignores the older connection')
+call feedkeys("\<C-q>", 'xt')
+call assert_equal('SimpleFinder', bufname())
+call assert_equal(s:before_qf, getqflist())
+call feedkeys("\<CR>", 'xt')
+call assert_equal('SimpleFinder', bufname())
+call feedkeys("\<Esc>", 'xt')
+call assert_equal('private-other-host', getline(1))
+call setline(1, 'fn alpha() {}')
+setlocal nomodified
+unlet b:vimrc_remote
 
 " ── Bounded preview: a remote file is never pulled whole to be refused ──
 "
@@ -422,6 +444,39 @@ if executable('rg')
   call feedkeys("\<CR>", 'xt')
   call assert_equal([37, 8], [line('.'), col('.')], 'already loaded remote result')
 
+  " The same cold-read guard applies to ranges handed to SimpleMulti.
+  let s:multi = tempname()
+  call mkdir(s:multi .. '/autoload', 'p')
+  call writefile(['function! simplemulti#SelectRanges(rows) abort',
+        \ '  let g:selected = deepcopy(a:rows)', '  return v:true', 'endfunction'],
+        \ s:multi .. '/autoload/simplemulti.vim')
+  execute 'source ' .. fnameescape(s:multi .. '/autoload/simplemulti.vim')
+  call delete(s:multi, 'rf')
+  let g:selected = []
+  let g:remote_defer_cold_read = 1
+  bwipeout!
+  SimpleFinderIGrep finder-jump-target
+  call s:WaitFor({-> s:SearchDone('src/cold.txt:37:')}, 'cold selection')
+  call feedkeys("\<C-b>", 'xt')
+  call assert_equal(s:cold_uri, bufname())
+  call assert_equal([], g:selected)
+  call s:FinishColdRead(bufnr(), copy(g:simpleremote_workspace))
+  call assert_equal([{'lnum': 37, 'col': 8, 'length': 18}], g:selected)
+
+  " Even identical matching bytes cannot validate a retargeted or stale URI.
+  for s:binding in [{'generation': 0, 'path': s:first .. '/src/cold.txt'},
+        \ {'generation': g:simpleremote_workspace.id, 'path': s:first .. '/src/other.txt'}]
+    let b:vimrc_remote = s:binding
+    let g:selected = []
+    SimpleFinderIGrep finder-jump-target
+    call s:WaitFor({-> s:SearchDone('src/cold.txt:37:')}, 'stale remote selection')
+    call feedkeys("\<C-b>", 'xt')
+    call assert_equal([], g:selected, 'a stale remote match is not selectable')
+    call assert_equal('SimpleFinder', bufname())
+    call feedkeys("\<Esc>", 'xt')
+    unlet b:vimrc_remote
+  endfor
+
   " An old read must not move the cursor or switch focus after the user leaves
   " the destination window. Returning later does not replay that old jump.
   let g:remote_defer_cold_read = 1
@@ -448,6 +503,12 @@ let g:remote_force_no_rg = 1
 let g:remote_grep_shim = s:grep_shim_dir
 SimpleFinderGrep remote
 call s:WaitFor({-> s:SearchDone('src/alpha.rs:2:')}, 'remote grep fallback')
+if exists('*simplemulti#SelectRanges')
+  let g:selected = []
+  call feedkeys("\<C-b>", 'xt')
+  call assert_equal('SimpleFinder', bufname())
+  call assert_equal([], g:selected, 'a grep without positions cannot offer a selection')
+endif
 call feedkeys("\<Esc>", 'xt')
 
 " The per-file fallback wrapper separates the filename from line:text with a

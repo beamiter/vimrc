@@ -1,0 +1,126 @@
+" Real grep daemon. Use SimpleMulti when installed alongside the checkout
+" and a recording receiver for the same public interface in standalone CI.
+set nocompatible encoding=utf-8 hidden nomore noswapfile
+let s:root = fnamemodify(resolve(expand('<sfile>:p')), ':h:h')
+execute 'set rtp^=' .. fnameescape(s:root)
+let g:simplefinder_daemon_path = s:root .. '/target/debug/simplefinder-daemon'
+let g:simplefinder_preview = 1
+let g:simplefinder_panel_width = 38
+let g:simplemulti_default_mappings = 0
+let s:dir = tempname()
+call mkdir(s:dir)
+let g:simplefinder_root = s:dir
+let s:lines = ['中😀hit hit  ', 'other', 'HIT last']
+call writefile(s:lines, s:dir .. '/a.txt')
+call writefile(['hit'], s:dir .. '/b.txt')
+let s:real = $SIMPLEFINDER_TEST_MULTI ==# '1'
+if s:real
+  execute 'set rtp^=' .. fnameescape(s:root .. '/../simplemulti')
+  runtime plugin/simplemulti.vim
+else
+  call mkdir(s:dir .. '/autoload')
+  call writefile(['function! simplemulti#SelectRanges(rows) abort',
+        \ '  let g:received = deepcopy(a:rows)', '  return v:true', 'endfunction'],
+        \ s:dir .. '/autoload/simplemulti.vim')
+  execute 'source ' .. fnameescape(s:dir .. '/autoload/simplemulti.vim')
+endif
+runtime plugin/simplefinder.vim
+
+function! s:Search() abort
+  let g:received = []
+  SimpleFinderIGrep hit
+  for i in range(300)
+    if getline(1) =~# 'results\?\>' && getline(1) !~# 'searching'
+      return
+    endif
+    sleep 10m
+  endfor
+  throw 'grep did not finish: ' .. string(getline(1, 5))
+endfunction
+
+function! s:Positions() abort
+  let rows = s:real ? simplemulti#GetState().items : g:received
+  return map(copy(rows), {_, row -> [row.lnum, row.col, row.length]})
+endfunction
+
+try
+  execute 'lcd ' .. fnameescape(s:dir)
+  edit start.txt
+  call setqflist([{'lnum': 1, 'text': 'existing'}])
+  let s:prior = getqflist()
+  call s:Search()
+  call assert_equal(2, len(filter(prop_list(4), {_, p -> p.type ==# 'sf_match'})))
+  let s:popup = popup_list()[0]
+  let s:match = filter(getmatches(s:popup), {_, m -> m.group ==# 'SFinderMatch'})[0]
+  call assert_equal([1, 8, 3], s:match.pos1)
+  call assert_equal([1, 12, 3], s:match.pos2)
+  call feedkeys("\<C-b>", 'xt')
+  call assert_equal('a.txt', expand('%:t'))
+  call assert_equal([[1, 8, 3], [1, 12, 3], [3, 1, 3]], s:Positions())
+  call assert_equal(s:prior, getqflist())
+  if s:real
+    SimpleMultiReplace done
+    call assert_equal(['中😀done done  ', 'other', 'done last'], getline(1, '$'))
+    silent undo
+    call assert_equal(s:lines, getline(1, '$'))
+    call assert_equal(s:lines, readfile('a.txt'))
+  endif
+
+  call s:Search()
+  call feedkeys("\<Tab>\<C-b>", 'xt')
+  call assert_equal('a.txt', expand('%:t'))
+  call assert_equal([[1, 8, 3], [1, 12, 3]], s:Positions(), 'only the marked row')
+  if s:real
+    SimpleMultiClear
+  endif
+
+  " Ctrl-B in the same input burst as the final query must never select
+  " ranges from the visible but outdated results.
+  let g:simplefinder_debounce_ms = 80
+  call s:Search()
+  call feedkeys("\<C-u>other\<C-b>", 'xt')
+  for s:i in range(300)
+    if bufname() !=# 'SimpleFinder' | break | endif
+    sleep 10m
+  endfor
+  call assert_equal([[2, 1, 5]], s:Positions(), 'select the new query')
+  if s:real
+    SimpleMultiClear
+  endif
+  call s:Search()
+  call feedkeys("\<C-u>other\<C-b>\<Esc>", 'xt')
+  sleep 120m
+  call assert_equal([], s:Positions(), 'cancel a pending selection')
+  call s:Search()
+  call feedkeys("\<Tab>\<C-j>\<Tab>\<C-b>", 'xt')
+  call assert_equal('SimpleFinder', bufname(), 'mixed files stay in the panel')
+  call assert_equal([], g:received)
+  call feedkeys("\<Esc>", 'xt')
+
+  " Disk search and the unsaved buffer disagree on a selected line.
+  call setline(1, 'unsaved text')
+  call s:Search()
+  call feedkeys("\<C-b>", 'xt')
+  call assert_equal('SimpleFinder', bufname(), 'stale results are rejected')
+  call feedkeys("\<Esc>", 'xt')
+  call assert_equal('unsaved text', getline(1))
+  call assert_equal([], s:Positions())
+  call setline(1, s:lines[0])
+  let g:simplefinder_max_results = 1
+  call s:Search()
+  call feedkeys("\<C-b>", 'xt')
+  call assert_equal('SimpleFinder', bufname(), 'a capped result needs explicit marks')
+  call feedkeys("\<Tab>\<C-b>", 'xt')
+  call assert_equal([[1, 8, 3], [1, 12, 3]], s:Positions())
+catch
+  call assert_report(v:throwpoint .. ' ' .. v:exception)
+finally
+  call simplefinder#Stop()
+  execute 'lcd ' .. fnameescape(s:root)
+  call delete(s:dir, 'rf')
+endtry
+if !empty(v:errors)
+  call writefile(v:errors, '/dev/stderr')
+  cquit
+endif
+qa!

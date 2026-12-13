@@ -196,21 +196,52 @@ struct GrepItem {
     /// 1-based exclusive byte offset of the match end within `text`.
     col_end: usize,
     text: String,
+    /// Omitted for incomplete lines and for non-editable matches. A consumer
+    /// must never treat one legacy (col, col_end) as all hits on the line.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    spans: Vec<[usize; 2]>,
+    #[serde(skip)]
+    truncated: bool,
 }
 
 /// Cap stored line length so minified/generated files don't flood the UI.
 const MAX_LINE_BYTES: usize = 512;
+// Keep a dense regex from expanding every byte of 5,000 rows into a JSON
+// array. Navigation still works when a line is too dense for a batch edit.
+const MAX_SPANS_PER_LINE: usize = 64;
 
-fn truncate_line(line: &str) -> String {
-    let trimmed = line.trim_end();
+fn grep_line(line: &str) -> (&str, bool) {
+    let trimmed = line.strip_suffix('\n').unwrap_or(line);
+    let trimmed = trimmed.strip_suffix('\r').unwrap_or(trimmed);
     if trimmed.len() <= MAX_LINE_BYTES {
-        return trimmed.to_string();
+        return (trimmed, false);
     }
     let mut end = MAX_LINE_BYTES;
     while end > 0 && !trimmed.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}…", &trimmed[..end])
+    (&trimmed[..end], true)
+}
+
+impl GrepItem {
+    fn fill_spans(&mut self, matcher: &grep_regex::RegexMatcher) {
+        if self.truncated || self.col >= self.col_end {
+            return;
+        }
+        let mut spans = Vec::new();
+        let mut complete = true;
+        let result = matcher.find_iter(self.text.as_bytes(), |m| {
+            if m.is_empty() || spans.len() >= MAX_SPANS_PER_LINE {
+                complete = false;
+                return false;
+            }
+            spans.push([m.start() + 1, m.end() + 1]);
+            true
+        });
+        if result.is_ok() && complete && spans.first() == Some(&[self.col, self.col_end]) {
+            self.spans = spans;
+        }
+    }
 }
 
 // ─────────────────── File cache ───────────────────
@@ -801,12 +832,19 @@ impl GrepScan {
                         .flatten()
                         .map(|m| (m.start() + 1, m.end() + 1))
                         .unwrap_or((1, 1));
+                    let (content, truncated) = grep_line(line);
                     local_items.push(GrepItem {
                         path: rel.to_string(),
                         lnum: lnum as usize,
                         col,
                         col_end,
-                        text: truncate_line(line),
+                        text: if truncated {
+                            format!("{content}…")
+                        } else {
+                            content.to_owned()
+                        },
+                        spans: Vec::new(),
+                        truncated,
                     });
                 }
                 // One pathological file must not outrun the global ceiling on
@@ -860,7 +898,10 @@ impl GrepScan {
                 Some(self.best.lock().unwrap().clone().into_sorted_vec())
             }
         };
-        if let Some(items) = snapshot {
+        if let Some(mut items) = snapshot {
+            for item in &mut items {
+                item.fill_spans(matcher);
+            }
             sink(
                 items,
                 self.total.load(Ordering::Relaxed),
@@ -873,8 +914,14 @@ impl GrepScan {
     /// in: only it knows whether this scan walked anything.
     fn finish(&self) -> GrepOutcome {
         let heap = std::mem::take(&mut *self.best.lock().unwrap());
+        // Only enumerate matches on retained rows, outside the heap lock.
+        // Counting a broad query across a large tree stays one hit per line.
+        let mut items = heap.into_sorted_vec();
+        for item in &mut items {
+            item.fill_spans(&self.matcher);
+        }
         GrepOutcome {
-            items: heap.into_sorted_vec(),
+            items,
             total: self.total.load(Ordering::Relaxed),
             total_exact: !self.ceiling_hit.load(Ordering::Relaxed),
             walked: None,
@@ -2215,8 +2262,43 @@ mod tests {
 
         assert_eq!(items.items.len(), 1);
         assert_eq!(items.items[0].path, "long.txt");
+        assert!(items.items[0].spans.is_empty());
         assert!(items.items[0].text.len() <= MAX_LINE_BYTES + '…'.len_utf8());
         assert!(items.items[0].text.ends_with('…'));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn grep_keeps_complete_nonempty_byte_spans_for_editable_rows_only() {
+        let root = temp_project();
+        let name = root.join("source.txt");
+        fs::write(
+            name,
+            format!(
+                "中🙂hit hit  \r\n{}\n",
+                "hit".repeat(MAX_SPANS_PER_LINE + 1)
+            ),
+        )
+        .unwrap();
+        let run = |pattern: &str| {
+            let mut options = grep_options(10);
+            options.is_regex = true;
+            handle_grep_sync(
+                root.to_str().unwrap(),
+                pattern,
+                options,
+                None,
+                None,
+                &CancellationToken::new(),
+            )
+            .unwrap()
+        };
+        let result = run("hi[t]");
+        assert_eq!(result.total, 2);
+        assert_eq!(result.items[0].text, "中🙂hit hit  ");
+        assert_eq!(result.items[0].spans, [[8, 11], [12, 15]]);
+        assert!(result.items[1].spans.is_empty());
+        assert!(run("^").items[0].spans.is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 

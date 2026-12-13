@@ -364,7 +364,7 @@ new
 call setline(1, ['alpha line', 'bravo line', 'charlie line'])
 let g:simplefinder_lines_max = 0
 SimpleFinderLines
-call assert_match('1 results', s:Panel(),
+call assert_match('1 result\>', s:Panel(),
       \ 'lines_max below the floor lists the first line, exactly as 1 does')
 call feedkeys("\<Esc>", 'xt')
 let g:simplefinder_lines_max = 50000
@@ -374,7 +374,7 @@ let g:simplefinder_lines_max = 50000
 let g:simplefinder_debounce_ms = -1
 SimpleFinderLines
 call feedkeys('charlie', 'xt')
-call s:WaitFor({-> s:Panel() =~# '1 results'}, 'a debounced search below the floor fires')
+call s:WaitFor({-> s:Panel() =~# '1 result\>'}, 'a debounced search below the floor fires')
 call assert_notmatch('alpha line', s:Panel(),
       \ 'debounce_ms below the floor searches as soon as the timer can run')
 call feedkeys("\<Esc>", 'xt')
@@ -386,7 +386,7 @@ let g:simplefinder_debounce_ms = '0'
 SimpleFinderLines
 call feedkeys('charlie', 'xt')
 sleep 20m
-call assert_match('1 results', s:Panel(),
+call assert_match('1 result\>', s:Panel(),
       \ 'quoted debounce_ms 0 searches as soon as the timer can run')
 call assert_notmatch('alpha line', s:Panel())
 call feedkeys("\<Esc>", 'xt')

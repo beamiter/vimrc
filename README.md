@@ -84,6 +84,20 @@ xmap <leader>fg <Plug>(simplefinder-grep-visual)
 映射很容易搜成上一次的选区。`:'<,'>SimpleFinderGrepVisual` 命令形式没有活动选区
 可读,仍按标记工作。
 
+## 按行跳转和批量选中
+
+- `:SimpleFinderFiles src/main.rs:42:7` 直接预览并跳转到第 42 行第 7 字节列。
+  行列从 1 开始，列可省略。`:SimpleFinderFiles :42` 预览当前缓冲区，包括未保存内容。
+  缓冲区、最近文件和 Git 文件面板同样支持行列后缀。文件名本身以 `:42` 结尾时输入
+  `::42`。只改行列会保留当前命中，按 Tab 标记的位置也会独立保留。
+- 在 `:SimpleFinderIGrep` 或 `:SimpleFinderGrep` 里按 `<C-b>`，把当前文件的
+  全部命中交给 [SimpleMulti](https://github.com/beamiter/simplemulti) 选中。同一行多处命中会分别高亮。
+  也可先用 Tab 指定同一文件的几行。核对后用 `:SimpleMultiReplace` 预览并替换，
+  按一次 `u` 撤销。选中本身不会修改文本或写入磁盘。
+- 等待搜索完成后再选中。结果被截断时需标记具体行。任意一行发生变化、含零宽匹配、
+  超过 512 字节或 64 处匹配，都会取消整批选择。升级后请运行 `./install.sh`
+  并重启 Vim。虚拟远端工作区需要支持 JSON 的 `rg`，普通跳转仍可使用旧后端。
+
 ## 面板按键
 
 | 按键 | 作用 |
@@ -94,6 +108,7 @@ xmap <leader>fg <Plug>(simplefinder-grep-visual)
 | `<Tab>` / `<S-Tab>` | 标记/取消标记当前结果并下移/上移(多选) |
 | `<C-q>` | 将标记结果(无标记时为全部)导出到 quickfix |
 | `<C-l>` | 将标记结果(无标记时为全部)导出到启动 split 的 location list |
+| `<C-b>` | 全文搜索中把同一文件的命中交给 SimpleMulti |
 | `<C-e>` | 开关预览弹窗 |
 | `<PageDown>` / `<PageUp>` | 滚动预览(相对当前匹配,换结果即复位) |
 | `<C-u>` / `<C-w>` | 清空查询 / 删除光标前的一个词 |
@@ -298,6 +313,14 @@ def ColorPicker()
   })
 enddef
 ```
+
+传入可选的 `query` 可预填筛选词，按回车时会应用刚输入的字符。
+若 `key` 指向含有别名的搜索文本，可用 `exact_key` 指定保存别名列表的字段名。
+模糊筛选结果中，别名与完整查询相同的条目会排在前面。
+给条目附上 `bufnr` 和 `changedtick` 可防止跳到过期位置。要展示文件之外的内容，
+可传入 `preview_lines` 字符串列表和 `preview_title`。SimpleGit 使用
+`preview_syntax: 'diff'` 高亮差异。用 `:TsHlPickSymbol` 可以预览未保存的符号，
+用 `:SimpleGitPickHunk` 可以预览并跳转到当前文件的改动。
 
 每一行是一个字典:`display` 是行文本、也是模糊匹配的字段(缺省时回退到 `text`、
 `path`)。带上 `path` / `bufnr` / `lnum` / `col` / `text` 这些位置字段,这一行就是

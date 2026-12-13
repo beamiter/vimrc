@@ -142,6 +142,7 @@ augroup SimpleFinder
   autocmd BufEnter * simplefinder#TrackRecentFile()
   autocmd VimResized * simplefinder#Reflow()
   autocmd TextChanged,TextChangedI SimpleFinder simplefinder#OnPanelTextChanged()
+  autocmd BufLeave,WinLeave SimpleFinder simplefinder#CancelPendingOpen()
   # Registered whether or not SimpleRemote is installed: a User event nothing
   # fires costs nothing, and the handler reads g:simpleremote_event to tell a
   # workspace switch (Connecting) from a disconnect.
