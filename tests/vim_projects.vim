@@ -1,0 +1,92 @@
+set nocompatible encoding=utf-8 hidden nomore lines=42 columns=142
+let s:root = fnamemodify(resolve(expand('<sfile>:p')), ':h:h')
+execute 'set runtimepath^=' .. fnameescape(s:root)
+let s:real = $SIMPLESTARTIFY_TEST_FINDER ==# '1'
+let s:tmp = tempname()
+let s:repo = s:tmp .. '/outer # repo'
+let s:sub = s:repo .. '/inner,项目;one'
+let s:one = s:repo .. '/one.txt'
+let s:two = s:repo .. '/lib/two.txt'
+let s:three = s:sub .. '/three.txt'
+let g:simplestartify_auto_open = 0
+let g:simplestartify_session_dir = s:tmp .. '/sessions'
+let g:simplestartify_mru_file = s:tmp .. '/state/mru'
+let g:simplestartify_change_to_vcs_root = 1
+let g:simplestartify_session_autoload = 0
+let g:simplefinder_panel_width = 45
+let g:simplefinder_preview = 1
+call mkdir(s:repo .. '/.git', 'p')
+call mkdir(s:repo .. '/lib', 'p')
+call mkdir(s:sub, 'p')
+call writefile(['gitdir: ../.git/modules/sub'], s:sub .. '/.git')
+for s:p in [s:one, s:two, s:three, s:tmp .. '/other.txt']
+  call writefile(['disk text'], s:p)
+endfor
+runtime plugin/simplestartify.vim
+call assert_match('SimpleFinder', execute('SimpleStartifyProjects'))
+call assert_match('SimpleStartifyProjects', maparg('<Plug>(simplestartify-projects)', 'n'))
+if s:real
+  execute 'set runtimepath^=' .. fnameescape(s:root .. '/../simplefinder')
+  runtime plugin/simplefinder.vim
+else
+  call mkdir(s:tmp .. '/autoload', 'p')
+  call writefile(['function! simplefinder#Pick(spec) abort',
+        \ '  let g:received = deepcopy(a:spec)', 'endfunction'], s:tmp .. '/autoload/simplefinder.vim')
+  execute 'source ' .. fnameescape(s:tmp .. '/autoload/simplefinder.vim')
+endif
+function! s:Choose(path, verb) abort
+  if s:real
+    call feedkeys(a:verb ==# 'vsplit' ? "\<C-v>" : "\<CR>", 'xt')
+  else
+    let l:item = filter(copy(g:received.items), {_, v -> v.path ==# a:path})[0]
+    call g:received.Accept(l:item, a:verb)
+  endif
+endfunction
+try
+  for s:p in [s:one, s:two, s:three, s:tmp .. '/other.txt']
+    execute 'edit ' .. fnameescape(s:p)
+  endfor
+  let s:global = getcwd(-1)
+  let s:start = getcwd()
+  call insert(v:oldfiles, 'remote:///other/project/skip.txt')
+  SimpleStartifyProjects outer
+  if s:real
+    call assert_match('2 results', getline(1))
+    call feedkeys("\<Esc>", 'xt')
+    SimpleStartifyProjects two
+    let s:preview = getbufline(winbufnr(popup_list()[0]), 1, '$')
+    call assert_match('two.txt.*one.txt', join(s:preview))
+    call assert_notmatch('three.txt', join(s:preview))
+  else
+    call assert_equal('outer', g:received.query)
+    call assert_equal([s:sub, s:repo], map(copy(g:received.items), {_, v -> v.root}))
+    call assert_equal(['lib/two.txt', 'one.txt'], g:received.items[1].preview_lines[2:])
+  endif
+  call s:Choose(s:two, 'edit')
+  call assert_equal(s:two, expand('%:p'))
+  call assert_equal(s:repo, getcwd())
+  call setline(1, 'unsaved')
+  SimpleStartifyProjects two
+  call s:Choose(s:two, 'edit')
+  call assert_equal('unsaved', getline(1))
+  SimpleStartifyProjects inner
+  call s:Choose(s:three, 'vsplit')
+  call assert_equal(s:three, expand('%:p'))
+  call assert_equal(s:sub, getcwd())
+  call assert_equal(s:global, getcwd(-1))
+  close
+  call assert_equal(s:repo, getcwd())
+  SimpleStartifyProjects inner
+  call delete(s:sub .. '/.git')
+  call s:Choose(s:three, 'edit')
+  call assert_equal(s:two, expand('%:p'), 'no fallback to a different project')
+  call assert_equal('unsaved', getline(1))
+finally
+  execute 'lcd ' .. fnameescape(s:root)
+  call delete(s:tmp, 'rf')
+endtry
+if !empty(v:errors)
+  call writefile(v:errors, '/dev/stderr')
+  cquit
+endif
+qa!

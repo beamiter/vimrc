@@ -345,6 +345,7 @@ first.
 | `:SimpleStartify [style]` | open the dashboard; an explicit style overrides the configured draw |
 | `:vertical` / `:tab` / `:botright SimpleStartify` | open it in its own window or tab instead of taking over the current one |
 | `:SimpleStartifyRefresh` | rebuild the current style without rerolling it |
+| `:SimpleStartifyProjects [query]` | search recent local Git projects with SimpleFinder, preview their recent files and open the latest one |
 | `:SimpleStartifyNextStyle` | make a new eligible random draw while on the dashboard |
 | `:SimpleStartifyHealth` | open a report of environment, styles, sections, SimpleRemote, recent-file sources and session state, one `[OK]`/`[WARN]`/`[ERROR]` line per fact |
 | `:SimpleStartifyClean` | delete leftover `.simplestartify-tmp-*` files from an interrupted save |
@@ -356,6 +357,12 @@ first.
 | `:SLoad! name` | load a named session and permit discarding modified listed buffers |
 | `:SDelete[!] [name]` | delete a session; deletion is refused without `!` |
 | `:SClose[!]` | save and close the managed session; `!` permits discarding modified listed buffers |
+
+`:SimpleStartifyProjects` groups the same bounded, filtered history used by
+the dashboard. Worktrees and submodules have their own entries. Enter opens
+the most recent file. Ctrl-V, Ctrl-X and Ctrl-T open it in a vertical split,
+horizontal split or tab. The usual window-local directory settings apply.
+The optional key target is `<Plug>(simplestartify-projects)`.
 
 Omitting a session name normally prompts with completion from the configured
 session directory. Bare `:SLoad!` is the exception: it reads the basename in

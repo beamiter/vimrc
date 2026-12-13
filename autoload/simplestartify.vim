@@ -1346,12 +1346,36 @@ export def Move(direction: number)
   cursor(action_lines[target], 1)
 enddef
 
-def ProjectRoot(path: string): string
+def ProjectRoot(path: string, memo: dict<string> = null_dict): string
   var directory = isdirectory(path) ? path : fnamemodify(path, ':h')
-  var git_dir = finddir('.git', directory .. ';')
-  var git_file = findfile('.git', directory .. ';')
-  var marker = !empty(git_dir) ? git_dir : git_file
-  return empty(marker) ? '' : fnamemodify(marker, ':h')
+  # A worktree or submodule has a .git file. It outranks an enclosing
+  # repository's .git directory. Walking paths literally also handles commas
+  # and semicolons in names, which finddir() treats as search-path syntax.
+  var visited: list<string> = []
+  var root = ''
+  while directory !=# ''
+    if memo isnot null_dict && has_key(memo, directory)
+      root = memo[directory]
+      break
+    endif
+    add(visited, directory)
+    var marker = directory .. '/.git'
+    if isdirectory(marker) || filereadable(marker)
+      root = directory
+      break
+    endif
+    var parent = fnamemodify(directory, ':h')
+    if parent ==# directory
+      break
+    endif
+    directory = parent
+  endwhile
+  if memo isnot null_dict
+    for parent in visited
+      memo[parent] = root
+    endfor
+  endif
+  return root
 enddef
 
 def Verb(requested: string): string
@@ -1373,7 +1397,9 @@ def OpenFile(path: string, verb: string)
     Refresh()
     return
   endif
-  execute OPEN_VERBS[verb].file .. ' ' .. fnameescape(path)
+  if verb !=# 'edit' || expand('%:p') !=# path
+    execute OPEN_VERBS[verb].file .. ' ' .. fnameescape(path)
+  endif
   # Both of these are a window-local :lcd, which is why the project-session
   # hook is registered for the "global" DirChanged scope only: this cd is the
   # tail of opening the file above, not the user entering a project, and
@@ -1388,6 +1414,45 @@ def OpenFile(path: string, verb: string)
   if Flag('simplestartify_change_to_dir', 0)
     execute 'silent lcd ' .. fnameescape(fnamemodify(path, ':h'))
   endif
+enddef
+
+def OpenProject(row: dict<any>, verb: string)
+  if !filereadable(row.path) || ProjectRoot(row.path) !=# row.root
+      || simplestartify#mru#Skipped(row.path)
+    Notify('recent project changed. Run :SimpleStartifyProjects again', true)
+    return
+  endif
+  OpenFile(row.path, Verb(verb))
+enddef
+
+export def Projects(query: string = '')
+  if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
+    Notify('SimpleStartifyProjects requires SimpleFinder. Use :SimpleStartify for recent files')
+    return
+  endif
+  var roots: dict<string> = {}
+  var slots: dict<number> = {}
+  var rows: list<dict<any>> = []
+  for path in RecentCandidates()
+    var root = ProjectRoot(path, roots)
+    if root ==# ''
+      continue
+    endif
+    var name = CleanLabel(strpart(path, strlen(root) + 1))
+    if !has_key(slots, root)
+      slots[root] = len(rows)
+      var label = CleanLabel(fnamemodify(root, ':~'))
+      add(rows, {display: printf('%s  %s  %s', CleanLabel(fnamemodify(root, ':t')),
+        name, label), root: root, path: path, preview_title: 'Recent files',
+        preview_lines: [label, '']})
+    endif
+    add(rows[slots[root]].preview_lines, name)
+  endfor
+  if empty(rows)
+    Notify('no recent Git projects')
+    return
+  endif
+  simplefinder#Pick({title: 'Recent projects', query: query, items: rows, Accept: OpenProject})
 enddef
 
 def OpenBookmark(path: string, verb: string)

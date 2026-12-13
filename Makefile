@@ -27,6 +27,11 @@ test-session:
 
 test-project:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_project.vim
+	vim -Nu NONE -n -i NONE -es -S tests/vim_projects.vim
+
+.PHONY: vim-finder
+vim-finder:
+	SIMPLESTARTIFY_TEST_FINDER=1 vim -Nu NONE -n -i NONE -es -S tests/vim_projects.vim
 
 test-mru:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_mru.vim

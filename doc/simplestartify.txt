@@ -717,6 +717,15 @@ path if a change of working directory should keep the same cache.
         modified-buffer refusal above does not apply, and asking for one from
         inside a dashboard opens a second one.
 
+                                                 *:SimpleStartifyProjects*
+                                           *<Plug>(simplestartify-projects)*
+:SimpleStartifyProjects [query]
+        Group the filtered recent history by the closest .git file or
+        directory. Requires SimpleFinder. Preview a project's recent paths
+        and use Enter to open its latest file, CTRL-V or CTRL-X for a split,
+        or CTRL-T for a new tab. Normal directory preferences apply. No
+        session file is loaded by the picker.
+
                                                  *:SimpleStartifyRefresh*
 :SimpleStartifyRefresh
         Re-read recent files and sessions, preserving the current style and

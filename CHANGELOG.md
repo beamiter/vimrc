@@ -4,6 +4,9 @@ All notable changes to SimpleStartify are documented here.
 
 ## Unreleased
 
+- Browse recent Git projects with `:SimpleStartifyProjects [query]`.
+  Nearest-root detection now respects nested worktrees and submodules.
+
 - Persist dashboard-only Forget decisions across Vim restarts and resolve
   competing visits by action time rather than save order. Concurrent updated
   instances serialize cache saves so unrelated visits are not dropped.
