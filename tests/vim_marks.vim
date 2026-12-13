@@ -127,6 +127,10 @@ call assert_equal([s:root .. '/one.txt'], s:Marked())
 call assert_true(s:Lines()[s:LineOf('one.txt') - 1] =~# '✓', 'the mark glyph is not rendered')
 call assert_true(simpletree#StatusLine() =~# 'marked:1', 'statusline does not report the mark count')
 
+SimpleTreeMarkedQuickfix
+call assert_equal([s:root .. '/one.txt'], map(getqflist(), 'fnamemodify(bufname(v:val.bufnr), ":p")'))
+call assert_equal([s:root .. '/one.txt'], s:Marked())
+let s:exported = getqflist()
 " Marking advances the cursor so a run of nodes can be marked without moving.
 call simpletree#OnMarkToggle()
 sleep 100m
@@ -136,6 +140,9 @@ call simpletree#OnMarkClear()
 sleep 100m
 call assert_equal([], s:Marked())
 call assert_false(join(s:Lines(), "\n") =~# '✓', 'clearing marks left a glyph behind')
+
+SimpleTreeMarkedQuickfix
+call assert_equal(s:exported, getqflist(), 'empty marks must keep quickfix intact')
 
 " The workspace root is never a batch target: it cannot be marked at all.
 call win_gotoid(s:TreeWin())

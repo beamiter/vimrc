@@ -6964,6 +6964,22 @@ def CopyText(text: string): bool
   return CopyToSystemClipboard(text)
 enddef
 
+export def MarkedQuickfix()
+  var rows: list<dict<any>> = []
+  for path in MarkedPaths()
+    if filereadable(path) && getftype(resolve(path)) ==# 'file'
+      add(rows, {filename: path, lnum: 1, col: 1, text: fnamemodify(path, ':t')})
+    endif
+  endfor
+  if empty(rows)
+    echo '[SimpleTree] No readable files marked'
+    return
+  endif
+  if setqflist([], ' ', {title: 'SimpleTree marked files', items: rows}) == 0
+    echo printf('[SimpleTree] %d files in quickfix', len(rows))
+  endif
+enddef
+
 export def OnYankPath()
   var node = CursorNode()
   if !IsActionableNode(node)

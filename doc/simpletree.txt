@@ -175,6 +175,12 @@ under lib/ first, then target/release/ and target/debug/ for development use.
         list: starting another one cancels the previous walk, so a slow earlier
         search can no longer replace the results being read.
 
+                                                 *:SimpleTreeMarkedQuickfix*
+:SimpleTreeMarkedQuickfix                 *<Plug>(simpletree-marked-quickfix)*
+        Send marked readable files to a new quickfix list in path order.
+        Directories are skipped. Marks survive the export. An empty result
+        preserves the current list. Use :copen or :SimpleFinderQuickfix.
+
                                               *:SimpleTreeMarkClear*
 :SimpleTreeMarkClear
         Clear every mark.  Same as gM in the tree.
