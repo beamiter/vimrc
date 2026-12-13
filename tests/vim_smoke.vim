@@ -366,6 +366,12 @@ assert_equal(8, &l:tabstop)
 assert_equal([
   '/workspace/.editorconfig', '/workspace/src/.editorconfig',
 ], b:simpleeditorconfig_sources)
+assert_equal([['tab', 3, 'overridden'], ['space', 2, 'effective']],
+  mapnew(simpleeditorconfig#Trace('indent_style'), (_, r) => [r.value, r.lnum, r.status]))
+assert_match('/workspace/src/\.editorconfig:3', execute('SimpleEditorConfigExplain indent_size'))
+g:simpleremote_workspace.id = 2
+assert_equal([], simpleeditorconfig#Trace(), 'no trace from a previous connection')
+g:simpleremote_workspace.id = 1
 # Every candidate directory is asked at once, the file's own first, the
 # workspace root last, and nothing above the root.
 assert_equal([

@@ -4,6 +4,15 @@ EditorConfig support for local and SimpleRemote workspaces. It applies the
 standard indentation, line-ending, charset, maximum-line-length, trailing
 whitespace and final-newline properties without a Python dependency.
 
+## Why did this file get two spaces?
+
+Run `:SimpleEditorConfigExplain indent_size`. Each matching assignment shows
+the section, value, file and line in application order, with `overridden`,
+`effective` or `unset` beside it. Omit the property for the whole trace or use
+Tab to complete a name. The report uses the last applied snapshot and performs
+no network reads. Use `:SimpleEditorConfigReload` to read changes on disk.
+The optional mapping target is `<Plug>(simpleeditorconfig-explain)`.
+
 ## SimpleRemote workspaces
 
 Everything below is feature-detected: without SimpleRemote the plugin is a

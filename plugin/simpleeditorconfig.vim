@@ -18,7 +18,11 @@ g:simpleeditorconfig_verbose = get(g:, 'simpleeditorconfig_verbose', 0)
 
 command! SimpleEditorConfigReload simpleeditorconfig#Reload(bufnr())
 command! SimpleEditorConfigInfo simpleeditorconfig#Info()
+command! -nargs=? -complete=customlist,simpleeditorconfig#CompleteProperty
+  \ SimpleEditorConfigExplain simpleeditorconfig#Explain(<q-args>)
 command! SimpleEditorConfigHealth simpleeditorconfig#Health()
+
+nnoremap <silent> <Plug>(simpleeditorconfig-explain) <Cmd>SimpleEditorConfigExplain<CR>
 
 augroup SimpleEditorConfig
   autocmd!

@@ -53,7 +53,9 @@ enddef
 def Parse(lines: list<string>): dict<any>
   var result: dict<any> = {root: false, sections: []}
   var current: dict<any> = {}
+  var lnum = 0
   for raw in lines
+    lnum += 1
     var line = trim(raw)
     if empty(line) || line =~# '\m^[#;]'
       continue
@@ -61,7 +63,7 @@ def Parse(lines: list<string>): dict<any>
     if line =~# '\m^\[.*\]$'
       current = {
         pattern: strpart(line, 1, strlen(line) - 2),
-        properties: {},
+        assignments: [],
       }
       add(result.sections, current)
       continue
@@ -80,7 +82,8 @@ def Parse(lines: list<string>): dict<any>
         result.root = tolower(value) ==# 'true'
       endif
     elseif !empty(key)
-      current.properties[key] = value
+      # Duplicate keys in one section still have distinct origins.
+      add(current.assignments, {key: key, value: value, lnum: lnum})
     endif
   endfor
   return result
@@ -451,14 +454,20 @@ def SectionMatches(pattern: string, config_dir: string, path: string): bool
   return relative =~# compiled.regex
 enddef
 
-def Effective(configs: list<dict<any>>, path: string): dict<string>
+def Effective(configs: list<dict<any>>, path: string,
+    trace: list<dict<any>> = null_list): dict<string>
   var properties: dict<string> = {}
   for config in configs
     for section in config.parsed.sections
       if !SectionMatches(section.pattern, config.dir, path)
         continue
       endif
-      for [key, value] in items(section.properties)
+      for assignment in section.assignments
+        var key = assignment.key
+        var value = assignment.value
+        if trace isnot null_list
+          add(trace, extendnew(assignment, {path: config.path, pattern: section.pattern}))
+        endif
         if tolower(value) ==# 'unset'
           # `unset` takes back a value an earlier section gave, and a section is
           # perfectly entitled to unset something nothing ever set — a child
@@ -544,10 +553,13 @@ def CharsetEncoding(charset: string): string
   }, tolower(charset), '')
 enddef
 
-def ApplyProperties(buf: number, properties: dict<string>, sources: list<string>)
+def ApplyConfigs(buf: number, configs: list<dict<any>>, path: string)
   if !bufexists(buf)
     return
   endif
+  var trace: list<dict<any>> = []
+  var properties = Effective(configs, path, trace)
+  var sources = mapnew(configs, (_, config) => config.path)
   RestoreBaseline(buf)
   var configured_tab_width = Positive(get(properties, 'tab_width', ''))
   var indent_value = tolower(get(properties, 'indent_size', ''))
@@ -609,6 +621,7 @@ def ApplyProperties(buf: number, properties: dict<string>, sources: list<string>
   endif
   setbufvar(buf, 'simpleeditorconfig', properties)
   setbufvar(buf, 'simpleeditorconfig_sources', sources)
+  setbufvar(buf, 'simpleeditorconfig_trace', trace)
   setbufvar(buf, 'simpleeditorconfig_trim',
     tolower(get(properties, 'trim_trailing_whitespace', '')) ==# 'true')
   if Flag('simpleeditorconfig_verbose', false)
@@ -1027,9 +1040,7 @@ def MaybeFinish(state: dict<any>)
   endfor
   setbufvar(state.buf, 'simpleeditorconfig_remote_binding',
     {scope: state.scope, path: state.path, files: files})
-  var ordered = reverse(configs)
-  ApplyProperties(state.buf, Effective(ordered, state.path),
-    mapnew(ordered, (_, config) => config.path))
+  ApplyConfigs(state.buf, reverse(configs), state.path)
 enddef
 
 def Receive(state: dict<any>, idx: number, entry: dict<any>)
@@ -1166,6 +1177,7 @@ export def Apply(buf: number = bufnr())
   var token = s_generation
   setbufvar(buf, 'simpleeditorconfig_token', token)
   setbufvar(buf, 'simpleeditorconfig_remote_binding', {})
+  setbufvar(buf, 'simpleeditorconfig_trace', [])
   var buftype = getbufvar(buf, '&buftype')
   if !Flag('simpleeditorconfig_enable', true)
       || (buftype !=# '' && buftype !=# 'acwrite')
@@ -1190,8 +1202,7 @@ export def Apply(buf: number = bufnr())
   endif
   var path = resolve(fnamemodify(name, ':p'))
   var configs = LocalConfigs(path, ProjectionRoot(path))
-  ApplyProperties(buf, Effective(configs, path),
-    mapnew(configs, (_, config) => config.path))
+  ApplyConfigs(buf, configs, path)
 enddef
 
 # :SimpleEditorConfigReload — the user asking for a fresh read, so the cached
@@ -1299,6 +1310,46 @@ def WorkspaceLine(): string
   endif
   return printf('%s mode=%s buffer=%s', label,
     get(workspace, 'mode', 'virtual'), relation)
+enddef
+
+# Explain exactly the rules that were applied, including duplicate keys and
+# unset. Never re-read a remote file or explain an earlier connection.
+export def Trace(property: string = ''): list<dict<any>>
+  var binding = get(b:, 'simpleeditorconfig_remote_binding', {})
+  if !empty(binding) && (binding.scope !=# WorkspaceKey(Workspace())
+      || !RemoteBufferMatches(bufnr(), binding.path, Workspace()))
+    return []
+  endif
+  var key = tolower(trim(property))
+  var seen: dict<bool> = {}
+  var rows: list<dict<any>> = []
+  for item in reverse(copy(get(b:, 'simpleeditorconfig_trace', [])))
+    if key !=# '' && item.key !=# key
+      continue
+    endif
+    var status = has_key(seen, item.key) ? 'overridden'
+      : tolower(item.value) ==# 'unset' ? 'unset' : 'effective'
+    seen[item.key] = true
+    add(rows, extendnew(item, {status: status}))
+  endfor
+  return reverse(rows)
+enddef
+
+export def CompleteProperty(lead: string, _line: string, _pos: number): list<string>
+  var names = uniq(sort(mapnew(Trace(), (_, item) => item.key)))
+  return filter(names, (_, name) => stridx(name, tolower(lead)) == 0)
+enddef
+
+export def Explain(property: string = '')
+  var rows = Trace(property)
+  if empty(rows)
+    echo '[SimpleEditorConfig] No matching rules applied to this buffer'
+    return
+  endif
+  for row in rows
+    echomsg printf('%-10s %s = %s  [%s]  %s:%d', row.status, strtrans(row.key),
+      strtrans(row.value), strtrans(row.pattern), strtrans(row.path), row.lnum)
+  endfor
 enddef
 
 export def Info()
