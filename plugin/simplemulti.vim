@@ -1,4 +1,4 @@
-vim9script
+vim9script noclear
 
 if exists('g:loaded_simplemulti')
   finish
@@ -23,8 +23,22 @@ def DefaultMappings(): bool
   return type(configured) == v:t_number ? configured != 0 : true
 enddef
 
-command! SimpleMultiNext simplemulti#SelectNext()
-command! SimpleMultiAll simplemulti#SelectAll()
+def Select(visual: bool, all: bool)
+  if visual
+    simplemulti#SelectVisual(all)
+  elseif all
+    simplemulti#SelectAll()
+  else
+    simplemulti#SelectNext()
+  endif
+enddef
+
+command! -range SimpleMultiNext call <SID>Select(<range> != 0, v:false)
+command! -range SimpleMultiAll call <SID>Select(<range> != 0, v:true)
+command! -range=% -nargs=* SimpleMultiSearch simplemulti#Search(<line1>, <line2>, <q-args>)
+command! SimpleMultiSkip simplemulti#Skip()
+command! -count=1 SimpleMultiFocusNext simplemulti#Cycle(<count>)
+command! -count=1 SimpleMultiFocusPrev simplemulti#Cycle(-<count>)
 command! SimpleMultiAbove simplemulti#Vertical(-1)
 command! SimpleMultiBelow simplemulti#Vertical(1)
 command! SimpleMultiRemove simplemulti#RemoveCurrent()
@@ -33,10 +47,26 @@ command! -nargs=* SimpleMultiReplace simplemulti#Edit('replace', <q-args>)
 command! -nargs=* SimpleMultiInsert simplemulti#Edit('insert', <q-args>)
 command! -nargs=* SimpleMultiAppend simplemulti#Edit('append', <q-args>)
 command! SimpleMultiDelete simplemulti#Edit('delete', '')
+command! -nargs=? SimpleMultiYank simplemulti#Yank(<q-args>)
+command! -nargs=? SimpleMultiPaste simplemulti#Paste(<q-args>)
 command! SimpleMultiHealth simplemulti#Health()
 
 nnoremap <silent> <Plug>(simplemulti-next) <ScriptCmd>simplemulti#SelectNext()<CR>
 nnoremap <silent> <Plug>(simplemulti-all) <ScriptCmd>simplemulti#SelectAll()<CR>
+nnoremap <silent> <Plug>(simplemulti-search) <Cmd>SimpleMultiSearch<CR>
+xnoremap <silent> <Plug>(simplemulti-search) <ScriptCmd>simplemulti#SearchVisual()<CR>
+xnoremap <silent> <Plug>(simplemulti-next) <ScriptCmd>simplemulti#SelectVisual(false)<CR>
+xnoremap <silent> <Plug>(simplemulti-all) <ScriptCmd>simplemulti#SelectVisual(true)<CR>
+nnoremap <silent> <Plug>(simplemulti-skip) <ScriptCmd>simplemulti#Skip()<CR>
+nnoremap <silent> <Plug>(simplemulti-focus-next) <ScriptCmd>simplemulti#Cycle(v:count1)<CR>
+nnoremap <silent> <Plug>(simplemulti-focus-prev) <ScriptCmd>simplemulti#Cycle(-v:count1)<CR>
+nnoremap <silent> <Plug>(simplemulti-remove) <ScriptCmd>simplemulti#RemoveCurrent()<CR>
+nnoremap <silent> <Plug>(simplemulti-replace) <Cmd>SimpleMultiReplace<CR>
+nnoremap <silent> <Plug>(simplemulti-insert) <Cmd>SimpleMultiInsert<CR>
+nnoremap <silent> <Plug>(simplemulti-append) <Cmd>SimpleMultiAppend<CR>
+nnoremap <silent> <Plug>(simplemulti-delete) <Cmd>SimpleMultiDelete<CR>
+nnoremap <silent> <Plug>(simplemulti-yank) <ScriptCmd>simplemulti#Yank(v:register)<CR>
+nnoremap <silent> <Plug>(simplemulti-paste) <ScriptCmd>simplemulti#Paste(v:register)<CR>
 nnoremap <silent> <Plug>(simplemulti-above) <ScriptCmd>simplemulti#Vertical(-1)<CR>
 nnoremap <silent> <Plug>(simplemulti-below) <ScriptCmd>simplemulti#Vertical(1)<CR>
 nnoremap <silent> <Plug>(simplemulti-clear) <ScriptCmd>simplemulti#Clear()<CR>

@@ -1,12 +1,14 @@
-.PHONY: check defcompile test regressions mappings prompt-changes
+.PHONY: check defcompile test regressions mappings prompt-changes selections
 
-check: defcompile test regressions mappings prompt-changes
+check: defcompile test regressions mappings selections prompt-changes
 
 defcompile:
 	vim -N -u NONE -n -i NONE -es -S tests/defcompile.vim
 
+# Some Vim builds make input() return immediately for non-tty stdin,
+# even with the whole answer already queued with feedkeys().
 test:
-	vim -N -u NONE -n -i NONE -es -S tests/vim_smoke.vim
+	python3 tests/with_tty.py tests/vim_smoke.vim
 
 # Needs a 351 KB single line and a 20000-line buffer to put a wall-clock budget
 # on <C-n>; the smoke test's two-line fixture is far too small for either
@@ -19,3 +21,11 @@ mappings:
 
 prompt-changes:
 	python3 tests/prompt_changes.py
+
+selections:
+	vim -N -u NONE -n -i NONE -es -S tests/selections.vim
+	vim -N -u NONE -n -i NONE -es -S tests/search.vim
+
+.PHONY: workbench
+workbench:
+	vim -N -u NONE -n -i NONE -es -S tests/workbench.vim

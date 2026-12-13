@@ -14,3 +14,70 @@ non-positive or non-numeric values fall back to that safe default.
 Unlike UI-heavy multicursor emulation, SimpleMulti keeps ordinary Vim modes
 intact and exposes explicit batch-edit commands. It works unchanged in
 SimpleRemote buffers because edits remain normal buffer modifications.
+
+## Review and edit multiple places
+
+Select a word with `<C-n>`, then use `:SimpleMultiSkip` to move just the
+primary selection to the next match. `:SimpleMultiFocusNext` and
+`:SimpleMultiFocusPrev` cycle through the selections for review. Drop the
+current one with `:SimpleMultiRemove`. With SimpleMotion installed, use
+`:SimpleMotionSelections` to pick the primary directly by its on-screen label.
+
+After a Vim `/` search, `:SimpleMultiSearch` turns its pattern into editable
+selections in the current buffer, including unsaved edits. For example,
+`:10,40SimpleMultiSearch id=\zs\d\+` selects the numbers following `id=` on
+lines 10–40. Use Vim single-line string patterns without enclosing slashes.
+The command preserves the search register and the last substitute command.
+An empty match or too many results leaves the previous selection intact.
+
+Select a fragment such as `http://` or part of an identifier in characterwise
+Visual mode. Type `:SimpleMultiAll` with the Visual range to select literal
+matches on every line. `:SimpleMultiNext` takes the fragment and the next
+match. Both use a single-line selection and preserve the yank registers.
+
+`:SimpleMultiReplace`, `:SimpleMultiInsert` and `:SimpleMultiAppend` with no
+argument preview the first few affected lines as you type. Enter accepts
+nonempty input. Escape leaves the text, undo history and selections alone.
+Set `g:simplemulti_preview_lines` to zero to disable the popup (default 4).
+
+`:SimpleMultiYank a` copies selections as separate lines into register a.
+`:SimpleMultiPaste a` replaces selections or inserts at vertical cursors.
+One line is repeated, and N lines go to N selections in **file order**.
+A mismatched count leaves everything in place. Omit the register to use
+the unnamed register.
+
+On a Vim without a working clipboard, install SimpleClipboard for
+`:SimpleMultiYank +` and `:SimpleMultiPaste +`. The latter accepts CRLF and
+one trailing newline. An asynchronous reply is ignored if the originating
+window, cursor, buffer, selection or paste request has changed.
+
+With SimplePairs installed, `:SimplePairsSurround [` wraps each selected
+fragment in brackets. Vertical cursors receive an empty pair. The operation
+is a single undo step.
+
+With SimpleComment installed, `:SimpleCommentSelections` toggles comments
+only on the lines with selections. Multiple hits on one line count once.
+
+With SimpleCC, `:SimpleCCSelectReferences` starts a session restricted to
+the current symbol's document highlights. `:SimpleMultiAll` restores this
+set after removals. SimpleLine can show the primary index and count.
+
+You can add your own bindings for these actions.
+
+```vim
+xmap <C-n> <Plug>(simplemulti-next)
+xmap <leader>xa <Plug>(simplemulti-all)
+nmap <leader>xs <Plug>(simplemulti-skip)
+nmap <leader>xe <Plug>(simplemulti-replace)
+nmap <leader>xp <Plug>(simplemulti-paste)
+```
+
+See `:help simplemulti-api` for the validated byte-range handoff.
+
+## Reproducible timings
+
+On Linux, `python3 bench/compare.py` runs the same select, replace and undo
+sequence in terminal Vim and VS Code with four text fixtures. It checks the
+selection count and the entire edited and restored document on every run.
+See [the benchmark guide](bench/README.md) for dependencies, optional vimrc
+testing and the limits of comparing command timings.

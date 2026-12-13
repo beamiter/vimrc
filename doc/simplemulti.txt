@@ -1,15 +1,21 @@
 *simplemulti.txt*  Selection-first multiple editing for Vim9
 
-:SimpleMultiNext             Select current/next word occurrence.
-:SimpleMultiAll              Select every exact occurrence.
-:SimpleMultiAbove            Add a cursor above.
-:SimpleMultiBelow            Add a cursor below.
-:SimpleMultiReplace [text]   Replace all selections.
-:SimpleMultiInsert [text]    Insert before all selections/cursors.
-:SimpleMultiAppend [text]    Append after all selections/cursors.
-:SimpleMultiDelete           Delete all selections.
-:SimpleMultiRemove           Remove the primary selection.
-:SimpleMultiClear            Clear selections.
+*:SimpleMultiNext*             Select current/next word occurrence.
+*:SimpleMultiAll*              Select every exact occurrence.
+*:SimpleMultiSearch* [pat]    Select matches in the buffer or a line range.
+*:SimpleMultiSkip*             Move the primary to the next unselected match.
+*:SimpleMultiFocusNext*        Cycle forward through selections, with count.
+*:SimpleMultiFocusPrev*        Cycle backward through selections, with count.
+*:SimpleMultiYank* [reg]       Copy selected text, one line per selection.
+*:SimpleMultiPaste* [reg]      Apply a register in file order.
+*:SimpleMultiAbove*            Add a cursor above.
+*:SimpleMultiBelow*            Add a cursor below.
+*:SimpleMultiReplace* [text]   Replace all selections.
+*:SimpleMultiInsert* [text]    Insert before all selections/cursors.
+*:SimpleMultiAppend* [text]    Append after all selections/cursors.
+*:SimpleMultiDelete*           Delete all selections.
+*:SimpleMultiRemove*           Remove the primary selection.
+*:SimpleMultiClear*            Clear selections.
 
 Replace, Insert and Append prompt when no text is supplied. Escape or an
 empty answer cancels without changing text or clearing selections. To erase
@@ -20,6 +26,10 @@ cancels the edit rather than applying stale selections.
 Vertical cursors retain their display column across tabs and short lines;
 edits on a line shorter than that column are clamped to its end.
 
+simplemulti#Surround({left}, {right}) wraps all active selections in one
+undo step. Both arguments must be nonempty single-line strings. SimplePairs
+uses this function for its optional :SimplePairsSurround command.
+
 Default mappings are CTRL-N, CTRL-Up and CTRL-Down.  Set
 g:simplemulti_default_mappings to zero before loading to disable them.
 
@@ -28,5 +38,75 @@ initial word counts. :SimpleMultiNext selects forward from that word, wraps
 at end of buffer, and stops adding at the cap. :SimpleMultiAll keeps the
 first matches in buffer order. The cap must be a positive number; invalid
 values fall back to the default.
+
+In a single-line Visual selection, :SimpleMultiNext and :SimpleMultiAll
+match the selected bytes literally, including punctuation and whitespace.
+The Visual <Plug>(simplemulti-next) and <Plug>(simplemulti-all) targets
+read the live selection. Overlapping matches are skipped. The seed counts
+towards the cap. No extra keys are installed.
+
+The interactive replace, insert and append commands show a read-only popup
+with the first g:simplemulti_preview_lines source lines (default 4, maximum
+12, zero disables). Passing text directly skips the prompt and the preview.
+
+:[range]SimpleMultiSearch [pattern]
+    Collect non-overlapping matches in the current buffer, one line at a
+    time, using Vim string matching. Omit the pattern to reuse @/. Omit the
+    range to scan the entire buffer. In a Visual mapping,
+    <Plug>(simplemulti-search) uses the selected lines. Examples >
+        :SimpleMultiSearch
+        :10,40SimpleMultiSearch id=\zs\d\+
+        :SimpleMultiSearch \cTODO\|FIXME
+<
+    Use single-line patterns without delimiters, with \c or \C for explicit
+    case. 'ignorecase' and 'smartcase' are respected. Buffer-position atoms
+    and multiline matches are unsupported. Invalid, empty or excessive
+    matches leave existing selections intact. Neither @/ nor the last
+    substitute command is changed.
+
+Yank and Paste default to the unnamed register. Paste broadcasts one line,
+or assigns exactly one register line per selection in file order even after
+a wrapped search. Other sizes are rejected. Vertical cursors accept Paste
+as insertion points. Names for the other Normal-mode <Plug> targets start
+with simplemulti- and end with skip, focus-next, focus-prev, remove, yank,
+paste, replace, insert, append or delete.
+
+If Vim lacks a working clipboard, SimpleClipboard provides the + register
+for :SimpleMultiYank and :SimpleMultiPaste, and * for reading the primary
+selection when supported. Clipboard reads may be asynchronous. Replacing
+the selection or editing the buffer cancels a late paste.
+
+                                                           *simplemulti-api*
+simplemulti#SelectionTexts()
+    Return a detached list of the selected strings in file order. Any empty
+    cursor or stale selection returns an empty list. No register is written.
+
+simplemulti#SelectRanges([{lnum: 1, col: 3, length: 4}, ...])
+    Select nonempty single-line spans in the current editable buffer. The
+    line and byte column are 1-based, length counts bytes. Invalid boundaries,
+    overlap, duplicates or exceeding the cap reject the entire list, returning
+    false and retaining prior selections. On success the cursor's span (or
+    the first one) is primary. Next and All stay within this set, including
+    after removals. Recheck the source buffer and changedtick before handing
+    off asynchronous results.
+
+simplemulti#Summary([bufnr])
+    Returns {count, primary, kind} with a 1-based index, or {}. Kinds are
+    word, literal, vertical and ranges. Reading does not start a session.
+
+simplemulti#SelectionLines([bufnr])
+    Sorted, unique line numbers. Both queries ignore stale selections.
+
+simplemulti#SelectionSnapshot([bufnr])
+    A detached {revision, items} in file order or {}. A revision changes
+    with the selection, even when b:changedtick stays the same.
+
+simplemulti#FocusAt(lnum, col, revision)
+    Make the exact selection at this 1-based byte position primary in the
+    current buffer. Returns false if the snapshot is stale. Used by the
+    optional :SimpleMotionSelections command for label-based navigation.
+
+User SimpleMultiChanged
+    Emitted after the current buffer's selection or primary changes.
 
 vim:tw=78:ts=8:noet:ft=help:norl:

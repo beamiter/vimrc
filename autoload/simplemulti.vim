@@ -1,6 +1,7 @@
 vim9script
 
 var s_applying = false
+var s_paste_id = 0
 
 # One cached Occurrences() answer, keyed on the buffer, the word, the text and
 # 'iskeyword'.  The last one matters even when the word under the cursor does
@@ -29,7 +30,7 @@ var s_cache: dict<any> = {}
 # the first Refresh() of every state sweeps the whole buffer once.
 def EmptyState(): dict<any>
   return {items: [], keys: {}, painted: [0, 0], painted_tick: -1,
-    word: '', primary: -1, changedtick: b:changedtick}
+    kind: 'word', word: '', primary: -1, changedtick: b:changedtick}
 enddef
 
 def State(): dict<any>
@@ -47,6 +48,7 @@ def State(): dict<any>
       || type(get(b:simplemulti_state, 'painted_tick', '')) != v:t_number
       || type(get(b:simplemulti_state, 'changedtick', '')) != v:t_number
       || type(get(b:simplemulti_state, 'primary', '')) != v:t_number
+      || type(get(b:simplemulti_state, 'kind', 0)) != v:t_string
       || type(get(b:simplemulti_state, 'word', 0)) != v:t_string
     b:simplemulti_state = EmptyState()
   endif
@@ -82,6 +84,53 @@ enddef
 
 def Key(item: dict<any>): string
   return $'{item.lnum}:{item.col}'
+enddef
+
+# Cheap read-only views for statuslines and minimaps. Do not initialize a
+# session on a redraw, copy the range list for a count, or expose stale bytes.
+def LiveState(buf: number): dict<any>
+  var state: any = getbufvar(buf, 'simplemulti_state', {})
+  if type(state) != v:t_dict || type(get(state, 'items', 0)) != v:t_list
+      || type(get(state, 'kind', 0)) != v:t_string
+      || type(get(state, 'primary', '')) != v:t_number
+      || state.primary < 0 || state.primary >= len(state.items)
+      || empty(state.items) || get(state, 'changedtick', -1) != getbufvar(buf, 'changedtick', -2)
+    return {}
+  endif
+  return state
+enddef
+
+export def Summary(buf: number = 0): dict<any>
+  var state = LiveState(buf == 0 ? bufnr() : buf)
+  return empty(state) ? {} : {count: len(state.items), primary: state.primary + 1,
+    kind: state.kind}
+enddef
+
+export def SelectionLines(buf: number = 0): list<number>
+  var state = LiveState(buf == 0 ? bufnr() : buf)
+  return empty(state) ? [] : uniq(sort(mapnew(state.items, (_, item) => item.lnum), 'n'))
+enddef
+
+# Position-based navigation needs the actual spans, but must never edit our
+# live objects. A selection can change without b:changedtick moving at all.
+export def SelectionSnapshot(buf: number = 0): dict<any>
+  var source = buf == 0 ? bufnr() : buf
+  var state = LiveState(source)
+  return empty(state) ? {} : {revision: getbufvar(source, 'simplemulti_revision', 0),
+    items: deepcopy(FileOrder(state.items))}
+enddef
+
+def Changed()
+  s_paste_id += 1
+  b:simplemulti_revision = get(b:, 'simplemulti_revision', 0) + 1
+  if exists('#User#SimpleMultiChanged')
+    try
+      doautocmd <nomodeline> User SimpleMultiChanged
+    catch
+      # Observers must not interrupt an edit or keep stale selections alive.
+    endtry
+  endif
+  redrawstatus
 enddef
 
 def Refresh()
@@ -135,7 +184,7 @@ def Refresh()
       # nothing at all when it sits past the end of its line.  getline() is
       # only needed for those, so it stays out of the common path where every
       # item already knows how wide it is.
-      length = item.col <= strlen(getline(item.lnum)) ? 1 : 0
+      length = strlen(matchstr(getline(item.lnum), '.', item.col - 1))
     endif
     if length <= 0
       continue
@@ -153,6 +202,7 @@ def Refresh()
   endfor
   state.painted = [painted_first, painted_last]
   state.painted_tick = b:changedtick
+  Changed()
   redraw
 enddef
 
@@ -219,85 +269,125 @@ def WordAtCursor(): dict<any>
   return {word: word, lnum: line('.'), col: hit[1] + 1, length: strlen(word)}
 enddef
 
-# A per-line match() walk, and it stays one.  Both of the obvious replacements
-# lose on the input this plugin has to survive: matchbufline() has no result
-# cap where the loop below stops at `maximum`, and a searchpos() loop -- which
-# is 5x faster here for a word with a handful of hits in a 20000-line buffer
-# (2.6 ms against 13.3 ms) -- costs 105 ms against this loop's 19 ms on a
-# 351 KB single line full of matches, because it pays per match on a line it
-# has to re-walk.  That line is exactly the minified .js/.css case WordAtCursor()
-# was rewritten for, so it is not the case to regress.  What made the per-press
-# cost go away was not scanning faster but not scanning again: see
-# CachedOccurrences().
-def ScanOccurrences(pattern: string, width: number, maximum: number,
+# matchbufline() runs the scan in Vim, but materializes every match. Limit
+# it to whole lines with a known byte budget. Long lines and the two partial
+# lines on either side of a wrapped search keep the bounded per-hit walk.
+# An empty needle means a user pattern. Collect one extra hit to distinguish a
+# complete selection from a capped page, and refuse empty matches.
+def ScanOccurrences(pattern: string, needle: string, maximum: number,
     first: list<number>, last: list<number>): list<dict<any>>
   var out: list<dict<any>> = []
+  var width = strlen(needle)
   var lnum = first[0]
+  var full_end = last[0] - (last[1] >= 0 ? 1 : 0)
+  var hit_limit = width == 0 && maximum < v:numbermax ? maximum + 1 : maximum
+  var byte_limit = min([65536, max([4096, width * min([maximum, 1000])])])
+  var end_byte = full_end >= lnum && exists('*matchbufline') && has('byte_offset')
+    ? line2byte(full_end + 1) : -1
   while lnum <= last[0]
-    var text = getline(lnum)
     var start = lnum == first[0] ? first[1] : 0
+    if start == 0 && end_byte > 0 && lnum <= full_end
+      var offset = line2byte(lnum)
+      var finish = offset + byte_limit >= end_byte ? full_end : byte2line(offset + byte_limit) - 1
+      # For a long line, an exact string count bounds the number of literal
+      # or whole-word hits without allocating a list of them. A sparse line
+      # can then be matched in one pass instead of copied per occurrence.
+      if finish < lnum && width > 0 && count(getline(lnum), needle) <= min([maximum, 1000])
+        finish = lnum
+      endif
+      if offset > 0 && finish >= lnum
+        for hit in matchbufline(bufnr(), pattern, lnum, finish)
+          var length = width > 0 ? width : strlen(hit.text)
+          if length <= 0
+            throw 'SimpleMulti: empty or overlapping match'
+          endif
+          add(out, {lnum: hit.lnum, col: hit.byteidx + 1, length: length})
+          if len(out) >= hit_limit
+            return out
+          endif
+        endfor
+        lnum = finish + 1
+        continue
+      endif
+    endif
+    var text = getline(lnum)
     var stop = lnum == last[0] && last[1] >= 0 ? last[1] : strlen(text)
-    while start < stop
+    while start < stop || (width == 0 && start == stop)
       # Keep the context before a nonzero start so a word boundary isn't
       # manufactured by truncating the line at the cursor.
-      var found = match(text, pattern, start, 1)
-      if found < 0 || found >= stop
+      var found: number
+      var length = width
+      if width > 0
+        found = match(text, pattern, start, 1)
+      else
+        var hit = matchstrpos(text, pattern, start, 1)
+        found = hit[1]
+        length = hit[2] - hit[1]
+      endif
+      if found < 0 || found + length > stop
         break
       endif
-      add(out, {lnum: lnum, col: found + 1, length: width})
-      if len(out) >= maximum
+      if length <= 0 || found < start
+        throw 'SimpleMulti: empty or overlapping match'
+      endif
+      add(out, {lnum: lnum, col: found + 1, length: length})
+      if len(out) >= hit_limit
         return out
       endif
-      start = found + width
+      start = found + length
     endwhile
     lnum += 1
   endwhile
   return out
 enddef
 
-def Occurrences(word: string, maximum: number, first: list<number>): list<dict<any>>
+def Occurrences(word: string, maximum: number, first: list<number>, literal: bool): list<dict<any>>
   if empty(word)
     return []
   endif
-  var pattern = WordPattern(word)
-  var width = strlen(word)
-  var tail = ScanOccurrences(pattern, width, maximum, first, [line('$'), -1])
+  var pattern = literal ? '\C\V' .. escape(word, '\') : WordPattern(word)
+  var tail = ScanOccurrences(pattern, word, maximum, first, [line('$'), -1])
   if len(tail) == maximum || first == [1, 0]
     return tail
   endif
   # The wrapped prefix is exclusive of the seed, even within the same line.
   # Keep the result in buffer order so SelectNext's walk after the primary
   # works independently of which side of the wrap it is on.
-  var head = ScanOccurrences(pattern, width, maximum - len(tail), [1, 0], first)
+  var head = ScanOccurrences(pattern, word, maximum - len(tail), [1, 0], first)
   return extend(head, tail)
 enddef
 
-def CachedOccurrences(word: string, first: list<number> = [1, 0]): list<dict<any>>
+def CachedOccurrences(word: string, first: list<number> = [1, 0],
+    literal: bool = false): list<dict<any>>
   # The cap and scan origin belong in the key as much as the buffer, word and
   # text do. SelectAll scans from line one; a running SelectNext session
   # starts where its first accepted occurrence was, then wraps only at EOF.
   var maximum = MaximumSelections()
   if get(s_cache, 'bufnr', -1) == bufnr()
       && get(s_cache, 'word', '') ==# word
+      && get(s_cache, 'literal', false) == literal
       && get(s_cache, 'changedtick', -1) == b:changedtick
       && get(s_cache, 'iskeyword', '') ==# &l:iskeyword
       && get(s_cache, 'maximum', -1) == maximum
       && get(s_cache, 'first', []) == first
     return s_cache.items
   endif
-  var items = Occurrences(word, maximum, first)
+  var items = Occurrences(word, maximum, first, literal)
   s_cache = {bufnr: bufnr(), word: word, changedtick: b:changedtick,
-    iskeyword: &l:iskeyword, maximum: maximum, first: first, items: items}
+    iskeyword: &l:iskeyword, maximum: maximum, first: first, literal: literal, items: items}
   return items
 enddef
 
 def AddItem(item: dict<any>): bool
   var state = State()
   var key = Key(item)
-  if has_key(state.keys, key)
+  if has_key(state.keys, key) || len(state.items) >= MaximumSelections()
     return false
   endif
   add(state.items, item)
+  if item.length == 0 && state.kind !=# 'vertical'
+    state.mixed = true
+  endif
   state.keys[key] = true
   state.primary = len(state.items) - 1
   state.changedtick = b:changedtick
@@ -306,29 +396,7 @@ def AddItem(item: dict<any>): bool
   return true
 enddef
 
-export def SelectNext()
-  if !&l:modifiable || &l:readonly
-    return
-  endif
-  var state = ActionState()
-  if empty(state.items)
-    var first = WordAtCursor()
-    if empty(first)
-      return
-    endif
-    state.word = first.word
-    AddItem(first)
-  endif
-  # The initial selection counts too, even if it was outside the old
-  # first-in-buffer scan window, or the cap was lowered during a session.
-  if len(state.items) >= MaximumSelections()
-    return
-  endif
-  var seed = state.items[0]
-  var occurrences = CachedOccurrences(state.word, [seed.lnum, seed.col - 1])
-  if empty(occurrences)
-    return
-  endif
+def NextCandidate(state: dict<any>, occurrences: list<dict<any>>): dict<any>
   # Occurrences come back in buffer order, so the wrapped search this wants is
   # just the first unselected one past the primary, falling back to the first
   # unselected one overall.  This used to split all thousand of them into two
@@ -342,6 +410,13 @@ export def SelectNext()
     if has_key(state.keys, Key(item))
       continue
     endif
+    # A vertically added insertion point can sit inside a word that the
+    # next wrapped scan would otherwise select. Keep the edit plan disjoint.
+    if get(state, 'mixed', false) && indexof(state.items, (_, point) =>
+        point.length == 0 && point.lnum == item.lnum && point.col > item.col
+        && point.col < item.col + item.length) >= 0
+      continue
+    endif
     if item.lnum > primary.lnum || (item.lnum == primary.lnum && item.col > primary.col)
       after = item
       break
@@ -349,14 +424,137 @@ export def SelectNext()
       before = item
     endif
   endfor
-  var candidate = empty(after) ? before : after
+  return empty(after) ? before : after
+enddef
+
+def Candidates(state: dict<any>): list<dict<any>>
+  if state.kind ==# 'ranges'
+    return state.ranges
+  endif
+  var seed = state.items[0]
+  return CachedOccurrences(state.word, get(state, 'anchor', [seed.lnum, seed.col - 1]),
+    state.kind ==# 'literal')
+enddef
+
+def Following(state: dict<any>): dict<any>
+  var source = Candidates(state)
+  var primary = state.items[state.primary]
+  var candidate = NextCandidate(state, source)
+  if state.kind ==# 'ranges' || len(source) < MaximumSelections()
+      || (!empty(candidate) && ComparePosition(candidate, primary) > 0
+      && index(source, primary) >= 0)
+    return candidate
+  endif
+  # A full page can hide hits beyond the primary. Rotate the page instead
+  # of jumping to an earlier skipped match or treating the cap as EOF.
+  var first = [primary.lnum, primary.col - 1 + primary.length]
+  var page = CachedOccurrences(state.word, first, state.kind ==# 'literal')
+  var next = NextCandidate(state, page)
+  if state.kind ==# 'literal' && !empty(next)
+    # A rotated scan of repeated text (e.g. "aa" in "aaaaa") can intersect
+    # the original anchor after wrapping. Keep only disjoint ranges.
+    for selected in state.items
+      if next.lnum == selected.lnum && next.col < selected.col + selected.length
+          && selected.col < next.col + next.length
+        return {}
+      endif
+    endfor
+  endif
+  return next
+enddef
+
+export def SelectNext()
+  if !&l:modifiable || &l:readonly
+    return
+  endif
+  var state = ActionState()
+  if empty(state.items)
+    var first = WordAtCursor()
+    if empty(first)
+      return
+    endif
+    state.kind = 'word'
+    state.word = first.word
+    AddItem({lnum: first.lnum, col: first.col, length: first.length})
+  endif
+  if len(state.items) >= MaximumSelections() || state.kind ==# 'vertical'
+    return
+  endif
+  var candidate = Following(state)
   if !empty(candidate)
     AddItem(candidate)
   endif
 enddef
 
+def Focus(state: dict<any>)
+  var item = state.items[state.primary]
+  cursor(item.lnum, item.col)
+  normal! zv
+  Refresh()
+enddef
+
+export def FocusAt(lnum: number, col: number, revision: number): bool
+  var state = LiveState(bufnr())
+  if empty(state) || revision != get(b:, 'simplemulti_revision', 0)
+    return false
+  endif
+  var index = indexof(state.items, (_, item) => item.lnum == lnum && item.col == col)
+  if index < 0
+    return false
+  endif
+  state.primary = index
+  Focus(state)
+  return true
+enddef
+
+export def Cycle(delta: number)
+  var state = ActionState()
+  var size = len(state.items)
+  if size > 0
+    state.primary = (state.primary + delta % size + size) % size
+    Focus(state)
+  endif
+enddef
+
+# Like "move last selection to next match". Never drop the last match if
+# there is no replacement. A full word scan page may still have more hits
+# past its cap, so ask for the next page from the primary when needed.
+export def Skip()
+  var state = ActionState()
+  if empty(state.items) || state.kind ==# 'vertical'
+    return
+  endif
+  var previous = state.items[state.primary]
+  var candidate = Following(state)
+  if !empty(candidate)
+    remove(state.keys, Key(previous))
+    state.items[state.primary] = candidate
+    state.keys[Key(candidate)] = true
+    Focus(state)
+  endif
+enddef
+
+def ReplaceSelections(state: dict<any>, items: list<dict<any>>, primary: number = 0)
+  state.mixed = false
+  state.items = copy(items)
+  state.keys = {}
+  for item in state.items
+    state.keys[Key(item)] = true
+  endfor
+  state.primary = empty(state.items) ? -1 : primary
+  state.changedtick = b:changedtick
+  Refresh()
+enddef
+
 export def SelectAll()
   var state = ActionState()
+  if !empty(state.items) && state.kind !=# 'word'
+    if state.kind !=# 'vertical'
+      var source = Candidates(state)
+      ReplaceSelections(state, source[: MaximumSelections() - 1])
+    endif
+    return
+  endif
   # No selections means no live session, even if a previous zero-result scan
   # left its word behind (for example after 'iskeyword' changed).  Re-read the
   # cursor so one vanished word cannot lock every later SelectAll onto itself.
@@ -369,19 +567,203 @@ export def SelectAll()
       Refresh()
       return
     endif
+    state.kind = 'word'
     state.word = first.word
   endif
   # copy(): CachedOccurrences() hands back the list it is holding onto, and
   # AddItem() and RemoveCurrent() mutate state.items in place.  Without the
   # copy a later <C-n> or <C-x> would edit the cache from under the next press.
-  state.items = copy(CachedOccurrences(state.word))
-  state.keys = {}
-  for item in state.items
-    state.keys[Key(item)] = true
+  ReplaceSelections(state, CachedOccurrences(state.word))
+enddef
+
+# A column inside a multi-byte character (or between its base and a
+# combining mark) must never be passed to strpart() as an edit boundary.
+def Boundary(text: string, offset: number): bool
+  if offset < 0 || offset > strlen(text)
+    return false
+  endif
+  return offset == strlen(text) || char2nr(strpart(text, offset, 1)) < 128
+    || byteidx(text, charidx(text, offset)) == offset
+enddef
+
+def ComparePosition(left: dict<any>, right: dict<any>): number
+  return left.lnum == right.lnum ? left.col - right.col : left.lnum - right.lnum
+enddef
+
+# Most whole-file scans already produce file order. Only sort a private
+# copy when wrapping, skipping or adding upward cursors disturbed it.
+def FileOrder(items: list<dict<any>>): list<dict<any>>
+  var lnum = 0
+  var col = 0
+  for item in items
+    if item.lnum < lnum || (item.lnum == lnum && item.col < col)
+      return sort(copy(items), ComparePosition)
+    endif
+    lnum = item.lnum
+    col = item.col
   endfor
-  state.primary = empty(state.items) ? -1 : 0
-  state.changedtick = b:changedtick
-  Refresh()
+  return items
+enddef
+
+# Collect variable-width matches from live source lines. A count-only
+# :substitute would replace the user's repeat-substitute expression even
+# with :keeppatterns. Use the same bounded scan as literal selections.
+export def Search(first: number, last: number, query: string = ''): bool
+  var pattern = query ==# '' ? @/ : query
+  if empty(pattern)
+    echo '[SimpleMulti] Search with / first or supply a pattern'
+    return false
+  endif
+  if !&l:modifiable || &l:readonly || first < 1 || last < first || last > line('$')
+    return false
+  endif
+  # A branch that needs buffer context could silently disappear from a
+  # disjunction in a line-by-line search. Refuse common buffer-only atoms.
+  var atoms = substitute(pattern, '\\\\', '', 'g')
+  if atoms =~# '\\[n_]' || atoms =~# '\\%\%([V''^$]\|#\%(=\)\@!\|[<>]\=\d\+l\)'
+    echo '[SimpleMulti] Use a single-line pattern without buffer-position atoms'
+    return false
+  endif
+  # matchstrpos() always starts in magic mode and leaves 'smartcase' to us.
+  # Keep a user-specified engine selector at byte zero (E1281).
+  var flags = &magic ? '' : '\M'
+  # An escaped directive such as \V or \Z is not an uppercase search term.
+  if &ignorecase && &smartcase
+    var plain = substitute(pattern, '\\.', '', 'g')
+    if plain !=# tolower(plain)
+      flags ..= '\C'
+    endif
+  endif
+  if flags !=# ''
+    var engine = matchstr(pattern, '^\\%#=[012]')
+    pattern = engine .. flags .. strpart(pattern, strlen(engine))
+  endif
+  var cap = MaximumSelections()
+  var ranges: list<dict<any>> = []
+  try
+    ranges = ScanOccurrences(pattern, '', cap, [first, 0], [last, -1])
+  catch /^SimpleMulti:/
+    echo '[SimpleMulti] Pattern contains an empty or overlapping match'
+    return false
+  catch /^Vim/
+    echo '[SimpleMulti] ' .. v:exception
+    return false
+  endtry
+  if len(ranges) > cap
+    echo $'[SimpleMulti] More than {cap} matches. Narrow the pattern or line range'
+    return false
+  elseif empty(ranges)
+    echo '[SimpleMulti] No single-line matches'
+    return false
+  endif
+  if !SelectRanges(ranges)
+    echo '[SimpleMulti] Invalid match boundaries'
+    return false
+  endif
+  return true
+enddef
+
+export def SearchVisual()
+  var a = line('v')
+  var z = line('.')
+  execute "normal! \<Esc>"
+  Search(min([a, z]), max([a, z]))
+enddef
+
+# Public hand-off for semantic providers. Validate the complete snapshot
+# before replacing any existing selections. Do not retain caller-owned data
+# or fall back to a buffer-wide text scan on a later SelectAll().
+export def SelectRanges(ranges: list<any>): bool
+  if !&l:modifiable || &l:readonly || empty(ranges) || len(ranges) > MaximumSelections()
+    return false
+  endif
+  var source: list<dict<any>> = []
+  for item in ranges
+    if type(item) != v:t_dict || type(get(item, 'lnum', '')) != v:t_number
+        || type(get(item, 'col', '')) != v:t_number
+        || type(get(item, 'length', '')) != v:t_number
+        || item.lnum < 1 || item.lnum > line('$') || item.col < 1 || item.length < 1
+      return false
+    endif
+    add(source, {lnum: item.lnum, col: item.col, length: item.length})
+  endfor
+  source = FileOrder(source)
+  var primary = 0
+  var row = 0
+  var text = ''
+  var size = 0
+  var stop = 0
+  for i in range(len(source))
+    var item = source[i]
+    if item.lnum != row
+      row = item.lnum
+      text = getline(row)
+      size = strlen(text)
+      stop = 0
+    endif
+    var start = item.col - 1
+    # stop is a validated character boundary. Pass only the gap or match
+    # plus the next codepoint to Boundary(). Copying and walking from byte
+    # zero for every endpoint rescanned a long CJK prefix up to 2,000 times.
+    var gap = start - stop
+    if gap < 0 || item.length > size - start
+        || (gap > 0 && !Boundary(strpart(text, stop, gap + 6), gap))
+        || !Boundary(strpart(text, start, item.length + 6), item.length)
+      return false
+    endif
+    stop = start + item.length
+    if row == line('.') && col('.') > start && col('.') <= stop
+      primary = i
+    endif
+  endfor
+  var state = EmptyState()
+  state.kind = 'ranges'
+  state.ranges = source
+  b:simplemulti_state = state
+  ReplaceSelections(state, source, primary)
+  return true
+enddef
+
+# <ScriptCmd> runs before Vim updates '< and '>. Read the live anchor, then
+# leave Visual mode without yanking, changing a register or moving a mark.
+export def SelectVisual(all: bool)
+  if !&l:modifiable || &l:readonly
+    return
+  endif
+  var live = index(['v', 'V', "\<C-v>"], mode()) >= 0
+  var kind = live ? mode() : visualmode()
+  var a = getpos(live ? 'v' : "'<")
+  var bpos = getpos(live ? '.' : "'>")
+  if a[1] < 1 || a[1] != bpos[1] || index(['v', 'V'], kind) < 0
+    echo '[SimpleMulti] Select text on one line'
+    return
+  endif
+  var text = getline(a[1])
+  var start = kind ==# 'V' ? 0 : min([a[2], bpos[2]]) - 1
+  var stop = kind ==# 'V' ? strlen(text) : min([strlen(text), max([a[2], bpos[2]]) - 1])
+  if stop < strlen(text) && (&selection !=# 'exclusive' || start == stop)
+    stop += strlen(matchstr(text, '.', stop))
+  endif
+  if start >= stop || !Boundary(text, start) || !Boundary(text, stop)
+    return
+  endif
+  if live
+    execute "normal! \<Esc>"
+  endif
+  var state = EmptyState()
+  state.kind = 'literal'
+  state.word = strpart(text, start, stop - start)
+  state.anchor = [a[1], start]
+  b:simplemulti_state = state
+  var seed = {lnum: a[1], col: start + 1, length: stop - start}
+  if all
+    var source = CachedOccurrences(state.word, state.anchor, true)
+    cursor(seed.lnum, seed.col)
+    ReplaceSelections(state, source, max([0, index(source, seed)]))
+  else
+    AddItem(seed)
+    SelectNext()
+  endif
 enddef
 
 export def Vertical(delta: number)
@@ -391,12 +773,15 @@ export def Vertical(delta: number)
   var state = ActionState()
   var target_vcol: number
   if empty(state.items)
-    target_vcol = virtcol('.')
+    state.kind = 'vertical'
+    target_vcol = virtcol('.', true)[0]
     AddItem({lnum: line('.'), col: min([col('.'), strlen(getline('.')) + 1]),
       length: 0, vcol: target_vcol})
+  elseif state.kind ==# 'ranges'
+    return
   endif
   var primary = state.items[state.primary]
-  target_vcol = get(primary, 'vcol', virtcol([primary.lnum, primary.col]))
+  target_vcol = get(primary, 'vcol', virtcol([primary.lnum, primary.col], true)[0])
   var target_line = primary.lnum + delta
   if target_line < 1 || target_line > line('$')
     return
@@ -409,6 +794,14 @@ export def Vertical(delta: number)
   # only remembers where a later, longer row should land.
   var target_col = target_vcol >= virtcol([target_line, '$'])
     ? strlen(text) + 1 : virtcol2col(0, target_line, target_vcol)
+  if state.kind !=# 'vertical'
+    for selected in state.items
+      if selected.lnum == target_line && target_col >= selected.col
+          && target_col < selected.col + selected.length
+        return
+      endif
+    endfor
+  endif
   AddItem({lnum: target_line, col: max([1, target_col]), length: 0,
     vcol: target_vcol})
 enddef
@@ -420,30 +813,191 @@ export def RemoveCurrent()
   endif
   remove(state.keys, Key(state.items[state.primary]))
   remove(state.items, state.primary)
-  state.primary = empty(state.items) ? -1 : min([state.primary, len(state.items) - 1])
   if empty(state.items)
-    state.word = ''
+    Clear()
+  else
+    state.primary = min([state.primary, len(state.items) - 1])
+    Focus(state)
   endif
-  Refresh()
 enddef
 
-def CompareDescending(left: dict<any>, right: dict<any>): number
-  if left.lnum != right.lnum
-    return right.lnum - left.lnum
-  endif
-  return right.col - left.col
+# Assemble each affected line once in buffer order. This also fixes the
+# order for register distribution when selection wrapped past the last line.
+def Plan(items: list<dict<any>>, kind: string, values: list<string>): list<dict<any>>
+  var rows: list<dict<any>> = []
+  var i = 0
+  while i < len(items)
+    var lnum = items[i].lnum
+    var before = getline(lnum)
+    var size = strlen(before)
+    var text = before
+    var base = 0
+    var parts: list<string> = []
+    var offset = 0
+    var first = items[i].col
+    while i < len(items) && items[i].lnum == lnum
+      var item = items[i]
+      var start = item.col - 1
+      if start < offset || item.length > size - start
+        return []
+      endif
+      if start > offset
+        add(parts, strpart(text, offset - base, start - offset))
+      endif
+      # Passing a string to strpart() can copy it in compiled Vim9. Drop
+      # a large consumed prefix once it accounts for half the remaining line.
+      if start - base > 8192 && start - base >= size - start
+        text = strpart(text, start - base)
+        base = start
+      endif
+      if kind ==# 'append'
+        add(parts, strpart(text, start - base, item.length))
+      endif
+      if kind ==# 'surround'
+        add(parts, values[0])
+        add(parts, strpart(text, start - base, item.length))
+        add(parts, values[1])
+      elseif kind !=# 'delete'
+        add(parts, values[len(values) == 1 ? 0 : i])
+      endif
+      if kind ==# 'insert'
+        add(parts, strpart(text, start - base, item.length))
+      endif
+      offset = start + item.length
+      i += 1
+    endwhile
+    add(parts, strpart(text, offset - base))
+    var after = join(parts, '')
+    if after !=# before
+      add(rows, {lnum: lnum, before: before, after: after, col: first})
+    endif
+  endwhile
+  return rows
 enddef
 
-def ApplyOne(item: dict<any>, kind: string, value: string)
-  var text = getline(item.lnum)
-  var start = item.col - 1
-  var length = get(item, 'length', 0)
-  var replacement = kind ==# 'replace' ? value
-    : kind ==# 'insert' ? value .. strpart(text, start, length)
-    : kind ==# 'append' ? strpart(text, start, length) .. value
-    : ''
-  setline(item.lnum,
-    strpart(text, 0, start) .. replacement .. strpart(text, start + length))
+def Apply(state: dict<any>, kind: string, values: list<string>)
+  var rows = Plan(FileOrder(state.items), kind, values)
+  s_applying = true
+  try
+    var first = true
+    for row in rows
+      if !first
+        undojoin
+      endif
+      setline(row.lnum, row.after)
+      first = false
+    endfor
+  finally
+    s_applying = false
+  endtry
+  Clear()
+enddef
+
+def Register(name: string): string
+  if name ==# ''
+    return '"'
+  endif
+  if name !~# '^[a-zA-Z0-9"*+]$' || (!has('clipboard') && name =~# '[*+]')
+    echo '[SimpleMulti] Use a text register'
+    return ''
+  endif
+  return name
+enddef
+
+# A detached snapshot for explicit clipboard actions, never a partial copy.
+export def SelectionTexts(): list<string>
+  var state = LiveState(bufnr())
+  if empty(state)
+    return []
+  endif
+  var rows: list<string> = []
+  for item in FileOrder(state.items)
+    if item.length == 0
+      return []
+    endif
+    add(rows, strpart(getline(item.lnum), item.col - 1, item.length))
+  endfor
+  return rows
+enddef
+
+export def Yank(name: string = '')
+  if name ==# '+' && !has('clipboard_working') && exists('*simpleclipboard#CopySelections')
+    simpleclipboard#CopySelections()
+    return
+  endif
+  var reg = Register(name)
+  if reg ==# '' || empty(ActionState().items)
+    return
+  endif
+  var rows = SelectionTexts()
+  if empty(rows)
+    echo '[SimpleMulti] A cursor has no text to yank'
+    return
+  endif
+  setreg(reg, rows, 'V')
+enddef
+
+def PasteRows(state: dict<any>, rows: list<string>)
+  if empty(rows) || rows == [''] || (len(rows) != 1 && len(rows) != len(state.items))
+      || match(rows, '\n') >= 0
+    echo $'[SimpleMulti] Expected one line or {len(state.items)} lines'
+    return
+  endif
+  Apply(state, 'replace', rows)
+enddef
+
+def ClipboardReady(request: dict<any>, ok: bool, text: string)
+  if request.id != s_paste_id || win_getid() != request.win || bufnr() != request.buf
+      || b:changedtick != request.tick || getcurpos()[1 : 2] != request.pos
+      || !&l:modifiable || &l:readonly || getcmdtype() !=# ''
+      || index(['n', 'c', 'ce', 'cv'], mode(1)) < 0
+      || get(b:, 'simplemulti_state', {}) isnot request.state
+    return
+  endif
+  s_paste_id += 1
+  if !ok
+    echo '[SimpleMulti] Clipboard read failed. Check :SimpleCopyStatus'
+    return
+  endif
+  # A trailing line terminator is not another selection. Preserve internal
+  # empty lines, spaces and UTF-8 bytes when distributing a multi-line paste.
+  var rows = split(text, '\r\?\n\|\r', true)
+  if !empty(rows) && rows[-1] ==# ''
+    remove(rows, -1)
+  endif
+  PasteRows(request.state, rows)
+enddef
+
+export def Paste(name: string = '')
+  s_paste_id += 1
+  var state = ActionState()
+  if empty(state.items) || !&l:modifiable || &l:readonly
+    return
+  endif
+  if (name ==# '+' || name ==# '*') && !has('clipboard_working') && exists('*simpleclipboard#PasteText')
+    var request = {id: s_paste_id, win: win_getid(), buf: bufnr(), tick: b:changedtick,
+      pos: getcurpos()[1 : 2], state: state}
+    simpleclipboard#PasteText((ok, text) => ClipboardReady(request, ok, text),
+      name ==# '+' ? 'clipboard' : 'primary')
+    return
+  endif
+  var reg = Register(name)
+  if reg !=# ''
+    PasteRows(state, getreg(reg, true, true))
+  endif
+enddef
+
+# Preserve the actual text of each selection, including heterogeneous
+# provider ranges and empty vertical cursors. Both sides share one edit.
+export def Surround(left: string, right: string): bool
+  var state = ActionState()
+  if empty(state.items) || !&l:modifiable || &l:readonly
+      || left ==# '' || right ==# '' || left =~# '[\r\n]' || right =~# '[\r\n]'
+    return false
+  endif
+  var tick = b:changedtick
+  Apply(state, 'surround', [left, right])
+  return b:changedtick != tick
 enddef
 
 export def Edit(kind: string, argument: string)
@@ -459,7 +1013,7 @@ export def Edit(kind: string, argument: string)
     var origin = bufnr()
     var tick = b:changedtick
     var selected = deepcopy(state.items)
-    value = input($'SimpleMulti {kind}: ')
+    value = simplemulti#preview#Prompt(kind, state, selected, Plan)
     # input() returns an empty string for Escape as well as an empty answer.
     # Neither is permission to replace every selection with nothing. Keep the
     # session intact so the user can retry; Delete is the explicit erase path.
@@ -475,21 +1029,11 @@ export def Edit(kind: string, argument: string)
       return
     endif
   endif
-  var items = sort(deepcopy(state.items), CompareDescending)
-  s_applying = true
-  try
-    var first = true
-    for item in items
-      if !first
-        silent! undojoin
-      endif
-      ApplyOne(item, kind, value)
-      first = false
-    endfor
-  finally
-    s_applying = false
-  endtry
-  Clear()
+  if stridx(value, "\n") >= 0
+    echo '[SimpleMulti] Use single-line text'
+    return
+  endif
+  Apply(state, kind, [value])
 enddef
 
 export def Clear()
@@ -514,6 +1058,9 @@ export def Clear()
   # painted, so this is where a property that outlived its bookkeeping goes.
   prop_remove({type: 'SimpleMultiSelection', all: true}, 1, line('$'))
   prop_remove({type: 'SimpleMultiPrimary', all: true}, 1, line('$'))
+  if retired_properties
+    Changed()
+  endif
   redraw
 enddef
 
