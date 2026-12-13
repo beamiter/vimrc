@@ -30,9 +30,16 @@ Open a local file in an existing project, then:
 :SimplePreviewStart
 :SimplePreviewStatus
 :SimplePreviewLogs
+:SimplePreviewFindLog error
 :SimplePreviewOpen
 :SimplePreviewStop
 ```
+
+Use `:SimplePreviewFindLog [query]` with SimpleFinder to filter the retained
+output, newest first. The preview includes up to three lines on either
+side. Enter locates that exact occurrence in the read-only log. Output
+is treated as text, including paths and URLs. The mapping target is
+`<Plug>(simplepreview-find-log)`.
 
 Start uses the nearest ancestor `package.json` of the current file, or Vim's
 working directory for an unnamed buffer. It runs `npm run dev` by default and

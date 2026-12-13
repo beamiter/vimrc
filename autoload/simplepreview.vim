@@ -14,6 +14,7 @@ var pending_restart: dict<any> = {}
 var canvas = ''
 var open_canvas_when_ready = false
 var log_lines: list<string> = []
+var log_total = 0
 var log_buffer = -1
 const LogLimit = 200
 const LogLineChars = 512
@@ -146,11 +147,50 @@ export def Logs()
   RefreshLogs()
 enddef
 
+# A build can append lines and rotate the tail while a picker is open.
+# Absolute sequence numbers distinguish repeated output from the same job.
+def OpenLogLine(row: dict<any>, _mode: string)
+  var lnum = row.sequence - (log_total - len(log_lines))
+  if row.generation != generation || lnum < 1 || lnum > len(log_lines)
+    echomsg '[SimplePreview] log entry expired. Run :SimplePreviewFindLog again'
+    return
+  endif
+  Logs()
+  if bufnr() == log_buffer && row.generation == generation
+    cursor(lnum, 1)
+    normal! zz
+  endif
+enddef
+
+export def FindLog(query: string = '')
+  if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
+    echomsg '[SimplePreview] SimpleFinder required. Use :SimplePreviewLogs to read the output'
+    return
+  endif
+  if empty(log_lines)
+    echomsg '[SimplePreview] no output yet'
+    return
+  endif
+  var rows: list<dict<any>> = []
+  var base = log_total - len(log_lines) + 1
+  for i in reverse(range(len(log_lines)))
+    var context: list<string> = []
+    for nearby in range(max([0, i - 3]), min([len(log_lines) - 1, i + 3]))
+      add(context, printf('%s %d  %s', nearby == i ? '>' : ' ', base + nearby, log_lines[nearby]))
+    endfor
+    # Log data is display text only. Never infer a filename, URL or command.
+    add(rows, {display: printf('%d  %s', base + i, log_lines[i]), generation: generation,
+      sequence: base + i, preview_title: 'Build output', preview_lines: context})
+  endfor
+  simplefinder#Pick({title: 'Preview logs', query: query, items: rows, Accept: OpenLogLine})
+enddef
+
 def ReadLine(line: string)
   var clean = substitute(line, '\e\].\{-}\%(\%x07\|\e\\\)', '', 'g')
   clean = substitute(clean, '\e\[[0-?]*[ -/]*[@-~]', '', 'g')
   clean = substitute(clean, '[[:cntrl:]]', '', 'g')
   last_line = strcharpart(clean, 0, 512)
+  log_total += 1
   add(log_lines, strcharpart(clean, 0, LogLineChars))
   if len(log_lines) > LogLimit
     remove(log_lines, 0, len(log_lines) - LogLimit - 1)
@@ -297,6 +337,7 @@ def Launch(project: string, args: list<string>, canvas_path: string = '')
   pending = ''
   last_line = ''
   log_lines = []
+  log_total = 0
   RefreshLogs()
   exit_code = -1
   phase = 'running'

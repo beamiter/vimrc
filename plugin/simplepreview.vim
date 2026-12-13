@@ -5,6 +5,8 @@ endif
 g:loaded_simplepreview = true
 command! -nargs=* SimplePreviewStart simplepreview#Start([<f-args>])
 command! SimplePreviewLogs simplepreview#Logs()
+command! -nargs=* SimplePreviewFindLog simplepreview#FindLog(<q-args>)
+nnoremap <silent> <Plug>(simplepreview-find-log) <Cmd>SimplePreviewFindLog<CR>
 command! -nargs=? SimplePreviewOpen simplepreview#Open(<q-args>)
 command! SimplePreviewStatus echo simplepreview#Status()
 command! SimplePreviewRestart simplepreview#Restart()

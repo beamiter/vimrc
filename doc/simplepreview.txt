@@ -33,6 +33,13 @@ COMMANDS                                           *simplepreview-commands*
     Start from this window can reuse the managed session's project directory.
     Flood backpressure may drop output; this is not a complete build log.
 
+:SimplePreviewFindLog [query]                       *:SimplePreviewFindLog*
+    Search the retained log tail, newest first, with SimpleFinder. Preview
+    up to three lines on either side of a match. Enter opens the log at the
+    selected occurrence. Entries lost to rotation or a restart expire.
+    No path, URL or command is taken from the output. Map the optional
+    <Plug>(simplepreview-find-log) target to choose a shortcut.
+
 :SimplePreviewRestart                               *:SimplePreviewRestart*
     Explicitly repeat the last launched argv and original project directory.
     Wait for full supervisor cleanup before replacing a running session.
