@@ -114,6 +114,26 @@ def Run()
   assert_equal(reads, g:reads)
   assert_equal(['private-one'], readfile(BASE .. '/src/item1.txt'))
 
+  setline(1, 'draft')
+  SimpleRemoteReload
+  assert_equal({}, get(b:, 'vimrc_remote_read', {}))
+  assert_true(&modified)
+  SimpleRemoteReload!
+  setline(1, 'newer draft')
+  assert_true(WaitFor(() => empty(get(b:, 'vimrc_remote_read', {}))))
+  assert_equal('newer draft', getline(1))
+  assert_true(&modified)
+  writefile([repeat('x', 500)], BASE .. '/lib/item1.txt')
+  SimpleRemoteReload!
+  assert_true(WaitFor(() => empty(get(b:, 'vimrc_remote_read', {}))))
+  assert_true(&modified && &modifiable)
+  assert_equal('newer draft', getline(1))
+  writefile(['updated'], BASE .. '/lib/item1.txt')
+  SimpleRemoteReload!
+  assert_true(WaitFor(() => getline(1) ==# 'updated'))
+  assert_false(&modified)
+  reads = g:reads
+
   # The hint is navigable, but selecting it must never accept the large read.
   g:VimrcRemoteOpen(BASE .. '/large.txt')
   assert_true(WaitFor(() => !empty(get(b:, 'vimrc_remote_deferred', {}))))

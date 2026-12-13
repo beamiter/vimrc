@@ -1069,7 +1069,10 @@ enddef
 # Both metadata probes and file replies can arrive after the user starts typing.
 def ReadCanReplace(buf: number, pending: dict<any>): bool
   if getbufvar(buf, 'changedtick', -1) != get(pending, 'tick', -2)
-        || getbufvar(buf, '&modified')
+        || (getbufvar(buf, '&modified') && !get(pending, 'discard', false))
+        || (get(pending, 'reload', false) && (!getbufvar(buf, '&modifiable')
+          || bufname(buf) !=# 'remote://' .. pending.path || getbufvar(buf, '&readonly')
+          || getbufvar(buf, '&endofline') != pending.eol))
     Error('[VimrcRemote] read result ignored because the buffer changed')
     return false
   endif
@@ -1099,6 +1102,7 @@ def ApplyRemoteRead(buf: number, generation: number, request_id: number,
     var message = join(body, ' ')
     Error('[VimrcRemote] ' .. message)
     if message =~# '^snapshot exceeds byte limit;' && get(pending, 'limit', 0) > 0
+        && !get(pending, 'reload', false)
       DeferLargeRead(buf, generation, remote_path, uri, -1, pending.limit)
     endif
     return
@@ -1214,7 +1218,7 @@ def ReadTimeoutFor(size: number): number
 enddef
 
 def StartRemoteRead(buf: number, generation: number, remote_path: string,
-    uri: string, timeout: number = -1, max_bytes: number = -1)
+    uri: string, timeout: number = -1, max_bytes: number = -1, reload: string = '')
   var request_id = 0
   var limit = max_bytes < 0 ? LargeFileLimit() : max_bytes
   request_id = Send(limit > 0 ? 'read-snapshot-limited' : 'read-snapshot',
@@ -1239,6 +1243,9 @@ def StartRemoteRead(buf: number, generation: number, remote_path: string,
       generation: generation,
       path: remote_path,
       tick: getbufvar(buf, 'changedtick', -1),
+      reload: reload !=# '',
+      discard: reload ==# 'discard',
+      eol: getbufvar(buf, '&endofline'),
       limit: limit,
     })
   endif
@@ -5658,6 +5665,29 @@ enddef
 
 def g:VimrcRemoteOpen(path: string)
   OpenRemote(path)
+enddef
+
+# Reuse the bounded snapshot read. A failed or oversized reply must never
+# replace live text with a large-file hint, even after an explicit bang.
+def g:SimpleRemoteReload(force: bool = false)
+  var info = get(b:, 'vimrc_remote', {})
+  var path = get(info, 'path', '')
+  if !IsReady() || !IsCurrent(get(info, 'generation', -1))
+      || empty(path) || !UnderRoot(path, s_remote.root) || bufname() !=# 'remote://' .. path
+      || &l:buftype !=# 'acwrite' || !&l:modifiable || &l:readonly
+    Error('[SimpleRemote] open a writable virtual file on the active connection')
+    return
+  endif
+  if get(get(b:, 'vimrc_remote_write_state', {}), 'status', '') ==# 'pending'
+    Error('[SimpleRemote] wait for the pending remote write')
+    return
+  endif
+  if &l:modified && !force
+    Error('[SimpleRemote] unsaved changes. Use :SimpleRemoteReload! to discard them')
+    return
+  endif
+  StartRemoteRead(bufnr(), info.generation, path, bufname(), -1, -1,
+    force ? 'discard' : 'clean')
 enddef
 
 def g:VimrcRemoteRead(uri: string)

@@ -124,6 +124,13 @@ what; the short list:
 See `:help simpleremote` for commands, profiles, workspace projection, and the
 integration API.
 
+## Reload a virtual file
+
+Use `:SimpleRemoteReload` to fetch a new snapshot on the active connection.
+`:SimpleRemoteReload!` discards unsaved edits only when the replacement
+arrives successfully. A pending write, a failed or oversized read, or edits
+made while waiting leave your text intact.
+
 ## Large files
 
 A remote read arrives as one reply holding the whole file, so a large one

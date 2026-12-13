@@ -42,6 +42,13 @@ functions cannot be made transparent in virtual mode.
 :SimpleRemoteConnect [...]    Pick a target, use a profile name, or pass
                               {ssh|docker} {target} [{absolute-root}].
 :SimpleRemoteDisconnect       Close the active connection and owned mount.
+                                                       *:SimpleRemoteReload*
+:SimpleRemoteReload[!]                           *<Plug>(simpleremote-reload)*
+        Read a fresh snapshot of this writable virtual file from the active
+        connection. Unsaved edits require ! and are replaced only on success.
+        The bang never bypasses the size limit, a pending write or edits made
+        after the request started. Failed reads leave the old text intact.
+
 :SimpleRemoteReconnect        Reconnect the current or most recent target.
 :SimpleRemoteWorkspace [dir]  Open the workspace tree or reconnect at {dir}.
 :SimpleRemoteBuffers [query]  Search loaded virtual files on this connection

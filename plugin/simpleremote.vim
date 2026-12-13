@@ -98,6 +98,8 @@ execute 'source ' .. fnameescape(PLUGIN_ROOT .. '/autoload/simpleremote.vim')
 command! -nargs=0 SimpleRemote call g:SimpleRemoteUI()
 command! -nargs=* -complete=customlist,SimpleRemoteComplete SimpleRemoteConnect call g:SimpleRemoteConnectCommand(<f-args>)
 command! -nargs=0 SimpleRemoteDisconnect call g:VimrcRemoteDisconnect()
+command! -bang SimpleRemoteReload call g:SimpleRemoteReload('<bang>' ==# '!')
+nnoremap <silent> <Plug>(simpleremote-reload) <Cmd>SimpleRemoteReload<CR>
 command! -nargs=0 SimpleRemoteReconnect call g:SimpleRemoteReconnect()
 command! -nargs=0 SimpleRemoteHosts call g:SimpleRemoteUI()
 command! -nargs=0 SimpleRemoteContainers call g:SimpleRemoteUI()
