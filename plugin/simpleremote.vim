@@ -115,6 +115,7 @@ command! -nargs=0 SimpleRemoteInstallAgent call g:SimpleRemoteInstallAgent()
 command! -nargs=0 SimpleRemoteHealth call g:VimrcRemoteHealth()
 command! -nargs=0 SimpleRemoteReloadConfig call g:VimrcRemoteReloadConfig()
 command! -nargs=0 SimpleRemoteStatus call g:SimpleRemoteShowStatus()
+command! -nargs=* SimpleRemoteBuffers call g:SimpleRemotePickBuffers(<q-args>)
 command! -nargs=0 SimpleRemoteProbe call g:SimpleRemoteProbe()
 command! -nargs=0 SimpleRemoteCopy call g:SimpleRemoteTreeCopyOut()
 command! -nargs=0 SimpleRemoteCopyContents call g:SimpleRemoteTreeCopyContents()
@@ -129,6 +130,7 @@ nnoremap <silent> <Plug>(simpleremote-disconnect) <Cmd>SimpleRemoteDisconnect<CR
 nnoremap <silent> <Plug>(simpleremote-reconnect) <Cmd>SimpleRemoteReconnect<CR>
 nnoremap <silent> <Plug>(simpleremote-tree-toggle) <Cmd>SimpleRemoteTree<CR>
 nnoremap <silent> <Plug>(simpleremote-status) <Cmd>SimpleRemoteStatus<CR>
+nnoremap <silent> <Plug>(simpleremote-buffers) <Cmd>SimpleRemoteBuffers<CR>
 
 augroup SimpleRemoteTreeIntegration
   autocmd!

@@ -13,6 +13,15 @@ Open `:SimpleRemoteConnect` in local Vim to choose a saved workspace, select an
 SSH alias, or enter a target manually. Running Docker containers appear in the
 background, so a slow or stopped Docker engine doesn't delay SSH access.
 
+Use `:SimpleRemoteBuffers [query]` with SimpleFinder to switch among loaded
+virtual files on this connection. Try `:SimpleRemoteBuffers modified` or
+`:SimpleRemoteBuffers pending`. The preview shows the target, path, buffer
+number and state. Enter switches buffers, Ctrl-V / Ctrl-X split vertically /
+horizontally, and Ctrl-T opens a tab. Switching preserves unsaved text and
+leaves deferred files unread. The picker rejects a closed buffer, a renamed
+path or a previous connection. For projected files use `:SimpleFinderBuffers`.
+The optional mapping target is `<Plug>(simpleremote-buffers)`.
+
 ## Rust runtime
 
 `simpleremote-daemon agent --protocol json` supervises the persistent remote
@@ -68,6 +77,9 @@ connects a fixture-backed workspace and asserts that each one reacts — the
 one test that exercises the contract instead of a stub of it. It is separate
 from `make check` because that gate must pass in a checkout containing this
 plugin alone.
+
+Run `make vim-finder` to exercise the remote buffer picker with a sibling
+SimpleFinder checkout, a local SSH fixture and the bundled agent.
 
 Run `make treesitter-eol SIMPLETREESITTER_TEST_ROOT=/path/to/simpletreesitter`
 for the focused byte-exact save/reopen and parser ACK checks. Select a

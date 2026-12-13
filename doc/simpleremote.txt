@@ -44,6 +44,8 @@ functions cannot be made transparent in virtual mode.
 :SimpleRemoteDisconnect       Close the active connection and owned mount.
 :SimpleRemoteReconnect        Reconnect the current or most recent target.
 :SimpleRemoteWorkspace [dir]  Open the workspace tree or reconnect at {dir}.
+:SimpleRemoteBuffers [query]  Search loaded virtual files on this connection
+                              with SimpleFinder. See |simpleremote-buffers|.
 :SimpleRemoteTree             Toggle SimpleTree/projected tree or the rich
                               asynchronous virtual tree.  In virtual mode,
                               <CR>/l expands or opens, h collapses, R refreshes,
@@ -151,6 +153,17 @@ editing, remote filesystem mutations, marks, bookmarks, sorting, filtering,
 Git badges, split/vsplit/tabedit, and workspace-root changes.  Buffer-content
 plugins work; local filesystem daemons require a projection or explicit
 SimpleRemote integration.
+
+BUFFER SWITCHING                                *simpleremote-buffers*
+                                                *:SimpleRemoteBuffers*
+Use :SimpleRemoteBuffers [query] or map <Plug>(simpleremote-buffers) to
+search this connection's loaded virtual buffers by relative path, number
+or state.  The states are clean, modified, pending, error, stale, reading
+and deferred.  Write status takes priority over the modified flag.
+The SimpleFinder preview shows metadata only.  Use <CR> to switch, CTRL-V
+or CTRL-X to split, CTRL-T for a new tab.  Selection checks the connection,
+path and buffer again, without reopening files or accepting a deferred read.
+For local projections use :SimpleFinderBuffers.
 
 LARGE FILES                                     *simpleremote-large-files*
 

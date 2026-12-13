@@ -1236,6 +1236,8 @@ def StartRemoteRead(buf: number, generation: number, remote_path: string,
   if request_id >= 0
     setbufvar(buf, 'vimrc_remote_read', {
       request_id: request_id,
+      generation: generation,
+      path: remote_path,
       tick: getbufvar(buf, 'changedtick', -1),
       limit: limit,
     })
@@ -1357,6 +1359,8 @@ def ReadRemote(uri: string)
   if probe_id >= 0
     setbufvar(buf, 'vimrc_remote_read', {
       request_id: probe_id,
+      generation: generation,
+      path: remote_path,
       tick: getbufvar(buf, 'changedtick', -1),
     })
   endif
@@ -1527,6 +1531,79 @@ enddef
 # success from buffer flags, and retain serial/generation with each request.
 def g:SimpleRemoteWriteState(buffer: number = 0): dict<any>
   return deepcopy(getbufvar(buffer > 0 ? buffer : bufnr(), 'vimrc_remote_write_state', {}))
+enddef
+
+# A read or a deferred large file can have an identity before its first
+# snapshot. Never pass the snapshot, write message or file content to Finder.
+def PickBufferInfo(buf: number): dict<any>
+  if !bufloaded(buf) || stridx(bufname(buf), 'remote://') != 0
+    return {}
+  endif
+  for key in ['vimrc_remote_read', 'vimrc_remote_deferred', 'vimrc_remote']
+    var info = getbufvar(buf, key, {})
+    if type(info) != v:t_dict || empty(info)
+      continue
+    endif
+    if !IsCurrent(get(info, 'generation', -1)) || !UnderRoot(get(info, 'path', ''), s_remote.root)
+      return {}
+    endif
+    var state = key ==# 'vimrc_remote_read' ? 'reading'
+      : key ==# 'vimrc_remote_deferred' ? 'deferred' : 'clean'
+    if state ==# 'clean'
+      var write = get(getbufvar(buf, 'vimrc_remote_write_state', {}), 'status', '')
+      if index(['pending', 'error', 'stale'], write) >= 0
+        state = write
+      elseif getbufvar(buf, '&modified')
+        state = 'modified'
+      endif
+    endif
+    return {path: info.path, state: state}
+  endfor
+  return {}
+enddef
+
+def PickBuffer(row: dict<any>, mode: string)
+  # A resumed picker may belong to a different connection to the same host.
+  if !IsReady() || !IsCurrent(row.generation)
+      || get(PickBufferInfo(row.remote_buf), 'path', '') !=# row.remote_path
+    Error('[SimpleRemote] buffer or connection changed. Run :SimpleRemoteBuffers again')
+    return
+  endif
+  var op = mode ==# 'vsplit' ? 'vertical sbuffer' : mode ==# 'split' ? 'sbuffer'
+    : mode ==# 'tabedit' ? 'tab sbuffer' : 'buffer'
+  execute op .. ' ' .. row.remote_buf
+enddef
+
+def g:SimpleRemotePickBuffers(query: string = '')
+  if !IsReady()
+    Error('[SimpleRemote] no active connection')
+    return
+  endif
+  if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
+    Error('[SimpleRemote] :SimpleRemoteBuffers requires SimpleFinder')
+    return
+  endif
+  var rows: list<dict<any>> = []
+  var target = strtrans(s_remote.kind .. ':' .. s_remote.target)
+  var prefix = strlen(substitute(s_remote.root, '/\+$', '', '')) + 1
+  for buffer in getbufinfo({bufloaded: 1})
+    var buf = buffer.bufnr
+    var info = PickBufferInfo(buf)
+    if empty(info)
+      continue
+    endif
+    var label = printf('%s %d  %-8s  %s', buf == bufnr() ? '*' : ' ', buf,
+      info.state, strtrans(strpart(info.path, prefix)))
+    add(rows, {display: label, remote_buf: buf, remote_path: info.path,
+      generation: s_remote.generation, preview_title: 'Remote buffer',
+      preview_lines: [target, strtrans(info.path), '', 'Buffer  ' .. buf, 'State   ' .. info.state]})
+  endfor
+  if empty(rows)
+    Error('[SimpleRemote] no virtual buffers for this connection. Use :SimpleFinderBuffers for local files')
+    return
+  endif
+  simplefinder#Pick({title: 'Remote buffers', query: query, items: rows,
+    hint: '⏎ switch  ^v vertical  ^x split  ^t tab  esc', Accept: PickBuffer})
 enddef
 
 def RemoteExec(command: string)
@@ -3304,29 +3381,31 @@ def RewriteRemotePath(path: string, source: string, target: string): string
     : UnderRoot(path, source) ? target .. strpart(path, len(source)) : path
 enddef
 
-# Give a remote buffer the name its b:vimrc_remote.uri says it has.  `:file`
-# needs the buffer to be current, so a visible buffer is renamed through its
-# window and a hidden one waits for its next BufEnter (see
-# g:VimrcRemoteActivateBuffer).  The unlisted buffer Vim keeps for the old
-# name is wiped so it cannot be picked up as a stale remote:// entry.
 # Find the buffer already holding a remote path, whatever it is currently
 # named: a buffer renamed while hidden keeps its old name until it is entered,
 # and looking it up by name alone would make a second buffer for the same file
 # — two buffers whose writes overwrite each other.
 def RemoteBufferFor(remote_path: string): number
-  var direct = bufnr('^remote://' .. remote_path .. '$')
-  if direct > 0
-    return direct
-  endif
+  # bufnr(string) treats literal filenames such as file[1] as patterns.
+  var uri = 'remote://' .. remote_path
+  var by_path = -1
   for info in getbufinfo()
-    var remote = getbufvar(info.bufnr, 'vimrc_remote', {})
-    if type(remote) == v:t_dict && get(remote, 'path', '') ==# remote_path
+    if info.name ==# uri
       return info.bufnr
     endif
+    var remote = getbufvar(info.bufnr, 'vimrc_remote', {})
+    if type(remote) == v:t_dict && get(remote, 'path', '') ==# remote_path
+      by_path = info.bufnr
+    endif
   endfor
-  return -1
+  return by_path
 enddef
 
+# Give a remote buffer the name its b:vimrc_remote.uri says it has.  `:file`
+# needs the buffer to be current, so a visible buffer is renamed through its
+# window and a hidden one waits for its next BufEnter (see
+# g:VimrcRemoteActivateBuffer).  The unlisted buffer Vim keeps for the old
+# name is wiped so it cannot be picked up as a stale remote:// entry.
 def SyncRemoteBufferName(buf: number)
   var info = getbufvar(buf, 'vimrc_remote', {})
   var uri = type(info) == v:t_dict ? get(info, 'uri', '') : ''

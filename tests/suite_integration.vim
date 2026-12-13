@@ -60,7 +60,7 @@ g:simpleremote_profiles = [
 const SIBLINGS = ['simpleline', 'simpleeditorconfig', 'simpletreesitter',
   'simpleminimap', 'simplewhichkey', 'simpleterminal', 'simplecc', 'simplegit',
   'simplefinder', 'simpletree', 'simplestartify', 'simplemarkdown',
-  'simpleclipboard', 'simplemotion', 'simplecomment']
+  'simpleclipboard', 'simplemotion', 'simplecomment', 'simplemulti']
 execute 'set runtimepath^=' .. fnameescape(REPO)
 for plugin in SIBLINGS
   if Available(plugin)
@@ -254,10 +254,7 @@ def Run()
     add(exercised, 'simpleclipboard: remote path resolution')
   endif
 
-  # SimpleFinder searches the workspace rather than the local directory.  Its
-  # panel is a popup driven by typeahead, which a silent-ex Vim cannot feed;
-  # the cross-plugin promise is the root it resolves and the transport it
-  # would search through, and both are plain function calls.
+  # SimpleFinder searches the workspace rather than the local directory.
   if Available('simplefinder')
     # Health() renders into its own scratch buffer rather than echoing.
     silent! simplefinder#Health()
@@ -271,6 +268,37 @@ def Run()
     assert_true(!empty(argv) && argv[0] ==# g:simpleremote_daemon_path,
       'that transport is not the runtime: ' .. string(argv))
     add(exercised, 'simplefinder: workspace detection and transport')
+  endif
+
+  if Available('simplefinder') && Available('simplemulti') && executable('rg')
+    # Search through the real transport. The result buffer does not yet
+    # exist, so the selection has to wait for SimpleRemoteBufferRead.
+    var lines = ['中😀wbsample wbsample', 'unchanged', 'wbsample']
+    var source = BASE .. '/src/multi.txt'
+    writefile(lines, source)
+    var lists = [getqflist(), getloclist(0)]
+    g:simplefinder_preview = 0
+    SimpleFinderIGrep wbsample
+    if !WaitFor(() => getline(1) =~# 'results' && getline(1) !~# 'searching'
+        && join(getline(4, '$')) =~# 'multi.txt')
+      throw 'remote grep did not finish: ' .. string(getline(1, 6))
+    endif
+    feedkeys("\<C-b>", 'xt')
+    if !WaitFor(() => get(simplemulti#Summary(), 'count', 0) == 3)
+      throw 'remote selection did not arrive: ' .. string(getline(1, 6))
+    endif
+    assert_equal('remote://' .. source, bufname())
+    assert_equal([1, 8], getcurpos()[1 : 2])
+    assert_equal([1, 3], simplemulti#SelectionLines())
+    assert_false(&modified)
+    feedkeys(":SimpleMultiReplace done\<CR>", 'xt')
+    assert_equal(['中😀done done', 'unchanged', 'done'], getline(1, '$'))
+    assert_true(&modified)
+    silent undo
+    assert_equal(lines, getline(1, '$'))
+    assert_equal(lines, readfile(source))
+    assert_equal(lists, [getqflist(), getloclist(0)])
+    add(exercised, 'simplemulti: cold remote grep, three selections and one undo')
   endif
 
   # SimpleStartify offers the configured profile even with no history.
