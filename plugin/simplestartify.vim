@@ -396,6 +396,8 @@ endif
 command! -nargs=? -bar -complete=customlist,simplestartify#CompleteStyle
       \ SimpleStartify call simplestartify#Open(<q-args>, '<mods>')
 command! -nargs=0 -bar SimpleStartifyRefresh call simplestartify#Refresh()
+command! -nargs=* SimpleStartifySessions simplestartify#Sessions(<q-args>)
+nnoremap <silent> <Plug>(simplestartify-sessions) <Cmd>SimpleStartifySessions<CR>
 command! -nargs=* SimpleStartifyProjects simplestartify#Projects(<q-args>)
 command! -nargs=0 -bar SimpleStartifyNextStyle call simplestartify#NextStyle()
 command! -nargs=0 -bar SimpleStartifyHealth call simplestartify#HealthReport()

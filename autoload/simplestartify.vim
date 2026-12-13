@@ -1425,6 +1425,60 @@ def OpenProject(row: dict<any>, verb: string)
   OpenFile(row.path, Verb(verb))
 enddef
 
+def OpenSession(row: dict<any>, verb: string)
+  var path = simplestartify#session#Path(row.name)
+  if verb !=# 'edit'
+    return
+  endif
+  if path !=# row.session_path || getftype(path) !=# 'file'
+      || getftime(path) != row.time || getfsize(path) != row.size
+    Notify('session changed. Reopen :SimpleStartifySessions')
+    return
+  endif
+  simplestartify#session#Load(false, row.name)
+enddef
+
+export def Sessions(query: string = '')
+  if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
+    Notify('SimpleStartifySessions requires SimpleFinder. Use :SLoad instead')
+    return
+  endif
+  var rows: list<dict<any>> = []
+  for name in simplestartify#session#List()
+    var path = simplestartify#session#Path(name)
+    if getftype(path) !=# 'file' || !filereadable(path)
+      continue
+    endif
+    var stamp = getftime(path)
+    var size = getfsize(path)
+    var label = CleanLabel(name) .. '  ' .. strftime('%Y-%m-%d %H:%M', stamp)
+    var preview = [label, '']
+    # Read a bounded prefix as text. Never evaluate session commands here.
+    if size >= 0 && size <= 1048576
+      try
+        for text in readfile(path, '', 300)
+          if text =~# '^\s*\%(cd\|lcd\|tcd\|badd\|edit\|argadd\)\s'
+            add(preview, CleanLabel(strcharpart(text, 0, 240)))
+            if len(preview) >= 42
+              break
+            endif
+          endif
+        endfor
+      catch
+        continue
+      endtry
+    endif
+    add(rows, {display: label, name: name, session_path: path, time: stamp,
+      size: size, preview_title: 'Session files', preview_lines: preview})
+  endfor
+  if empty(rows)
+    Notify('no saved sessions')
+    return
+  endif
+  simplefinder#Pick({title: 'Sessions', query: query, items: rows,
+    hint: '⏎ load  ^f edit  ^e preview  esc', Accept: OpenSession})
+enddef
+
 export def Projects(query: string = '')
   if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
     Notify('SimpleStartifyProjects requires SimpleFinder. Use :SimpleStartify for recent files')

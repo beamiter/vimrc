@@ -46,6 +46,20 @@ try
   for s:p in [s:one, s:two, s:three, s:tmp .. '/other.txt']
     execute 'edit ' .. fnameescape(s:p)
   endfor
+  call mkdir(g:simplestartify_session_dir, 'p')
+  let s:session = g:simplestartify_session_dir .. '/sample'
+  call writefile(['let g:session_loaded = 1', 'badd +7 example.txt'], s:session)
+  SimpleStartifySessions sample
+  if s:real
+    call assert_match('sample', getline(4))
+    call feedkeys("\<Esc>", 'xt')
+  else
+    call assert_match('example.txt', join(g:received.items[0].preview_lines))
+    call assert_notmatch('session_loaded', string(g:received))
+    call delete(s:session)
+    call g:received.Accept(g:received.items[0], 'edit')
+  endif
+  call assert_false(exists('g:session_loaded'))
   let s:global = getcwd(-1)
   let s:start = getcwd()
   call insert(v:oldfiles, 'remote:///other/project/skip.txt')

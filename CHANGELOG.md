@@ -4,6 +4,7 @@ All notable changes to SimpleStartify are documented here.
 
 ## Unreleased
 
+- Browse saved sessions in SimpleFinder with `:SimpleStartifySessions`.
 - Browse recent Git projects with `:SimpleStartifyProjects [query]`.
   Nearest-root detection now respects nested worktrees and submodules.
 
