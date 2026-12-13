@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Search and preview hunks
+
+- `:SimpleGitPickHunk [query]` opens a searchable current-file diff in
+  SimpleFinder, including in-memory edits within the live diff limit.
+  Run `make vim-finder` with the installed daemon and a sibling SimpleFinder
+  checkout for the temporary repository integration test.
+
 ### Preserve CRLF bytes when staging or undoing hunks
 
 - Keep carriage returns in diff body records when reconstructing a selected

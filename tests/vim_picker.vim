@@ -1,0 +1,116 @@
+" Exercise the asynchronous hunk picker with a delayed daemon, or test the
+" whole path with a real Git index and the adjacent SimpleFinder.
+set nocompatible encoding=utf-8 hidden noswapfile nomore
+let s:root = fnamemodify(resolve(expand('<sfile>:p')), ':h:h')
+execute 'set runtimepath^=' .. fnameescape(s:root)
+let s:real = $SIMPLEGIT_TEST_FINDER ==# '1'
+let s:repo = tempname()
+call mkdir(s:repo .. '/autoload', 'p')
+let s:disk = ['first', 'old version', 'third', 'fourth', 'fifth', 'gone here', 'last']
+call writefile(s:disk, s:repo .. '/sample.txt')
+let g:simplegit_auto_enable = 0
+let g:simplegit_line_blame = 0
+let g:simplegit_watch = 0
+let g:simplefinder_preview = 1
+let g:simplefinder_panel_width = 38
+let g:received = {}
+
+function! s:Visible() abort
+  return s:real ? bufname() ==# 'SimpleFinder' : !empty(g:received)
+endfunction
+
+function! s:Wait() abort
+  for i in range(500)
+    if s:Visible()
+      return
+    endif
+    sleep 10m
+  endfor
+  throw 'No Git picker ' .. execute('messages')
+endfunction
+
+try
+  if s:real
+    let s:git = 'git -C ' .. shellescape(s:repo) .. ' '
+    call system(s:git .. 'init -q && ' .. s:git .. 'add -- sample.txt')
+    call assert_equal(0, v:shell_error)
+    let s:index = system(s:git .. 'write-tree')
+    let g:simplegit_daemon_path = s:root .. '/lib/simplegit-daemon'
+    call assert_true(executable(g:simplegit_daemon_path))
+    execute 'set runtimepath^=' .. fnameescape(s:root .. '/../simplefinder')
+    runtime plugin/simplefinder.vim
+  else
+    call mkdir(s:repo .. '/.git')
+    let g:simplegit_daemon_path = s:root .. '/tests/simplegit_fake_daemon.py'
+    let $SIMPLEGIT_FAKE_LOG = s:repo .. '/requests'
+    let $SIMPLEGIT_FAKE_HUNKS_DELAY_MS = '120'
+    let $SIMPLEGIT_FAKE_HUNKS = json_encode([
+          \ {'old_start': 2, 'old_count': 1, 'new_start': 2, 'new_count': 1,
+          \  'lines': ['@@ -2 +2 @@', "-old version\r", '+unsaved 中文']},
+          \ {'old_start': 6, 'old_count': 1, 'new_start': 5, 'new_count': 0,
+          \  'lines': ['@@ -6 +5,0 @@', '-gone here']}])
+    call writefile(['function! simplefinder#Pick(spec) abort',
+          \ '  let g:received = deepcopy(a:spec)', 'endfunction'],
+          \ s:repo .. '/autoload/simplefinder.vim')
+    execute 'source ' .. fnameescape(s:repo .. '/autoload/simplefinder.vim')
+  endif
+  runtime plugin/simplegit.vim
+  call assert_false(empty(maparg('<Plug>(simplegit-pick-hunk)', 'n')))
+  SimpleGitEnable
+  execute 'edit ' .. fnameescape(s:repo .. '/sample.txt')
+  let s:buf = bufnr()
+  call setline(2, 'unsaved 中文')
+  call deletebufline(s:buf, 6)
+  call cursor(1, 1)
+  let s:qf = getqflist()
+  SimpleGitPickHunk unsaved
+  call s:Wait()
+  if s:real
+    call assert_match('unsaved', getline(4))
+    let s:popup = popup_list()[0]
+    let s:diff = getbufline(winbufnr(s:popup), 1, '$')
+    call assert_true(index(s:diff, '-old version') >= 0, string(s:diff))
+    call assert_true(index(s:diff, '+unsaved 中文') >= 0, string(s:diff))
+    call assert_equal('diff', getbufvar(winbufnr(s:popup), '&syntax'))
+    call feedkeys("\<CR>", 'xt')
+    call assert_equal([s:buf, 2], [bufnr(), line('.')])
+    SimpleGitPickHunk gone
+    call s:Wait()
+    call assert_match('delete', getline(4))
+    call assert_match('-gone here', join(getbufline(winbufnr(popup_list()[0]), 1, '$')))
+    call feedkeys("\<CR>", 'xt')
+    call assert_equal([s:buf, 5], [bufnr(), line('.')])
+    call assert_equal(s:index, system(s:git .. 'write-tree'))
+  else
+    call assert_equal('unsaved', g:received.query)
+    call assert_equal(2, len(g:received.items))
+    call assert_equal('-old version', g:received.items[0].preview_lines[1])
+    call assert_equal(b:changedtick, g:received.items[0].changedtick)
+    call assert_match('delete.*gone', g:received.items[1].display)
+    call assert_equal(5, g:received.items[1].lnum)
+    let g:received = {}
+    SimpleGitPickHunk
+    split
+    sleep 350m
+    call assert_false(s:Visible(), 'late results cannot steal a different split')
+    close
+    SimpleGitPickHunk
+    call setline(1, 'modified again')
+    sleep 350m
+    call assert_false(s:Visible(), 'editing invalidates the pending picker')
+    let g:simplegit_live_max_bytes = 0
+    SimpleGitPickHunk
+    sleep 350m
+    call assert_false(s:Visible(), 'no disk fallback for unsaved text')
+  endif
+  call assert_equal(s:disk, readfile(s:repo .. '/sample.txt'))
+  call assert_equal(s:qf, getqflist())
+finally
+  SimpleGitDisable
+  call delete(s:repo, 'rf')
+endtry
+if !empty(v:errors)
+  call writefile(v:errors, '/dev/stderr')
+  cquit
+endif
+qa!

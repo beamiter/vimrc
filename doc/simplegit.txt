@@ -133,6 +133,16 @@ COMMANDS                                                   *simplegit-commands*
   refresh has answered, the jump is queued and runs as soon as it does, rather
   than being lost.
 
+:SimpleGitPickHunk [query]                               *:SimpleGitPickHunk*
+  Browse this file's unstaged changes with SimpleFinder. Search by hunk
+  type (add, change, delete), counts or first nonblank added/removed text.
+  The preview shows the diff against the index, including pure deletions.
+  Use <CR> to jump, <C-v> for a vertical split, <Tab> to mark hunks and
+  <C-q> to export their positions. The picker never stages or writes text.
+  Unsaved changes require the live diff to fit |g:simplegit_live_max_bytes|.
+  A late response cannot open a panel in another window. Map the optional
+  <Plug>(simplegit-pick-hunk) target to choose a key.
+
 :[range]SimpleGitHunkPreview                            *:SimpleGitHunkPreview*
   Show the diff of the hunk under the cursor in a popup. With a range (a
   visual selection, `:10,20SimpleGitHunkPreview`), every hunk the range

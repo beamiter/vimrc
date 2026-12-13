@@ -77,6 +77,11 @@ vim-views:
 # Hunk navigation and preview requested while a refresh is already in flight.
 vim-hunks:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_hunks.vim
+	vim -Nu NONE -n -i NONE -es -S tests/vim_picker.vim
+
+.PHONY: vim-finder
+vim-finder:
+	SIMPLEGIT_TEST_FINDER=1 vim -Nu NONE -n -i NONE -es -S tests/vim_picker.vim
 
 vim-queue:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_queue.vim

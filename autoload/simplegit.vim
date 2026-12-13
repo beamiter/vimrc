@@ -71,6 +71,7 @@ var s_hunk_stale: dict<bool> = {}
 var s_hunk_pending_action: dict<string> = {}
 # The range a preview was asked for, kept across an asynchronous hunks reply.
 var s_hunk_preview_range: dict<list<number>> = {}
+var s_hunk_picker: dict<dict<any>> = {}
 var s_hunk_timer: number = 0
 var s_status_refresh_timer: number = 0
 var s_status_refresh_forced: bool = false
@@ -518,6 +519,7 @@ def ClearPending()
   s_hunk_stale = {}
   s_hunk_pending_action = {}
   s_hunk_preview_range = {}
+  s_hunk_picker = {}
   s_branch_inflight = {}
   # A restarted daemon watches nothing, so every repository has to register
   # again; without this the plugin would believe it was still being told about
@@ -717,7 +719,7 @@ enddef
 
 def AbandonHunkState(key: string): bool
   var had_action = has_key(s_hunk_pending_action, key)
-  for store in [s_hunk_pending_action, s_hunk_stale, s_hunk_preview_range]
+  for store in [s_hunk_pending_action, s_hunk_stale, s_hunk_preview_range, s_hunk_picker]
     if has_key(store, key)
       remove(store, key)
     endif
@@ -1331,7 +1333,7 @@ export def OnBufClose(bufnr: number)
   InvalidateBlame(bufnr)
   InvalidateHunks(bufnr)
   for store in [s_blame_inflight, s_hunk_inflight, s_hunk_stale,
-      s_hunk_pending_action, s_blame_pending_action]
+      s_hunk_pending_action, s_blame_pending_action, s_hunk_picker]
     if has_key(store, key)
       remove(store, key)
     endif
@@ -2289,6 +2291,9 @@ def RequestHunks(bufnr: number, purpose: string, interactive: bool): bool
     return false
   endif
   var key = string(bufnr)
+  if purpose !=# 'picker' && purpose !=# 'signs' && has_key(s_hunk_picker, key)
+    remove(s_hunk_picker, key)
+  endif
   if has_key(s_hunk_inflight, key)
     if purpose ==# 'signs'
       # Answer in flight already; rerun once it lands so the last edit wins.
@@ -2329,6 +2334,7 @@ def RequestHunks(bufnr: number, purpose: string, interactive: bool): bool
   var request_token = s_hunk_request_token
   var ok = Dispatch(req,
     {kind: 'hunks', bufnr: bufnr, purpose: purpose, interactive: interactive,
+      hunk_tick: getbufvar(bufnr, 'changedtick'), hunk_live: has_key(req, 'content'),
       hunk_generation: get(s_hunk_latest, key, 0),
       hunk_request_token: request_token})
   if ok
@@ -2403,6 +2409,8 @@ def OnHunks(ctx: dict<any>, ev: dict<any>)
   endif
   if purpose ==# 'preview'
     ShowHunkPreview(bufnr)
+  elseif purpose ==# 'picker' && has_key(s_hunk_picker, key)
+    FinishHunkPicker(bufnr, ctx, remove(s_hunk_picker, key))
   elseif purpose ==# 'next'
     JumpHunk(bufnr, 1)
   elseif purpose ==# 'prev'
@@ -2552,6 +2560,82 @@ export def HunkPrev()
     return
   endif
   JumpHunk(bufnr, -1)
+enddef
+
+def HunkLabel(hunk: dict<any>, lines: list<string>): string
+  var kind = hunk.new_count == 0 ? 'delete' : hunk.old_count == 0 ? 'add' : 'change'
+  var before = ''
+  var after = ''
+  for text in lines
+    if before ==# '' && text =~# '^-'
+      before = trim(strcharpart(text, 1, 120))
+    elseif after ==# '' && text =~# '^+'
+      after = trim(strcharpart(text, 1, 120))
+    endif
+    if before !=# '' && after !=# ''
+      break
+    endif
+  endfor
+  # Prioritize the live text in narrow splits. Both sides remain searchable.
+  var summary = before ==# '' ? after : after ==# '' ? before : after .. ' ← ' .. before
+  return printf('%4d %s +%d -%d  %s', HunkLine(hunk), kind,
+    hunk.new_count, hunk.old_count, substitute(summary, '[[:cntrl:]]', ' ', 'g'))
+enddef
+
+def FinishHunkPicker(buf: number, ctx: dict<any>, request: dict<any>)
+  if buf != bufnr() || request.winid != win_getid() || request.tick != b:changedtick
+      || request.pos != getcurpos()[1 : 2] || request.path !=# BufFilePath(buf)
+      || index(['n', 'c', 'ce', 'cv'], mode(1)) < 0 || getcmdtype() !=# ''
+    return
+  endif
+  if get(ctx, 'hunk_tick', -1) != request.tick
+    # A sign refresh that started before the last edit cannot supply the
+    # requested snapshot. Reuse its now-free slot for the current text.
+    PickHunk(request.query)
+    return
+  endif
+  if &l:modified && !get(ctx, 'hunk_live', false)
+    Warn('unsaved buffer exceeds the live diff limit. Save it before picking a hunk')
+    return
+  endif
+  var items: list<dict<any>> = []
+  for hunk in HunksFor(buf)
+    var lines: list<string> = []
+    for text in hunk.lines
+      if type(text) == v:t_string
+        add(lines, substitute(text, '\r$', '', ''))
+      endif
+    endfor
+    var label = HunkLabel(hunk, lines)
+    add(items, {display: label, text: trim(label), bufnr: buf, changedtick: request.tick,
+      lnum: HunkLine(hunk), col: 1, preview_lines: lines, preview_syntax: 'diff',
+      preview_title: expand('%:t') .. ' · index → buffer'})
+  endfor
+  if empty(items)
+    echo '[SimpleGit] No unstaged hunks'
+    return
+  endif
+  simplefinder#Pick({title: 'Git hunks', query: request.query, items: items})
+enddef
+
+export def PickHunk(query: string = '')
+  if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
+    Warn('SimpleGitPickHunk requires SimpleFinder')
+    return
+  endif
+  var buf = HunkTarget(false)
+  if buf < 0
+    return
+  endif
+  var key = string(buf)
+  s_hunk_picker[key] = {winid: win_getid(), tick: b:changedtick, pos: getcurpos()[1 : 2],
+    path: BufFilePath(buf), query: query}
+  if !RequestHunks(buf, 'picker', true)
+    if has_key(s_hunk_picker, key)
+      remove(s_hunk_picker, key)
+    endif
+    Warn('daemon unavailable; run ./install.sh')
+  endif
 enddef
 
 # The lines a hunk command applies to.  Commands are declared -range, so with
@@ -3949,7 +4033,7 @@ def ForgetRemoteState()
     InvalidateBlame(info.bufnr)
     InvalidateHunks(info.bufnr)
     for store in [s_blame_inflight, s_hunk_inflight, s_hunk_stale,
-        s_hunk_pending_action, s_blame_pending_action]
+        s_hunk_pending_action, s_blame_pending_action, s_hunk_picker]
       if has_key(store, key)
         remove(store, key)
       endif
