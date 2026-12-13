@@ -236,6 +236,13 @@ that plugin waits for the next |:PlugInstall| or the next Vim.
         symlinks and ordinary data directories are left alone. With [!] it
         does not ask for confirmation.
 
+                                                              *:PlugInspect*
+:PlugInspect [name]                               *<Plug>(simpleplug-inspect)*
+        Show the runtime directory, load state, lazy triggers, dependencies
+        and dependants for a registered plugin. Without a name, browse the
+        registry in SimpleFinder or print a summary if it is unavailable.
+        Inspection does not load plugins, run hooks or contact Git.
+
                                                                 *:PlugBrowse*
 :PlugBrowse [query]
         Use SimpleFinder to search installed plugins by name, relative

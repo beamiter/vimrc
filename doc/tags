@@ -4,6 +4,7 @@
 :PlugDiff	simpleplug.txt	/*:PlugDiff*
 :PlugHealth	simpleplug.txt	/*:PlugHealth*
 :PlugHook	simpleplug.txt	/*:PlugHook*
+:PlugInspect	simpleplug.txt	/*:PlugInspect*
 :PlugInstall	simpleplug.txt	/*:PlugInstall*
 :PlugLog	simpleplug.txt	/*:PlugLog*
 :PlugProfile	simpleplug.txt	/*:PlugProfile*
@@ -15,6 +16,7 @@
 :PlugStatus	simpleplug.txt	/*:PlugStatus*
 :PlugStop	simpleplug.txt	/*:PlugStop*
 :PlugUpdate	simpleplug.txt	/*:PlugUpdate*
+<Plug>(simpleplug-inspect)	simpleplug.txt	/*<Plug>(simpleplug-inspect)*
 SimplePlugComplete	simpleplug.txt	/*SimplePlugComplete*
 SimplePlugStateChanged	simpleplug.txt	/*SimplePlugStateChanged*
 g:simpleplug_activate_on_install	simpleplug.txt	/*g:simpleplug_activate_on_install*

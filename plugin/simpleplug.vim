@@ -91,6 +91,8 @@ command! -bang -nargs=* -complete=customlist,simpleplug#CompletePluginNames Plug
 command! -bang -nargs=* -complete=customlist,simpleplug#CompletePluginNames PlugUpdate simpleplug#Update([<f-args>], <bang>0)
 command! -bang PlugClean simpleplug#Clean(<bang>0)
 command! PlugStatus    simpleplug#Status()
+command! -nargs=? -complete=customlist,simpleplug#CompletePluginNames PlugInspect simpleplug#Inspect(<q-args>)
+nnoremap <silent> <Plug>(simpleplug-inspect) <Cmd>PlugInspect<CR>
 command! -nargs=* PlugBrowse simpleplug#Browse(<q-args>)
 nnoremap <silent> <Plug>(simpleplug-browse) <Cmd>PlugBrowse<CR>
 command! -nargs=* -complete=customlist,simpleplug#CompletePluginNames PlugCheck simpleplug#Check([<f-args>])

@@ -73,6 +73,7 @@ simpleplug#End()
 | `:PlugClean` | 确认后清理未注册的 Git 插件目录 |
 | `:PlugClean!` | 跳过确认并执行安全清理 |
 | `:PlugStatus` | 查看所有插件状态（分支、commit、最近提交、是否有修改） |
+| `:PlugInspect [名称]` | 查看注册及加载状态、触发条件和依赖。省略名称可用 SimpleFinder 浏览 |
 | `:PlugBrowse [关键词]` | 用 SimpleFinder 预览和打开本地插件文档、入口及自动加载脚本 |
 | `:PlugCheck [name ...]` | 只读地检查哪些插件有更新（只 fetch，不改工作区、不跑 hook）；行内 `u` 只更新这一个 |
 | `:PlugDiff [name ...]` | 查看上一次更新带进来的提交，`X` 把光标所在插件回滚到更新前的 commit |

@@ -2792,6 +2792,65 @@ export def CompletePluginNames(arglead: string, cmdline: string, cursorpos: numb
   return names
 enddef
 
+# Describe the live registry without sourcing scripts or inspecting Git.
+# Repository URLs and install hooks can contain private arguments.
+def InspectLines(plug: dict<any>, users: list<string>): list<string>
+  var state = !isdirectory(plug.dir) ? 'missing'
+    : get(s_loaded_plugins, plug.name, false) ? 'loaded'
+    : IsLazy(plug) ? 'waiting' : 'registered'
+  var lines = [plug.name .. '  ' .. state, 'Directory: ' .. plug.dir,
+    'Runtime: ' .. RuntimeDir(plug)]
+  if get(s_forced_eager, plug.name, false)
+    add(lines, 'Eager loading required by a dependency')
+  endif
+  for [field, label] in items({on_ft: 'Filetypes', on_cmds: 'Commands',
+      on_maps: 'Mappings', on_event: 'Events'})
+    var value = get(plug, field, [])
+    if !empty(value)
+      add(lines, label .. ': ' .. string(value))
+    endif
+  endfor
+  var deps = DependencyNames(plug)
+  if !empty(deps)
+    add(lines, 'Dependencies: ' .. join(deps, ', '))
+  endif
+  if !empty(users)
+    add(lines, 'Required by: ' .. join(users, ', '))
+  endif
+  return lines
+enddef
+
+export def Inspect(name: string = '')
+  var users: dict<list<string>> = {}
+  for plug in s_plugins
+    for dep in DependencyNames(plug)
+      if !has_key(users, dep)
+        users[dep] = []
+      endif
+      add(users[dep], plug.name)
+    endfor
+  endfor
+  var rows: list<dict<any>> = []
+  for plug in s_plugins
+    if !empty(name) && name !=# plug.name
+      continue
+    endif
+    var lines = InspectLines(plug, get(users, plug.name, []))
+    if !empty(name)
+      echo join(lines, "\n")
+      return
+    endif
+    add(rows, {display: lines[0], preview_lines: lines, preview_title: 'Registration', name: plug.name})
+  endfor
+  if empty(rows)
+    echo '[SimplePlug] No matching plugin'
+  elseif exists(':SimpleFinderFiles') == 2 || exists('*simplefinder#Pick')
+    simplefinder#Pick({title: 'Plugins', items: rows, Accept: (row, _verb) => Inspect(row.name)})
+  else
+    echo join(mapnew(rows, (_, row) => row.display), "\n")
+  endif
+enddef
+
 # Keep browsing independent of Git, the startup profiler and the loader.
 # The picker never needs repository URLs, hooks or lazy trigger arguments.
 def BrowseFiles(plug: dict<any>, folder: string, pattern: string,

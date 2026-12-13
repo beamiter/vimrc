@@ -46,6 +46,20 @@ try
         \ 'as': 'renamed', 'on': 'LazyTest', 'do': 'fixture-post-hook'})
   call simpleplug#Plug('fixture/missing')
   call simpleplug#End()
+  let s:details = execute('PlugInspect renamed')
+  call assert_match('waiting', s:details)
+  call assert_match('LazyTest', s:details)
+  call assert_notmatch('fixture-post-hook', s:details)
+  call assert_match('missing', execute('PlugInspect missing'))
+  call assert_false(exists('g:should_not_load'))
+  PlugInspect
+  if s:real
+    call assert_match('renamed', join(getline(4, '$')))
+    call feedkeys("\<Esc>", 'xt')
+  else
+    call assert_equal(2, len(g:received.items))
+    call assert_notmatch('fixture-post-hook', string(g:received))
+  endif
   set wildignore=*.vim
   PlugBrowse renamed
   if s:real

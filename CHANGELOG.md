@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 新增 `:PlugInspect`，查看插件加载状态和依赖，无需启动后台程序。
 - 新增 `:PlugBrowse [关键词]`，按插件名和相对路径搜索本地文档与脚本，支持 `rtp` 子目录。
 
 ## Unreleased - 2026-11-14
