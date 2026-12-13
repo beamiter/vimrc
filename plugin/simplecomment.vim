@@ -35,6 +35,8 @@ nnoremap <silent> <Plug>(simplecomment-operator) <ScriptCmd>simplecomment#Operat
 # after the toggle, like a regular Visual operator.
 xnoremap <silent> <Plug>(simplecomment-toggle) <Esc><ScriptCmd>simplecomment#Visual()<CR>
 
+onoremap <silent> <Plug>(simplecomment-block) <ScriptCmd>simplecomment#Block()<CR>
+
 # Defaults never replace a mapping owned by the user.  plugin/ files load after
 # vimrc, so an unconditional `nmap gc` silently took over a `gc` the user had
 # bound there -- and whether the plugin or the user won depended only on where
@@ -43,6 +45,9 @@ xnoremap <silent> <Plug>(simplecomment-toggle) <Esc><ScriptCmd>simplecomment#Vis
 # already routed this <Plug> target somewhere of their own", in which case they
 # do not also want the default key taken.
 if DefaultMappings()
+  if maparg('gc', 'o') ==# '' && !hasmapto('<Plug>(simplecomment-block)', 'o')
+    omap gc <Plug>(simplecomment-block)
+  endif
   if maparg('gc', 'n') ==# '' && !hasmapto('<Plug>(simplecomment-operator)', 'n')
     nmap gc <Plug>(simplecomment-operator)
   endif

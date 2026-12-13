@@ -9,6 +9,8 @@ A small Vim9 comment operator driven by the buffer-local `commentstring`.
   Multiple hits on a line count once. Each contiguous group uses its own
   syntax context. All groups share one undo step. The optional mapping target
   is `<Plug>(simplecomment-selections)`.
+- `ygc` copies a block of comment lines and `dgc` deletes it. The operator
+  uses the cursor line's markers and stops at blank or non-comment lines.
 - `gcc` toggles the current line.
 - `gc{motion}` and visual `gc` toggle a region.
 - `<Plug>(simplecomment-toggle-line)`, `<Plug>(simplecomment-operator)` and

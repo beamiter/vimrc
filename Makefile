@@ -1,6 +1,6 @@
 .PHONY: check defcompile test context mappings selections vim-multi
 
-check: defcompile test context mappings operator-context selections
+check: defcompile test context mappings operator-context selections block
 
 selections:
 	vim -N -u NONE -n -i NONE -es -S tests/selections.vim
@@ -30,3 +30,7 @@ mappings:
 .PHONY: operator-context
 operator-context:
 	python3 tests/operator_context.py
+
+.PHONY: block
+block:
+	vim -N -u NONE -n -i NONE -es -S tests/block.vim

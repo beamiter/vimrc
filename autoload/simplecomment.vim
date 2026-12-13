@@ -588,6 +588,38 @@ export def Operator()
   feedkeys('g@', 'in')
 enddef
 
+# Resolve the markers once at the cursor. Scan only whole commented lines,
+# never a partial line or the intervening markup of a different region.
+export def Block()
+  var first = line('.')
+  var last = first
+  var region = Region(&l:commentstring)
+  if empty(region) || getline(first) =~# BLANK
+    return
+  endif
+  if Detecting(1)
+    var view = winsaveview()
+    try
+      Prepare()
+      region = RangeRegion(first, [getline(first)], region)
+    finally
+      winrestview(view)
+    endtry
+  endif
+  if !IsCommented(getline(first), region)
+    return
+  endif
+  while first > 1 && IsCommented(getline(first - 1), region)
+    first -= 1
+  endwhile
+  while last < line('$') && IsCommented(getline(last + 1), region)
+    last += 1
+  endwhile
+  cursor(first, 1)
+  normal! V
+  cursor(last, 1)
+enddef
+
 export def Visual()
   Toggle(line("'<"), line("'>"))
 enddef

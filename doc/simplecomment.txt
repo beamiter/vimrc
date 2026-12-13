@@ -22,6 +22,12 @@ gcc                      Toggle the current line.
 gc{motion}               Toggle the operated lines.
 {Visual}gc               Toggle the selected lines.
 
+                         *simplecomment-block* *<Plug>(simplecomment-block)*
+gc      In Operator-pending mode, select the contiguous block of complete
+        comment lines at the cursor. For example, ygc copies the block and
+        dgc removes it. Uses the current line's region markers and stops at
+        blank lines. The default respects existing operator mappings.
+
 While gc waits for a motion, a changed window, buffer or buffer text cancels
 the pending comment. Start the operator again to use the new context. Normal
 dot-repeat is preserved. Even an unrelated edit in the same buffer cancels.
