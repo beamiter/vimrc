@@ -318,6 +318,51 @@ def PrecedingEscaped(text: string, byte: number): bool
   return Escaped(tail, run_continues)
 enddef
 
+# A missing second argument must never turn a change into an unwrap.
+export def Change(arguments: string)
+  var keys = split(arguments)
+  if len(keys) != 2
+    echo '[SimplePairs] Expected an old and a new delimiter'
+    return
+  endif
+  Rewrap(keys[0], keys[1])
+enddef
+
+# Match only the requested delimiter on this line. Pair identical quotes
+# from the left, and use a stack for nested brackets. All offsets are bytes.
+export def Rewrap(source: string, target: string = '')
+  if Disabled() || empty(source)
+    return
+  endif
+  var pair = ReadPair(source)
+  var replacement = empty(target) ? ['', ''] : ReadPair(target)
+  if empty(pair) || empty(replacement)
+    return
+  endif
+  var text = getline('.')
+  var pos = col('.') - 1
+  var stack: list<number> = []
+  var offset = 0
+  for ch in split(text, '\zs')
+    if (ch ==# pair[0] || ch ==# pair[1]) && !PrecedingEscaped(text, offset)
+      if ch ==# pair[1] && !empty(stack)
+        var start = remove(stack, -1)
+        if start <= pos && pos <= offset
+          var inside = start + strlen(pair[0])
+          var body = strpart(text, inside, offset - inside)
+          var suffix = strpart(text, offset + strlen(pair[1]))
+          setline('.', strpart(text, 0, start) .. replacement[0] .. body .. replacement[1] .. suffix)
+          cursor(line('.'), start + strlen(replacement[0]) + max([0, pos - inside]) + 1)
+          return
+        endif
+      elseif ch ==# pair[0]
+        add(stack, offset)
+      endif
+    endif
+    offset += strlen(ch)
+  endfor
+enddef
+
 export def Open(opening: string): string
   if Disabled() || !has_key(PAIRS, opening)
     return opening

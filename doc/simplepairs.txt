@@ -10,6 +10,16 @@ without pairing, skipping, or paired deletion, preserving replaced source text.
 :SimplePairsToggle      Toggle the current buffer.
 :SimplePairsHealth      Show current state.
 
+                                                        *:SimplePairsChange*
+:SimplePairsChange {old} {new}
+        Replace the innermost matching pair around the cursor on this line.
+        For example, :SimplePairsChange ( 【 turns (word) into 【word】.
+        Uses the delimiters from :SimplePairsSurround. Escaped delimiters
+        are skipped. Quotes are paired from the left, without syntax parsing.
+                                                *:SimplePairsUnwrap*
+:SimplePairsUnwrap {old}
+        Remove just the delimiters. Unmatched text is left alone.
+
                                                 *:SimplePairsSurround*
 :[range]SimplePairsSurround [pair]
         Wrap active SimpleMulti selections or the word under the cursor.

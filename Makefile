@@ -1,6 +1,6 @@
 .PHONY: check defcompile test mappings nomappings perf replace julia-quotes surround vim-multi
 
-check: defcompile test mappings nomappings perf replace julia-quotes surround
+check: defcompile test mappings nomappings perf replace julia-quotes surround rewrap
 
 surround:
 	vim -N -u NONE -n -i NONE -es -S tests/surround.vim
@@ -34,3 +34,7 @@ replace:
 # Julia adjoint and character-literal behavior through real insert mappings.
 julia-quotes:
 	vim -N -u NONE -n -i NONE -es -S tests/julia_quotes.vim
+
+.PHONY: rewrap
+rewrap:
+	vim -N -u NONE -n -i NONE -es -S tests/rewrap.vim

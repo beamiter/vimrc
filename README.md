@@ -19,6 +19,11 @@ the current buffer.
 
 ## Surround existing text
 
+To replace an existing pair on the current line, put the cursor inside
+`(text)` and run `:SimplePairsChange ( 【`. The result is `【text】`.
+`:SimplePairsUnwrap 【` removes the delimiters. Nested brackets use the
+innermost matching pair. Escaped delimiters are skipped.
+
 `:SimplePairsSurround ]` wraps the word under the cursor in square brackets.
 Either end or the whole pair works. Omit the argument to press one key, or
 press Escape to cancel. Brackets, quotes, backticks, angle brackets and
