@@ -588,56 +588,67 @@ enddef
 # mapping of that name, otherwise adding the glob form would silently turn an
 # existing single hidden key into a hidden subtree.  A sequence whose label
 # genuinely ends in '**' is reached with the regexp form.
-def Ignored(sequence: string): bool
+def IgnoreRules(): dict<list<string>>
   var patterns = get(g:, 'simplewhichkey_ignore', [])
   if type(patterns) != v:t_list || empty(patterns)
-    return false
+    return {}
   endif
-  # keytrans() is only worth paying for once, and only for a pattern form that
-  # actually looks at the label.
-  var label = ''
+  # Resolve the current leaders once per collection, not per binding. A
+  # later change to the leaders or the rules is visible on the next search.
+  var rules: dict<list<string>> = {raw: [], labels: [], regex: []}
   for pattern in patterns
     if type(pattern) != v:t_string || empty(pattern)
       continue
     endif
     if strlen(pattern) > 2 && pattern =~# '^/.*/$'
-      if empty(label)
-        label = simplewhichkey#keys#Label(sequence)
+      add(rules.regex, strpart(pattern, 1, strlen(pattern) - 2))
+    elseif strlen(pattern) > 2 && pattern[-2 : ] ==# '**'
+      add(rules.labels, simplewhichkey#keys#Label(simplewhichkey#keys#Termcodes(
+        strpart(pattern, 0, strlen(pattern) - 2))))
+    else
+      var raw = simplewhichkey#keys#Termcodes(pattern)
+      if !empty(raw)
+        add(rules.raw, raw)
       endif
-      try
-        if label =~# strpart(pattern, 1, strlen(pattern) - 2)
-          return true
-        endif
-      catch
-        # This runs inside the panel loop, once per candidate. An unusable
-        # regexp is a configuration mistake and must not take a keystroke down
-        # with it, so it simply matches nothing.
-      endtry
-      continue
     endif
-    if strlen(pattern) > 2 && pattern[-2 : ] ==# '**'
-      if empty(label)
-        label = simplewhichkey#keys#Label(sequence)
-      endif
-      var head = simplewhichkey#keys#Label(simplewhichkey#keys#Termcodes(
-        strpart(pattern, 0, strlen(pattern) - 2)))
-      if strpart(label, 0, strlen(head)) ==# head
-        return true
-      endif
-      continue
-    endif
-    var raw = simplewhichkey#keys#Termcodes(pattern)
-    if !empty(raw)
-          && (sequence ==# raw || simplewhichkey#keys#StartsWith(sequence, raw))
+  endfor
+  return rules
+enddef
+
+def Ignored(sequence: string, rules: dict<list<string>>): bool
+  if empty(rules)
+    return false
+  endif
+  for raw in rules.raw
+    if strpart(sequence, 0, strlen(raw)) ==# raw
       return true
     endif
+  endfor
+  if empty(rules.labels) && empty(rules.regex)
+    return false
+  endif
+  var label = simplewhichkey#keys#Label(sequence)
+  for head in rules.labels
+    if strpart(label, 0, strlen(head)) ==# head
+      return true
+    endif
+  endfor
+  for pattern in rules.regex
+    try
+      if label =~# pattern
+        return true
+      endif
+    catch
+      # Invalid user regexps simply match nothing.
+    endtry
   endfor
   return false
 enddef
 
 def CollectBuiltins(level: dict<any>, mode: string, sequence: string)
+  var rules = IgnoreRules()
   for [raw, description] in items(simplewhichkey#builtin#Table(mode))
-    if !simplewhichkey#keys#StartsWith(raw, sequence) || Ignored(raw)
+    if !simplewhichkey#keys#StartsWith(raw, sequence) || Ignored(raw, rules)
       continue
     endif
     var rest = strpart(raw, strlen(sequence))
@@ -646,7 +657,7 @@ def CollectBuiltins(level: dict<any>, mode: string, sequence: string)
     AddNode(level, key, description, !leaf, 'builtin')
   endfor
   for [key, description] in items(simplewhichkey#builtin#Dynamic(mode, sequence))
-    if Ignored(sequence .. key)
+    if Ignored(sequence .. key, rules)
       continue
     endif
     AddNode(level, key, description, false, 'dynamic')
@@ -654,6 +665,7 @@ def CollectBuiltins(level: dict<any>, mode: string, sequence: string)
 enddef
 
 def CollectMappings(level: dict<any>, mode: string, sequence: string)
+  var rules = IgnoreRules()
   # Global mappings first: a buffer-local mapping on the same keys wins, and
   # overwriting in that order is what makes it win here too.
   for entries in PrefixMappings(mode, sequence)
@@ -665,7 +677,7 @@ def CollectMappings(level: dict<any>, mode: string, sequence: string)
       endif
       # Filtering the contribution rather than the finished node is what makes
       # a hidden subtree disappear from its parent's "+N keys" as well.
-      if Ignored(raw)
+      if Ignored(raw, rules)
         continue
       endif
       var rest = strpart(raw, strlen(sequence))
@@ -1615,6 +1627,160 @@ def UserMappings(mode: string): list<string>
     endfor
   endfor
   return sort(keys(seen))
+enddef
+
+def SameMapping(entry: dict<any>): bool
+  var current = maparg(entry.lhs, 'n', false, true)
+  if empty(current)
+    return false
+  endif
+  for field in ['lhsraw', 'rhs', 'expr', 'noremap', 'buffer', 'sid', 'lnum', 'script', 'nowait']
+    if get(entry, field, v:null) !=# get(current, field, v:null)
+      return false
+    endif
+  endfor
+  return true
+enddef
+
+def MappingOrigin(): list<number>
+  # Changing a selection can leave both the cursor and changedtick intact.
+  return [win_getid(), bufnr(), b:changedtick, line('.'), col('.'),
+    get(b:, 'simplemulti_revision', 0)]
+enddef
+
+def RunMapping(row: dict<any>, openmode: string)
+  if openmode !=# 'edit'
+    if row.path ==# '' || row.lnum < 1 || !filereadable(row.path)
+      Notify('this mapping has no readable source file')
+      return
+    endif
+    if index(['split', 'vsplit', 'tabedit'], openmode) >= 0
+      execute openmode .. ' ' .. fnameescape(row.path)
+      cursor(row.lnum, 1)
+      normal! zv
+    endif
+    return
+  endif
+  # Never execute RHS text or replay forgotten keys as ordinary motions.
+  # A resumed search can outlive a filetype, a binding or its <Plug> target.
+  if MappingOrigin() != row.origin
+      || !SameMapping(row.binding) || (!empty(row.target) && !SameMapping(row.target))
+      || Ignored(row.raw, IgnoreRules())
+    Notify('mapping or editing context changed. Run :SimpleWhichKeySearch again')
+    return
+  endif
+  Feed(row.raw, 'n')
+enddef
+
+# Snapshot the effective Normal-mode bindings once. A plug target already
+# exposed by a shortcut is searchable on that shortcut's row. Include the
+# suite's remaining targets so new commands need no new default bindings.
+export def Search(query: string = '')
+  if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
+    Notify('search requires SimpleFinder. Use :SimpleWhichKeyList to browse')
+    return
+  endif
+  var effective: dict<dict<any>> = {}
+  for entry in Mappings()
+    if get(entry, 'abbr', 0) || !ModeMatches(get(entry, 'mode', ''), 'n')
+      continue
+    endif
+    var raw = MatchingLhs(entry, '')
+    if raw !=# '' && (!has_key(effective, raw) || get(entry, 'buffer', 0))
+      effective[raw] = entry
+    endif
+  endfor
+  # A shortcut may invoke the same command directly. Only recognize an
+  # identical, unambiguous <Cmd>Name<CR> or <Cmd>Name!<CR> pair. Script-local
+  # calls, expressions, command arguments and sequences keep their own rows.
+  var commands: dict<string> = {}
+  for [raw, entry] in items(effective)
+    if entry.lhs =~? '^<Plug>(simple' && !entry.expr && entry.rhs =~# '^<Cmd>\u\w*!\=<CR>$'
+      commands[entry.rhs] = has_key(commands, entry.rhs) ? '' : raw
+    endif
+  endfor
+  var bound: dict<bool> = {}
+  for [raw, entry] in items(effective)
+    if entry.rhs =~? '^<Plug>'
+      bound[simplewhichkey#keys#Termcodes(entry.rhs)] = true
+    elseif !entry.expr && get(commands, entry.rhs, '') !=# ''
+        && entry.lhs !~? '^<\%(Plug\|SNR\)>' && !simplewhichkey#keys#IsMouse(raw)
+      bound[commands[entry.rhs]] = true
+    endif
+  endfor
+  var scripts: dict<string> = {}
+  for script in getscriptinfo()
+    scripts[script.sid] = script.name
+  endfor
+  var origin = MappingOrigin()
+  var chinese = v:lang =~? '^zh' || query =~# '[一-龥]'
+  var rows: list<dict<any>> = []
+  var rules = IgnoreRules()
+  for raw in sort(keys(effective))
+    var entry = effective[raw]
+    var keys = simplewhichkey#keys#Label(raw)
+    var plug = keys =~? '^<Plug>'
+    if entry.rhs ==# '' || entry.rhs =~# HOOK_MARKER || entry.rhs =~? '^<Nop>$'
+        || entry.rhs =~? 'SimpleWhichKeySearch\|<Plug>(simplewhichkey-search)'
+        || keys =~? '^<SNR>' || (!plug && simplewhichkey#keys#IsMouse(raw))
+        || (plug && (keys !~? '^<Plug>(simple' || has_key(bound, raw))) || Ignored(raw, rules)
+      continue
+    endif
+    var target: dict<any> = {}
+    var direct = !plug && !entry.expr && get(commands, entry.rhs, '') !=# ''
+    if entry.rhs =~? '^<Plug>'
+      target = get(effective, simplewhichkey#keys#Termcodes(entry.rhs), {})
+      if empty(target)
+        continue
+      endif
+    elseif direct
+      target = effective[commands[entry.rhs]]
+    endif
+    var label = Registered('n', raw)
+    if direct && label ==# ''
+      label = get(plug_descriptions, target.lhs, '')
+    endif
+    if label ==# ''
+      label = plug ? get(plug_descriptions, keys, '') : DeriveDescription(entry, 'n')
+    endif
+    var action = plug ? substitute(keys, '\c^<Plug>(\(.*\))$', '\1', '') : keys
+    var terms = ''
+    if plug || !empty(target)
+      var name = plug ? action : substitute(target.lhs, '\c^<Plug>(\(.*\))$', '\1', '')
+      terms = simplewhichkey#actions#Terms(name)
+      if chinese && terms !=# '' && (label ==# '' || label ==# name)
+        label = matchstr(terms, '^\S\+')
+      endif
+    endif
+    var display = label ==# '' || label ==# action ? action : action .. '  ' .. label
+    var path = get(scripts, entry.sid, '')
+    var lnum = path ==# '' ? 0 : get(entry, 'lnum', 0)
+    var scope = get(entry, 'buffer', 0) ? 'Buffer' : 'Global'
+    var preview = [display, '', scope .. ' · Normal', keys, '→ ' .. entry.rhs]
+    if direct
+      add(preview, '≡ ' .. target.lhs)
+    elseif !empty(target)
+      add(preview, '→ ' .. target.rhs)
+    endif
+    if terms !=# '' && terms !=# label
+      add(preview, terms)
+    endif
+    if lnum > 0
+      extend(preview, ['', path .. ':' .. lnum, 'Ctrl-V  Open definition'])
+    endif
+    var search = display .. ' ' .. terms .. ' ' .. entry.rhs .. ' '
+      .. (direct ? target.lhs : get(target, 'rhs', ''))
+    add(rows, {display: display, text: display, search: search,
+      aliases: [label, action] + split(terms),
+      path: path, lnum: lnum, col: 1, preview_lines: preview, preview_title: 'Mapping',
+      raw: raw, binding: entry, target: target, origin: origin})
+  endfor
+  if empty(rows)
+    Notify('no searchable Normal mappings in this buffer')
+    return
+  endif
+  simplefinder#Pick({title: 'Keys & actions', query: query, key: 'search', exact_key: 'aliases',
+    hint: '⏎ run  ^v source  ^f edit  ^e preview  esc', items: rows, Accept: RunMapping})
 enddef
 
 # Pairs where one mapping continues another.  Vim cannot dispatch the shorter

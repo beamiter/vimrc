@@ -12,7 +12,9 @@ doc-tags:
 	DOC_TAGS_TMP="$$tmp" vim -Nu NONE -n -i NONE -es \
 	  -c 'execute "helptags " .. fnameescape($$DOC_TAGS_TMP)' -c 'qa!' </dev/null; \
 	status=0; \
-	foreign=$$(awk -F'\t' '$$1 !~ /^(simplewhichkey|g:simplewhichkey|:SimpleWhichKey|<Plug>\(simplewhichkey)/ { print $$1 }' "$$tmp/tags"); \
+	foreign=$$(awk -F'\t' '$$1 == "!_TAG_FILE_ENCODING" && $$2 == "utf-8" { next } \
+	  $$1 == "simple-workbench" && $$2 == "simplewhichkey-workbench.txt" { next } \
+	  $$1 !~ /^(simplewhichkey|g:simplewhichkey|:SimpleWhichKey|<Plug>\(simplewhichkey)/ { print $$1 }' "$$tmp/tags"); \
 	if [ -n "$$foreign" ]; then \
 	  echo "doc: *word* in prose defined a global help tag: $$foreign" >&2; status=1; fi; \
 	[ $$status -eq 0 ] && echo "doc: help tags are valid and plugin-scoped"
@@ -27,6 +29,15 @@ defcompile:
 
 test-vim:
 	vim -N -u NONE -n -i NONE -es -S tests/vim_smoke.vim
+	vim -N -u NONE -n -i NONE -es -S tests/vim_search.vim
+
+.PHONY: vim-finder workbench
+vim-finder:
+	SIMPLEWHICHKEY_TEST_FINDER=1 vim -N -u NONE -n -i NONE -es -S tests/vim_search.vim
+
+# Optional discovery and replay test with every sibling installed.
+workbench:
+	python3 ../simplemulti/tests/with_tty.py tests/workbench.vim
 
 test-config:
 	vim -N -u NONE -n -i NONE -es -S tests/vim_config.vim

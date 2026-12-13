@@ -1,0 +1,144 @@
+*simplewhichkey-workbench.txt*   Simple 系列工作流          *simple-workbench*
+
+这份指南面向 Vim 9.1。每条命令由对应插件提供，跨插件面板使用
+SimpleFinder，批量编辑使用 SimpleMulti。用 CTRL-] 跳转到帮助标签，
+用 CTRL-T 返回。首次升级后重启 Vim，确保后台程序和插件版本一致。
+
+    从中文动作名开始 .............. |:SimpleWhichKeySearch|
+    选择、预览与撤销 .............. |simplewhichkey-workbench-edit|
+    文件、项目与代码导航 .......... |simplewhichkey-workbench-nav|
+    快捷键与检查 .................. |simplewhichkey-workbench-setup|
+
+先试试在普通模式下执行 >
+    :SimpleWhichKeySearch 变更块
+<
+按 CTRL-F 可用输入法编辑查询。按回车执行，按 CTRL-V 在分屏里看映射定义，
+按 Esc 取消。可以搜索按键、命令描述或动作名。未绑定快捷键的 Simple 系列
+普通模式 <Plug> 动作也能搜到。当前缓冲区的局部绑定优先。完整别名优先于
+模糊匹配，预览中也能查看中文检索词。自己设置的映射说明和忽略规则继续生效。
+例如，若自定义快捷键直接执行 <Cmd>SimpleFinderFiles<CR>，搜索“打开文件”
+会列出这个键，预览里还会标出对应的 <Plug> 动作。
+
+例如，搜索“参数提示”可查看函数签名，“查找调用者”和“查找被调用函数”
+分别查看调用关系的两个方向，“下一个诊断”会跳到下一处问题。这些操作需要
+相应语言服务器支持。搜索“小地图”可切换显示，搜索“小地图样式”可调整样式。
+
+==============================================================================
+选择、预览与撤销                                *simplewhichkey-workbench-edit*
+
+在临时缓冲区练习一次。逐行执行 >
+    :new
+    :call setline(1, ['id=12 id=345', '保留 99', 'id=6'])
+    :SimpleMultiSearch id=\zs\d\+
+    :SimpleMultiReplace
+<
+最后一步输入 0，预览将只改三处 id，保留中间的 99。回车确认，按一次 u
+撤销整批替换。按 Esc 取消输入会保留选区。练习结束用 :close! 关闭这个
+临时窗口。整个过程无需写文件。
+
+按目的选择入口 ~
+
+  选择下一个匹配   :SimpleMultiNext 先取光标下的词，再逐个追加。
+                   可视模式选中单行片段后输入 :SimpleMultiAll，可匹配标点
+                   与空格。普通模式的 :SimpleMultiAll 按完整单词匹配。
+  正则多选         :SimpleMultiSearch 复用上次 / 搜索，读取当前未保存文本。
+                   :10,40SimpleMultiSearch id=\zs\d\+ 只扫描第 10 到 40 行。
+                   使用单行 Vim 正则。匹配空串或超出数量上限时取消本次选择。
+  选择引用         将光标放在符号上执行 :SimpleCCSelectReferences。
+                   需要语言服务器支持 documentHighlight。加 read 或 write
+                   可按服务器标注筛选。只选当前文件内同一符号的同名引用。
+                   跨文件重命名使用 :SimpleCCRename。
+  项目搜索         :SimpleFinderIGrep target 在项目中搜索。结果加载完成后，
+                   CTRL-B 选中焦点文件的匹配，也可用 Tab 先标记同一文件的
+                   几行。每行可有多个匹配。结果总数被截断时请先标记行。
+                   若源行已变、单行超过 512 字节或 64 处匹配，整批取消。
+                   搜索磁盘后又改了文本，可改用 :SimpleMultiSearch。
+  上下添加光标     :SimpleMultiAbove 或 :SimpleMultiBelow 按屏幕列对齐。
+
+检查选区 ~
+
+  SimpleLine 中 SEL 2/5 表示当前是五个选区中的第二个。打开 SimpleMinimap
+  后可看到选区所在行，错误和警告优先。:SimpleMotionSelections 给当前标签页
+  内可见的选区加跳转标签。按标签直接将对应选区设为主选区。
+
+  :SimpleMultiFocusNext 和 :SimpleMultiFocusPrev 依次检查选区。
+  :SimpleMultiSkip 跳过当前匹配。:SimpleMultiRemove 只移除当前选区。
+  :SimpleMultiClear 清空选区。来自搜索或语义引用的选区有固定范围，在原文
+  未变化时，:SimpleMultiAll 可恢复这一组里移除的匹配。
+
+执行编辑 ~
+
+  :SimpleMultiReplace         输入替换内容。Insert 和 Append 命令可加前后缀。
+  :SimplePairsSurround 「     给每个选区加「」，也可传 ] 或引号。
+  :SimpleCommentSelections    切换所选行的注释，同一行的多个选区只处理一次。
+  :SimpleMultiYank a          按文件顺序把选区逐行复制到寄存器 a。
+  :SimpleMultiPaste a         单行重复粘贴，多行按文件顺序逐个分配。
+  :SimpleCopySelections       通过 SimpleClipboard 复制到系统剪贴板。
+  :SimpleMultiPaste +         从系统剪贴板粘贴。数量不匹配时保留原文与选区。
+  :3,6SimpleEditMoveDown 2    将第 3 到 6 行下移两行。上移用 SimpleEditMoveUp。
+  :SimpleEditDuplicateDown    向下复制当前行。也可在可视模式对多行使用。
+
+==============================================================================
+文件、项目与代码导航                             *simplewhichkey-workbench-nav*
+
+用 :SimpleFinderFiles main.rs:42:7 定位到第 42 行第 7 字节列。行列从 1 起算。
+用 :SimpleFinderFiles :42 在当前缓冲区预览第 42 行。文件名末尾的 :42 写作
+::42。文件列表中回车打开，CTRL-V 竖分屏，CTRL-X 横分屏，CTRL-T 新标签页。
+CTRL-Q 可导出位置到 quickfix，CTRL-L 可导出到当前窗口的位置列表。
+
+下面左列的词可直接传给 :SimpleWhichKeySearch。右列为示例命令。 ~
+
+  文档符号    :TsHlPickSymbol Second render
+              按容器和名称定位同名方法，包含当前未保存的代码。
+  变更块      :SimpleGitPickHunk
+              对照 Git 索引预览当前文件的改动，回车跳转，不暂存。
+  待办        :SimpleMarkdownPickTask! release
+              按标题或正文选任务。去掉 ! 只列未完成项。在源文件用
+              :SimpleMarkdownToggleTask 切换状态，无需打开预览。
+  最近项目    :SimpleStartifyProjects
+              从最近文件归拢本地 Git 项目，回车打开项目中最近的文件。
+  书签        :SimpleTreePickBookmark
+              筛选文件与目录书签，目录在文件树中打开。
+  终端会话    :SimpleTerminalPick
+              按别名、目标或路径切换已有终端。面板只显示会话信息。
+  远程缓冲区  :SimpleRemoteBuffers pending
+              筛选当前连接中等待写入确认的虚拟文件。去掉 pending 列出全部
+              已加载的虚拟文件。切换时保留未保存内容和大文件占位页。
+  构建输出    :SimplePreviewFindLog error
+              从最近 200 行预览服务日志中找错误，按回车定位原始记录。
+  插件源码    :PlugBrowse simplemulti autoload
+              打开已安装插件的文档或源码。只浏览本地文件。
+  缩进来源    :SimpleEditorConfigExplain indent_size
+              查看规则来自哪个文件的哪一行，哪些赋值被覆盖或取消。
+              从动作搜索执行时默认显示全部已应用规则。
+
+==============================================================================
+快捷键与检查                                   *simplewhichkey-workbench-setup*
+
+可选映射。先用 :verbose nmap 检查自己的按键，按需复制到 vimrc。 >
+    nmap <silent> <leader>pa <Plug>(simplewhichkey-search)
+    nmap <silent> <leader>xs <Plug>(simplemulti-search)
+    xmap <silent> <leader>xa <Plug>(simplemulti-all)
+    nmap <silent> <leader>xe <Plug>(simplemulti-replace)
+<
+用 :verbose command SimpleMultiSearch 查看命令来自哪个脚本。若更新后缺少
+搜索匹配范围或 Markdown 任务，请在 simplefinder 和 simplemarkdown 各自的
+仓库运行 ./install.sh 并重启 Vim。虚拟远程全文搜索需要支持 JSON 的 rg。
+
+开发时可在放置插件仓库的共同父目录运行以下联调测试。 >
+    make -C simplewhichkey workbench
+    make -C simplemulti workbench
+    make -C simplecc vim-pyright
+    make -C simplecc workbench
+    make -C simpleremote vim-finder
+<
+第一项加载 21 个插件并逐项检查普通模式动作的中文名称，再验证替换示例。
+第二项使用同级插件与已构建的 Finder、Minimap 后台程序。第三项需要
+pyright-langserver。第四项还需安装 SimpleCC、SimpleGit 和 SimpleTreeSitter
+后台程序，在临时项目中验证选择引用、替换、审阅差异、符号跳转和撤销。
+最后一项使用本地 SSH 模拟环境。
+
+在 Linux 上可运行 python3 simplemulti/bench/compare.py 对比两个编辑器
+的选择、替换和撤销耗时。测试条件、数据和限制见 simplemulti/bench/README.md。
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

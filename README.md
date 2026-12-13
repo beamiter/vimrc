@@ -279,10 +279,32 @@ its own semantics whether it is `<silent>`, `<buffer>`, `<Cmd>` or `<Plug>`.
 | `:SimpleWhichKeyVisual [prefix]` | the same for visual mode mappings; browses when no selection is live |
 | `:SimpleWhichKeyOperator [prefix]` | browse operator mappings/motions; defaults to `g` |
 | `:SimpleWhichKeyList [mode]` | the whole key tree in a scratch buffer you can search; `!` fills the quickfix list |
+| `:SimpleWhichKeySearch [query]` | filter Normal mappings and unbound Simple actions with SimpleFinder |
 | `:SimpleWhichKeyRefresh` | re-take the prefixes, e.g. after changing the leader |
 | `:SimpleWhichKeyToggle` | hints on/off |
 | `:SimpleWhichKeyHealth` | which prefixes are hooked, what they hold, what they wait |
 | `:SimpleWhichKeyConflicts` | which mappings wait for a longer one, and which descriptions name nothing |
+
+Try `:SimpleWhichKeySearch git hunk`. Search by key, description or action.
+The preview shows the mapping, its target and the file where it was defined.
+Press Enter to run the selected mapping, Ctrl-V to inspect its definition
+in a split, or Escape to cancel. A buffer-local binding wins over a global one.
+Unbound `<Plug>(simple...)` Normal actions are included, so you can try them
+before assigning a shortcut. Map `<Plug>(simplewhichkey-search)` to choose
+a key for the picker. With sibling checkouts, `make vim-finder` exercises the
+real panel.
+
+The action search also understands Chinese names for the suite's Normal actions.
+Try `:SimpleWhichKeySearch 注释选区`, `:SimpleWhichKeySearch 变更块` or
+`:SimpleWhichKeySearch 待办`. Use Ctrl-F in the panel for input-method
+support. Registered descriptions take precedence over the built-in labels.
+Exact aliases rank first. The preview also lists the Chinese search terms.
+If a shortcut calls the exact same `<Cmd>Name<CR>` as a single Simple
+action, its row includes the action name and aliases. The preview shows the
+equivalent `<Plug>` target. Commands with arguments keep their own rows.
+
+For a hands-on Chinese guide, open `:help simple-workbench` or read
+[Simple 系列工作流](doc/simplewhichkey-workbench.txt).
 
 `simplewhichkey#Keys('n', '<C-w>')` returns what the panel would list, which is
 the quickest way to check a configuration without pressing anything.

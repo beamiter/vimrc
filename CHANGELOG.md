@@ -2,6 +2,14 @@
 
 All notable changes to SimpleWhichKey are documented here.
 
+## Unreleased
+
+- `:SimpleWhichKeySearch` searches current Normal mappings and unbound
+  Simple actions through SimpleFinder. Preview the binding, jump to its
+  definition, or replay it after checking the original context.
+  Common suite actions also match Chinese keywords. Changed SimpleMulti
+  selections invalidate outstanding mapping choices.
+
 ## Unreleased - 2026-08-07
 
 ### Added

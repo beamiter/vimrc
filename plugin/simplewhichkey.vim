@@ -146,9 +146,11 @@ command! SimpleWhichKeyDisable simplewhichkey#Disable()
 command! -bang -nargs=? -complete=customlist,simplewhichkey#CompleteMode
       \ SimpleWhichKeyList simplewhichkey#List(<q-args>, <bang>0)
 command! SimpleWhichKeyHealth simplewhichkey#Health()
+command! -nargs=* SimpleWhichKeySearch simplewhichkey#Search(<q-args>)
 command! SimpleWhichKeyConflicts simplewhichkey#Report()
 
 nnoremap <silent> <Plug>(simplewhichkey-toggle) <Cmd>SimpleWhichKeyToggle<CR>
+nnoremap <silent> <Plug>(simplewhichkey-search) <Cmd>SimpleWhichKeySearch<CR>
 
 simplewhichkey#SetupHighlights()
 simplewhichkey#Setup()

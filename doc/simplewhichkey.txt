@@ -1,4 +1,4 @@
-*simplewhichkey.txt*  Live key hints for every prefix          *simplewhichkey*
+*simplewhichkey.txt*  Live key hints for Vim 9 · 按键提示      *simplewhichkey*
 
 Author:  beamiter
 License: MIT
@@ -463,6 +463,31 @@ keeps its own semantics whether it is <silent>, <buffer>, <Cmd> or <Plug>.
                                 *:SimpleWhichKeyToggle* *:SimpleWhichKeyEnable*
                                                       *:SimpleWhichKeyDisable*
 :SimpleWhichKeyToggle       Hints on/off.
+
+                                                        *:SimpleWhichKeySearch*
+:SimpleWhichKeySearch [query]
+                            Fuzzy-find Normal mappings in the current buffer.
+                            Requires SimpleFinder. Type a key, a description
+                            or a target such as "git hunk". Unbound Normal
+                            <Plug>(simple...) actions are included. Honors
+                            |g:simplewhichkey_ignore| and local overrides.
+                            Simple actions also match Chinese terms such as
+                            选择引用, 变更块, 注释选区 or 书签. Exact aliases
+                            rank first with a matching SimpleFinder version.
+                            中文工作流指南见 |simple-workbench|。
+                            CTRL-F edits the query with your input method.
+                            A direct shortcut for the same <Cmd>Name<CR>
+                            or <Cmd>Name!<CR> as one Simple action inherits
+                            its aliases. The preview shows the equivalent
+                            <Plug> mapping. Expressions, arguments and
+                            ambiguous commands keep their own entries.
+
+                            <CR> replays the mapping in its source window
+                            after rechecking the context and binding. Split
+                            and tab keys (<C-v>, <C-x>, <C-t>) open the
+                            definition when available. <Esc> cancels.
+                            To choose your own shortcut, map
+                            <Plug>(simplewhichkey-search) in Normal mode.
 
                                                           *:SimpleWhichKeyList*
 :SimpleWhichKeyList [mode]  The whole key tree for [mode] ("n" by default;
