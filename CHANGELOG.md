@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 保留侧栏自有的状态栏。SimpleMulti 选区变化后立即刷新状态栏。
 - 活动状态栏显示 SimpleMulti 的主选区序号和总数，如 `SEL 2/5`。
   可用 `g:simpleline_show_selections = 0` 隐藏，或在自定义布局放置 `selections`。
 - 从 SimpleCC 获取当前缓冲区的诊断计数，并在诊断变化时刷新缓存。

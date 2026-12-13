@@ -21,7 +21,11 @@ VIM_TESTS := tests/vim/run.vim \
 
 .PHONY: check test rust-test vim-test install vim-core defcompile core-verify
 
-check: core-verify rust-check vim-test defcompile vim-core
+check: core-verify rust-check vim-test defcompile vim-core sidebar
+
+.PHONY: sidebar
+sidebar:
+	vim -N -u NONE -n -i NONE -es -S tests/sidebar.vim
 
 .PHONY: rust-check
 rust-check:

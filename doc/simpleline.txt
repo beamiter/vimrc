@@ -107,6 +107,13 @@ Set variables before plugin loading. Use :SimpleLineReload after visual/runtime
 changes. simpleline_auto_enable and simpleline_enable_default_mappings are
 load-time settings; restart Vim to apply them.
 
+                                           *g:simpleline_preserve_filetypes*
+g:simpleline_preserve_filetypes
+        Leave window-local statuslines alone for these filetypes. Defaults
+        to ['simpletree', 'simpleminimap', 'simpletreesitter_outline',
+        'simplemarkdown']. Set to [] to manage all windows. Selection changes
+        from SimpleMulti trigger an immediate status redraw.
+
 CORE ~
 g:simpleline_auto_enable              1
 g:simpleline_statusline               1

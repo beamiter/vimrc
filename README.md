@@ -92,6 +92,7 @@ Set options before Simpleline loads. After changing a visual/runtime option, run
 | --- | --- | --- |
 | `g:simpleline_auto_enable` | `1` | Enable on `VimEnter`. |
 | `g:simpleline_statusline` | `1` | Manage the statusline. |
+| `g:simpleline_preserve_filetypes` | `['simpletree', 'simpleminimap', 'simpletreesitter_outline', 'simplemarkdown']` | Preserve sidebar statuslines. Use `[]` to manage every window. |
 | `g:simpleline_tabline` | `1` | Manage the buffer tabline. |
 | `g:simpleline_separator` | `'arrow'` | `'arrow'`, `'round'`, or `'plain'`. |
 | `g:simpleline_nerdfont` | `1` | Use icons/shaped separators; `0` gives a plain fallback. |

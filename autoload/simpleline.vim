@@ -3062,6 +3062,14 @@ def SetWindowStatusline(winid: number, active: bool)
   if len(tabwin) < 2 || tabwin[0] == 0
     return
   endif
+  # Sidebars install their own local expression after WinEnter. A later
+  # WinLeave must not replace it with our inactive statusline.
+  var ft = gettabwinvar(tabwin[0], tabwin[1], '&filetype')
+  var skip = get(g:, 'simpleline_preserve_filetypes',
+    ['simpletree', 'simpleminimap', 'simpletreesitter_outline', 'simplemarkdown'])
+  if type(skip) == v:t_list && index(skip, ft) >= 0
+    return
+  endif
   var key = string(winid)
   if !has_key(s_saved_window_statuslines, key)
     # Read the raw local value, not the effective global-local value. An empty
@@ -3168,7 +3176,7 @@ export def Enable()
           \ simpleline#RefreshDiagnostics()
     # simplegit fires this whenever the buffer's status dictionary changes; it
     # is what makes the handed-off branch appear without waiting for a poll.
-    autocmd User SimpleGitUpdate redrawstatus
+    autocmd User SimpleGitUpdate,SimpleMultiChanged redrawstatus
     # simpleremote's connection lifecycle and workspace moves: the remote
     # segment and the remote buffers' tabline labels follow them at once.
     # Harmless when nothing fires them.
