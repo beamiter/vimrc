@@ -49,6 +49,13 @@ The interactive replace, insert and append commands show a read-only popup
 with the first g:simplemulti_preview_lines source lines (default 4, maximum
 12, zero disables). Passing text directly skips the prompt and the preview.
 
+                                                        *:SimpleMultiFilter*
+:SimpleMultiFilter[!] {pattern}
+        Keep selections whose text matches a Vim pattern. Add ! to exclude
+        matches. Uses the same case rules as :SimpleMultiSearch. An invalid
+        pattern, empty result or insertion cursor leaves the set untouched.
+        Example: :SimpleMultiFilter! ^test_
+
 :[range]SimpleMultiSearch [pattern]
     Collect non-overlapping matches in the current buffer, one line at a
     time, using Vim string matching. Omit the pattern to reuse @/. Omit the

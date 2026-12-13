@@ -1,6 +1,6 @@
 .PHONY: check defcompile test regressions mappings prompt-changes selections
 
-check: defcompile test regressions mappings selections prompt-changes
+check: defcompile test regressions mappings selections prompt-changes filter
 
 defcompile:
 	vim -N -u NONE -n -i NONE -es -S tests/defcompile.vim
@@ -29,3 +29,7 @@ selections:
 .PHONY: workbench
 workbench:
 	vim -N -u NONE -n -i NONE -es -S tests/workbench.vim
+
+.PHONY: filter
+filter:
+	vim -N -u NONE -n -i NONE -es -S tests/filter.vim

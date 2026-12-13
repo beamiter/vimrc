@@ -23,6 +23,10 @@ primary selection to the next match. `:SimpleMultiFocusNext` and
 current one with `:SimpleMultiRemove`. With SimpleMotion installed, use
 `:SimpleMotionSelections` to pick the primary directly by its on-screen label.
 
+Use `:SimpleMultiFilter ^item` to keep selected text starting with `item`,
+or `:SimpleMultiFilter! ^test_` to exclude test names. Patterns respect
+`ignorecase` and `smartcase`. An empty result leaves the selection intact.
+
 After a Vim `/` search, `:SimpleMultiSearch` turns its pattern into editable
 selections in the current buffer, including unsaved edits. For example,
 `:10,40SimpleMultiSearch id=\zs\d\+` selects the numbers following `id=` on

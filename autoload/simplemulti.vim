@@ -605,6 +605,55 @@ def FileOrder(items: list<dict<any>>): list<dict<any>>
   return items
 enddef
 
+def SearchFlags(query: string): string
+  var pattern = query
+  # matchstrpos() always starts in magic mode and leaves 'smartcase' to us.
+  # Keep a user-specified engine selector at byte zero (E1281).
+  var flags = &magic ? '' : '\M'
+  # An escaped directive such as \V or \Z is not an uppercase search term.
+  if &ignorecase && &smartcase
+    var plain = substitute(pattern, '\\.', '', 'g')
+    if plain !=# tolower(plain)
+      flags ..= '\C'
+    endif
+  endif
+  if flags !=# ''
+    var engine = matchstr(pattern, '^\\%#=[012]')
+    pattern = engine .. flags .. strpart(pattern, strlen(engine))
+  endif
+  return pattern
+enddef
+
+# Rebuild the provider set too, so SelectAll cannot resurrect rejected items.
+export def Filter(query: string, invert: bool = false): bool
+  var state = LiveState(bufnr())
+  if empty(state) || empty(query)
+    return false
+  endif
+  var pattern = SearchFlags(query)
+  var kept: list<dict<any>> = []
+  try
+    for item in state.items
+      if item.length == 0
+        echo '[SimpleMulti] Filtering requires text selections'
+        return false
+      endif
+      var text = strpart(getline(item.lnum), item.col - 1, item.length)
+      if (match(text, pattern) >= 0) != invert
+        add(kept, item)
+      endif
+    endfor
+  catch /^Vim/
+    echo '[SimpleMulti] ' .. v:exception
+    return false
+  endtry
+  if empty(kept)
+    echo '[SimpleMulti] No selections would remain'
+    return false
+  endif
+  return len(kept) == len(state.items) || SelectRanges(kept)
+enddef
+
 # Collect variable-width matches from live source lines. A count-only
 # :substitute would replace the user's repeat-substitute expression even
 # with :keeppatterns. Use the same bounded scan as literal selections.
@@ -624,20 +673,7 @@ export def Search(first: number, last: number, query: string = ''): bool
     echo '[SimpleMulti] Use a single-line pattern without buffer-position atoms'
     return false
   endif
-  # matchstrpos() always starts in magic mode and leaves 'smartcase' to us.
-  # Keep a user-specified engine selector at byte zero (E1281).
-  var flags = &magic ? '' : '\M'
-  # An escaped directive such as \V or \Z is not an uppercase search term.
-  if &ignorecase && &smartcase
-    var plain = substitute(pattern, '\\.', '', 'g')
-    if plain !=# tolower(plain)
-      flags ..= '\C'
-    endif
-  endif
-  if flags !=# ''
-    var engine = matchstr(pattern, '^\\%#=[012]')
-    pattern = engine .. flags .. strpart(pattern, strlen(engine))
-  endif
+  pattern = SearchFlags(pattern)
   var cap = MaximumSelections()
   var ranges: list<dict<any>> = []
   try
