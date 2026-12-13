@@ -307,6 +307,7 @@ behavior, or pass explicit interpreter and LSP paths for a custom setup.
 | <code>:SimpleCCWorkspaceSymbol [query]</code> | Search workspace symbols |
 | <code>:SimpleCCWorkspaceSymbolLive</code> | Open live workspace-symbol search |
 | <code>:SimpleCCHighlight</code> | Highlight references under the cursor |
+| <code>:SimpleCCLinkedEdit</code> | Select linked spellings such as paired HTML tag names with SimpleMulti when the server supports linked editing |
 | <code>:SimpleCCSelectReferences [all/read/write]</code> | Select this symbol's in-buffer references with SimpleMulti |
 | <code>:SimpleCCHighlightClear</code> | Clear document highlights |
 | <code>:SimpleCCIncomingCalls</code> | Show incoming calls |

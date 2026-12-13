@@ -136,6 +136,8 @@ command! -nargs=0 SimpleCCOutline       simplecc#DocumentSymbol()
 command! -nargs=? SimpleCCWorkspaceSymbol simplecc#WorkspaceSymbol(<q-args>)
 command! -nargs=0 SimpleCCHighlight     simplecc#DocumentHighlight()
 command! -nargs=? -complete=customlist,simplecc#CompleteReferenceKind SimpleCCSelectReferences simplecc#SelectReferences(<q-args>)
+command! SimpleCCLinkedEdit simplecc#LinkedEdit()
+nnoremap <silent> <Plug>(simplecc-linked-edit) <Cmd>SimpleCCLinkedEdit<CR>
 command! -nargs=0 SimpleCCHighlightClear simplecc#DocumentHighlightClear()
 command! -nargs=0 SimpleCCInlayHints    simplecc#InlayHintsToggle()
 command! -nargs=0 SimpleCCIncomingCalls simplecc#IncomingCalls()

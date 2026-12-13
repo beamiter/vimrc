@@ -470,7 +470,7 @@ def OnBackendEvent(ev: dict<any>)
   elseif ev.type ==# 'workspaceSymbol'
     OnWorkspaceSymbol(ev)
 
-  elseif ev.type ==# 'documentHighlight'
+  elseif ev.type ==# 'documentHighlight' || ev.type ==# 'linkedEditingRange'
     OnDocumentHighlightResult(ev)
 
   elseif ev.type ==# 'inlayHint'
@@ -6115,7 +6115,7 @@ def RequestHighlights(select: string)
   context.select = select
   s_dochl_requests = {[string(id)]: context}
   Send({
-    type: 'textDocument/documentHighlight',
+    type: select ==# 'linked' ? 'textDocument/linkedEditingRange' : 'textDocument/documentHighlight',
     id: id,
     uri: BufUri(),
     languageId: BufFt(),
@@ -6132,18 +6132,28 @@ export def CompleteReferenceKind(lead: string, _line: string, _pos: number): lis
   return filter(['all', 'read', 'write'], (_, name) => stridx(name, lead) == 0)
 enddef
 
-export def SelectReferences(kind: string = '')
+def RequestSelection(kind: string)
   if !exists('*simplemulti#SelectRanges')
-    echo '[SimpleCC] SelectReferences requires SimpleMulti with SelectRanges()'
-  elseif index(['', 'all', 'read', 'write'], kind) < 0
-    echo '[SimpleCC] Expected all, read or write'
+    echo '[SimpleCC] This command requires SimpleMulti with SelectRanges()'
   elseif !s_initialized || BufFt() ==# '' || BufUri() ==# 'file://'
     echo '[SimpleCC] Open a file with a running language server first'
   elseif !&l:modifiable || &l:readonly
     echo '[SimpleCC] This buffer is not editable'
   else
-    RequestHighlights(kind ==# '' ? 'all' : kind)
+    RequestHighlights(kind)
   endif
+enddef
+
+export def LinkedEdit()
+  RequestSelection('linked')
+enddef
+
+export def SelectReferences(kind: string = '')
+  if index(['', 'all', 'read', 'write'], kind) < 0
+    echo '[SimpleCC] Expected all, read or write'
+    return
+  endif
+  RequestSelection(kind ==# '' ? 'all' : kind)
 enddef
 
 export def OnSelectionsChanged()
@@ -6227,13 +6237,23 @@ def OnDocumentHighlightResult(ev: dict<any>)
     return
   endif
   DocumentHighlightClear()
-  var highlights = get(ev, 'highlights', [])
+  var linked = req.select ==# 'linked'
+  if linked != (ev.type ==# 'linkedEditingRange')
+    return
+  endif
+  var result = get(ev, 'result', v:null)
+  var highlights = linked ? (type(result) == v:t_dict ? get(result, 'ranges', []) : [])
+    : get(ev, 'highlights', [])
   if req.select !=# ''
     # Only idle Normal/Ex contexts can receive a new selection. Select,
     # blockwise Visual and operator-pending modes can keep the same cursor.
     if index(['n', 'c', 'ce', 'cv'], mode(1)) >= 0 && getcmdtype() ==# ''
         && &l:modifiable && !&l:readonly
-      SelectHighlightRanges(highlights, req.select)
+      if linked && (type(highlights) != v:t_list || empty(highlights))
+        echo '[SimpleCC] No linked editing ranges at cursor'
+        return
+      endif
+      SelectHighlightRanges(highlights, linked ? 'all' : req.select)
     endif
     return
   endif

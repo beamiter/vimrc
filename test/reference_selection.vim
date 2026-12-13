@@ -61,6 +61,22 @@ try
   call assert_equal(s:tick, b:changedtick)
 
   let g:ranges = []
+  SimpleCCLinkedEdit
+  let s:linked = {'type': 'linkedEditingRange', 'result': {'ranges': s:hits},
+        \ 'id': getscriptinfo({'sid': s:sid})[0].variables.s_next_id}
+  call s:Call('OnBackendEvent', s:linked)
+  call assert_equal([[1, 8, 5], [2, 1, 5]], s:Positions())
+  let g:ranges = []
+  SimpleCCLinkedEdit
+  let s:linked.id = getscriptinfo({'sid': s:sid})[0].variables.s_next_id
+  doautocmd User SimpleMultiChanged
+  call s:Call('OnBackendEvent', s:linked)
+  call assert_equal([], g:ranges)
+  SimpleCCLinkedEdit
+  let s:linked.id = getscriptinfo({'sid': s:sid})[0].variables.s_next_id
+  let s:linked.result = v:null
+  call s:Call('OnBackendEvent', s:linked)
+  call assert_equal([], g:ranges)
   for s:bad in [[], {}, [s:write], [s:read, {}], [s:read, 'oops'],
         \ [s:read, extend(copy(s:write), {'line': 2, 'end_line': 2})],
         \ [s:read, extend(copy(s:write), {'end_line': 2})],

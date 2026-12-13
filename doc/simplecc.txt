@@ -194,6 +194,14 @@ Navigation ~
 
 Editing and language features ~
 
+                                                       *:SimpleCCLinkedEdit*
+:SimpleCCLinkedEdit                             *<Plug>(simplecc-linked-edit)*
+        Ask the language server for linked editing ranges at the cursor
+        (for example, opening and closing HTML tag names). Select matching
+        single-line spellings in SimpleMulti for review. Requires server
+        support. No edits are applied until you run a SimpleMulti action.
+        The optional server word pattern does not constrain manual edits.
+
 *:SimpleCCSelectReferences* [all|read|write]
     Select same-spelling references in this buffer via the language server's
     document highlights and SimpleMulti. The response must include the

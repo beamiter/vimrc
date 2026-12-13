@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 新增 `:SimpleCCLinkedEdit`，可将语言服务器返回的联动编辑范围交给 SimpleMulti。
 - 新增 `:SimpleCCSelectReferences [all|read|write]`，用语言服务器的
   documentHighlight 选中当前缓冲区的同名引用，交给 SimpleMulti 复核和编辑。
   会话、光标、版本或选区发生变化时忽略旧响应。支持 UTF-16 与多字节列换算。
