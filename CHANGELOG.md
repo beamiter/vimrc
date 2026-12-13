@@ -8,6 +8,7 @@ All notable changes to this project are documented here.  The format follows
 
 ### Task navigation
 
+- Toggle a range of source tasks in one undo step, ignoring fenced examples.
 - `:SimpleMarkdownPickTask[!] [query]` searches open or all tasks in the source
   with SimpleFinder. The optional task index shares the outline parser.
 - `:SimpleMarkdownToggleTask` now works without a preview. Current rendered

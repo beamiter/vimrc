@@ -2587,6 +2587,41 @@ export def PickTask(query: string = '', include_done: bool = false)
 enddef
 
 
+def ToggleTaskRange(index: dict<any>, first: number, last: number)
+  if !&l:modifiable || &l:readonly
+    Warn('source buffer is not writable.')
+    return
+  endif
+  # Validate the full plan before writing. Leave intervening lines and their
+  # text properties alone and group the replacements into one undo step.
+  var edits: list<dict<any>> = []
+  for task in index.entries
+    if task.src < first || task.src > last
+      continue
+    endif
+    var text = getline(task.src)
+    if task.col < 1 || strpart(text, task.col - 1, 3) !~# '^\[[ \txX]\]$'
+      Warn('task marker changed.')
+      return
+    endif
+    var mark = text[task.col] =~# '[xX]' ? ' ' : 'x'
+    add(edits, {row: task.src, text: strpart(text, 0, task.col) .. mark .. strpart(text, task.col + 1)})
+  endfor
+  if empty(edits)
+    Warn('no tasks in the selected lines.')
+    return
+  endif
+  for i in range(len(edits))
+    if i > 0
+      undojoin
+    endif
+    setline(edits[i].row, edits[i].text)
+  endfor
+  ScheduleSourceSessions(bufnr(), 0)
+  Say(printf('toggled %d tasks.', len(edits)))
+enddef
+
+
 def ToggleParsedTask(index: dict<any>)
   for task in index.entries
     if task.src == line('.')
@@ -2635,7 +2670,11 @@ enddef
 # their exact source mapping rather than the nearest-row fallback: generated
 # task-progress rows deliberately have source 0 and must never toggle the last
 # real task above them.
-export def ToggleTask()
+export def ToggleTask(first: number = 0, last: number = 0)
+  if first > 0
+    WithTasks((index) => ToggleTaskRange(index, first, last))
+    return
+  endif
   var key = CurrentPreviewSession()
   if key ==# '' || !has_key(sessions, key)
       || (win_getid() != sessions[key].winid && bufnr() != sessions[key].src_bufnr)

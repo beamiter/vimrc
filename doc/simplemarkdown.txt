@@ -119,7 +119,11 @@ second one.
                         and run |:SimpleMarkdownRestart|.
 
                                                   *:SimpleMarkdownToggleTask*
-:SimpleMarkdownToggleTask
+:[range]SimpleMarkdownToggleTask                  *simplemarkdown-task-range*
+                        With a source range, invert each parsed task in one
+                        undo step. Fenced examples are skipped. The Visual
+                        <Plug>(simplemarkdown-toggle-task) uses this range.
+
                         Check or uncheck the task under the cursor. From the
                         preview it follows the exact preview-to-source mapping;
                         from the source it acts on the current line. Nested,

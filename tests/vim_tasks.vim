@@ -66,6 +66,15 @@ try
   call assert_equal('  - [ ] child', getline(4))
   undo
   call assert_equal('  - [X] child', getline(4))
+  let &l:undolevels = &l:undolevels
+  3,8SimpleMarkdownToggleTask
+  call assert_true(s:Wait('getline(3) =~# "x"'))
+  call assert_equal('  - [ ] child', getline(4))
+  call assert_equal('- [ ] sample', getline(7))
+  call assert_equal('> 1. [ ] 交付', getline(12))
+  undo
+  call assert_equal('- [ ] 计划 🐱', getline(3))
+  call assert_equal('  - [X] child', getline(4))
   call cursor(7, 1)
   SimpleMarkdownToggleTask
   call assert_true(s:Wait('get(get(b:, "simplemarkdown_tasks", {}), "tick", -1) == b:changedtick'))

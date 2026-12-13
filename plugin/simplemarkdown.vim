@@ -38,7 +38,8 @@ command! -bang SimpleMarkdownRefresh simplemarkdown#Refresh(<bang>0 ? true : fal
 command! SimpleMarkdownFocus simplemarkdown#Focus()
 command! SimpleMarkdownToc simplemarkdown#Toc()
 command! -bang -nargs=* SimpleMarkdownPickTask simplemarkdown#PickTask(<q-args>, <bang>0 ? true : false)
-command! SimpleMarkdownToggleTask simplemarkdown#ToggleTask()
+command! -range SimpleMarkdownToggleTask simplemarkdown#ToggleTask(<range> == 0 ? 0 : <line1>, <line2>)
+xnoremap <silent> <Plug>(simplemarkdown-toggle-task) :SimpleMarkdownToggleTask<CR>
 command! SimpleMarkdownFollow simplemarkdown#FollowUnderCursor()
 command! SimpleMarkdownFormatTable simplemarkdown#FormatTable()
 # The structural edits take a range.  Without one they act on the section the

@@ -90,6 +90,7 @@ own documentation never replaces a working one.
 :SimpleMarkdownToc       " headings, in a popup
 :SimpleMarkdownPickTask  " search open tasks in the source with SimpleFinder
 :SimpleMarkdownPickTask! release  " include completed tasks, filter for release
+:3,20SimpleMarkdownToggleTask " invert parsed tasks on source lines 3 to 20
 :SimpleMarkdownToggleTask " toggle the task under either cursor
 :SimpleMarkdownFollow    " follow the link under the cursor, source side too
 :SimpleMarkdownFormatTable " realign the table the cursor is in
