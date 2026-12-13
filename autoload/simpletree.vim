@@ -2551,6 +2551,64 @@ export def OnBookmarkJump()
   copen
 enddef
 
+# Finder keeps a picker snapshot for :SimpleFinderResume. Recheck both the
+# bookmark and its type before acting, even when the path still exists.
+def AcceptBookmark(item: dict<any>, openmode: string)
+  var path = item.path
+  if !IsBookmarked(path) || !(item.directory ? isdirectory(path) : filereadable(path))
+    echo '[SimpleTree] bookmark missing or changed. Run :SimpleTreePickBookmark again'
+    return
+  endif
+  if item.directory
+    if !WinValid()
+      Toggle(s_open && s_root_locked ? s_root : path)
+    endif
+    if !WinValid()
+      return
+    endif
+    win_gotoid(s_winid)
+    if CanonDir(path) !=# s_root
+      if s_root_locked
+        RevealLocalTarget(path, true)
+      else
+        SetRoot(path, false, 'bookmark')
+      endif
+    endif
+    return
+  endif
+  if IsTargetBuftype(&buftype)
+    s_target_winid = win_getid()
+  endif
+  OpenFile(path, openmode)
+enddef
+
+export def PickBookmark(query: string = '')
+  if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
+    echo '[SimpleTree] SimpleTreePickBookmark requires SimpleFinder. Use :SimpleTreeBookmarks for quickfix'
+    return
+  endif
+  var rows: list<dict<any>> = []
+  for path in BookmarkList()
+    var directory = isdirectory(path)
+    if !directory && !filereadable(path)
+      continue
+    endif
+    var label = printf('%s%s  %s', fnamemodify(path, ':t'), directory ? '/' : '',
+      fnamemodify(path, ':~:h'))
+    var row: dict<any> = {display: strtrans(label), path: path, directory: directory}
+    if directory
+      row.preview_title = 'Directory'
+      row.preview_lines = [strtrans(path)]
+    endif
+    add(rows, row)
+  endfor
+  if empty(rows)
+    echo '[SimpleTree] no available bookmarks'
+    return
+  endif
+  simplefinder#Pick({title: 'Bookmarks', query: query, items: rows, Accept: AcceptBookmark})
+enddef
+
 # 在当前树里循环跳到下一个/上一个书签。
 def BookmarkStep(forward: bool)
   LoadBookmarks()
@@ -4648,22 +4706,30 @@ def OpenInNewSplit(p: string)
   s_target_winid = win_getid()
 enddef
 
-def OpenFile(p: string)
+def OpenFile(p: string, openmode: string = 'edit')
   if p ==# ''
     return
   endif
   # keep_in_file = 1 表示打开后保持在文件窗口
   var keep_in_file = !!get(g:, 'simpletree_keep_focus', 1)
 
-  var target_win = ResolveTargetWindow()
+  var target_win = openmode ==# 'tabedit' ? 0 : ResolveTargetWindow()
   if target_win < 0
     return
   endif
 
-  if target_win != 0
+  if index(['split', 'vsplit', 'tabedit'], openmode) >= 0
+    if target_win > 0
+      win_gotoid(target_win)
+    endif
+    execute openmode .. ' ' .. fnameescape(p)
+    s_target_winid = win_getid()
+  elseif target_win != 0
     call win_gotoid(target_win)
     try
-      execute 'edit ' .. fnameescape(p)
+      if expand('%:p') !=# p
+        execute 'edit ' .. fnameescape(p)
+      endif
     catch
       # 目标窗口里的缓冲区改过还没存，而 'hidden' 关着（Vim 默认）：:edit 抛
       # E37 / E162。remote:// 这类 acwrite 缓冲区在编辑期间天然是 modified 的，

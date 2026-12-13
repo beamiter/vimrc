@@ -154,6 +154,17 @@ under lib/ first, then target/release/ and target/debug/ for development use.
 :SimpleTreeToggleAutoFollow
         Toggle |g:simpletree_auto_follow| for the current Vim session.
 
+                                                *:SimpleTreePickBookmark*
+                                   *<Plug>(simpletree-pick-bookmark)*
+:SimpleTreePickBookmark [query]
+        Fuzzy-search bookmarked names and parent paths with SimpleFinder.
+        Use Enter, CTRL-V, CTRL-X or CTRL-T to open a file normally, in a
+        vertical or horizontal split, or in a tab. Selecting a directory
+        opens the tree there or changes the root of an unlocked tree. A
+        locked tree can only reveal directories below its current root.
+        This picker skips unavailable marks without pruning them. Use
+        :SimpleTreeBookmarks to prune and populate quickfix instead.
+
                                                 *:SimpleTreeSearch*
 :SimpleTreeSearch {query}
         Ask the backend for a recursive filename search below the current

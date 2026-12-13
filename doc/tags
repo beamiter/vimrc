@@ -5,6 +5,7 @@
 :SimpleTreeHealth	simpletree.txt	/*:SimpleTreeHealth*
 :SimpleTreeLog	simpletree.txt	/*:SimpleTreeLog*
 :SimpleTreeMarkClear	simpletree.txt	/*:SimpleTreeMarkClear*
+:SimpleTreePickBookmark	simpletree.txt	/*:SimpleTreePickBookmark*
 :SimpleTreeRefresh	simpletree.txt	/*:SimpleTreeRefresh*
 :SimpleTreeRestart	simpletree.txt	/*:SimpleTreeRestart*
 :SimpleTreeReveal	simpletree.txt	/*:SimpleTreeReveal*
@@ -16,6 +17,7 @@
 :SimpleTreeToggleAutoFollow	simpletree.txt	/*:SimpleTreeToggleAutoFollow*
 :SimpleTreeToggleAutoRefresh	simpletree.txt	/*:SimpleTreeToggleAutoRefresh*
 :SimpleTreeVersion	simpletree.txt	/*:SimpleTreeVersion*
+<Plug>(simpletree-pick-bookmark)	simpletree.txt	/*<Plug>(simpletree-pick-bookmark)*
 <Plug>(simpletree-toggle)	simpletree.txt	/*<Plug>(simpletree-toggle)*
 g:simpletree_async_fs_ops	simpletree.txt	/*g:simpletree_async_fs_ops*
 g:simpletree_auto_follow	simpletree.txt	/*g:simpletree_auto_follow*

@@ -51,6 +51,10 @@ test-daemon:
 	./target/release/simpletree-daemon --version >/dev/null
 	./target/release/simpletree-daemon --help >/dev/null
 
+.PHONY: vim-finder
+vim-finder:
+	SIMPLETREE_TEST_FINDER=1 vim -Nu NONE -n -i NONE -es -S tests/vim_picker.vim
+
 vim-test:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_smoke.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_integration.vim
@@ -58,6 +62,7 @@ vim-test:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_runtime_controls.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_render_cache.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_bookmarks.vim
+	vim -Nu NONE -n -i NONE -es -S tests/vim_picker.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_sorting.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_reveal.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_tabpages.vim

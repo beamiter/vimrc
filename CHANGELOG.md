@@ -2,6 +2,11 @@
 
 本文件记录 SimpleTree 面向用户的重要变化。
 
+## Unreleased
+
+- 新增 SimpleTreePickBookmark，可用 SimpleFinder 搜索书签并预览文件。
+  选择目录时遵守已有的根锁定，选择文件时复用编辑窗口或按指定方式分屏。
+
 ## Unreleased - 2026-11-14
 
 - `I` / `g:simpletree_git_ignore = 0` 现在同时关闭 `.ignore` 过滤，目录扫描和

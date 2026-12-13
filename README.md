@@ -99,6 +99,8 @@ git clone https://github.com/beamiter/simpletree.git \
 | `:SimpleTree [目录]` | 在当前 tabpage 打开或关闭文件树；可选参数指定根目录 |
 | `:SimpleTreeRefresh` | 清空缓存并重新扫描当前树 |
 | `:SimpleTreeReveal [path]` | 定位活动文件，或显式定位工作区根内的文件/目录 |
+| `:SimpleTreePickBookmark [关键词]` | 用 SimpleFinder 按名称和父目录筛选书签，预览文件，保留现有 quickfix 和失效书签 |
+| `:SimpleTreeBookmarks` | 清理已失效的书签，把可用书签送入 quickfix |
 | `:SimpleTreeClose` | 保存当前宽度并关闭当前 tabpage 的树窗口（本 tab 没有则全部关闭） |
 | `:SimpleTreeDebug` | 输出窗口、根目录、后台和缓存状态 |
 | `:SimpleTreeStats[!]` | 查看渲染耗时、buffer diff 与子树缓存命中；`!` 仅重置计数 |
@@ -151,6 +153,7 @@ hit/miss、epoch 失效次数和被丢弃切片数。
 | `D` | 删除；可用时优先移到回收站。有标记时一次确认覆盖整批 |
 | `<Space>` | 标记 / 取消标记当前节点并下移一行；可视模式下按整段选区标记 |
 | `gm` / `gM` | 标记全部可见同级节点 / 清除全部标记 |
+| `m` / `'` | 切换节点书签 / 在 quickfix 中列出书签 |
 | `P` | 预览文件并保持树焦点 |
 | `V` / `<C-v>` | 垂直分屏打开 |
 | `S` / `<C-x>` | 水平分屏打开 |
@@ -185,11 +188,14 @@ let g:simpletree_mappings = {'gu': 'call:g:SimpleRemoteUploadFromTree'}
 
 ## 全局映射
 
-插件提供 `<Plug>(simpletree-toggle)`：
+可将打开文件树和搜索书签分别映射到自己的按键。搜索书签需要 SimpleFinder。
+按回车打开文件，用 Ctrl-V、Ctrl-X、Ctrl-T 在分屏或标签页打开。选中目录时，
+已锁定的树只在当前根内定位，未锁定的树会切换到该目录。
 
 ```vim
 let g:simpletree_set_default_mapping = 0
 nmap <silent> <leader>n <Plug>(simpletree-toggle)
+nmap <silent> <leader>jb <Plug>(simpletree-pick-bookmark)
 ```
 
 SimpleTree 不会覆盖已存在的 `<leader>e` 映射。树缓冲区内全部按键都可通过

@@ -399,11 +399,13 @@ command! -nargs=* -complete=customlist,simpletree#CompleteColumns SimpleTreeColu
 command! SimpleTreeRestart call simpletree#Restart()
 command! SimpleTreeLog     call simpletree#ShowLog()
 command! SimpleTreeBookmarks     call simpletree#OnBookmarkJump()
+command! -nargs=* SimpleTreePickBookmark simpletree#PickBookmark(<q-args>)
 command! SimpleTreeBookmarkClear call simpletree#BookmarkClear()
 command! SimpleTreeMarkClear     call simpletree#OnMarkClear()
 command! SimpleTreeStateClear    call simpletree#StateClear()
 
 nnoremap <silent> <Plug>(simpletree-toggle) <Cmd>SimpleTree<CR>
+nnoremap <silent> <Plug>(simpletree-pick-bookmark) <Cmd>SimpleTreePickBookmark<CR>
 if g:simpletree_set_default_mapping && maparg('<leader>e', 'n') ==# ''
   nmap <silent> <leader>e <Plug>(simpletree-toggle)
 endif
