@@ -1,3 +1,4 @@
+:PlugBrowse	simpleplug.txt	/*:PlugBrowse*
 :PlugCheck	simpleplug.txt	/*:PlugCheck*
 :PlugClean	simpleplug.txt	/*:PlugClean*
 :PlugDiff	simpleplug.txt	/*:PlugDiff*
@@ -15,6 +16,7 @@
 :PlugStop	simpleplug.txt	/*:PlugStop*
 :PlugUpdate	simpleplug.txt	/*:PlugUpdate*
 SimplePlugComplete	simpleplug.txt	/*SimplePlugComplete*
+SimplePlugStateChanged	simpleplug.txt	/*SimplePlugStateChanged*
 g:simpleplug_activate_on_install	simpleplug.txt	/*g:simpleplug_activate_on_install*
 g:simpleplug_auto_install	simpleplug.txt	/*g:simpleplug_auto_install*
 g:simpleplug_daemon_path	simpleplug.txt	/*g:simpleplug_daemon_path*
@@ -32,6 +34,7 @@ g:simpleplug_sync_timeout	simpleplug.txt	/*g:simpleplug_sync_timeout*
 g:simpleplug_window_width	simpleplug.txt	/*g:simpleplug_window_width*
 simpleplug#Await()	simpleplug.txt	/*simpleplug#Await()*
 simpleplug#LastResult()	simpleplug.txt	/*simpleplug#LastResult()*
+simpleplug#WorkbenchState()	simpleplug.txt	/*simpleplug#WorkbenchState()*
 simpleplug-commands	simpleplug.txt	/*simpleplug-commands*
 simpleplug-config	simpleplug.txt	/*simpleplug-config*
 simpleplug-contents	simpleplug.txt	/*simpleplug-contents*

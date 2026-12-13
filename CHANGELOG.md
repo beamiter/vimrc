@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- 新增 `:PlugBrowse [关键词]`，按插件名和相对路径搜索本地文档与脚本，支持 `rtp` 子目录。
+
 ## Unreleased - 2026-11-14
 
 - 更新 detached HEAD 或跟随上游分支改名时，先验证已有目标分支的提交已被

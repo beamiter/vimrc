@@ -236,6 +236,16 @@ that plugin waits for the next |:PlugInstall| or the next Vim.
         symlinks and ordinary data directories are left alone. With [!] it
         does not ask for confirmation.
 
+                                                                *:PlugBrowse*
+:PlugBrowse [query]
+        Use SimpleFinder to search installed plugins by name, relative
+        path and load status. Includes README and CHANGELOG in the checkout
+        and direct .txt help files, plugin and autoload .vim files under
+        the configured runtime. Browse a lazy plugin without loading it.
+        No Git operation or install hook runs. Use Enter to edit, CTRL-V,
+        CTRL-X or CTRL-T for splits or tabs. Optional mapping target
+        <Plug>(simpleplug-browse).
+
                                                                  *:PlugStatus*
 :PlugStatus
         Show every plugin with its state and the date and subject of its most

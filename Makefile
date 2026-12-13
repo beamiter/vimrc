@@ -47,6 +47,11 @@ vim-profile:
 # Cached native-host progress, concurrency and stale-response guards.
 vim-workbench:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_workbench.vim
+	vim -Nu NONE -n -i NONE -es -S tests/vim_browse.vim
+
+.PHONY: vim-finder
+vim-finder:
+	SIMPLEPLUG_TEST_FINDER=1 vim -Nu NONE -n -i NONE -es -S tests/vim_browse.vim
 
 # ---------------------------------------------------------------------------
 # simplecore: the vendored daemon supervisor shared by the simple* suite.

@@ -2792,6 +2792,66 @@ export def CompletePluginNames(arglead: string, cmdline: string, cursorpos: numb
   return names
 enddef
 
+# Keep browsing independent of Git, the startup profiler and the loader.
+# The picker never needs repository URLs, hooks or lazy trigger arguments.
+def BrowseFiles(plug: dict<any>, folder: string, pattern: string,
+    rows: list<dict<any>>)
+  var dir = folder ==# '' ? plug.dir : RuntimeDir(plug) .. '/' .. folder
+  if !isdirectory(dir) || !IsInsideCheckout(dir, plug.dir)
+    return
+  endif
+  var files: list<string>
+  try
+    files = readdir(dir, (name) => name =~? pattern)
+  catch
+    return
+  endtry
+  var state = get(s_loaded_plugins, plug.name, false) ? 'loaded'
+    : IsLazy(plug) ? 'lazy' : 'registered'
+  for file in files
+    var path = dir .. '/' .. file
+    if getftype(path) !=# 'file' || !filereadable(path) || !IsInsideCheckout(path, plug.dir)
+      continue
+    endif
+    var relative = strpart(path, strlen(plug.dir) + 1)
+    add(rows, {display: printf('%s  %s  [%s]', plug.name, strtrans(relative), state),
+      name: plug.name, path: path, checkout: plug.dir, runtime_dir: RuntimeDir(plug)})
+  endfor
+enddef
+
+def OpenPluginFile(row: dict<any>, mode: string)
+  var plug = FindPlugin(row.name)
+  if empty(plug) || plug.dir !=# row.checkout || RuntimeDir(plug) !=# row.runtime_dir
+      || getftype(row.path) !=# 'file' || !filereadable(row.path)
+      || !IsInsideCheckout(row.path, plug.dir)
+    echomsg '[SimplePlug] plugin file changed or unavailable. Run :PlugBrowse again'
+    return
+  endif
+  if index(['edit', 'split', 'vsplit', 'tabedit'], mode) >= 0
+      && (mode !=# 'edit' || expand('%:p') !=# row.path)
+    execute mode .. ' ' .. fnameescape(row.path)
+  endif
+enddef
+
+export def Browse(query: string = '')
+  if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
+    echomsg '[SimplePlug] PlugBrowse requires SimpleFinder'
+    return
+  endif
+  var rows: list<dict<any>> = []
+  for plug in s_plugins
+    BrowseFiles(plug, 'doc', '\m\.txt$', rows)
+    BrowseFiles(plug, '', '\m^\%(readme\|changelog\)\%(\.\%(md\|txt\|rst\)\)\=$', rows)
+    BrowseFiles(plug, 'plugin', '\m\.vim$', rows)
+    BrowseFiles(plug, 'autoload', '\m\.vim$', rows)
+  endfor
+  if empty(rows)
+    echomsg '[SimplePlug] no installed plugin documentation or scripts'
+    return
+  endif
+  simplefinder#Pick({title: 'Plugin files', query: query, items: rows, Accept: OpenPluginFile})
+enddef
+
 # =============================================================
 # 事件处理
 # =============================================================

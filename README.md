@@ -73,6 +73,7 @@ simpleplug#End()
 | `:PlugClean` | 确认后清理未注册的 Git 插件目录 |
 | `:PlugClean!` | 跳过确认并执行安全清理 |
 | `:PlugStatus` | 查看所有插件状态（分支、commit、最近提交、是否有修改） |
+| `:PlugBrowse [关键词]` | 用 SimpleFinder 预览和打开本地插件文档、入口及自动加载脚本 |
 | `:PlugCheck [name ...]` | 只读地检查哪些插件有更新（只 fetch，不改工作区、不跑 hook）；行内 `u` 只更新这一个 |
 | `:PlugDiff [name ...]` | 查看上一次更新带进来的提交，`X` 把光标所在插件回滚到更新前的 commit |
 | `:PlugRollback[!] {name}` | 直接把某个插件回滚到上一次更新前的 commit；`!` 跳过确认 |
@@ -82,6 +83,11 @@ simpleplug#End()
 | `:PlugProfile[!]` | 按插件归因启动开销（墙钟毫秒、加载方式、触发器）；`!` 展开到每个文件 |
 | `:PlugHook {name}` | 对指定插件执行 post-install hook |
 | `:PlugStop` | 停止当前后端任务 |
+
+试试 `:PlugBrowse simplegit doc` 或 `:PlugBrowse simplemulti autoload`。
+结果包含已注册插件的别名、相对路径和加载状态。按回车打开，Ctrl-V、Ctrl-X、Ctrl-T
+分别用垂直分屏、水平分屏或新标签页打开。浏览时不调用 Git，也不主动加载插件。
+可以自行映射 `<Plug>(simpleplug-browse)`。
 
 默认情况下，Vim 启动时会自动检查已注册插件里是否有尚未安装的新插件；如果有，则自动触发一次 `:PlugInstall`。
 安装完成后这些插件会直接在当前会话生效（加入 `runtimepath`、source `plugin/` 与 `ftdetect/`），
