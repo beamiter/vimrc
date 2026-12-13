@@ -5,6 +5,10 @@ A small Vim9 comment operator driven by the buffer-local `commentstring`.
 ## Commands and mappings
 
 - `:SimpleCommentToggle` toggles a line or range.
+- `:SimpleCommentSelections` toggles only the lines selected by SimpleMulti.
+  Multiple hits on a line count once. Each contiguous group uses its own
+  syntax context. All groups share one undo step. The optional mapping target
+  is `<Plug>(simplecomment-selections)`.
 - `gcc` toggles the current line.
 - `gc{motion}` and visual `gc` toggle a region.
 - `<Plug>(simplecomment-toggle-line)`, `<Plug>(simplecomment-operator)` and
@@ -15,6 +19,7 @@ commands and `<Plug>` mappings. Existing user mappings are never replaced: a
 default key is taken only when it is still free and its `<Plug>` target is not
 already bound elsewhere. Remote buffers need no special path handling:
 the plugin edits the current Vim buffer and lets its owner handle writes.
+Run `make vim-multi` to test with a sibling SimpleMulti checkout.
 
 ## Regions
 

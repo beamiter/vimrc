@@ -23,9 +23,11 @@ def DefaultMappings(): bool
 enddef
 
 command! -range SimpleCommentToggle simplecomment#Toggle(<line1>, <line2>)
+command! SimpleCommentSelections simplecomment#ToggleSelections()
 command! SimpleCommentHealth simplecomment#Health()
 
 nnoremap <silent> <Plug>(simplecomment-toggle-line) <ScriptCmd>simplecomment#Toggle(line('.'), line('.'))<CR>
+nnoremap <silent> <Plug>(simplecomment-selections) <ScriptCmd>simplecomment#ToggleSelections()<CR>
 nnoremap <silent> <Plug>(simplecomment-operator) <ScriptCmd>simplecomment#Operator()<CR>
 # <ScriptCmd> deliberately preserves Visual mode, so '< and '> still name the
 # previous selection while it runs.  Leave Visual mode first: that commits the

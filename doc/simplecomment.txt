@@ -6,6 +6,13 @@ that language's markers instead.
 
                                                 *:SimpleCommentToggle*
 :SimpleCommentToggle     Toggle the current line or supplied range.
+                                                *:SimpleCommentSelections*
+:SimpleCommentSelections Toggle the unique lines selected in SimpleMulti.
+                         Each contiguous block has its own syntax context.
+                         Uncomment when every nonblank line is commented,
+                         otherwise comment the selection. One undo restores
+                         all blocks. Requires SimpleMulti. The optional
+                         <Plug>(simplecomment-selections) has no default key.
                                                 *:SimpleCommentHealth*
 :SimpleCommentHealth     Show the active comment configuration, including the
                          region detected on the current line.
@@ -20,7 +27,7 @@ the pending comment. Start the operator again to use the new context. Normal
 dot-repeat is preserved. Even an unrelated edit in the same buffer cancels.
 
 Set g:simplecomment_default_mappings to zero before loading to disable the
-default keys.  The three <Plug> mappings remain available.
+default keys.  The <Plug> mappings remain available.
 
 Existing user mappings are never replaced.  Each default key is installed only
 when |maparg()| says it is still free and |hasmapto()| says the <Plug> target

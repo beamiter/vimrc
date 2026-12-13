@@ -405,10 +405,6 @@ enddef
 # same answer, disagreement means the fallback -- so an ordinary file pays for
 # one synID() call no matter how long the range is.
 def RangeRegion(start: number, lines: list<string>, fallback: dict<string>): dict<string>
-  if !Detecting(len(lines))
-    return fallback
-  endif
-  Prepare()
   var buffer_language = BufferLanguage()
   var language = ''
   var idx = 0
@@ -430,7 +426,7 @@ def RangeRegion(start: number, lines: list<string>, fallback: dict<string>): dic
   return RegionFor(language, fallback)
 enddef
 
-export def Toggle(first: number, last: number)
+def ToggleBlocks(blocks: list<list<number>>, count: number)
   if !&l:modifiable || &l:readonly
     Warn('current buffer is not writable')
     return
@@ -440,17 +436,22 @@ export def Toggle(first: number, last: number)
     Warn($'no usable commentstring for filetype {&l:filetype}')
     return
   endif
-  var start = max([1, first])
-  var finish = min([line('$'), last])
-  if finish < start
-    return
-  endif
-  var lines = getline(start, finish)
   # Detection moves the cursor to scan for a Markdown fence, so the view is
   # saved around that as well as around setline().
   var view = winsaveview()
   try
-    var region = RangeRegion(start, lines, fallback)
+    var detect = Detecting(count)
+    if detect
+      Prepare()
+    endif
+    # Resolve before changing any text. Disjoint blocks can be in different
+    # languages. Ascending order lets the fence scanner reuse earlier work.
+    var plan: list<dict<any>> = []
+    for [start, finish] in blocks
+      var lines = getline(start, finish)
+      var region = detect ? RangeRegion(start, lines, fallback) : fallback
+      add(plan, {start: start, lines: lines, region: region})
+    endfor
 
     # Uncomment only when every non-blank line is already commented, and stop
     # at the first line that is not: that is the common case when commenting,
@@ -465,34 +466,85 @@ export def Toggle(first: number, last: number)
     # comment off.
     var remove = true
     var content = false
-    for text in lines
-      if text !~# BLANK
-        content = true
-        if !IsCommented(text, region)
-            && (region is fallback || !IsCommented(text, fallback))
-          remove = false
-          break
+    for block in plan
+      var region: dict<string> = block.region
+      for text in block.lines
+        if text !~# BLANK
+          content = true
+          if !IsCommented(text, region)
+              && (region is fallback || !IsCommented(text, fallback))
+            remove = false
+            break
+          endif
         endif
+      endfor
+      if !remove
+        break
       endif
     endfor
     if !content
       return
     endif
 
-    var changed: list<string>
-    if !remove
-      changed = mapnew(lines, (_, value) => CommentLine(value, region))
-    elseif region is fallback
-      changed = mapnew(lines, (_, value) => UncommentLine(value, fallback))
-    else
-      changed = mapnew(lines, (_, value) =>
-        UncommentLine(value, IsCommented(value, region) ? region : fallback))
-    endif
-    # One setline() for the whole range keeps it a single undo block.
-    setline(start, changed)
+    var joined = false
+    for block in plan
+      var region: dict<string> = block.region
+      var lines: list<string> = block.lines
+      var changed: list<string>
+      if !remove
+        changed = mapnew(lines, (_, value) => CommentLine(value, region))
+      elseif region is fallback
+        changed = mapnew(lines, (_, value) => UncommentLine(value, fallback))
+      else
+        changed = mapnew(lines, (_, value) =>
+          UncommentLine(value, IsCommented(value, region) ? region : fallback))
+      endif
+      if joined
+        undojoin
+      endif
+      setline(block.start, changed)
+      joined = true
+    endfor
   finally
     winrestview(view)
   endtry
+enddef
+
+export def Toggle(first: number, last: number)
+  var start = max([1, first])
+  var finish = min([line('$'), last])
+  if finish >= start
+    ToggleBlocks([[start, finish]], finish - start + 1)
+  endif
+enddef
+
+export def ToggleSelections()
+  if !exists('*simplemulti#SelectionLines')
+    Warn('SimpleMulti with SelectionLines() is required')
+    return
+  endif
+  var rows = simplemulti#SelectionLines()
+  if empty(rows)
+    Warn('no active SimpleMulti selections')
+    return
+  endif
+  var blocks: list<list<number>> = []
+  for lnum in rows
+    if type(lnum) != v:t_number || lnum < 1 || lnum > line('$')
+        || (!empty(blocks) && lnum <= blocks[-1][1])
+      Warn('invalid selection lines')
+      return
+    endif
+    if !empty(blocks) && lnum == blocks[-1][1] + 1
+      blocks[-1][1] = lnum
+    else
+      add(blocks, [lnum, lnum])
+    endif
+  endfor
+  ToggleBlocks(blocks, len(rows))
+  if exists('*simplemulti#Invalidate')
+    simplemulti#Invalidate()
+  endif
 enddef
 
 def ClearPendingOperator()

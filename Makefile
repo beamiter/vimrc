@@ -1,6 +1,12 @@
-.PHONY: check defcompile test context mappings
+.PHONY: check defcompile test context mappings selections vim-multi
 
-check: defcompile test context mappings operator-context
+check: defcompile test context mappings operator-context selections
+
+selections:
+	vim -N -u NONE -n -i NONE -es -S tests/selections.vim
+
+vim-multi:
+	SIMPLECOMMENT_TEST_MULTI=1 vim -N -u NONE -n -i NONE -es -S tests/selections.vim
 
 defcompile:
 	vim -N -u NONE -n -i NONE -es -S tests/defcompile.vim
