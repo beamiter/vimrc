@@ -11,6 +11,7 @@
 :TsHlOutlineOpen	simpletreesitter.txt	/*:TsHlOutlineOpen*
 :TsHlOutlineRefresh	simpletreesitter.txt	/*:TsHlOutlineRefresh*
 :TsHlOutlineToggle	simpletreesitter.txt	/*:TsHlOutlineToggle*
+:TsHlPickSymbol	simpletreesitter.txt	/*:TsHlPickSymbol*
 :TsHlPrevSymbol	simpletreesitter.txt	/*:TsHlPrevSymbol*
 :TsHlRestart	simpletreesitter.txt	/*:TsHlRestart*
 :TsHlSelect	simpletreesitter.txt	/*:TsHlSelect*

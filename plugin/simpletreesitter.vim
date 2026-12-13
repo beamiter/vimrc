@@ -138,6 +138,7 @@ command! TsHlDumpAST        call simpletreesitter#DumpAST()
 command! -bang TsHlInspect  call simpletreesitter#Inspect(<bang>0)
 command! TsHlStatus         call simpletreesitter#Status()
 command! TsHlSymbols        call simpletreesitter#SymbolsToLoclist()
+command! -nargs=* TsHlPickSymbol call simpletreesitter#PickSymbol(<q-args>)
 command! -count=1 TsHlNextSymbol call simpletreesitter#NextSymbol(<count>)
 command! -count=1 TsHlPrevSymbol call simpletreesitter#PrevSymbol(<count>)
 command! TsHlFoldsToggle    call simpletreesitter#FoldsToggle()
@@ -150,6 +151,7 @@ command! TsHlLog     call simpletreesitter#ShowLog()
 # =============== 快捷键 ===============
 nnoremap <silent> <Plug>(simpletreesitter-toggle) <Cmd>TsHlToggle<CR>
 nnoremap <silent> <Plug>(simpletreesitter-outline-toggle) <Cmd>TsHlOutlineToggle<CR>
+nnoremap <silent> <Plug>(simpletreesitter-pick-symbol) <Cmd>TsHlPickSymbol<CR>
 nnoremap <silent> <Plug>(simpletreesitter-next-symbol) <Cmd>call simpletreesitter#NextSymbol(v:count1)<CR>
 nnoremap <silent> <Plug>(simpletreesitter-prev-symbol) <Cmd>call simpletreesitter#PrevSymbol(v:count1)<CR>
 

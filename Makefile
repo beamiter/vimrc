@@ -39,6 +39,11 @@ vim-test: daemon
 	vim -Nu NONE -n -i NONE -es -S tests/vim_smoke.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_options.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_reload.vim
+	vim -Nu NONE -n -i NONE -es -S tests/vim_picker.vim
+
+.PHONY: vim-finder
+vim-finder: daemon
+	SIMPLETREESITTER_TEST_FINDER=1 vim -Nu NONE -n -i NONE -es -S tests/vim_picker.vim
 
 # Real Normal-mode event loop: WinScrolled cannot be tested by a sourced -es
 # script. The PTY driver uses the same real debug daemon as vim-test.

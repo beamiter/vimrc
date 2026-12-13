@@ -206,7 +206,8 @@ const s_foldexpr = 'simpletreesitter#FoldExpr(v:lnum)'
 var s_fold_windows: dict<dict<string>> = {}
 # =============== 符号 location list 请求 ===============
 var s_loclist_pending: dict<bool> = {}
-# 当前 symbols 请求的用途：partial 只覆盖视口，full 服务 loclist/导航。
+var s_picker_pending: dict<dict<any>> = {}
+# 当前 symbols 请求的用途：partial 只覆盖视口，full 服务列表、搜索和导航。
 var s_symbol_request_purpose: dict<string> = {}
 # Kind filter sent with the inflight symbol request, used to validate/cache the
 # response without consulting mutable global configuration later.
@@ -909,6 +910,7 @@ def ResetProtocolState()
   s_inflight_folds = {}
   s_pending_folds = {}
   s_loclist_pending = {}
+  s_picker_pending = {}
   s_symbol_request_purpose = {}
   s_symbol_request_kinds = {}
   s_symbol_request_ids = {}
@@ -1021,7 +1023,7 @@ def OnDaemonEvent(ev: dict<any>)
       # daemon 确认这份载荷与我们提供的摘要逐字节相同；消费者已经持有它，
       # 什么都不用做。整个符号查询的序列化、传输与重建都被省掉了。
       Log('Symbols unchanged for buffer ' .. buf)
-      if get(s_loclist_pending, buf, false) || has_key(s_symbol_jump_pending, buf)
+      if FullSymbolsPending(buf)
         RequestFullSymbols(buf)
       elseif retry
         ScheduleSymbols(buf)
@@ -1051,7 +1053,7 @@ def OnDaemonEvent(ev: dict<any>)
     endif
     # A partial outline response cannot satisfy loclist/navigation consumers;
     # serialize one full-buffer request behind it.
-    if get(s_loclist_pending, buf, false) || has_key(s_symbol_jump_pending, buf)
+    if FullSymbolsPending(buf)
       RequestFullSymbols(buf)
     elseif retry
       ScheduleSymbols(buf)
@@ -1154,10 +1156,7 @@ def OnDaemonEvent(ev: dict<any>)
       endif
       ScheduleSymbols(buf)
       ScheduleFolds(buf)
-      if get(s_loclist_pending, buf, false)
-        RequestFullSymbols(buf)
-      endif
-      if has_key(s_symbol_jump_pending, buf)
+      if FullSymbolsPending(buf)
         RequestFullSymbols(buf)
       endif
       if get(s_pending_ast, buf, false)
@@ -1956,8 +1955,23 @@ export def FoldsToggle()
   echo '[ts-hl] folds enabled'
 enddef
 
-# =============== 符号 location list ===============
+# =============== 全量符号请求 ===============
+def AllKindsPending(buf: number): bool
+  return get(s_loclist_pending, buf, false) || has_key(s_picker_pending, buf)
+enddef
+
+def FullSymbolsPending(buf: number): bool
+  return AllKindsPending(buf) || has_key(s_symbol_jump_pending, buf)
+enddef
+
+def CancelPicker(buf: number)
+  if has_key(s_picker_pending, buf)
+    remove(s_picker_pending, string(buf))
+  endif
+enddef
+
 def CancelSymbolConsumers(buf: number, notice: string = '')
+  CancelPicker(buf)
   if has_key(s_loclist_pending, buf)
     s_loclist_pending[buf] = false
   endif
@@ -1997,7 +2011,7 @@ def RequestFullSymbols(buf: number)
   # filters navigation kinds in the daemon before this hard cap. The kind set
   # comes from the queued command, not mutable configuration at response time.
   var kinds: list<string> = []
-  if !get(s_loclist_pending, buf, false) && has_key(s_symbol_jump_pending, buf)
+  if !AllKindsPending(buf) && has_key(s_symbol_jump_pending, buf)
       && s_protocol_version >= 4
     kinds = JumpKindsSnapshot(s_symbol_jump_pending[buf])
   endif
@@ -2053,6 +2067,39 @@ def PopulateSymbolLoclist(buf: number, syms: list<dict<any>>)
   endif
 enddef
 
+def OpenSymbolPicker(buf: number, syms: list<dict<any>>, request: dict<any>)
+  # A parser reply may arrive while editing a different buffer, typing a
+  # command, or even looking at the same buffer in a different split.
+  if win_getid() != request.winid || bufnr() != buf
+      || BufferRevision(buf) != request.revision || DetectLang(buf) !=# request.lang
+      || getcurpos()[1 : 2] != request.pos
+      || index(['n', 'c', 'ce', 'cv'], mode(1)) < 0 || getcmdtype() !=# ''
+    return
+  endif
+  var items: list<dict<any>> = []
+  var tick = b:changedtick
+  var last = line('$')
+  for symbol in syms
+    var lnum = get(symbol, 'lnum', 0)
+    var col = get(symbol, 'col', 0)
+    var name = OutlineStringField(symbol, 'name')
+    if type(lnum) != v:t_number || type(col) != v:t_number
+        || lnum < 1 || lnum > last || col < 1 || name ==# ''
+      continue
+    endif
+    var kind = OutlineStringField(symbol, 'kind')
+    var parent = OutlineStringField(symbol, 'container_name')
+    var label = kind .. ' ' .. (parent ==# '' ? '' : parent .. ' › ') .. name
+    add(items, {display: printf('%5d  %s', lnum, label), text: label,
+      bufnr: buf, changedtick: tick, lnum: lnum, col: col})
+  endfor
+  if empty(items)
+    echo '[ts-hl] no symbols in this buffer'
+    return
+  endif
+  simplefinder#Pick({title: 'Buffer symbols', query: request.query, items: items})
+enddef
+
 def JumpKindsSnapshot(jump: dict<any>): list<string>
   var result: list<string> = []
   var raw = get(jump, 'kinds', [])
@@ -2069,7 +2116,11 @@ enddef
 
 def ConsumeFullSymbols(buf: number, syms: list<dict<any>>,
     response_kinds: list<string> = [], apply_outline: bool = true)
-  # A filtered navigation response cannot satisfy an unfiltered location list.
+  # A filtered navigation response cannot satisfy either unfiltered list.
+  if empty(response_kinds) && has_key(s_picker_pending, buf)
+    var request = remove(s_picker_pending, string(buf))
+    OpenSymbolPicker(buf, syms, request)
+  endif
   if empty(response_kinds) && get(s_loclist_pending, buf, false)
     s_loclist_pending[buf] = false
     PopulateSymbolLoclist(buf, syms)
@@ -2250,6 +2301,7 @@ def QueueSymbolJump(direction: number, count: number)
     return
   endif
   var delta = (direction < 0 ? -1 : 1) * max([1, count])
+  CancelPicker(buf)
   var pos = getcurpos(source_win)
   var revision = BufferRevision(buf)
   var kinds = SymbolJumpKindsForBuf(buf)
@@ -2286,6 +2338,34 @@ export def PrevSymbol(count: number = 1)
   QueueSymbolJump(-1, count)
 enddef
 
+export def PickSymbol(query: string = '')
+  if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
+    echo '[ts-hl] TsHlPickSymbol needs SimpleFinder. Use :TsHlSymbols for the location list.'
+    return
+  endif
+  if bufnr() == s_outline_buf && s_outline_src_buf > 0
+    if winbufnr(s_outline_src_win) != s_outline_src_buf || !win_gotoid(s_outline_src_win)
+      echo '[ts-hl] symbol source window is no longer available'
+      return
+    endif
+  endif
+  var buf = bufnr()
+  if !IsSupportedLang(buf)
+    echo '[ts-hl] symbols unsupported for this &filetype'
+    return
+  endif
+  if !s_enabled
+    Enable()
+  endif
+  if !s_enabled || !EnsureDaemon()
+    return
+  endif
+  CancelSymbolConsumers(buf)
+  s_picker_pending[buf] = {winid: win_getid(), pos: getcurpos()[1 : 2],
+    revision: BufferRevision(buf), lang: DetectLang(buf), query: query}
+  RequestFullSymbols(buf)
+enddef
+
 export def SymbolsToLoclist()
   var buf = bufnr()
   if buf == s_outline_buf && s_outline_src_buf != 0
@@ -2301,6 +2381,7 @@ export def SymbolsToLoclist()
   if !s_enabled || !EnsureDaemon()
     return
   endif
+  CancelPicker(buf)
   s_loclist_pending[buf] = true
   RequestFullSymbols(buf)
 enddef
@@ -2554,6 +2635,7 @@ export def Enable()
       autocmd WinScrolled * call simpletreesitter#OnWinScrolled(v:event)
     endif
     autocmd BufWinLeave * call simpletreesitter#OnBufWinLeave(str2nr(expand('<abuf>')))
+    autocmd WinLeave,BufLeave,InsertEnter * CancelPicker(bufnr())
     autocmd BufUnload,BufDelete,BufWipeout * call simpletreesitter#OnBufClose(str2nr(expand('<abuf>')))
     autocmd ColorScheme * call simpletreesitter#RefreshHighlightGroups()
   augroup END
@@ -2903,7 +2985,7 @@ export def OnBufClose(buf: number)
   RemoveListener(buf)
   for state in [s_inflight_sync, s_pending_ast, s_inflight_syms, s_inflight_hl,
       s_pending_syms, s_pending_hl, s_oversized_notified,
-      s_inflight_folds, s_pending_folds, s_loclist_pending, s_symbol_request_purpose,
+      s_inflight_folds, s_pending_folds, s_loclist_pending, s_picker_pending, s_symbol_request_purpose,
       s_symbol_request_kinds, s_symbol_request_ids, s_full_symbol_cache,
       s_inflight_scope, s_scope_cache]
     if has_key(state, buf)

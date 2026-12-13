@@ -113,6 +113,7 @@ install -m 0755 target/release/ts-hl-daemon lib/ts-hl-daemon
 | `:TsHlSelect {object}` | 选中光标处的文本对象，如 `:TsHlSelect function.inner`（支持补全） |
 | `:TsHlStatus` | 显示 daemon 协议、cache 和解析统计；不会启动 daemon |
 | `:TsHlSymbols` | 当前 buffer 符号送入 location list 并打开 |
+| `:TsHlPickSymbol [query]` | 在 SimpleFinder 中按名称、类别或所属容器筛选和预览当前缓冲区的符号 |
 | `:[count]TsHlNextSymbol` / `:[count]TsHlPrevSymbol` | 在结构符号间前后跳转，到头循环 |
 | `:TsHlFoldsToggle` | 切换 Tree-sitter 折叠（`foldexpr` 驱动，可恢复原设置） |
 
@@ -246,6 +247,12 @@ g:simpletreesitter_clear_scope_on_suspend = 'visible'  " 或 'buffer'
 g:simpletreesitter_debug = 0
 g:simpletreesitter_log_file = '/tmp/ts-hl.log'
 ```
+
+同时安装 SimpleFinder 后，`:TsHlPickSymbol Second render` 能在多个同名方法中
+找到 `Second` 下的 `render`。面板读取包括未保存修改在内的全量符号，
+不受导航类别配置影响。回车跳转，`<C-v>` 分屏打开，只有显式按 `<C-q>` 或
+`<C-l>` 才导出列表。可以自行映射 `<Plug>(simpletreesitter-pick-symbol)`。
+两个仓库放在同一目录时可用 `make vim-finder` 运行真实联动测试。
 
 符号导航会记住按键发起时的 split、光标和文档 revision。daemon 响应前
 切到别的窗口不会被抢回焦点；若原光标或文本已改变，旧跳转会取消。
