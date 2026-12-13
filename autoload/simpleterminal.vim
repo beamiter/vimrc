@@ -857,6 +857,56 @@ export def List()
   endfor
 enddef
 
+def PickSession(row: dict<any>, _openmode: string)
+  Prune()
+  var index = IndexOfBuffer(row.terminal)
+  # A resumed search can outlive a session or a remote connection. Do not
+  # fall through to Show(), which may start a new shell or pick a neighbour.
+  if index < 0 || get(job_info(term_getjob(row.terminal)), 'process', -1) != row.process
+      || s_sessions[index].workspace !=# row.workspace
+      || s_sessions[index].detached != row.detached
+    Warn('terminal exited or changed workspace. Run :SimpleTerminalPick again')
+    return
+  endif
+  Hide()
+  s_current = index
+  OpenPopup(s_sessions[index])
+enddef
+
+export def Pick(query: string = '')
+  if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
+    Warn('SimpleTerminalPick requires SimpleFinder. Use :SimpleTerminalList to list sessions')
+    return
+  endif
+  Prune()
+  if empty(s_sessions)
+    Warn('no terminal session')
+    return
+  endif
+  var rows: list<dict<any>> = []
+  for index in range(len(s_sessions))
+    var session = s_sessions[index]
+    var root = get(session.workspace, 'root', '')
+    var location = strtrans(root ==# '' ? session.cwd : root)
+    var alias = get(session, 'alias', '')
+    var name = strtrans(session.name)
+    var target = strtrans(Target(session))
+    var title = alias ==# '' ? name : alias .. '  ' .. name
+    var label = printf('%s %d  %s  %s  %s', index == s_current ? '*' : ' ',
+      session.bufnr, title, target, location)
+    # Show identity and location only. Terminal output never enters search
+    # results, history or the preview, including for detached workspaces.
+    var preview = [title, '', 'Buffer  ' .. session.bufnr, 'Target  ' .. target,
+      'Root    ' .. location, 'State   ' .. (session.detached ? 'detached' : 'running')]
+    add(rows, {display: label, preview_lines: preview, preview_title: 'Terminal',
+      terminal: session.bufnr, process: get(job_info(term_getjob(session.bufnr)), 'process', 0),
+      workspace: deepcopy(session.workspace), detached: session.detached})
+  endfor
+  Hide()
+  simplefinder#Pick({title: 'Terminals', query: query, items: rows,
+    hint: '⏎ switch  ^f edit  ^e preview  esc', Accept: PickSession})
+enddef
+
 # A read-only target proof for the native workbench. Unlike State(), this
 # never Prune()s, switches the current session, spawns a shell or calls a
 # remote provider. Exact workspace ownership is sampled again before send.

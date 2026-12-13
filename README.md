@@ -17,7 +17,13 @@ Commands: `:SimpleTerminalNew[!] [cmd]`, `:SimpleTerminalToggle`,
 `:SimpleTerminalNext`, `:SimpleTerminalPrev`, `:SimpleTerminalSelect {name|buffer|@alias}`,
 `:SimpleTerminalAlias [@alias]`,
 `:SimpleTerminalKill`, `:[range]SimpleTerminalSend [text]`,
-`:SimpleTerminalList`, `:SimpleTerminalHealth`.
+`:SimpleTerminalList`, `:SimpleTerminalPick [query]`, `:SimpleTerminalHealth`.
+
+With SimpleFinder installed, `:SimpleTerminalPick @tests` searches existing
+shells by alias, name, buffer number, target or directory. The preview shows
+session metadata only. Enter shows the selected shell. Escape leaves the
+popup hidden. No shell is created. Bind `<Plug>(simpleterminal-pick)` for a
+shortcut. With sibling checkouts, run `make vim-finder` for the integration test.
 
 For siblings: `simpleterminal#Run(cmd)` opens a terminal in the workspace and
 returns its buffer number; `simpleterminal#Select(name)`,

@@ -69,6 +69,7 @@ command! -nargs=? SimpleTerminalAlias simpleterminal#SetAlias(<q-args>)
 command! SimpleTerminalKill simpleterminal#Kill()
 command! -range=0 -nargs=? SimpleTerminalSend simpleterminal#SendRange(<count>, <line1>, <line2>, <q-args>)
 command! SimpleTerminalList simpleterminal#List()
+command! -nargs=* SimpleTerminalPick simpleterminal#Pick(<q-args>)
 command! SimpleTerminalHealth simpleterminal#Health()
 
 nnoremap <silent> <Plug>(simpleterminal-toggle) <ScriptCmd>simpleterminal#Toggle()<CR>
@@ -76,6 +77,7 @@ nnoremap <silent> <Plug>(simpleterminal-new) <ScriptCmd>simpleterminal#New('')<C
 nnoremap <silent> <Plug>(simpleterminal-new-local) <ScriptCmd>simpleterminal#New('', true)<CR>
 nnoremap <silent> <Plug>(simpleterminal-next) <ScriptCmd>simpleterminal#Cycle(1)<CR>
 nnoremap <silent> <Plug>(simpleterminal-prev) <ScriptCmd>simpleterminal#Cycle(-1)<CR>
+nnoremap <silent> <Plug>(simpleterminal-pick) <ScriptCmd>simpleterminal#Pick()<CR>
 
 # SimpleRemote integration. Registered whether or not SimpleRemote is
 # installed: User autocommands nobody fires cost nothing, and the plugin load

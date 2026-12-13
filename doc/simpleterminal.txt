@@ -81,6 +81,14 @@ Requires Vim 9.1 with |+terminal| and |+popupwin|.
                 shell is still running, followed by its alias and workspace
                 root (or working directory), when present.
 
+:SimpleTerminalPick [query]                     *:SimpleTerminalPick*
+                Filter existing terminals with SimpleFinder by name,
+                alias, buffer number, workspace target or directory. The
+                preview shows session metadata, excluding terminal output.
+                Enter rechecks the job and workspace and shows the chosen
+                shell. Escape leaves the popup hidden. No shell is started.
+                Optional mapping target <Plug>(simpleterminal-pick).
+
 :SimpleTerminalHealth                           *:SimpleTerminalHealth*
                 Report the terminal/popup features, the session count and
                 the SimpleRemote state: whether g:SimpleRemoteTerminalSpec()
