@@ -17,8 +17,9 @@ const SEARCH_CHUNKS_PER_TICK = 8
 # several providers -- routinely land on the same row.  The highest priority
 # category wins it: an error and a git "add" on the same row is an error row.
 const OVERLAY_PRIORITY = {
-  error: 7,
-  warning: 6,
+  error: 8,
+  warning: 7,
+  selection: 6,
   info: 5,
   delete: 4,
   change: 3,
@@ -29,6 +30,7 @@ const OVERLAY_PRIORITY = {
 const OVERLAY_GROUPS = {
   error: 'SimpleMinimapSignError',
   warning: 'SimpleMinimapSignWarning',
+  selection: 'SimpleMinimapSelection',
   info: 'SimpleMinimapSignInfo',
   delete: 'SimpleMinimapSignDelete',
   change: 'SimpleMinimapSignChange',
@@ -38,8 +40,8 @@ const OVERLAY_GROUPS = {
 }
 # Bounds the diff overlay's line probing across all bands of one pass.
 const DIFF_MAX_PROBE_LINES = 20000
-const DEFAULT_OVERLAYS = ['signs', 'search']
-const BUILTIN_OVERLAYS = ['signs', 'search', 'quickfix', 'loclist', 'marks', 'diff']
+const DEFAULT_OVERLAYS = ['signs', 'search', 'selections']
+const BUILTIN_OVERLAYS = ['signs', 'search', 'selections', 'quickfix', 'loclist', 'marks', 'diff']
 # The 'buftype' values a source window may have.  '' is an ordinary file.
 # 'acwrite' is a real document whose reads and writes go through BufReadCmd /
 # BufWriteCmd instead of the filesystem -- SimpleRemote's virtual remote://
@@ -77,6 +79,8 @@ var plugin_root = fnamemodify(expand('<sfile>:p'), ':h:h')
 
 # key (minimap window ID as string) -> session dictionary.
 var sessions: dict<any> = {}
+var overlay_timer = -1
+var dirty_sources: dict<bool> = {}
 var requests: dict<string> = {}
 var incoming: dict<any> = {}
 var backend_job: any = v:null
@@ -2043,6 +2047,18 @@ def SignsOverlay(context: dict<any>): list<dict<any>>
 enddef
 
 
+def SelectionsOverlay(context: dict<any>): list<dict<any>>
+  var entries: list<dict<any>> = []
+  if exists('*simplemulti#SelectionLines')
+    for lnum in simplemulti#SelectionLines(context.bufnr)
+      if type(lnum) == v:t_number && lnum > 0
+        entries->add({lnum: lnum, category: 'selection'})
+      endif
+    endfor
+  endif
+  return entries
+enddef
+
 def QuickfixCategory(entry: dict<any>): string
   var kind = toupper(get(entry, 'type', ''))
   if kind ==# 'E'
@@ -2190,6 +2206,7 @@ enddef
 
 
 RegisterOverlay('signs', SignsOverlay)
+RegisterOverlay('selections', SelectionsOverlay)
 RegisterOverlay('quickfix', QuickfixOverlay)
 RegisterOverlay('loclist', LoclistOverlay)
 RegisterOverlay('marks', MarksOverlay)
@@ -2983,6 +3000,7 @@ export def SetupHighlights()
   highlight default link SimpleMinimapViewport Visual
   highlight default link SimpleMinimapCursor Search
   highlight default link SimpleMinimapSearch IncSearch
+  highlight default link SimpleMinimapSelection VisualNOS
   highlight default link SimpleMinimapSign WarningMsg
   highlight default link SimpleMinimapSignError ErrorMsg
   highlight default link SimpleMinimapSignWarning WarningMsg
@@ -3758,6 +3776,29 @@ export def OnOverlaysChanged()
   endfor
 enddef
 
+# Batch a burst of selections or asynchronous diagnostics into a single
+# overlay pass. Neither the sampled text nor the search pattern changed.
+# SimpleCC can publish for a background buffer and does not name it, so
+# source 0 intentionally covers every open minimap.
+export def QueueOverlay(name: string, buf: number)
+  if empty(sessions) || !OverlayEnabled(name)
+    return
+  endif
+  dirty_sources[string(buf)] = true
+  if overlay_timer < 0
+    overlay_timer = timer_start(16, (_) => {
+      overlay_timer = -1
+      var changed = dirty_sources
+      dirty_sources = {}
+      for [key, session] in items(sessions)
+        if has_key(changed, '0') || has_key(changed, string(session.source_bufnr))
+          UpdateOverlays(key)
+        endif
+      endfor
+    })
+  endif
+enddef
+
 
 export def OnWinScrolled(winid: number)
   for [key, session] in items(sessions)
@@ -4080,6 +4121,11 @@ enddef
 
 
 export def Stop()
+  if overlay_timer >= 0
+    timer_stop(overlay_timer)
+    overlay_timer = -1
+  endif
+  dirty_sources = {}
   for key in keys(sessions)
     var session = sessions[key]
     if get(session, 'timer', 0) > 0

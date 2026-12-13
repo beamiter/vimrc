@@ -2,6 +2,12 @@
 
 All notable changes to SimpleMinimap are documented here.
 
+## Unreleased
+
+- 默认在小地图标出 SimpleMulti 的选区行，诊断错误和警告优先。
+  已自定义叠加层列表的用户可添加 `selections` 启用。
+- 选区或 SimpleCC 诊断变化时合并刷新标记，复用已有的缩略图。
+
 ## Unreleased - 2026-08-16
 
 ### SimpleRemote 协作

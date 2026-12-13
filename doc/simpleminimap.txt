@@ -262,14 +262,17 @@ All options must be set before the plugin is loaded.
 <       It returns an empty string when |g:simpleminimap_show_statusline| is 0.
 
 *g:simpleminimap_overlays*
-        List of strings, default ['signs', 'search'].  Which overlays paint on
-        top of the rendered rows.  An overlay is drawn only when its name is in
+        List of strings, default ['signs', 'search', 'selections'].  An overlay is drawn only when its name is in
         this list; the built-in names are:
 
           signs     signs placed in the tracked buffer, as before.  Also
                     gated by |g:simpleminimap_show_signs|.
           search    'hlsearch' matches of the last pattern.  Also gated by
                     |g:simpleminimap_show_search|.
+          selections  SimpleMulti selection lines, updated on the
+                    SimpleMultiChanged User event. Errors and warnings take
+                    precedence over selections on the same row. This is
+                    empty when SimpleMulti is unavailable.
           quickfix  |getqflist()| entries for the tracked buffer, with the
                     entry type mapped to error / warning / info.
           loclist   |getloclist()| entries of the tracked *window*, mapped the
@@ -282,6 +285,9 @@ All options must be set before the plugin is loaded.
                     filler and have no line number, so they appear on neither
                     side's minimap, exactly as in the diff itself.
 
+        SimpleCCDiagnosticsChanged refreshes signs even for an inactive
+        source. Selection and sign bursts share an overlay refresh, without
+        sending a new render request or scanning for search matches.
         The quickfix and location list overlays refresh on |QuickFixCmdPost|
         as well as on |CursorHold|, so a fresh :grep is visible immediately
         rather than after 'updatetime'.
@@ -299,8 +305,8 @@ All options must be set before the plugin is loaded.
           enddef
           simpleminimap#RegisterOverlay('lsp', LspDiagnostics)
 <
-        The categories are error, warning, info, delete, change, add, mark and
-        other; an unknown one degrades to "other".  When several entries -- from
+        The categories are error, warning, selection, info, delete, change,
+        add, mark and other; an unknown one degrades to "other".  When several entries -- from
         one provider or from several -- land on the same minimap row, the most
         severe category wins it.  A provider that throws is logged to
         |:SimpleMinimapLog| and skipped, never allowed to break a redraw.
@@ -461,6 +467,7 @@ All options must be set before the plugin is loaded.
 *SimpleMinimapCursor*       Source cursor range.  Defaults to Search.
 *SimpleMinimapSearch*       Rows containing search matches.  Defaults to
                             IncSearch.
+*SimpleMinimapSelection*    SimpleMulti selections. Defaults to VisualNOS.
 *SimpleMinimapSign*         Uncategorized source signs.  Defaults to
                             WarningMsg.
 *SimpleMinimapSignError*    Error-like signs.  Defaults to ErrorMsg.

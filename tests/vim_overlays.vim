@@ -51,13 +51,13 @@ function! s:RowFor(lnum) abort
 endfunction
 
 " ---------------------------------------------------------------------------
-" Defaults are unchanged: signs and search only.
+" The optional selection overlay is empty without a provider.
 " ---------------------------------------------------------------------------
-call assert_equal(['signs', 'search'], g:simpleminimap_overlays)
+call assert_equal(['signs', 'search', 'selections'], g:simpleminimap_overlays)
 call assert_true(simpleminimap#OverlayEnabled('signs'))
 call assert_true(simpleminimap#OverlayEnabled('search'))
 call assert_false(simpleminimap#OverlayEnabled('quickfix'))
-for s:name in ['signs', 'quickfix', 'loclist', 'marks', 'diff', 'search']
+for s:name in ['signs', 'selections', 'quickfix', 'loclist', 'marks', 'diff', 'search']
   call assert_true(index(simpleminimap#OverlayNames(), s:name) >= 0,
         \ s:name .. ' is a known overlay')
 endfor
@@ -68,6 +68,39 @@ call setqflist([{'bufnr': s:source_bufnr, 'lnum': 20, 'type': 'E', 'text': 'boom
 call simpleminimap#OnOverlaysChanged()
 call assert_equal([], s:Session().sign_rows,
       \ 'an overlay that is not enabled projects nothing')
+
+" Selection bursts share one repaint. A warning on the same row wins, and
+" asynchronous clearing restores the still-live selection underneath.
+let s:tmp = tempname()
+call mkdir(s:tmp .. '/autoload', 'p')
+call writefile(['function! simplemulti#SelectionLines(buf) abort',
+      \ '  call add(g:selection_calls, a:buf)',
+      \ '  return g:selection_lines', 'endfunction'], s:tmp .. '/autoload/simplemulti.vim')
+execute 'source ' .. fnameescape(s:tmp .. '/autoload/simplemulti.vim')
+call delete(s:tmp, 'rf')
+let g:selection_calls = []
+let g:selection_lines = [20, 120, 120]
+call win_gotoid(s:source_winid)
+for s:i in range(8)
+  doautocmd User SimpleMultiChanged
+endfor
+sleep 55m
+call assert_equal([s:source_bufnr], g:selection_calls)
+call assert_equal([s:RowFor(20), s:RowFor(120)], s:Session().sign_rows)
+call assert_equal('selection', s:Session().sign_categories[string(s:RowFor(20))])
+call sign_define('SimpleCCWarn', {'text': 'W'})
+call sign_place(1, 'selections', 'SimpleCCWarn', s:source_bufnr, {'lnum': 20})
+doautocmd User SimpleCCDiagnosticsChanged
+sleep 55m
+call assert_equal('warning', s:Session().sign_categories[string(s:RowFor(20))])
+call sign_unplace('selections')
+doautocmd User SimpleCCDiagnosticsChanged
+sleep 55m
+call assert_equal('selection', s:Session().sign_categories[string(s:RowFor(20))])
+let g:selection_lines = []
+doautocmd User SimpleMultiChanged
+sleep 55m
+call assert_equal([], s:Session().sign_rows)
 
 " ---------------------------------------------------------------------------
 " quickfix

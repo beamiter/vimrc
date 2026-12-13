@@ -20,6 +20,7 @@ SimpleMinimapCursor	simpleminimap.txt	/*SimpleMinimapCursor*
 SimpleMinimapMark	simpleminimap.txt	/*SimpleMinimapMark*
 SimpleMinimapNormal	simpleminimap.txt	/*SimpleMinimapNormal*
 SimpleMinimapSearch	simpleminimap.txt	/*SimpleMinimapSearch*
+SimpleMinimapSelection	simpleminimap.txt	/*SimpleMinimapSelection*
 SimpleMinimapShadeHigh	simpleminimap.txt	/*SimpleMinimapShadeHigh*
 SimpleMinimapShadeLow	simpleminimap.txt	/*SimpleMinimapShadeLow*
 SimpleMinimapShadeMid	simpleminimap.txt	/*SimpleMinimapShadeMid*

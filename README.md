@@ -29,6 +29,8 @@ SimpleMinimap 是一个面向 **Vim 9** 的右侧代码缩略图插件。它参�
 - 高亮当前编辑窗口的可见范围和光标所在的 minimap 行，并把 Git、LSP、
   lint 等插件放置的 Vim signs 聚合投影到概览中；signs 按名称自动分类为
   error/warning/info/git add/change/delete 并使用各自的高亮组，同一行取最高严重级。
+- 默认显示 SimpleMulti 选区。多条选区落在同一缩略行时只画一次，错误和警告优先显示。
+  SimpleCC 发布诊断后同步刷新标记。连续选择会合并刷新，无需重新渲染文件。
 - `hlsearch` 激活时把搜索匹配投影到 minimap（需要 Vim 9.1.0009+ 的
   `matchbufline()`，不满足时静默禁用）。
 - 跟随当前标签页最近进入的可编辑窗口（`buftype` 为空或 `acwrite`）；切换缓冲区、编辑、保存、改变 `tabstop` 或调整窗口大小时自动更新。
@@ -203,7 +205,7 @@ minimap 缓冲区内的按键：
 | `g:simpleminimap_side` | `'right'` | 新建 minimap 的位置：`'right'` 或 `'left'` |
 | `g:simpleminimap_daemon_path` | `''` | 后台可执行文件绝对路径；空值时自动查找 |
 | `g:simpleminimap_show_statusline` | `1` | 是否显示 minimap 状态栏标题 |
-| `g:simpleminimap_overlays` | `['signs', 'search']` | 哪些叠加层会画在渲染结果之上；内置名字为 `signs` / `search` / `quickfix` / `loclist` / `marks` / `diff`，也可以是 `simpleminimap#RegisterOverlay()` 注册的第三方名字 |
+| `g:simpleminimap_overlays` | `['signs', 'search', 'selections']` | 哪些叠加层会画在渲染结果之上；内置名字为 `signs` / `search` / `selections` / `quickfix` / `loclist` / `marks` / `diff`，也可以是 `simpleminimap#RegisterOverlay()` 注册的第三方名字 |
 | `g:simpleminimap_show_signs` | `1` | 是否把源缓冲区中的 Vim signs 聚合显示到 minimap |
 | `g:simpleminimap_show_search` | `1` | 是否把 `hlsearch` 匹配投影到 minimap（需要 `matchbufline()`）；按行区间扫描并在首个命中处停止，不再跳过大文件 |
 | `g:simpleminimap_incremental` | `1` | 是否按行区间缓存采样文本，并用 `listener_add()` 只失效被编辑触及的区间；设为 `0` 则每次渲染都重读整个 buffer |
@@ -261,6 +263,7 @@ let g:simpleminimap_set_default_mapping = 0
 | `SimpleMinimapNormal` | `Comment` | minimap 正文 |
 | `SimpleMinimapViewport` | `Visual` | 当前可见范围 |
 | `SimpleMinimapCursor` | `Search` | 光标所在范围 |
+| `SimpleMinimapSelection` | `VisualNOS` | SimpleMulti 多选区所在行 |
 | `SimpleMinimapSearch` | `IncSearch` | 搜索匹配所在范围 |
 | `SimpleMinimapSign` | `WarningMsg` | 未分类 sign 所在范围 |
 | `SimpleMinimapSignError` | `ErrorMsg` | error 类 sign |

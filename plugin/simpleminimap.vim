@@ -95,10 +95,10 @@ g:simpleminimap_ignore_filetypes = type(configured_ignored_filetypes) == v:t_lis
 # that calls simpleminimap#RegisterOverlay() registers after this file has run,
 # and dropping its name here would make the registry useless to everyone but
 # this plugin.
-var configured_overlays = get(g:, 'simpleminimap_overlays', ['signs', 'search'])
+var configured_overlays = get(g:, 'simpleminimap_overlays', ['signs', 'search', 'selections'])
 g:simpleminimap_overlays = type(configured_overlays) == v:t_list
   ? filter(copy(configured_overlays), (_, v) => type(v) == v:t_string && v !=# '')
-  : ['signs', 'search']
+  : ['signs', 'search', 'selections']
 
 command! SimpleMinimap simpleminimap#Toggle()
 command! SimpleMinimapOpen simpleminimap#Open()
@@ -173,6 +173,8 @@ augroup SimpleMinimap
   # for the next CursorHold would leave the previous result set on screen for
   # up to 'updatetime'.
   autocmd QuickFixCmdPost * try | call simpleminimap#OnOverlaysChanged() | catch | endtry
+  autocmd User SimpleMultiChanged call simpleminimap#QueueOverlay('selections', bufnr())
+  autocmd User SimpleCCDiagnosticsChanged call simpleminimap#QueueOverlay('signs', 0)
   autocmd WinClosed * try | call simpleminimap#OnWinClosed(str2nr(expand('<amatch>'))) | catch | endtry
   autocmd BufWipeout * try | call simpleminimap#OnBufferWipeout(str2nr(expand('<abuf>'))) | catch | endtry
   autocmd ColorScheme * try | call simpleminimap#OnColorScheme() | catch | endtry
