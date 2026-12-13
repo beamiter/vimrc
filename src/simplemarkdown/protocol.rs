@@ -106,6 +106,9 @@ pub enum Request {
         id: u64,
         #[serde(default)]
         lines: Vec<String>,
+        /// Explicit requests only. A fold refresh needs headings alone.
+        #[serde(default)]
+        tasks: bool,
     },
     /// Diagnostics for the document, answered with `lint_result`.  Carries no
     /// width and no options: nothing here depends on how the document would be
@@ -458,7 +461,12 @@ pub enum Event {
         edits: Vec<crate::format::Replacement>,
     },
     #[serde(rename = "outline_result")]
-    OutlineResult { id: u64, toc: Vec<OutlineEntry> },
+    OutlineResult {
+        id: u64,
+        toc: Vec<OutlineEntry>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tasks: Option<Vec<TaskEntry>>,
+    },
     #[serde(rename = "lint_result")]
     LintResult { id: u64, items: Vec<LintItem> },
     /// The answer to `serve`: where to point the browser.  `url` already has
@@ -485,6 +493,14 @@ pub enum Event {
     HtmlResult { id: u64, html: String },
     #[serde(rename = "error")]
     Error { id: u64, message: String },
+}
+
+/// A parsed task marker. Both source line and byte column are 1-based.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct TaskEntry {
+    pub src: usize,
+    pub col: usize,
+    pub checked: bool,
 }
 
 /// One heading, and the section it opens.

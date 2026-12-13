@@ -138,6 +138,7 @@ var last_patch_rows = -1
 # `:edit remote://…` whose text arrives asynchronously, so the jump waits for
 # the User SimpleRemoteBufferRead that says it has (see FollowHref).
 var pending_anchors: dict<string> = {}
+var pending_tasks = 0
 
 # ─────────────────────────── configuration ───────────────────────────
 #
@@ -2070,6 +2071,7 @@ enddef
 
 
 export def OnContextChanged()
+  CancelTasks()
   PruneSessions()
   var key = CurrentSessionKey()
   if key ==# ''
@@ -2442,7 +2444,7 @@ enddef
 # refusing a checkbox that merely appears later in ordinary prose.
 def TaskMarker(text: string): number
   return match(text,
-    '\C^\s*\%(\%([*+-]\|\d\+[.)]\|>\)\s\+\)*\zs\[[ xX]\]\ze\%(\s\|$\)')
+    '\C^\s*\%(\%([*+-]\|\d\+[.)]\)\s\+\|>\s*\)*\zs\[[ \txX]\]\ze\%(\s\|$\)')
 enddef
 
 
@@ -2478,6 +2480,157 @@ def SourceMapCurrent(session: dict<any>): bool
 enddef
 
 
+def CancelTasks()
+  if pending_tasks > 0
+    var id = pending_tasks
+    pending_tasks = 0
+    simplemarkdown#core#Cancel(id)
+    simplemarkdown#core#Send({type: 'cancel', id: id})
+  endif
+enddef
+
+
+# Only an explicit task command pays for collecting tasks. Keep the index for
+# the current revision so jumping to a row and toggling it takes one parse.
+def WithTasks(Done: func(dict<any>))
+  CancelTasks()
+  var buf = bufnr()
+  if !IsMarkdownBuffer(buf)
+    Warn('run this command in a Markdown source buffer.')
+    return
+  endif
+  var tick = b:changedtick
+  var cached = get(b:, 'simplemarkdown_tasks', {})
+  if get(cached, 'tick', -1) == tick
+    Done(cached)
+    return
+  endif
+  if !EnsureBackend() || ProtocolMismatch() != 0
+    Warn('the backend cannot list this document''s tasks.')
+    return
+  endif
+  var rebuild = 'task indexing needs an updated backend. Run ./install.sh, then :SimpleMarkdownRestart.'
+  if simplemarkdown#core#Ready() && !simplemarkdown#core#HasCap('outline_tasks')
+    Warn(rebuild)
+    return
+  endif
+  var winid = win_getid()
+  var pos = getcurpos()[1 : 3]
+  var id = NextId()
+  pending_tasks = id
+  var sent = simplemarkdown#core#Request({
+    type: 'outline', tasks: true, id: id, lines: getbufline(buf, 1, '$'),
+  }, (reply) => {
+    if pending_tasks != id
+      return
+    endif
+    pending_tasks = 0
+    if win_getid() != winid || bufnr() != buf || b:changedtick != tick
+        || pos != getcurpos()[1 : 3] || !IsMarkdownBuffer(buf)
+        || index(['n', 'c', 'ce', 'cv'], mode(1)) < 0 || getcmdtype() !=# ''
+      return
+    endif
+    if get(reply, '_failed', false) || get(reply, 'type', '') !=# 'outline_result'
+      Warn(get(reply, 'message', 'could not parse tasks.'))
+      return
+    endif
+    if type(get(reply, 'tasks', 0)) != v:t_list
+      Warn(rebuild)
+      return
+    endif
+    b:simplemarkdown_tasks = {tick: tick, entries: reply.tasks, toc: get(reply, 'toc', [])}
+    Done(b:simplemarkdown_tasks)
+  }, RENDER_TIMEOUT_MS)
+  if sent == 0
+    pending_tasks = 0
+    Warn('the backend is not running.')
+  endif
+enddef
+
+
+def ShowTasks(index: dict<any>, query: string, include_done: bool)
+  var items: list<dict<any>> = []
+  var current_heading = ''
+  var heading = 0
+  var open = 0
+  for task in index.entries
+    if !task.checked
+      open += 1
+    elseif !include_done
+      continue
+    endif
+    while heading < len(index.toc) && index.toc[heading].src <= task.src
+      current_heading = index.toc[heading].text
+      heading += 1
+    endwhile
+    var text = trim(strpart(getline(task.src), task.col + 2))
+    var label = printf('%s %s  %s  L%d', task.checked ? '[x]' : '[ ]',
+      strtrans(text), strtrans(current_heading), task.src)
+    add(items, {display: label, text: text, bufnr: bufnr(), changedtick: index.tick,
+      lnum: task.src, col: task.col})
+  endfor
+  if empty(items)
+    Say(empty(index.entries) ? 'no tasks in this document.' : 'all tasks complete.')
+    return
+  endif
+  simplefinder#Pick({title: printf('Tasks · %d/%d open', open, len(index.entries)),
+    query: query, items: items})
+enddef
+
+
+export def PickTask(query: string = '', include_done: bool = false)
+  if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
+    Warn('SimpleMarkdownPickTask requires SimpleFinder.')
+    return
+  endif
+  WithTasks((index) => ShowTasks(index, query, include_done))
+enddef
+
+
+def ToggleParsedTask(index: dict<any>)
+  for task in index.entries
+    if task.src == line('.')
+      UpdateTask(bufnr(), task.src, task.col - 1)
+      return
+    endif
+  endfor
+  Warn('source line is not a task item.')
+enddef
+
+
+# A rendered code sample can have a source line beginning with "- [ ]" too.
+# Wrapped continuations map back to the row carrying the actual marker.
+def RenderedTask(session: dict<any>, src: number): bool
+  var row = get(session.row_for_src, src, 0)
+  if row > 0 && get(session.src_map, row - 1, 0) == src
+    for prop in prop_list(row, {bufnr: session.bufnr})
+      if prop.type ==# PropType('Task') || prop.type ==# PropType('TaskDone')
+        return true
+      endif
+    endfor
+  endif
+  return false
+enddef
+
+
+# A second source-side toggle can arrive before the first edit is rendered.
+# Keep that synchronous for a known task with unchanged Markdown context.
+# The retained source is bounded by the existing incremental-render limits.
+# Unknown rows, indented code and edits above the marker need a new parse.
+def KnownSourceTask(session: dict<any>, src: number): bool
+  var base = get(session, 'input_base', {})
+  if get(base, 'bufnr', 0) != bufnr() || src > len(base.lines)
+      || !RenderedTask(session, src)
+    return false
+  endif
+  var source = getline(src)
+  if source !~# '^ \{0,3}\%(> \?\)*\%([-+*]\|\d\{1,9}[.)]\) \{1,4}\[[ \txX]\]\%(\s\|$\)'
+    return false
+  endif
+  return src == 1 || base.lines[: src - 2] ==# getline(1, src - 1)
+enddef
+
+
 # Toggle a source checkbox from either side of the preview. Preview rows use
 # their exact source mapping rather than the nearest-row fallback: generated
 # task-progress rows deliberately have source 0 and must never toggle the last
@@ -2485,7 +2638,8 @@ enddef
 export def ToggleTask()
   var key = CurrentPreviewSession()
   if key ==# '' || !has_key(sessions, key)
-    Warn('no preview session in this tab page.')
+      || (win_getid() != sessions[key].winid && bufnr() != sessions[key].src_bufnr)
+    WithTasks(ToggleParsedTask)
     return
   endif
   var session = sessions[key]
@@ -2500,30 +2654,43 @@ export def ToggleTask()
     src = row >= 0 && row < len(session.src_map) ? session.src_map[row] : 0
   elseif bufnr('%') == session.src_bufnr
     src = line('.')
+    if !SourceMapCurrent(session) && !KnownSourceTask(session, src)
+      WithTasks(ToggleParsedTask)
+      return
+    endif
   endif
   if src <= 0
     Warn('no task on this preview row.')
     return
   endif
-  if !getbufvar(session.src_bufnr, '&modifiable')
-    Warn('source buffer is not modifiable.')
-    return
-  endif
-  var source = get(getbufline(session.src_bufnr, src), 0, '')
-  var marker = TaskMarker(source)
-  if marker < 0
+  if SourceMapCurrent(session) && !RenderedTask(session, src)
     Warn('source line is not a task item.')
     return
   endif
-  var checked = source[marker + 1] !=# ' '
+  var source = get(getbufline(session.src_bufnr, src), 0, '')
+  UpdateTask(session.src_bufnr, src, TaskMarker(source))
+enddef
+
+
+def UpdateTask(buf: number, src: number, marker: number)
+  if !getbufvar(buf, '&modifiable')
+    Warn('source buffer is not modifiable.')
+    return
+  endif
+  var source = get(getbufline(buf, src), 0, '')
+  if marker < 0 || strpart(source, marker, 3) !~# '^\[[ \txX]\]$'
+    Warn('source line is not a task item.')
+    return
+  endif
+  var checked = source[marker + 1] =~# '[xX]'
   var replacement = checked ? ' ' : 'x'
   var updated = strpart(source, 0, marker + 1) .. replacement
         \ .. strpart(source, marker + 2)
-  if setbufline(session.src_bufnr, src, updated) != 0
+  if setbufline(buf, src, updated) != 0
     Warn('could not update the source buffer.')
     return
   endif
-  ScheduleSourceSessions(session.src_bufnr, 0)
+  ScheduleSourceSessions(buf, 0)
   echo '[SimpleMarkdown] task ' .. (checked ? 'unchecked' : 'checked')
 enddef
 

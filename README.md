@@ -88,6 +88,8 @@ own documentation never replaces a working one.
 :SimpleMarkdownRefresh!  " refresh every open preview
 :SimpleMarkdownFocus     " jump into it
 :SimpleMarkdownToc       " headings, in a popup
+:SimpleMarkdownPickTask  " search open tasks in the source with SimpleFinder
+:SimpleMarkdownPickTask! release  " include completed tasks, filter for release
 :SimpleMarkdownToggleTask " toggle the task under either cursor
 :SimpleMarkdownFollow    " follow the link under the cursor, source side too
 :SimpleMarkdownFormatTable " realign the table the cursor is in
@@ -154,6 +156,14 @@ every save, silently.
 pick. With no preview open it asks the daemon for just the outline instead of
 splitting the window and starting a render — asking what is in a document
 should not open one. `]]`/`[[` move between headings in the source buffer too.
+
+Run `:SimpleMarkdownPickTask [query]` in a Markdown source buffer to search
+unfinished tasks by text or heading. Add `!` to include checked items. Press
+Enter to jump to the checkbox, then `:SimpleMarkdownToggleTask` to change it
+with one undo step. The index comes from the current buffer, so unsaved tasks
+appear and examples in code blocks stay out. Only the picker needs SimpleFinder.
+Both commands work without opening a preview. Rebuild the daemon with
+`./install.sh` after upgrading, then run `:SimpleMarkdownRestart`.
 
 Set `g:simplemarkdown_folding` to fold the source by heading, with the fold
 levels coming from the same parse. Every Markdown foldexpr in the wild is a

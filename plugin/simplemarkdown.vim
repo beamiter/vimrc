@@ -37,6 +37,7 @@ command! -bang SimpleMarkdownClose simplemarkdown#Close(<bang>0 ? true : false)
 command! -bang SimpleMarkdownRefresh simplemarkdown#Refresh(<bang>0 ? true : false)
 command! SimpleMarkdownFocus simplemarkdown#Focus()
 command! SimpleMarkdownToc simplemarkdown#Toc()
+command! -bang -nargs=* SimpleMarkdownPickTask simplemarkdown#PickTask(<q-args>, <bang>0 ? true : false)
 command! SimpleMarkdownToggleTask simplemarkdown#ToggleTask()
 command! SimpleMarkdownFollow simplemarkdown#FollowUnderCursor()
 command! SimpleMarkdownFormatTable simplemarkdown#FormatTable()
@@ -66,6 +67,7 @@ command! SimpleMarkdownExternalStatic simplemarkdown#external#Static()
 nnoremap <silent> <Plug>(simplemarkdown-toggle) <Cmd>SimpleMarkdown<CR>
 nnoremap <silent> <Plug>(simplemarkdown-focus) <Cmd>SimpleMarkdownFocus<CR>
 nnoremap <silent> <Plug>(simplemarkdown-toc) <Cmd>SimpleMarkdownToc<CR>
+nnoremap <silent> <Plug>(simplemarkdown-pick-task) <Cmd>SimpleMarkdownPickTask<CR>
 nnoremap <silent> <Plug>(simplemarkdown-toggle-task) <Cmd>SimpleMarkdownToggleTask<CR>
 nnoremap <silent> <Plug>(simplemarkdown-follow) <Cmd>SimpleMarkdownFollow<CR>
 nnoremap <silent> <Plug>(simplemarkdown-format-table) <Cmd>SimpleMarkdownFormatTable<CR>

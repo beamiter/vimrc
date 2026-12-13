@@ -13,12 +13,17 @@
 //! level or shallower, which is a question about the whole document and cannot
 //! be answered one heading at a time.  It is also exactly a fold range.
 
-use crate::protocol::OutlineEntry;
+use crate::protocol::{OutlineEntry, TaskEntry};
 use crate::render::unique_anchor;
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 use std::collections::HashMap;
 
+#[cfg(test)]
 pub fn outline(lines: &[String]) -> Vec<OutlineEntry> {
+    walk(lines, None)
+}
+
+pub fn walk(lines: &[String], mut tasks: Option<&mut Vec<TaskEntry>>) -> Vec<OutlineEntry> {
     let source = lines.join("\n");
     let md = crate::md::options(false);
 
@@ -32,6 +37,21 @@ pub fn outline(lines: &[String]) -> Vec<OutlineEntry> {
 
     for (event, range) in Parser::new_ext(&source, md).into_offset_iter() {
         match event {
+            Event::TaskListMarker(checked) => {
+                if let Some(items) = tasks.as_mut() {
+                    // The marker event can start on padding before the '['.
+                    let Some(padding) = source[range.clone()].find('[') else {
+                        continue;
+                    };
+                    let offset = range.start + padding;
+                    let src = line_of(offset);
+                    items.push(TaskEntry {
+                        src,
+                        col: offset - starts[src - 1] + 1,
+                        checked,
+                    });
+                }
+            }
             Event::Start(Tag::Heading { level, .. }) => {
                 collecting = Some((level_of(level), range.start, String::new()));
             }
@@ -99,6 +119,20 @@ mod tests {
 
     fn lines(text: &str) -> Vec<String> {
         text.lines().map(str::to_string).collect()
+    }
+
+    #[test]
+    fn task_positions_come_from_the_parser() {
+        let source = lines(
+            "---\n- [ ] metadata\n---\n# 明天\n\n- [ ] 计划 🐱\n  - [X] child\n\n> 1. [x] quote\n\n```md\n- [ ] code\n```\n\n    - [x] indented code\n\n[ ] prose\n",
+        );
+        let mut tasks = Vec::new();
+        assert_eq!(walk(&source, Some(&mut tasks)), outline(&source));
+        let marks: Vec<_> = tasks.iter().map(|t| (t.src, t.col, t.checked)).collect();
+        assert_eq!(marks, vec![(6, 3, false), (7, 5, true), (9, 6, true)]);
+        for task in tasks {
+            assert_eq!(source[task.src - 1].as_bytes()[task.col - 1], b'[');
+        }
     }
 
     #[test]

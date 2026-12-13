@@ -236,6 +236,11 @@ test-lint: build
 test-outline: build
 	vim -Nu NONE -n -i NONE -es -S tests/vim_outline.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_preview_toc.vim
+	vim -Nu NONE -n -i NONE -es -S tests/vim_tasks.vim
+
+.PHONY: vim-finder
+vim-finder: build
+	SIMPLEMARKDOWN_TEST_FINDER=1 vim -Nu NONE -n -i NONE -es -S tests/vim_tasks.vim
 
 # Version skew: a plugin updated without its daemon rebuilt.  `check-protocol`
 # above proves the three declarations agree; this proves what happens when they

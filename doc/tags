@@ -13,6 +13,7 @@
 :SimpleMarkdownLint	simplemarkdown.txt	/*:SimpleMarkdownLint*
 :SimpleMarkdownLog	simplemarkdown.txt	/*:SimpleMarkdownLog*
 :SimpleMarkdownOpen	simplemarkdown.txt	/*:SimpleMarkdownOpen*
+:SimpleMarkdownPickTask	simplemarkdown.txt	/*:SimpleMarkdownPickTask*
 :SimpleMarkdownPromote	simplemarkdown.txt	/*:SimpleMarkdownPromote*
 :SimpleMarkdownRefresh	simplemarkdown.txt	/*:SimpleMarkdownRefresh*
 :SimpleMarkdownRenumber	simplemarkdown.txt	/*:SimpleMarkdownRenumber*

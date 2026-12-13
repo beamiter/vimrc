@@ -6,6 +6,13 @@ All notable changes to this project are documented here.  The format follows
 
 ## [Unreleased]
 
+### Task navigation
+
+- `:SimpleMarkdownPickTask[!] [query]` searches open or all tasks in the source
+  with SimpleFinder. The optional task index shares the outline parser.
+- `:SimpleMarkdownToggleTask` now works without a preview. Current rendered
+  code samples are protected from accidental task edits.
+
 ### Heading anchor collision fix
 
 - Reserve generated heading IDs as well as literal slugs. Repeated `Notes`

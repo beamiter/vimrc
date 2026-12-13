@@ -108,6 +108,16 @@ second one.
                         what is in a document does not open a window.  Falls
                         back to the location list when +popupwin is missing.
 
+                                                    *:SimpleMarkdownPickTask*
+:SimpleMarkdownPickTask[!] [query]
+                        Search open tasks in the current Markdown source by
+                        task text and heading. Add ! for completed tasks too.
+                        Requires SimpleFinder. The parser sees unsaved edits
+                        and ignores code samples. Enter jumps to the marker.
+                        Changed buffers invalidate the picker, even on resume.
+                        Rebuild the daemon after upgrading with ./install.sh
+                        and run |:SimpleMarkdownRestart|.
+
                                                   *:SimpleMarkdownToggleTask*
 :SimpleMarkdownToggleTask
                         Check or uncheck the task under the cursor. From the
@@ -117,7 +127,11 @@ second one.
                         preview map is valid only for the exact source revision
                         it rendered: a stale action is refused and immediately
                         refreshed. Every tab previewing that source refreshes
-                        after the edit.
+                        after the edit. Without a preview, or after a change
+                        to the surrounding Markdown, the parser checks the
+                        task asynchronously unless a fresh task index is
+                        available. Moving the cursor, changing windows or
+                        editing the source discards an outstanding answer.
 
                                                         *:SimpleMarkdownFollow*
 :SimpleMarkdownFollow   Follow the link under the cursor.  In the preview that
@@ -356,6 +370,7 @@ Plugs, for your own bindings: >
     <Plug>(simplemarkdown-toggle)
     <Plug>(simplemarkdown-focus)
     <Plug>(simplemarkdown-toc)
+    <Plug>(simplemarkdown-pick-task)
     <Plug>(simplemarkdown-toggle-task)
     <Plug>(simplemarkdown-follow)
     <Plug>(simplemarkdown-format-table)

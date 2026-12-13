@@ -72,6 +72,7 @@ fn capabilities() -> BTreeMap<&'static str, bool> {
         ("edit", true),
         ("lint", true),
         ("outline", true),
+        ("outline_tasks", true),
         ("serve", true),
         ("html", true),
     ])
@@ -284,16 +285,21 @@ impl EventTx {
     }
 }
 
-async fn walk_outline(id: u64, lines: Vec<String>, cancelled: Cancelled, tx: EventTx) {
+async fn walk_outline(id: u64, lines: Vec<String>, tasks: bool, cancelled: Cancelled, tx: EventTx) {
     if cancelled.lock().await.remove(&id) {
         return;
     }
-    let walked = tokio::task::spawn_blocking(move || outline::outline(&lines)).await;
+    let walked = tokio::task::spawn_blocking(move || {
+        let mut items = tasks.then(Vec::new);
+        let toc = outline::walk(&lines, items.as_mut());
+        (toc, items)
+    })
+    .await;
     if cancelled.lock().await.remove(&id) {
         return;
     }
     let event = match walked {
-        Ok(toc) => Event::OutlineResult { id, toc },
+        Ok((toc, tasks)) => Event::OutlineResult { id, toc, tasks },
         Err(error) => Event::Error {
             id,
             message: format!("outline failed: {error}"),
@@ -634,8 +640,14 @@ async fn serve() -> std::io::Result<()> {
             Request::Forget { session } => {
                 sessions.lock().await.remove(&session);
             }
-            Request::Outline { id, lines } => {
-                tokio::spawn(walk_outline(id, lines, cancelled.clone(), out_tx.clone()));
+            Request::Outline { id, lines, tasks } => {
+                tokio::spawn(walk_outline(
+                    id,
+                    lines,
+                    tasks,
+                    cancelled.clone(),
+                    out_tx.clone(),
+                ));
             }
             Request::Lint { id, lines } => {
                 let tx = out_tx.clone();
@@ -895,7 +907,7 @@ async fn serve() -> std::io::Result<()> {
                                 sessions.remove(&evict);
                             }
                             if snapshot.is_some()
-                                && !sessions.get(&key).is_some_and(|view| view.source.is_some())
+                                && sessions.get(&key).is_none_or(|view| view.source.is_none())
                                 && sessions
                                     .values()
                                     .filter(|view| view.source.is_some())
@@ -1941,7 +1953,13 @@ mod tests {
         // document this size takes hundreds of milliseconds to walk, against
         // the 50ms below, and the margin only grows on a slower machine.
         let lines: Vec<String> = (0..500_000).map(|n| format!("# heading {n}")).collect();
-        let walking = tokio::spawn(walk_outline(7, lines, cancelled.clone(), EventTx::new(tx)));
+        let walking = tokio::spawn(walk_outline(
+            7,
+            lines,
+            false,
+            cancelled.clone(),
+            EventTx::new(tx),
+        ));
 
         // By now the first check has certainly run — it is a lock acquired
         // microseconds after the spawn — so this is the second one or nothing.
