@@ -13,6 +13,10 @@ Tab to complete a name. The report uses the last applied snapshot and performs
 no network reads. Use `:SimpleEditorConfigReload` to read changes on disk.
 The optional mapping target is `<Plug>(simpleeditorconfig-explain)`.
 
+Saving a local `.editorconfig` refreshes settings for loaded files below
+its directory. After an external change, run `:SimpleEditorConfigReloadAll`
+to reapply local and remote settings without reloading buffer text.
+
 ## SimpleRemote workspaces
 
 Everything below is feature-detected: without SimpleRemote the plugin is a

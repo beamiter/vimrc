@@ -16,6 +16,7 @@ g:simpleeditorconfig_enable = get(g:, 'simpleeditorconfig_enable', 1)
 g:simpleeditorconfig_remote = get(g:, 'simpleeditorconfig_remote', 1)
 g:simpleeditorconfig_verbose = get(g:, 'simpleeditorconfig_verbose', 0)
 
+command! SimpleEditorConfigReloadAll simpleeditorconfig#ReloadAll()
 command! SimpleEditorConfigReload simpleeditorconfig#Reload(bufnr())
 command! SimpleEditorConfigInfo simpleeditorconfig#Info()
 command! -nargs=? -complete=customlist,simpleeditorconfig#CompleteProperty

@@ -12,6 +12,13 @@ simpleeditorconfig#Trace([property])
         Return detached rows with key, value, pattern, path, lnum and status.
         Unavailable or stale remote bindings return an empty list.
 
+                                              *:SimpleEditorConfigReloadAll*
+:SimpleEditorConfigReloadAll
+        Clear both caches and reapply settings to loaded named buffers.
+        Saving a local .editorconfig automatically refreshes local buffers
+        under its directory, including hidden buffers. Neither operation
+        reloads file contents or discards unsaved edits.
+
 :SimpleEditorConfigReload   Re-read configuration for the current buffer.
                             Cached local and remote .editorconfig answers are
                             dropped first, including local replacements that

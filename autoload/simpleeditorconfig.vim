@@ -1262,10 +1262,41 @@ export def OnRemoteFilesChanged()
   RefreshRemotePaths(paths, ws)
 enddef
 
+def RefreshLoaded(root: string = '')
+  for info in getbufinfo({bufloaded: 1})
+    if empty(info.name) || index(['', 'acwrite'], getbufvar(info.bufnr, '&buftype')) < 0
+      continue
+    endif
+    if !empty(root) && (!empty(getbufvar(info.bufnr, 'vimrc_remote', {}))
+        || info.name =~# '^\a[[:alnum:]+.-]*://' || !UnderRoot(resolve(info.name), root))
+      continue
+    endif
+    Apply(info.bufnr)
+  endfor
+enddef
+
+export def ReloadAll()
+  s_parsed = {}
+  ForgetRemote()
+  RefreshLoaded()
+enddef
+
 # BufWritePost: associate the saved config with the actual buffer connection,
 # then invalidate only that path and re-apply to its affected loaded files.
 export def AfterWrite()
   var remote: any = get(b:, 'vimrc_remote', {})
+  if empty(remote)
+    if expand('%:t') ==# '.editorconfig' && &l:buftype ==# ''
+        && bufname() !~# '^\a[[:alnum:]+.-]*://' && Flag('simpleeditorconfig_enable', true)
+      var root = resolve(expand('%:p:h'))
+      var file = root .. '/.editorconfig'
+      if has_key(s_parsed, file)
+        remove(s_parsed, file)
+      endif
+      RefreshLoaded(root)
+    endif
+    return
+  endif
   var path: any = type(remote) == v:t_dict ? get(remote, 'path', '') : ''
   var ws = Workspace()
   if type(path) == v:t_string && stridx(path, '/') == 0
