@@ -196,7 +196,8 @@ These are not a React/Vite end-to-end or macOS verification claim.
 
 These explicit commands launch **ffplay in a separate graphical window**, not a
 Vim split or terminal-native image/video renderer. No media is launched on file
-open/save. Without a path they use the saved current buffer; otherwise the whole
+open/save. Without a path they use the selected file in SimpleTree or the
+saved file in the current buffer. If a path is given, the whole
 argument is a literal filename (spaces allowed, no quotes, shell expansion or
 `%` expansion). The typed API also accepts literal paths:
 `call simplepreview_media#Preview('image', '/home/me/photo with spaces.png')`.

@@ -62,6 +62,20 @@ try
   assert_equal(file, simplepreview_media#Status().path)
   SimplePreviewMediaStop
   WaitExit()
+  mkdir(Temp .. '/autoload')
+  var stub = Temp .. '/autoload/simpletree.vim'
+  writefile(['function! simpletree#ExternalSelectedNode()', '  return g:node', 'endfunction'], stub)
+  execute 'source ' .. fnameescape(stub)
+  new
+  setlocal buftype=nofile filetype=simpletree
+  g:node = {is_dir: true, path: Temp}
+  Throws('SimplePreviewImage', 'choose a media file')
+  g:node = {is_dir: false, path: file}
+  SimplePreviewImage
+  assert_equal(file, simplepreview_media#Status().path)
+  SimplePreviewMediaStop
+  WaitExit()
+  close
   for ext in ['m3u', 'svg', 'desktop', 'txt']
     var rejected = Temp .. '/bad.' .. ext
     writefile(['bad'], rejected)

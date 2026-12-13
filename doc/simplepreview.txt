@@ -102,7 +102,9 @@ MEDIA                                               *simplepreview-media*
 :SimplePreviewImage [literal path]                   *:SimplePreviewImage*
 :SimplePreviewVideo [literal path]                   *:SimplePreviewVideo*
     Explicit external ffplay window, NOT inline terminal/Vim playback. Default
-    is the current saved local buffer. Spaces are literal; do not shell-quote
+    is the saved local file or the file selected in SimpleTree.
+    Explicit paths take priority.                   *simplepreview-tree*
+    Spaces are literal. Do not shell-quote the filename
     or expand %. For arbitrary paths use simplepreview_media#Preview(kind, path).
     Images: png/jpg/jpeg/webp/bmp. Video: mp4/m4v/mov/mkv/webm/avi.
     Requires ffplay, Python and POSIX plus a graphical display. No installation

@@ -45,7 +45,13 @@ export def Preview(media_kind: string, path: string = '')
     throw 'SimplePreview: media requires POSIX, Python 3 and ffplay; install dependencies yourself'
   endif
   var name = path
-  if empty(name)
+  if empty(name) && &l:filetype ==# 'simpletree' && exists('*simpletree#ExternalSelectedNode')
+    var node = simpletree#ExternalSelectedNode()
+    if empty(get(node, 'path', '')) || get(node, 'is_dir', true)
+      throw 'SimplePreview: choose a media file in SimpleTree'
+    endif
+    name = node.path
+  elseif empty(name)
     if &buftype != '' || empty(bufname())
       throw 'SimplePreview: choose a saved local media file'
     endif
