@@ -5,6 +5,7 @@
 :SimpleMinimapHealth	simpleminimap.txt	/*:SimpleMinimapHealth*
 :SimpleMinimapLog	simpleminimap.txt	/*:SimpleMinimapLog*
 :SimpleMinimapOpen	simpleminimap.txt	/*:SimpleMinimapOpen*
+:SimpleMinimapOverlay	simpleminimap.txt	/*:SimpleMinimapOverlay*
 :SimpleMinimapPin	simpleminimap.txt	/*:SimpleMinimapPin*
 :SimpleMinimapRefresh	simpleminimap.txt	/*:SimpleMinimapRefresh*
 :SimpleMinimapResize	simpleminimap.txt	/*:SimpleMinimapResize*

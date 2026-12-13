@@ -4,6 +4,7 @@ All notable changes to SimpleMinimap are documented here.
 
 ## Unreleased
 
+- 新增 `:SimpleMinimapOverlay {名称}`，可即时切换内置和自定义叠加层。
 - 默认在小地图标出 SimpleMulti 的选区行，诊断错误和警告优先。
   已自定义叠加层列表的用户可添加 `selections` 启用。
 - 选区或 SimpleCC 诊断变化时合并刷新标记，复用已有的缩略图。

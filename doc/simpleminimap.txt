@@ -77,6 +77,13 @@ Both values must be 1.
         background tab sessions change together and newly opened sessions use
         the same width. With no argument, report the configured width.
 
+                                                     *:SimpleMinimapOverlay*
+:SimpleMinimapOverlay {name}
+        Toggle an overlay in all open minimaps and for future sessions.
+        Complete names with Tab, including registered providers. For example,
+        :SimpleMinimapOverlay quickfix shows or hides quickfix markers.
+        Provider-specific settings such as g:simpleminimap_show_signs apply.
+
 :SimpleMinimapStyle [style]                           *:SimpleMinimapStyle*
         Set "braille", "blocks" or "ascii" and redraw all sessions.  With
         no argument, cycle to the next style.

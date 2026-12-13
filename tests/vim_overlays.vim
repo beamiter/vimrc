@@ -105,6 +105,17 @@ call assert_equal([], s:Session().sign_rows)
 " ---------------------------------------------------------------------------
 " quickfix
 " ---------------------------------------------------------------------------
+call assert_equal(['quickfix'], getcompletion('SimpleMinimapOverlay qui', 'cmdline'))
+SimpleMinimapOverlay quickfix
+call assert_true(simpleminimap#OverlayEnabled('quickfix'))
+SimpleMinimapOverlay quickfix
+call assert_false(simpleminimap#OverlayEnabled('quickfix'))
+SimpleMinimapOverlay unknown
+call assert_false(simpleminimap#OverlayEnabled('unknown'))
+SimpleMinimapOverlay search
+call assert_false(simpleminimap#OverlayEnabled('search'))
+SimpleMinimapOverlay search
+call assert_true(simpleminimap#OverlayEnabled('search'))
 let g:simpleminimap_overlays = ['signs', 'search', 'quickfix']
 call setqflist([
       \ {'bufnr': s:source_bufnr, 'lnum': 20, 'type': 'E', 'text': 'error'},

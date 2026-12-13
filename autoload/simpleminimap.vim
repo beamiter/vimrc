@@ -2020,6 +2020,35 @@ export def OverlayEnabled(name: string): bool
 enddef
 
 
+export def CompleteOverlay(lead: string, _line: string, _pos: number): list<string>
+  return filter(OverlayNames(), (_, name) => stridx(name, lead) == 0)
+enddef
+
+
+export def ToggleOverlay(name: string)
+  if index(OverlayNames(), name) < 0
+    echo '[SimpleMinimap] Unknown overlay: ' .. name
+    return
+  endif
+  var enabled = OverlayEnabled(name)
+  var names = copy(ConfiguredOverlays())
+  if enabled
+    filter(names, (_, item) => item !=# name)
+  else
+    add(names, name)
+  endif
+  g:simpleminimap_overlays = names
+  if name ==# 'search'
+    for key in keys(sessions)
+      UpdateSearch(key, true)
+    endfor
+  else
+    OnOverlaysChanged()
+  endif
+  echo '[SimpleMinimap] ' .. name .. (enabled ? ' off' : ' on')
+enddef
+
+
 def SignsOverlay(context: dict<any>): list<dict<any>>
   # Kept as a separate switch from the overlay list: turning signs off is the
   # documented meaning of this option and predates the registry.
