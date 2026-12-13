@@ -125,10 +125,9 @@ assert_equal([], YankProps(1),
   'undo restored an expired yank highlight with no timer to clear it')
 bwipe!
 
-# Characterwise yank marks identify the first byte of the final character,
-# not its last byte.  Include the whole character and its composing marks.
+# Cover both exclusive operator and inclusive Visual endpoints.
 new
-for ending in ['中', 'α', '😀', 'e' .. nr2char(0x301)]
+for ending in ['A', '中', 'α', '😀', 'e' .. nr2char(0x301)]
   setline(1, ending .. 'tail')
   normal! gg0yl
   assert_equal(ending, getreg('"'))

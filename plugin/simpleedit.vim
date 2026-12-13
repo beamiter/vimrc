@@ -18,6 +18,19 @@ g:simpleedit_unicode_filetypes = get(g:, 'simpleedit_unicode_filetypes', ['julia
 
 command! SimpleEditHealth simpleedit#Health()
 command! SimpleEditClearYank simpleedit#ClearYank(bufnr())
+command! -range -nargs=? SimpleEditMoveUp simpleedit#lines#Shift(-1, false, <line1>, <line2>, <q-args>)
+command! -range -nargs=? SimpleEditMoveDown simpleedit#lines#Shift(1, false, <line1>, <line2>, <q-args>)
+command! -range SimpleEditDuplicateUp simpleedit#lines#Shift(-1, true, <line1>, <line2>)
+command! -range SimpleEditDuplicateDown simpleedit#lines#Shift(1, true, <line1>, <line2>)
+
+nnoremap <silent> <Plug>(simpleedit-move-up) <ScriptCmd>simpleedit#lines#Shift(-1, false, 0, 0, string(v:count1))<CR>
+nnoremap <silent> <Plug>(simpleedit-move-down) <ScriptCmd>simpleedit#lines#Shift(1, false, 0, 0, string(v:count1))<CR>
+nnoremap <silent> <Plug>(simpleedit-duplicate-up) <ScriptCmd>simpleedit#lines#Shift(-1, true)<CR>
+nnoremap <silent> <Plug>(simpleedit-duplicate-down) <ScriptCmd>simpleedit#lines#Shift(1, true)<CR>
+xnoremap <silent> <Plug>(simpleedit-move-up) <ScriptCmd>simpleedit#lines#Shift(-1, false, 0, 0, string(v:count1))<CR>
+xnoremap <silent> <Plug>(simpleedit-move-down) <ScriptCmd>simpleedit#lines#Shift(1, false, 0, 0, string(v:count1))<CR>
+xnoremap <silent> <Plug>(simpleedit-duplicate-up) <ScriptCmd>simpleedit#lines#Shift(-1, true)<CR>
+xnoremap <silent> <Plug>(simpleedit-duplicate-down) <ScriptCmd>simpleedit#lines#Shift(1, true)<CR>
 
 highlight default SimpleEditYank cterm=reverse gui=reverse
 simpleedit#Setup()

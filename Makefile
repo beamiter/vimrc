@@ -1,6 +1,9 @@
-.PHONY: check defcompile test regressions visual unicode
+.PHONY: check defcompile test regressions visual unicode lines
 
-check: defcompile test regressions visual unicode
+check: defcompile test regressions visual unicode lines
+
+lines:
+	vim -N -u NONE -n -i NONE -es -S tests/lines.vim
 
 defcompile:
 	vim -N -u NONE -n -i NONE -es -S tests/defcompile.vim

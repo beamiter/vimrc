@@ -142,8 +142,8 @@ def AddYankBlockLine(buf: number, lnum: number, left: number, right: number)
     end_col - start_col + max([1, strlen(end_char)]))
 enddef
 
-# Characterwise operator marks can point at the first byte of the final
-# character (for example `yl` on 中).  Properties use byte lengths, so extend
+# Outside TextYankPost a characterwise mark can point at the first byte of
+# the final character. Properties use byte lengths, so extend
 # that endpoint through the character and any attached composing marks.
 # Keep stale endpoints past EOL clamped to the surviving text.
 def YankEndColumn(text: string, col: number): number
@@ -223,6 +223,12 @@ export def HighlightYank()
     return
   endif
   var regtype = get(v:event, 'regtype', '')
+  # For an exclusive motion like yl, '] can mark the next character. For
+  # inclusive motions it can point inside a multibyte character. The event
+  # carries the exact copied bytes for either convention.
+  var contents = get(v:event, 'regcontents', [])
+  var end_bytes = regtype ==# 'v' && len(contents) == last[1] - first[1] + 1
+    ? strlen(contents[-1]) : -1
   var texts = getbufline(buf, first[1], last_lnum)
   for index in range(len(texts))
     var lnum = first[1] + index
@@ -243,12 +249,14 @@ export def HighlightYank()
       endif
       AddYankBlockLine(buf, lnum, left, left + width - 1)
     elseif first[1] == last[1]
-      var last_col = YankEndColumn(text, last[2])
+      var last_col = end_bytes >= 0 ? min([strlen(text), first[2] - 1 + end_bytes])
+        : YankEndColumn(text, last[2])
       AddYankLine(buf, lnum, first[2], max([0, last_col - first[2] + 1]))
     elseif lnum == first[1]
       AddYankLine(buf, lnum, first[2], max([0, strlen(text) - first[2] + 1]))
     elseif lnum == last[1]
-      AddYankLine(buf, lnum, 1, YankEndColumn(text, last[2]))
+      var last_col = end_bytes >= 0 ? min([strlen(text), end_bytes]) : YankEndColumn(text, last[2])
+      AddYankLine(buf, lnum, 1, last_col)
     else
       AddYankLine(buf, lnum, 1, max([1, strlen(text)]))
     endif
