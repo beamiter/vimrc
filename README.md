@@ -19,6 +19,10 @@ Commands: `:SimpleTerminalNew[!] [cmd]`, `:SimpleTerminalToggle`,
 `:SimpleTerminalKill`, `:[range]SimpleTerminalSend [text]`,
 `:SimpleTerminalList`, `:SimpleTerminalPick [query]`, `:SimpleTerminalHealth`.
 
+Run `:SimpleTerminalQuickfix` to parse a local terminal's retained output
+with Vim's `errorformat`. Paths are relative to the launch directory.
+Use `:cnext` to visit the reported locations. No matches leave quickfix intact.
+
 With SimpleFinder installed, `:SimpleTerminalPick @tests` searches existing
 shells by alias, name, buffer number, target or directory. The preview shows
 session metadata only. Enter shows the selected shell. Escape leaves the

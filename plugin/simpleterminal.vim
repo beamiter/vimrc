@@ -68,6 +68,8 @@ command! -nargs=1 -complete=customlist,simpleterminal#Complete SimpleTerminalSel
 command! -nargs=? SimpleTerminalAlias simpleterminal#SetAlias(<q-args>)
 command! SimpleTerminalKill simpleterminal#Kill()
 command! -range=0 -nargs=? SimpleTerminalSend simpleterminal#SendRange(<count>, <line1>, <line2>, <q-args>)
+command! SimpleTerminalQuickfix simpleterminal#Quickfix()
+nnoremap <silent> <Plug>(simpleterminal-quickfix) <Cmd>SimpleTerminalQuickfix<CR>
 command! SimpleTerminalList simpleterminal#List()
 command! -nargs=* SimpleTerminalPick simpleterminal#Pick(<q-args>)
 command! SimpleTerminalHealth simpleterminal#Health()

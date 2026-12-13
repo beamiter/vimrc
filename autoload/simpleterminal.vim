@@ -432,6 +432,7 @@ def Start(argument: string, local: bool): number
     bufnr: buf,
     name: get(spec, 'name', 'terminal-' .. buf),
     cwd: cwd,
+    launch_dir: empty(cwd) ? getcwd() : fnamemodify(cwd, ':p'),
     remote: remote,
     workspace: workspace,
     detached: false,
@@ -855,6 +856,61 @@ export def List()
       empty(alias) ? '' : '  ' .. alias,
       empty(location) ? '' : '  ' .. strtrans(location))
   endfor
+enddef
+
+# Do not prune first: that could silently select a different terminal.
+export def Quickfix()
+  var buf = PopupAlive() ? winbufnr(s_popup) : CurrentBuffer()
+  var index = IndexOfBuffer(buf)
+  if index < 0 || !bufloaded(buf)
+    Warn('no terminal output available')
+    return
+  endif
+  var session = s_sessions[index]
+  if session.remote || session.detached
+    Warn('quickfix import requires a local terminal')
+    return
+  endif
+  var cwd = session.launch_dir
+  if !empty(cwd) && !isdirectory(cwd)
+    Warn('terminal working directory no longer exists')
+    return
+  endif
+  var lines: list<string> = []
+  if term_getstatus(buf) =~# 'running'
+    var scrolled = term_getscrolled(buf)
+    if scrolled > 0
+      lines = getbufline(buf, 1, scrolled)
+    endif
+    for row in range(1, term_getsize(buf)[0])
+      add(lines, term_getline(buf, row))
+    endfor
+  else
+    lines = getbufline(buf, 1, '$')
+  endif
+  var saved = getcwd()
+  var entries: list<dict<any>> = []
+  try
+    if !empty(cwd) && cwd !=# saved
+      noautocmd call chdir(cwd)
+    endif
+    var parsed = getqflist({lines: lines, efm: &errorformat})
+    for item in get(parsed, 'items', [])
+      if item.valid && item.bufnr > 0 && item.lnum > 0
+        add(entries, item)
+      endif
+    endfor
+  finally
+    if getcwd() !=# saved
+      noautocmd call chdir(saved)
+    endif
+  endtry
+  if empty(entries)
+    Warn('no file locations matched errorformat')
+    return
+  endif
+  setqflist([], ' ', {title: 'SimpleTerminal ' .. buf, items: entries})
+  echo printf('[SimpleTerminal] %d quickfix entries', len(entries))
 enddef
 
 def PickSession(row: dict<any>, _openmode: string)
