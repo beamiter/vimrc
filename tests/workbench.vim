@@ -93,6 +93,13 @@ try
   call assert_equal(['id=0 id=0', '保留 99', 'id=0'], getline(1, '$'))
   silent undo
   call assert_equal(s:original, getline(1, '$'))
+  " Replay an actual Visual action with all sibling mappings installed.
+  call cursor(1, 1)
+  call feedkeys("Vj:SimpleWhichKeySearchVisual simplemulti-search\<CR>\<CR>", 'xt')
+  call assert_equal(['12', '345'], simplemulti#SelectionTexts())
+  SimpleMultiFilter ^3
+  call assert_equal(['345'], simplemulti#SelectionTexts())
+  call assert_equal(s:original, getline(1, '$'))
 catch
   call assert_report(v:throwpoint .. ' ' .. v:exception)
 endtry

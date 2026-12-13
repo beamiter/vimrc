@@ -4,6 +4,8 @@ All notable changes to SimpleWhichKey are documented here.
 
 ## Unreleased
 
+- Search Visual actions with `:SimpleWhichKeySearchVisual` and restore the
+  original selection before replay. Added Chinese names for new suite actions.
 - `:SimpleWhichKeySearch` searches current Normal mappings and unbound
   Simple actions through SimpleFinder. Preview the binding, jump to its
   definition, or replay it after checking the original context.

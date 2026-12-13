@@ -138,6 +138,35 @@ try
     call assert_equal(1, len(s:rows))
     call assert_equal('<Plug>(simplecc-definition)', s:rows[0].binding.lhs)
   endif
+
+  xnoremap <Plug>(simple-visual-only) <Cmd>let g:visual_hit = [mode(), line('v'), line('.')] <CR><Esc>
+  call setline(1, ['abc', 'def', 'ghi'])
+  call cursor(1, 1)
+  execute "normal! Vj\<Esc>"
+  SimpleWhichKeySearchVisual simple-visual-only
+  if s:real
+    call assert_match('simple-visual-only', getline(4))
+    call feedkeys("\<CR>", 'xt')
+  else
+    let s:rows = filter(copy(g:received.items), {_, v -> v.display =~# 'simple-visual-only'})
+    call assert_equal(1, len(s:rows))
+    call g:received.Accept(s:rows[0], 'edit')
+    call feedkeys('', 'x')
+  endif
+  call assert_equal(['V', 1, 2], get(g:, 'visual_hit', []))
+  if !s:real
+    unlet! g:visual_hit
+    call setpos("'<", [0, 2, 1, 0])
+    call g:received.Accept(s:rows[0], 'edit')
+    call feedkeys('', 'x')
+    call assert_false(exists('g:visual_hit'))
+  endif
+  if s:real
+    xmap <F6> <Plug>(simplewhichkey-search)
+    call cursor(1, 1)
+    call feedkeys("\<C-v>lj\<F6>simple-visual-only\<CR>", 'xt')
+    call assert_equal(["\<C-v>", 1, 2], g:visual_hit)
+  endif
 finally
   call delete(s:dir, 'rf')
 endtry

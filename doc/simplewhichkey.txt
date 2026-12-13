@@ -464,6 +464,14 @@ keeps its own semantics whether it is <silent>, <buffer>, <Cmd> or <Plug>.
                                                       *:SimpleWhichKeyDisable*
 :SimpleWhichKeyToggle       Hints on/off.
 
+                                               *:SimpleWhichKeySearchVisual*
+:SimpleWhichKeySearchVisual [query]
+        Search Visual mappings and unbound Simple actions with SimpleFinder.
+        Bind xmap <leader>k <Plug>(simplewhichkey-search) to search from a
+        live selection. From Normal mode the last Visual selection is used.
+        Enter restores that selection and replays the mapping only if its
+        definition, buffer, cursor and selection marks still match.
+
                                                         *:SimpleWhichKeySearch*
 :SimpleWhichKeySearch [query]
                             Fuzzy-find Normal mappings in the current buffer.

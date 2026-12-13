@@ -3,6 +3,18 @@ vim9script
 # Search vocabulary only. A matching name never creates a command, mapping
 # or dependency. User-supplied descriptions still decide how a key is named.
 const TERMS: dict<string> = {
+  'simplecc-linked-edit': '联动编辑 选择成对标签',
+  'simplecopypaste': '粘贴剪贴板',
+  'simpleedit-unicode': '输入符号 插入数学符号',
+  'simplegit-pick-status': '搜索改动文件 搜索冲突',
+  'simplemotion-diagnostics': '跳转可见诊断',
+  'simpleplug-inspect': '查看插件注册信息',
+  'simpleremote-reload': '重新加载远程文件',
+  'simplestartify-sessions': '搜索保存的会话',
+  'simpleterminal-quickfix': '导入终端错误',
+  'simpletree-marked-quickfix': '导出标记文件',
+  'simpletreesitter-scope-start': '跳到作用域开头',
+  'simpletreesitter-scope-end': '跳到作用域结尾',
   'simplecc-definition': '跳转定义 跳转到定义 转到定义',
   'simplecc-references': '查找引用 查找所有引用',
   'simplecc-select-references': '选择引用 选中引用 语义多选',

@@ -9,6 +9,11 @@ SimpleFinder，批量编辑使用 SimpleMulti。用 CTRL-] 跳转到帮助标签
     文件、项目与代码导航 .......... |simplewhichkey-workbench-nav|
     快捷键与检查 .................. |simplewhichkey-workbench-setup|
 
+在可视模式下，可将 <Plug>(simplewhichkey-search) 绑定到快捷键，选中一段
+文字后搜索动作。例如搜索“切换任务完成状态”，回车即可对选中范围的
+Markdown 任务取反，按 u 一次撤销。也可在选中后输入 >
+    :SimpleWhichKeySearchVisual 切换任务完成状态
+<
 先试试在普通模式下执行 >
     :SimpleWhichKeySearch 变更块
 <
@@ -63,11 +68,15 @@ SimpleFinder，批量编辑使用 SimpleMulti。用 CTRL-] 跳转到帮助标签
 
   :SimpleMultiFocusNext 和 :SimpleMultiFocusPrev 依次检查选区。
   :SimpleMultiSkip 跳过当前匹配。:SimpleMultiRemove 只移除当前选区。
+  :SimpleMultiFilter! ^test_ 可排除 test_ 开头的匹配，不带 ! 则只保留匹配。
+  :SimpleCCLinkedEdit 选中语言服务器返回的联动范围，如成对的 HTML 标签。
   :SimpleMultiClear 清空选区。来自搜索或语义引用的选区有固定范围，在原文
   未变化时，:SimpleMultiAll 可恢复这一组里移除的匹配。
 
 执行编辑 ~
 
+  :SimpleEditUnicode alpha    在光标前插入 α。省略名称可搜索符号。
+  :SimpleCopyPaste            在光标前插入剪贴板文本，保留 Vim 寄存器。
   :SimpleMultiReplace         输入替换内容。Insert 和 Append 命令可加前后缀。
   :SimplePairsSurround 「     给每个选区加「」，也可传 ] 或引号。
   :SimpleCommentSelections    切换所选行的注释，同一行的多个选区只处理一次。
@@ -86,8 +95,18 @@ SimpleFinder，批量编辑使用 SimpleMulti。用 CTRL-] 跳转到帮助标签
 ::42。文件列表中回车打开，CTRL-V 竖分屏，CTRL-X 横分屏，CTRL-T 新标签页。
 CTRL-Q 可导出位置到 quickfix，CTRL-L 可导出到当前窗口的位置列表。
 
+查找尚未保存的代码可用 :SimpleFinderGrepBuffers TODO。浏览本地 Git 状态用
+:SimpleGitPickStatus，输入 staged 或 conflict 缩小范围。文件树中标记多个
+文件后用 :SimpleTreeMarkedQuickfix 导出。也可以用 :SimpleTerminalQuickfix
+提取本地终端报错，再用 :SimpleFinderQuickfix 选择，或在 :SimpleMinimap
+打开时用 :SimpleMinimapOverlay quickfix 标注位置。
+
 下面左列的词可直接传给 :SimpleWhichKeySearch。右列为示例命令。 ~
 
+  跳转可见诊断  :SimpleMotionDiagnostics
+                直接跳到当前标签页内的 SimpleCC 诊断位置。
+  搜索保存的会话  :SimpleStartifySessions
+                  浏览会话涉及的文件，回车加载。请只加载可信会话。
   文档符号    :TsHlPickSymbol Second render
               按容器和名称定位同名方法，包含当前未保存的代码。
   变更块      :SimpleGitPickHunk
@@ -117,6 +136,7 @@ CTRL-Q 可导出位置到 quickfix，CTRL-L 可导出到当前窗口的位置列
 
 可选映射。先用 :verbose nmap 检查自己的按键，按需复制到 vimrc。 >
     nmap <silent> <leader>pa <Plug>(simplewhichkey-search)
+    xmap <silent> <leader>pa <Plug>(simplewhichkey-search)
     nmap <silent> <leader>xs <Plug>(simplemulti-search)
     xmap <silent> <leader>xa <Plug>(simplemulti-all)
     nmap <silent> <leader>xe <Plug>(simplemulti-replace)

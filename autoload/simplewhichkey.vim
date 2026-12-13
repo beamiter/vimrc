@@ -1629,8 +1629,8 @@ def UserMappings(mode: string): list<string>
   return sort(keys(seen))
 enddef
 
-def SameMapping(entry: dict<any>): bool
-  var current = maparg(entry.lhs, 'n', false, true)
+def SameMapping(entry: dict<any>, layer: string): bool
+  var current = maparg(entry.lhs, layer, false, true)
   if empty(current)
     return false
   endif
@@ -1664,25 +1664,53 @@ def RunMapping(row: dict<any>, openmode: string)
   # Never execute RHS text or replay forgotten keys as ordinary motions.
   # A resumed search can outlive a filetype, a binding or its <Plug> target.
   if MappingOrigin() != row.origin
-      || !SameMapping(row.binding) || (!empty(row.target) && !SameMapping(row.target))
+      || !SameMapping(row.binding, row.layer)
+      || (!empty(row.target) && !SameMapping(row.target, row.layer))
+      || (row.layer ==# 'x' && VisualContext() !=# row.visual)
       || Ignored(row.raw, IgnoreRules())
     Notify('mapping or editing context changed. Run :SimpleWhichKeySearch again')
     return
   endif
-  Feed(row.raw, 'n')
+  if row.layer ==# 'x'
+    normal! gv
+    if mode() !=# row.visual[0]
+      execute "normal! \<Esc>"
+      return
+    endif
+  endif
+  Feed(row.raw, row.layer)
 enddef
 
-# Snapshot the effective Normal-mode bindings once. A plug target already
+def VisualContext(): list<any>
+  return [visualmode(), getpos("'<"), getpos("'>"), &selection]
+enddef
+
+export def SearchVisual(query: string = '')
+  if index(['v', 'V', "\<C-v>"], mode()) >= 0
+    execute "normal! \<Esc>"
+  endif
+  if line("'<") <= 0 || line("'>") <= 0 || empty(visualmode())
+    Notify('select text first')
+    return
+  endif
+  SearchMappings(query, 'x')
+enddef
+
+export def Search(query: string = '')
+  SearchMappings(query, 'n')
+enddef
+
+# Snapshot the effective bindings once. A plug target already
 # exposed by a shortcut is searchable on that shortcut's row. Include the
 # suite's remaining targets so new commands need no new default bindings.
-export def Search(query: string = '')
+def SearchMappings(query: string, layer: string)
   if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
     Notify('search requires SimpleFinder. Use :SimpleWhichKeyList to browse')
     return
   endif
   var effective: dict<dict<any>> = {}
   for entry in Mappings()
-    if get(entry, 'abbr', 0) || !ModeMatches(get(entry, 'mode', ''), 'n')
+    if get(entry, 'abbr', 0) || !ModeMatches(get(entry, 'mode', ''), layer)
       continue
     endif
     var raw = MatchingLhs(entry, '')
@@ -1713,6 +1741,8 @@ export def Search(query: string = '')
     scripts[script.sid] = script.name
   endfor
   var origin = MappingOrigin()
+  var visual = layer ==# 'x' ? VisualContext() : []
+  var layer_name = layer ==# 'x' ? 'Visual' : 'Normal'
   var chinese = v:lang =~? '^zh' || query =~# '[一-龥]'
   var rows: list<dict<any>> = []
   var rules = IgnoreRules()
@@ -1736,12 +1766,12 @@ export def Search(query: string = '')
     elseif direct
       target = effective[commands[entry.rhs]]
     endif
-    var label = Registered('n', raw)
+    var label = Registered(layer, raw)
     if direct && label ==# ''
       label = get(plug_descriptions, target.lhs, '')
     endif
     if label ==# ''
-      label = plug ? get(plug_descriptions, keys, '') : DeriveDescription(entry, 'n')
+      label = plug ? get(plug_descriptions, keys, '') : DeriveDescription(entry, layer)
     endif
     var action = plug ? substitute(keys, '\c^<Plug>(\(.*\))$', '\1', '') : keys
     var terms = ''
@@ -1756,7 +1786,7 @@ export def Search(query: string = '')
     var path = get(scripts, entry.sid, '')
     var lnum = path ==# '' ? 0 : get(entry, 'lnum', 0)
     var scope = get(entry, 'buffer', 0) ? 'Buffer' : 'Global'
-    var preview = [display, '', scope .. ' · Normal', keys, '→ ' .. entry.rhs]
+    var preview = [display, '', scope .. ' · ' .. layer_name, keys, '→ ' .. entry.rhs]
     if direct
       add(preview, '≡ ' .. target.lhs)
     elseif !empty(target)
@@ -1773,13 +1803,13 @@ export def Search(query: string = '')
     add(rows, {display: display, text: display, search: search,
       aliases: [label, action] + split(terms),
       path: path, lnum: lnum, col: 1, preview_lines: preview, preview_title: 'Mapping',
-      raw: raw, binding: entry, target: target, origin: origin})
+      raw: raw, binding: entry, target: target, origin: origin, layer: layer, visual: visual})
   endfor
   if empty(rows)
-    Notify('no searchable Normal mappings in this buffer')
+    Notify('no searchable ' .. layer_name .. ' mappings in this buffer')
     return
   endif
-  simplefinder#Pick({title: 'Keys & actions', query: query, key: 'search', exact_key: 'aliases',
+  simplefinder#Pick({title: layer ==# 'x' ? 'Visual actions' : 'Keys & actions', query: query, key: 'search', exact_key: 'aliases',
     hint: '⏎ run  ^v source  ^f edit  ^e preview  esc', items: rows, Accept: RunMapping})
 enddef
 

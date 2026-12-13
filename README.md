@@ -279,6 +279,7 @@ its own semantics whether it is `<silent>`, `<buffer>`, `<Cmd>` or `<Plug>`.
 | `:SimpleWhichKeyVisual [prefix]` | the same for visual mode mappings; browses when no selection is live |
 | `:SimpleWhichKeyOperator [prefix]` | browse operator mappings/motions; defaults to `g` |
 | `:SimpleWhichKeyList [mode]` | the whole key tree in a scratch buffer you can search; `!` fills the quickfix list |
+| `:SimpleWhichKeySearchVisual [query]` | search Visual mappings and restore the selection for replay. Bind `xmap <leader>k <Plug>(simplewhichkey-search)` |
 | `:SimpleWhichKeySearch [query]` | filter Normal mappings and unbound Simple actions with SimpleFinder |
 | `:SimpleWhichKeyRefresh` | re-take the prefixes, e.g. after changing the leader |
 | `:SimpleWhichKeyToggle` | hints on/off |
