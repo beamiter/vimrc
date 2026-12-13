@@ -1,6 +1,6 @@
 .PHONY: check defcompile test regressions visual unicode lines
 
-check: defcompile test regressions visual unicode lines
+check: defcompile test regressions visual unicode lines symbols
 
 lines:
 	vim -N -u NONE -n -i NONE -es -S tests/lines.vim
@@ -22,3 +22,11 @@ visual:
 
 unicode:
 	vim -N -u NONE -n -i NONE -es -S tests/unicode_backspace.vim
+
+.PHONY: symbols
+symbols:
+	vim -N -u NONE -n -i NONE -es -S tests/symbols.vim
+
+.PHONY: vim-finder
+vim-finder:
+	SIMPLEEDIT_TEST_FINDER=1 vim -N -u NONE -n -i NONE -es -S tests/symbols.vim

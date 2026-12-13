@@ -16,6 +16,8 @@ g:simpleedit_yank_highlight = get(g:, 'simpleedit_yank_highlight', 1)
 g:simpleedit_yank_duration = get(g:, 'simpleedit_yank_duration', 220)
 g:simpleedit_unicode_filetypes = get(g:, 'simpleedit_unicode_filetypes', ['julia'])
 
+command! -nargs=* SimpleEditUnicode simpleedit#Unicode(<q-args>)
+nnoremap <silent> <Plug>(simpleedit-unicode) <Cmd>SimpleEditUnicode<CR>
 command! SimpleEditHealth simpleedit#Health()
 command! SimpleEditClearYank simpleedit#ClearYank(bufnr())
 command! -range -nargs=? SimpleEditMoveUp simpleedit#lines#Shift(-1, false, <line1>, <line2>, <q-args>)

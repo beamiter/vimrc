@@ -332,6 +332,39 @@ def UnicodeKeys(): list<string>
   return s_unicode_keys
 enddef
 
+def InsertSymbol(origin: list<number>, token: string)
+  if !&l:modifiable || &l:readonly
+      || origin != [win_getid(), bufnr(), b:changedtick, line('.'), col('.')]
+    echo '[SimpleEdit] Unicode insertion cancelled, editing context changed'
+    return
+  endif
+  var symbol = get(UnicodeTable(), token, '')
+  if !empty(symbol)
+    var text = getline('.')
+    var at = col('.') - 1
+    setline('.', strpart(text, 0, at) .. symbol .. strpart(text, at))
+    cursor(line('.'), at + 1)
+  endif
+enddef
+
+export def Unicode(query: string = '')
+  var origin = [win_getid(), bufnr(), b:changedtick, line('.'), col('.')]
+  var token = strpart(query, 0, 1) ==# '\' ? query : '\' .. query
+  var table = UnicodeTable()
+  if has_key(table, token)
+    InsertSymbol(origin, token)
+  elseif exists(':SimpleFinderFiles') == 2 || exists('*simplefinder#Pick')
+    var rows: list<dict<any>> = []
+    for key in UnicodeKeys()
+      add(rows, {display: key .. '  ' .. table[key], token: key, aliases: [key, strpart(key, 1)]})
+    endfor
+    simplefinder#Pick({title: 'Unicode', items: rows, query: query, exact_key: 'aliases',
+      Accept: (row, _mode) => InsertSymbol(origin, row.token)})
+  else
+    echo '[SimpleEdit] Supply an exact Unicode name or install SimpleFinder'
+  endif
+enddef
+
 # Nothing in the Simple suite calls this: simplecc drives Unicode expansion
 # through UnicodeTab() from an <expr> mapping.  It stays because it is a public
 # autoload function that a vimrc can point 'completefunc' at, and deleting it on

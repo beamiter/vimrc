@@ -15,6 +15,12 @@ and replaces the runtime dependency on `julia-vim`.
 `g:simpleedit_unicode_filetypes` control the runtime choices. Invalid types
 fall back to `1`, `220` milliseconds and `['julia']` respectively.
 
+## Insert a Unicode symbol
+
+Run `:SimpleEditUnicode alpha` to insert α before the cursor in any filetype.
+With SimpleFinder, `:SimpleEditUnicode` opens the bundled table for fuzzy
+search. Use `make vim-finder` to exercise the picker with a sibling checkout.
+
 ## Move and duplicate lines
 
 `:SimpleEditMoveUp` and `:SimpleEditMoveDown` move the current line or an
