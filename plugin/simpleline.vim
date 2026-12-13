@@ -67,6 +67,7 @@ g:simpleline_show_search = ConfigFlag('simpleline_show_search', 1)
 g:simpleline_search_maxcount = get(g:, 'simpleline_search_maxcount', 99)
 g:simpleline_search_timeout = get(g:, 'simpleline_search_timeout', 20)
 g:simpleline_show_recording = ConfigFlag('simpleline_show_recording', 1)
+g:simpleline_show_selections = ConfigFlag('simpleline_show_selections', 1)
 g:simpleline_show_diagnostics = ConfigFlag('simpleline_show_diagnostics', 1)
 g:simpleline_filetype_icons = get(g:, 'simpleline_filetype_icons', {})
 # Keep Vim's native %f rendering unless the user explicitly asks for a path

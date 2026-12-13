@@ -27,7 +27,7 @@ options that it replaced.
 Beyond mode/file/Git/position, the statusline can show a search count while
 'hlsearch' highlighting is active, a REC @reg indicator while recording a
 macro, error/warning counts from an auto-detected diagnostics provider
-(coc.nvim, ALE, or vim-lsp — first match wins), and the simpleremote
+(coc.nvim, SimpleCC, ALE, or vim-lsp — first match wins), and the simpleremote
 workspace you are connected to (see |simpleline-simpleremote|). The tabline
 accepts mouse clicks: left click switches to the clicked buffer, middle click
 deletes it when it has no unsaved changes.
@@ -124,8 +124,9 @@ g:simpleline_show_remote              1 (simpleremote workspace, see
 g:simpleline_show_search              1 (current/total while v:hlsearch)
 g:simpleline_search_maxcount          99 (0 counts every match)
 g:simpleline_search_timeout           20 ms (0 or less never gives up)
+g:simpleline_show_selections          1 (SimpleMulti SEL primary/total)
 g:simpleline_show_recording           1 (REC @reg while recording)
-g:simpleline_show_diagnostics         1 (E:n W:n from coc/ALE/vim-lsp)
+g:simpleline_show_diagnostics         1 (E:n W:n from coc/SimpleCC/ALE/vim-lsp)
 g:simpleline_filename_mode            'native' (native, tail, rel, abbr, abs)
 
 The default "native" keeps Vim's %f behavior.  "rel" and "abbr" use the
@@ -163,8 +164,9 @@ and are now memoized:
   retried in that buffer — one pathological pattern degrades once instead of
   on every frame. Clear the state with :SimpleLineReload.
 - The diagnostics counts are cached on the buffer, b:changedtick and
-  b:coc_diagnostic_info (coc.nvim publishes into a buffer variable, so its
-  exact input is cheap enough to keep in the key). ALE and vim-lsp cost a
+  both b:coc_diagnostic_info and b:simplecc_diag_counts. The SimpleCC
+  event User SimpleCCDiagnosticsChanged also triggers a refresh. ALE and
+  vim-lsp cost a
   function call and are not in the key; they publish asynchronously without
   touching b:changedtick, so Simpleline listens for User CocDiagnosticChange,
   ALELintPost, ALEJobStarted and lsp_diagnostics_updated. A provider that
@@ -465,8 +467,8 @@ are ignored in favour of the default instead of breaking a redraw.
 
 The built-in segment names, in default order:
 
-  left     mode, remote, recording, git, hunks, diagnostics, custom_left,
-           filename
+  left     mode, remote, recording, selections, git, hunks, diagnostics,
+           custom_left, filename
   right    search, lsp, custom_right, metadata, position
 
 custom_left and custom_right render g:simpleline_custom_left and

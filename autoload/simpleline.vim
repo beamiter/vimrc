@@ -792,37 +792,40 @@ def SearchStr(): string
 enddef
 
 # ----------- Diagnostics -----------
-def DiagCount(value: any): number
+def PositiveCount(value: any): number
   return type(value) == v:t_number && value > 0 ? value : 0
 enddef
 
-# Diagnostics from the first detected provider: coc.nvim, ALE, then vim-lsp.
+# Buffer-local publishers first, then providers that require a call.
 # The provider that answered is returned with its counts so that the memo and
 # :SimpleLineHealth can never disagree about who is being asked.
-def DiagnosticProbe(): dict<any>
-  var coc = getbufvar(bufnr('%'), 'coc_diagnostic_info', {})
-  if type(coc) == v:t_dict && !empty(coc)
-    return {provider: 'coc', counts: {
-      error: DiagCount(get(coc, 'error', 0)),
-      warning: DiagCount(get(coc, 'warning', 0)),
-    }}
-  endif
+def DiagnosticProbe(buf: number): dict<any>
+  # Keep coc.nvim's precedence when both clients publish for this buffer.
+  for [provider, key] in [['coc', 'coc_diagnostic_info'], ['simplecc', 'simplecc_diag_counts']]
+    var counts: any = getbufvar(buf, key, {})
+    if type(counts) == v:t_dict && !empty(counts)
+      return {provider: provider, counts: {
+        error: PositiveCount(get(counts, 'error', 0)),
+        warning: PositiveCount(get(counts, 'warning', 0)),
+      }}
+    endif
+  endfor
   if exists('*ale#statusline#Count')
     try
-      var counts = ale#statusline#Count(bufnr('%'))
+      var counts = ale#statusline#Count(buf)
       return {provider: 'ale', counts: {
-        error: DiagCount(get(counts, 'error', 0)) + DiagCount(get(counts, 'style_error', 0)),
-        warning: DiagCount(get(counts, 'warning', 0)) + DiagCount(get(counts, 'style_warning', 0)),
+        error: PositiveCount(get(counts, 'error', 0)) + PositiveCount(get(counts, 'style_error', 0)),
+        warning: PositiveCount(get(counts, 'warning', 0)) + PositiveCount(get(counts, 'style_warning', 0)),
       }}
     catch
     endtry
   endif
-  if exists('*lsp#get_buffer_diagnostics_counts')
+  if buf == bufnr() && exists('*lsp#get_buffer_diagnostics_counts')
     try
       var counts = lsp#get_buffer_diagnostics_counts()
       return {provider: 'vim-lsp', counts: {
-        error: DiagCount(get(counts, 'error', 0)),
-        warning: DiagCount(get(counts, 'warning', 0)),
+        error: PositiveCount(get(counts, 'error', 0)),
+        warning: PositiveCount(get(counts, 'warning', 0)),
       }}
     catch
     endtry
@@ -841,28 +844,27 @@ var s_diag_hits: number = 0
 var s_diag_misses: number = 0
 
 def DiagnosticCounts(): dict<number>
-  var bufnum = bufnr('%')
-  # coc.nvim publishes into a buffer variable rather than through a function,
-  # so its exact input is one dictionary lookup — cheap enough to keep in the
-  # key, which makes the memo exact for the most common provider.  ALE and
-  # vim-lsp cost a function call, so they invalidate through their events.
-  var key = printf('%d:%d:%d:%s', bufnum,
+  var bufnum = TargetBufnr()
+  # Keep both publishers' values in the key even when nested autocmds
+  # prevent a User notification. No diagnostic list is built on redraw.
+  var key = printf('%d:%d:%d:%s:%s', bufnum,
         \ getbufvar(bufnum, 'changedtick', 0), s_diag_tick,
-        \ string(getbufvar(bufnum, 'coc_diagnostic_info', {})))
+        \ string(getbufvar(bufnum, 'coc_diagnostic_info', {})),
+        \ string(getbufvar(bufnum, 'simplecc_diag_counts', {})))
   if key ==# s_diag_key
     s_diag_hits += 1
     return s_diag_value
   endif
   s_diag_misses += 1
   s_diag_key = key
-  var probe = DiagnosticProbe()
+  var probe = DiagnosticProbe(bufnum)
   s_diag_provider = probe.provider
   s_diag_value = probe.counts
   return s_diag_value
 enddef
 
 def DiagProviderName(): string
-  return DiagnosticProbe().provider
+  return DiagnosticProbe(TargetBufnr()).provider
 enddef
 
 # Providers publish results asynchronously, without touching b:changedtick, so
@@ -950,6 +952,7 @@ def SetupHighlights()
 
   # Macro recording indicator
   highlight default SimpleLineRec       guibg=#e06c75 guifg=#282c34 gui=bold ctermfg=235 ctermbg=168 cterm=bold
+  highlight default link SimpleLineSelections SimpleLineLSP
 
   # Diagnostics
   highlight default SimpleLineDiagError guibg=#3e4452 guifg=#e06c75 ctermfg=168 ctermbg=238
@@ -993,6 +996,25 @@ def SegRecording(): string
   return recording ==# '' ? '' : '%#SimpleLineRec# ' .. RenderEscape(recording) .. ' '
 enddef
 
+def SegSelections(): string
+  if !ConfBool('simpleline_show_selections', true) || !exists('*simplemulti#Summary')
+    return ''
+  endif
+  try
+    var summary: any = simplemulti#Summary(TargetBufnr())
+    if type(summary) == v:t_dict
+      var count = PositiveCount(get(summary, 'count', 0))
+      var primary = PositiveCount(get(summary, 'primary', 0))
+      if primary > 0 && primary <= count
+        return printf('%%#SimpleLineSelections# SEL %d/%d ', primary, count)
+      endif
+    endif
+  catch
+    # An optional external provider must not break the statusline.
+  endtry
+  return ''
+enddef
+
 def SegGit(): string
   var git = GitStr()
   return git ==# '' ? '' : '%#SimpleLineGit# ' .. git .. ' '
@@ -1006,7 +1028,7 @@ def SegHunks(): string
   return hunks ==# '' ? '' : '%#SimpleLineHunks# ' .. hunks .. ' '
 enddef
 
-# Diagnostics (coc.nvim / ALE / vim-lsp)
+# Diagnostics (coc.nvim / SimpleCC / ALE / vim-lsp)
 def SegDiagnostics(): string
   if !ConfBool('simpleline_show_diagnostics', true)
     return ''
@@ -1150,6 +1172,7 @@ def Segments(): dict<func(): string>
       mode: SegMode,
       remote: SegRemote,
       recording: SegRecording,
+      selections: SegSelections,
       git: SegGit,
       hunks: SegHunks,
       diagnostics: SegDiagnostics,
@@ -1178,7 +1201,7 @@ var s_unknown_segments: dict<bool> = {}
 # walking it produces the statusline byte for byte as the hardcoded builder did.
 # tests/vim/sections.vim pins that against a golden string.
 const DEFAULT_SECTIONS: dict<list<any>> = {
-  left: ['mode', 'remote', 'recording', 'git', 'hunks', 'diagnostics', 'custom_left', 'filename'],
+  left: ['mode', 'remote', 'recording', 'selections', 'git', 'hunks', 'diagnostics', 'custom_left', 'filename'],
   right: ['search', 'lsp', 'custom_right', 'metadata', 'position'],
 }
 
@@ -3138,10 +3161,10 @@ export def Enable()
     autocmd VimResized * redrawtabline | redrawstatus
     # The diagnostics memo is keyed on the buffer and its changedtick, neither
     # of which moves when a linter or language server finishes in the
-    # background.  These are the three supported providers' documented public
+    # background.  These are the supported providers' documented public
     # notifications; without them a memoized count could sit stale until the
     # buffer was edited or left.
-    autocmd User CocDiagnosticChange,ALELintPost,ALEJobStarted,lsp_diagnostics_updated
+    autocmd User SimpleCCDiagnosticsChanged,CocDiagnosticChange,ALELintPost,ALEJobStarted,lsp_diagnostics_updated
           \ simpleline#RefreshDiagnostics()
     # simplegit fires this whenever the buffer's status dictionary changes; it
     # is what makes the handed-off branch appear without waiting for a poll.

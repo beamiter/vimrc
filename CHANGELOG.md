@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- 活动状态栏显示 SimpleMulti 的主选区序号和总数，如 `SEL 2/5`。
+  可用 `g:simpleline_show_selections = 0` 隐藏，或在自定义布局放置 `selections`。
+- 从 SimpleCC 获取当前缓冲区的诊断计数，并在诊断变化时刷新缓存。
+
 ## Unreleased - 2026-09-28
 
 ### 修复:tabline 的点击区域用的是 Neovim 的写法,在 Vim 里从来点不动,还把函数名画进了 tabline

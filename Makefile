@@ -4,6 +4,7 @@ VIM_TESTS := tests/vim/run.vim \
 	tests/vim/config_types.vim \
 	tests/vim/layout.vim \
 	tests/vim/features.vim \
+	tests/vim/workbench.vim \
 	tests/vim/daemon_protocol.vim \
 	tests/vim/git_render.vim \
 	tests/vim/tabline_memo.vim \

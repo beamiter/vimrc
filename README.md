@@ -10,7 +10,7 @@ recording and mouse features established in 0.3.
 
 - Mode-aware statusline with file state, Git, optional LSP/provider text, metadata, and cursor position.
 - Search count (`3/14`) while highlighting is active, and a `REC @q` macro-recording indicator.
-- Diagnostics segment (`E:n W:n`) with auto-detected providers: coc.nvim, ALE, or vim-lsp.
+- Diagnostics segment (`E:n W:n`) with auto-detected providers: coc.nvim, SimpleCC, ALE, or vim-lsp.
 - simpleremote workspace segment (`ssh:host:project@12ms`), remote `remote://` buffers named relative to the remote root in the statusline and listed in the tabline, and no Git polling for them.
 - Responsive layout: narrow windows retain the branch/position and hide detailed metadata/counts.
 - Buffer-oriented tabline with relative/abbreviated paths, modified markers, visible jump indexes, overflow indicators, and keyboard picking.
@@ -105,8 +105,9 @@ Set options before Simpleline loads. After changing a visual/runtime option, run
 | `g:simpleline_show_search` | `1` | Show `current/total` search matches while `v:hlsearch` is on. |
 | `g:simpleline_search_maxcount` | `99` | `searchcount()` match limit; exceeding it renders `1/99+`. `0` counts every match. |
 | `g:simpleline_search_timeout` | `20` | `searchcount()` budget in ms. A pattern that exceeds it is not retried in that buffer. `0` never gives up. |
+| `g:simpleline_show_selections` | `1` | Show the active SimpleMulti selection and count, e.g. `SEL 2/5`. |
 | `g:simpleline_show_recording` | `1` | Show `REC @reg` while recording a macro. |
-| `g:simpleline_show_diagnostics` | `1` | Show error/warning counts from coc.nvim, ALE, or vim-lsp. |
+| `g:simpleline_show_diagnostics` | `1` | Show error/warning counts from coc.nvim, SimpleCC, ALE, or vim-lsp. |
 | `g:simpleline_filename_mode` | `'native'` | Statusline filename: `'native'`, `'tail'`, `'rel'`, `'abbr'`, or `'abs'`. simpleremote `remote://` buffers render relative to the remote root in every mode. |
 | `g:simpleline_filetype_icons` | `{}` | Dictionary merged over built-in icons. |
 | `g:simpleline_custom_left` | `[]` | User segments before the filename, see below. |
@@ -122,7 +123,7 @@ Example icon override:
 let g:simpleline_filetype_icons = {'python': 'Py', 'text': ''}
 ```
 
-The statusline is a `%!` expression, so it is rebuilt on every redraw — every cursor movement. The two segments that used to do real work there are memoized: the search count on everything `searchcount()` reads (buffer, `b:changedtick`, `@/`, cursor position, `v:hlsearch`, `'ignorecase'`, `'smartcase'`, and the two budget options), and the diagnostics counts on the buffer, `b:changedtick` and `b:coc_diagnostic_info`, plus the providers' own notifications (`User CocDiagnosticChange`, `ALELintPost`, `ALEJobStarted`, `lsp_diagnostics_updated`) for ALE and vim-lsp, which cost a function call. `:SimpleLineDebug` reports both hit rates. A search pattern that exceeds `g:simpleline_search_timeout` is reported as no count and is not retried in that buffer, so one pathological pattern costs one slow redraw instead of every redraw.
+The statusline is a `%!` expression, so it is rebuilt on every redraw — every cursor movement. The two segments that used to do real work there are memoized: the search count on everything `searchcount()` reads (buffer, `b:changedtick`, `@/`, cursor position, `v:hlsearch`, `'ignorecase'`, `'smartcase'`, and the two budget options), and the diagnostics counts on the buffer, `b:changedtick`, `b:coc_diagnostic_info` and `b:simplecc_diag_counts`, plus the providers' own notifications (`User SimpleCCDiagnosticsChanged`, `CocDiagnosticChange`, `ALELintPost`, `ALEJobStarted`, `lsp_diagnostics_updated`) for ALE and vim-lsp, which cost a function call. `:SimpleLineDebug` reports both hit rates. A search pattern that exceeds `g:simpleline_search_timeout` is reported as no count and is not retried in that buffer, so one pathological pattern costs one slow redraw instead of every redraw.
 
 ### Git
 
@@ -222,7 +223,7 @@ The legacy `:BufferJump1` … `:BufferJump0` commands remain available.
         \ }
   ```
 
-  `left` is packed against the left edge and `right` against the right; the `%=` between them is the only thing the walk itself contributes. The built-in names, in default order, are `mode`, `remote`, `recording`, `git`, `hunks`, `diagnostics`, `custom_left`, `filename` on the left and `search`, `lsp`, `custom_right`, `metadata`, `position` on the right — `custom_left`/`custom_right` render the two lists above in place, so both mechanisms compose. A side that is not mentioned keeps its default, an explicit empty list clears that side, and a malformed value falls back to the default rather than breaking a redraw. An unknown name is skipped and `:SimpleLineHealth` lists it under `segments unknown`.
+  `left` is packed against the left edge and `right` against the right; the `%=` between them is the only thing the walk itself contributes. The built-in names, in default order, are `mode`, `remote`, `recording`, `selections`, `git`, `hunks`, `diagnostics`, `custom_left`, `filename` on the left and `search`, `lsp`, `custom_right`, `metadata`, `position` on the right — `custom_left`/`custom_right` render the two lists above in place, so both mechanisms compose. A side that is not mentioned keeps its default, an explicit empty list clears that side, and a malformed value falls back to the default rather than breaking a redraw. An unknown name is skipped and `:SimpleLineHealth` lists it under `segments unknown`.
 
   An entry may also be a `{'fn': ..., 'hl': ...}` dictionary inline, needing no registration. `simpleline#RegisterSegment('ticket', {'fn': 'MyTicket', 'hl': 'SimpleLineGit'})` gives one a name a layout can use; `simpleline#SegmentNames()` lists everything available. A registration cannot take a built-in name: built-ins emit Vim format items on purpose, while a registered segment's text is always escaped.
 
