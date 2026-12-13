@@ -85,6 +85,14 @@ marked in the same file.
                                                        *:SimpleFinderGrepWord*
 :SimpleFinderGrepWord        Live grep for the word under the cursor.
 
+                                                  *:SimpleFinderGrepBuffers*
+:SimpleFinderGrepBuffers {pattern}
+        Match a Vim regular expression against loaded, listed normal buffers,
+        including hidden and unsaved text. One row per matching line, at the
+        first match. Byte positions are checked against the buffer revision.
+        Searches over 16 MiB, 500000 lines per buffer or 2000 matching lines
+        stop without opening a partial list. The search register is preserved.
+
                                                      *:SimpleFinderGrepVisual*
 :SimpleFinderGrepVisual      Live grep for the Visual selection. Charwise,
                              linewise and blockwise all work; multiple lines

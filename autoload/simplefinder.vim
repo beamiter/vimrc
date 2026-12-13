@@ -5308,6 +5308,55 @@ export def Jumps()
   Pick({title: 'Jumps', items: items})
 enddef
 
+# Read bounded batches of live text, including unnamed and unsaved buffers.
+# No file I/O, daemon request or search-history mutation.
+export def GrepBuffers(pattern: string)
+  var rows: list<dict<any>> = []
+  var scanned = 0
+  try
+    for info in getbufinfo({bufloaded: 1, buflisted: 1})
+      var buf = info.bufnr
+      if !buflisted(buf) || !bufloaded(buf) || getbufvar(buf, '&buftype') !=# ''
+        continue
+      endif
+      var label = LocationLabel(buf, '')
+      var first = 1
+      while first <= info.linecount
+        var lines = getbufline(buf, first, min([first + 255, info.linecount]))
+        if empty(lines)
+          break
+        endif
+        for text in lines
+          scanned += strlen(text) + 1
+          if scanned > 16 * 1024 * 1024 || first > 500000
+            echo '[SimpleFinder] Buffer search too large. Use project grep or close buffers.'
+            return
+          endif
+          var at = match(text, pattern)
+          if at >= 0
+            if len(rows) >= 2000
+              echo '[SimpleFinder] Over 2000 matching lines. Narrow the pattern.'
+              return
+            endif
+            var excerpt = strtrans(strcharpart(text, 0, 512))
+            add(rows, {bufnr: buf, changedtick: info.changedtick, lnum: first, col: at + 1,
+              text: excerpt, display: printf('%s:%d  %s', label, first, excerpt)})
+          endif
+          first += 1
+        endfor
+      endwhile
+    endfor
+  catch /^Vim/
+    echo '[SimpleFinder] ' .. v:exception
+    return
+  endtry
+  if empty(rows)
+    echo '[SimpleFinder] No matching lines in loaded buffers'
+    return
+  endif
+  Pick({title: 'Buffer matches', items: rows})
+enddef
+
 # ─────────────────── Quickfix and location lists ───────────────────
 
 # Fuzzy-find inside a list you already have.  A 400-entry quickfix list from a

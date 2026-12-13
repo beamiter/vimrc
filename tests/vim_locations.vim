@@ -34,6 +34,17 @@ try
   execute 'lcd ' .. fnameescape(s:dir)
   edit alpha.txt
   call setline(71, '中 changed and unsaved')
+  let @/ = 'original'
+  enew
+  SimpleFinderGrepBuffers changed.*unsaved
+  call assert_match('alpha.txt:71.*changed', getline(4))
+  call feedkeys("\<CR>", 'xt')
+  call assert_equal('alpha.txt', bufname())
+  call assert_equal([71, 5], getpos('.')[1:2])
+  call assert_equal('original', @/)
+  SimpleFinderGrepBuffers \(
+  call assert_equal('alpha.txt', bufname())
+  call cursor(1, 1)
   SimpleFinderFiles :71:5
   call assert_false(simplefinder#core#IsRunning(), 'line-only jumps do not start a scan')
   call assert_match(':71:5', popup_getoptions(popup_list()[0]).title)
