@@ -5308,9 +5308,20 @@ export def Jumps()
   Pick({title: 'Jumps', items: items})
 enddef
 
+# Keep the hit visible even when the source is a long line of multibyte text.
+# The search result itself always carries the original 1-based byte column.
+def BufferMatchExcerpt(text: string, at: number): string
+  var start = 0
+  if at > 32
+    var pos = at == strlen(text) ? strchars(text, true) : charidx(text, at)
+    start = pos > 32 ? pos - 8 : 0
+  endif
+  return (start > 0 ? '…' : '') .. strtrans(strcharpart(text, start, 512, true))
+enddef
+
 # Read bounded batches of live text, including unnamed and unsaved buffers.
 # No file I/O, daemon request or search-history mutation.
-export def GrepBuffers(pattern: string)
+export def GrepBuffers(pattern: string, literal: bool = false)
   var rows: list<dict<any>> = []
   var scanned = 0
   try
@@ -5319,7 +5330,7 @@ export def GrepBuffers(pattern: string)
       if !buflisted(buf) || !bufloaded(buf) || getbufvar(buf, '&buftype') !=# ''
         continue
       endif
-      var label = LocationLabel(buf, '')
+      var label = strtrans(LocationLabel(buf, ''))
       var first = 1
       while first <= info.linecount
         var lines = getbufline(buf, first, min([first + 255, info.linecount]))
@@ -5332,13 +5343,13 @@ export def GrepBuffers(pattern: string)
             echo '[SimpleFinder] Buffer search too large. Use project grep or close buffers.'
             return
           endif
-          var at = match(text, pattern)
+          var at = literal ? stridx(text, pattern) : match(text, pattern)
           if at >= 0
             if len(rows) >= 2000
               echo '[SimpleFinder] Over 2000 matching lines. Narrow the pattern.'
               return
             endif
-            var excerpt = strtrans(strcharpart(text, 0, 512))
+            var excerpt = BufferMatchExcerpt(text, at)
             add(rows, {bufnr: buf, changedtick: info.changedtick, lnum: first, col: at + 1,
               text: excerpt, display: printf('%s:%d  %s', label, first, excerpt)})
           endif

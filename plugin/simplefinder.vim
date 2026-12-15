@@ -63,7 +63,7 @@ g:simplefinder_root_markers = get(g:, 'simplefinder_root_markers', ['.git', 'Car
 # Commands
 # =============================================================
 command! -nargs=? SimpleFinderFiles  simplefinder#Files(<q-args>)
-command! -nargs=+ SimpleFinderGrepBuffers simplefinder#GrepBuffers(<q-args>)
+command! -nargs=+ -bang SimpleFinderGrepBuffers simplefinder#GrepBuffers(<q-args>, <bang>0)
 command! -nargs=? SimpleFinderGrep   simplefinder#Grep(<q-args>)
 command! -nargs=? SimpleFinderIGrep  simplefinder#IGrep(<q-args>)
 command! SimpleFinderRecent          simplefinder#RecentFiles()
