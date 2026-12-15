@@ -26,6 +26,8 @@ current one with `:SimpleMultiRemove`. With SimpleMotion installed, use
 Use `:SimpleMultiFilter ^item` to keep selected text starting with `item`,
 or `:SimpleMultiFilter! ^test_` to exclude test names. Patterns respect
 `ignorecase` and `smartcase`. An empty result leaves the selection intact.
+Filtering locks in the reviewed subset. A later `:SimpleMultiAll` can only
+select those ranges, even if all remaining items matched the filter.
 
 After a Vim `/` search, `:SimpleMultiSearch` turns its pattern into editable
 selections in the current buffer, including unsaved edits. For example,

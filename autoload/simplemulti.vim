@@ -312,12 +312,33 @@ def ScanOccurrences(pattern: string, needle: string, maximum: number,
     endif
     var text = getline(lnum)
     var stop = lnum == last[0] && last[1] >= 0 ? last[1] : strlen(text)
+    # match() copies a Vim9 string argument on each hit. Bound those
+    # copies on dense, minified ASCII lines. One byte of context on each
+    # side is sufficient for ASCII word boundaries, even at a wrap point.
+    # Keep the full context for Unicode, long needles and general patterns.
+    var chunked = width > 0 && width <= 4096 && stop - start > 65536
+      && strlen(text) == strchars(text)
+    var chunk = ''
+    var base = 0
+    var limit = 0
     while start < stop || (width == 0 && start == stop)
       # Keep the context before a nonzero start so a word boundary isn't
       # manufactured by truncating the line at the cursor.
       var found: number
       var length = width
-      if width > 0
+      if chunked
+        if start >= limit
+          base = max([0, start - 1])
+          limit = min([stop, start + 4096])
+          chunk = strpart(text, base, limit - base + width)
+        endif
+        found = match(chunk, pattern, start - base, 1)
+        if found < 0 || base + found >= limit
+          start = limit
+          continue
+        endif
+        found += base
+      elseif width > 0
         found = match(text, pattern, start, 1)
       else
         var hit = matchstrpos(text, pattern, start, 1)
@@ -440,7 +461,10 @@ def Following(state: dict<any>): dict<any>
   var source = Candidates(state)
   var primary = state.items[state.primary]
   var candidate = NextCandidate(state, source)
+  # A word scan starts at the first selected item. If that item is
+  # primary, an earlier candidate already proves this page reached EOF.
   if state.kind ==# 'ranges' || len(source) < MaximumSelections()
+      || (state.kind ==# 'word' && state.primary == 0 && !empty(candidate))
       || (!empty(candidate) && ComparePosition(candidate, primary) > 0
       && index(source, primary) >= 0)
     return candidate
@@ -605,6 +629,17 @@ def FileOrder(items: list<dict<any>>): list<dict<any>>
   return items
 enddef
 
+def SingleLinePattern(pattern: string): bool
+  # A branch that needs buffer context could silently disappear from a
+  # disjunction in a line-by-line search. Refuse common buffer-only atoms.
+  var atoms = substitute(pattern, '\\\\', '', 'g')
+  if atoms =~# '\m\\[n_]' || atoms =~# '\m\\%\%([V''^$]\|#\%(=\)\@!\|[<>]\=\d\+l\)'
+    echo '[SimpleMulti] Use a single-line pattern without buffer-position atoms'
+    return false
+  endif
+  return true
+enddef
+
 def SearchFlags(query: string): string
   var pattern = query
   # matchstrpos() always starts in magic mode and leaves 'smartcase' to us.
@@ -627,20 +662,21 @@ enddef
 # Rebuild the provider set too, so SelectAll cannot resurrect rejected items.
 export def Filter(query: string, invert: bool = false): bool
   var state = LiveState(bufnr())
-  if empty(state) || empty(query)
+  if empty(state) || empty(query) || !SingleLinePattern(query)
     return false
   endif
   var pattern = SearchFlags(query)
+  var ordered = FileOrder(state.items)
+  var texts = SelectedText(ordered)
+  if empty(texts)
+    echo '[SimpleMulti] Filtering requires text selections'
+    return false
+  endif
   var kept: list<dict<any>> = []
   try
-    for item in state.items
-      if item.length == 0
-        echo '[SimpleMulti] Filtering requires text selections'
-        return false
-      endif
-      var text = strpart(getline(item.lnum), item.col - 1, item.length)
-      if (match(text, pattern) >= 0) != invert
-        add(kept, item)
+    for i in range(len(ordered))
+      if (match(texts[i], pattern) >= 0) != invert
+        add(kept, ordered[i])
       endif
     endfor
   catch /^Vim/
@@ -651,7 +687,12 @@ export def Filter(query: string, invert: bool = false): bool
     echo '[SimpleMulti] No selections would remain'
     return false
   endif
-  return len(kept) == len(state.items) || SelectRanges(kept)
+  # An earlier RemoveCurrent can leave candidates outside the live set.
+  # Freeze even an all-matching subset before a later SelectAll or Skip.
+  if state.kind ==# 'ranges' && len(kept) == len(get(state, 'ranges', []))
+    return true
+  endif
+  return SelectRanges(kept)
 enddef
 
 # Collect variable-width matches from live source lines. A count-only
@@ -666,11 +707,7 @@ export def Search(first: number, last: number, query: string = ''): bool
   if !&l:modifiable || &l:readonly || first < 1 || last < first || last > line('$')
     return false
   endif
-  # A branch that needs buffer context could silently disappear from a
-  # disjunction in a line-by-line search. Refuse common buffer-only atoms.
-  var atoms = substitute(pattern, '\\\\', '', 'g')
-  if atoms =~# '\\[n_]' || atoms =~# '\\%\%([V''^$]\|#\%(=\)\@!\|[<>]\=\d\+l\)'
-    echo '[SimpleMulti] Use a single-line pattern without buffer-position atoms'
+  if !SingleLinePattern(pattern)
     return false
   endif
   pattern = SearchFlags(pattern)
@@ -943,15 +980,23 @@ enddef
 # A detached snapshot for explicit clipboard actions, never a partial copy.
 export def SelectionTexts(): list<string>
   var state = LiveState(bufnr())
-  if empty(state)
-    return []
-  endif
+  return empty(state) ? [] : SelectedText(FileOrder(state.items))
+enddef
+
+# A line can carry hundreds of matches. Copy it once for the whole run.
+def SelectedText(ordered: list<dict<any>>): list<string>
   var rows: list<string> = []
-  for item in FileOrder(state.items)
+  var lnum = 0
+  var text = ''
+  for item in ordered
     if item.length == 0
       return []
     endif
-    add(rows, strpart(getline(item.lnum), item.col - 1, item.length))
+    if lnum != item.lnum
+      lnum = item.lnum
+      text = getline(lnum)
+    endif
+    add(rows, strpart(text, item.col - 1, item.length))
   endfor
   return rows
 enddef

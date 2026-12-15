@@ -22,8 +22,9 @@ mappings:
 prompt-changes:
 	python3 tests/prompt_changes.py
 
+# Ex mode can hide the active Visual mode from <ScriptCmd> mappings.
 selections:
-	vim -N -u NONE -n -i NONE -es -S tests/selections.vim
+	vim -N -u NONE -n -i NONE --not-a-term -S tests/selections.vim -c cquit </dev/null >/dev/null 2>&1
 	vim -N -u NONE -n -i NONE -es -S tests/search.vim
 
 .PHONY: workbench

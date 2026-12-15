@@ -110,6 +110,25 @@ assert_equal(1000, simplemulti#Summary().count)
 SimpleMultiReplace 他
 assert_equal(prefix .. repeat('他我', 1000), getline(1))
 
+# A dense ASCII line uses bounded chunks. A match can cross a boundary,
+# but a larger word touching either edge must never become a new match.
+var dense = 'word' .. repeat(' ', 4090) .. 'word'
+dense ..= repeat(' ', 4095) .. 'xword ' .. repeat(' ', 4090) .. 'wordx '
+dense ..= repeat('word ', 16000)
+g:simplemulti_max_selections = 3
+setline(1, dense)
+cursor(1, 1)
+SimpleMultiAll
+assert_equal([1, 4095, 12296],
+  mapnew(simplemulti#SelectionSnapshot().items, (_, item) => item.col))
+SimpleMultiClear
+cursor(1, strlen(dense) - 2)
+SimpleMultiNext
+assert_equal([1, strlen(dense) - 4],
+  mapnew(simplemulti#SelectionSnapshot().items, (_, item) => item.col))
+SimpleMultiClear
+g:simplemulti_max_selections = 1000
+
 # The long-line fast path for a fixed needle must still use word
 # boundaries, retain the first match, and respect smaller selection caps.
 var longline = 'targetId ' .. prefix .. ' ' .. repeat('targetId ', 999)

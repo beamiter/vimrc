@@ -26,6 +26,29 @@ assert_equal(['A1', 'A2', 'a3'], simplemulti#SelectionTexts())
 SimpleMultiFilter ^A
 assert_equal(['A1', 'A2'], simplemulti#SelectionTexts())
 
+# Matching every remaining item still commits the reviewed subset.
+cursor(1, 1)
+SimpleMultiSearch \S\+
+SimpleMultiRemove
+SimpleMultiFilter ^\S
+SimpleMultiAll
+assert_equal(['A2', 'a3', 'test'], simplemulti#SelectionTexts())
+var snapshot = simplemulti#SelectionSnapshot()
+for pattern in ['A2\|\%3ltest', 'a3\|\n', 'a3\|\%Vtest']
+  assert_false(simplemulti#Filter(pattern))
+  assert_equal(snapshot, simplemulti#SelectionSnapshot())
+endfor
+
+SimpleMultiClear
+setline(1, 'item item item')
+cursor(1, 1)
+SimpleMultiNext
+SimpleMultiFilter ^item
+SimpleMultiAll
+assert_equal(['item', 'item'], simplemulti#SelectionTexts())
+SimpleMultiReplace fixed
+assert_equal('fixed fixed item', getline(1))
+
 if !empty(v:errors)
   writefile(v:errors, '/dev/stderr')
   cquit

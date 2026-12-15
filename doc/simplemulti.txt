@@ -52,8 +52,10 @@ with the first g:simplemulti_preview_lines source lines (default 4, maximum
                                                         *:SimpleMultiFilter*
 :SimpleMultiFilter[!] {pattern}
         Keep selections whose text matches a Vim pattern. Add ! to exclude
-        matches. Uses the same case rules as :SimpleMultiSearch. An invalid
-        pattern, empty result or insertion cursor leaves the set untouched.
+        matches. Uses the single-line pattern and case rules of
+        :SimpleMultiSearch. An invalid pattern, empty result or insertion
+        cursor leaves the set untouched. After success :SimpleMultiAll
+        is limited to the surviving selections.
         Example: :SimpleMultiFilter! ^test_
 
 :[range]SimpleMultiSearch [pattern]
