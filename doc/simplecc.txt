@@ -263,6 +263,14 @@ Diagnostics and Julia ~
                                 even for empty results. Use :lolder or :colder
                                 for previous lists. A successful publication
                                 triggers User SimpleResultsChanged.
+*:SimpleCCProjectDiagnostics* [severity]
+        Add a quickfix list for the current local project. Severity is one
+        of all, error, warning, info or hint. Uses each server's cached
+        messages for the current changedtick of listed, loaded file buffers.
+        The nearest project marker must match, including tsconfig.json and
+        jsconfig.json for all filetypes. Nested projects and symlink escapes
+        are excluded. No marker, no matches or an active remote workspace
+        leaves quickfix untouched. No language server request is made.
 *:SimpleCCDiag*                 Show every visible diagnostic on the current
                                 line, including its source and string/integer
                                 code. Multiple entries are ordered by severity

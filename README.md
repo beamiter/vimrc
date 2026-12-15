@@ -343,6 +343,7 @@ available with older daemons.
 | Command | Action |
 | --- | --- |
 | <code>:SimpleCCDiagnostics[!] [severity]</code> | List current-buffer diagnostics; use `!` for the workspace and optionally filter one severity |
+| <code>:SimpleCCProjectDiagnostics [severity]</code> | Collect fresh diagnostics from loaded files in the current local project into quickfix |
 | <code>:SimpleCCDiag</code> | Show all visible diagnostics on the current line, including source and code |
 | <code>:SimpleCCNextDiag [severity]</code> | Jump to the next diagnostic, optionally filtering one severity |
 | <code>:SimpleCCPrevDiag [severity]</code> | Jump to the previous diagnostic, optionally filtering one severity |
@@ -355,6 +356,14 @@ errors across the tab. `simplecc#DiagnosticLocations()` filters by visible
 lines before converting UTF-16 positions, including matches beyond the first
 256 diagnostics in a report. Use `:SimpleMotionLoclist error` to collect
 all visible error messages in the invoking split.
+
+`:SimpleCCProjectDiagnostics error` gathers errors from listed, loaded files
+sharing the current file's nearest project marker, such as `.git`,
+`Cargo.toml`, `pyproject.toml` or `tsconfig.json`. It checks each server's
+publication against the current buffer and its edit counter, skips nested
+projects and symlinks that leave the project, and requests no new diagnostics.
+If the file has no project marker, a remote workspace is active or there
+are no matching messages, the previous quickfix list stays selected.
 
 `:SimpleCCDiagnostics` opens a location list owned by the current split.
 `:SimpleCCDiagnostics!` gathers every diagnostic snapshot currently known to

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 新增 `:SimpleCCProjectDiagnostics [severity]`，汇总当前本地项目已加载文件中的诊断。按服务分别核对缓冲区版本，排除嵌套项目和指向项目外的链接。
+
 - `:SimpleCCDiagnostics[!]` 保留列表历史。新增 `simplecc#DiagnosticEntries()`，供 SimpleMotion 导出可见诊断，同一位置的不同消息会分别列出。
 
 - 新增 `simplecc#DiagnosticLocations()`，按可见行号和严重程度筛选可跳转的位置，不受报告前 256 条的限制。

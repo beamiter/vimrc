@@ -83,6 +83,9 @@ const s_plugin_root: string = expand('<sfile>:p:h:h')
 # publishDiagnostics notification replaces that server's whole set for the
 # file, so a flat list made the later publisher erase the earlier one.
 var s_diagnostics: dict<dict<list<dict<any>>>> = {}
+# Local project exports only include publications received while that
+# particular buffer was loaded, at its current changedtick, per server.
+var s_diag_published: dict<dict<list<number>>> = {}
 var s_diag_generation = 0
 # Keep only the most recent bounded view; never retain one entry per buffer.
 var s_diag_snapshot_key: list<any> = []
@@ -1660,6 +1663,7 @@ export def OnBufClose(buffer: number = 0)
   var diag_key = DiagKey(uri)
   if has_key(s_diagnostics, diag_key)
     remove(s_diagnostics, diag_key)
+    remove(s_diag_published, diag_key)
     s_diag_generation += 1
   endif
   DisplayDiagnostics(diag_key)
@@ -3358,15 +3362,19 @@ enddef
 # Every diagnostic known for `path`, merged across the servers that published
 # them.  With more than one publisher the merged list is put back into
 # navigation order; a single publisher keeps the server's own order untouched.
-def AllDiagnostics(path: string): list<dict<any>>
+def AllDiagnostics(path: string, fresh_buf: number = 0): list<dict<any>>
   var by_server = get(s_diagnostics, path, {})
   if empty(by_server)
     return []
   endif
   var sources = DiagSources()
+  var stamp = fresh_buf > 0 ? [fresh_buf, getbufvar(fresh_buf, 'changedtick')] : []
   var merged: list<dict<any>> = []
   var publishers = 0
   for server in sort(keys(by_server))
+    if fresh_buf > 0 && get(get(s_diag_published, path, {}), server, []) != stamp
+      continue
+    endif
     if !empty(sources) && index(sources, server) < 0
       continue
     endif
@@ -3386,29 +3394,36 @@ def OnDiagnostics(ev: dict<any>)
   var server = get(ev, 'server', '')
   var items = get(ev, 'items', [])
   var by_server = get(s_diagnostics, path, {})
+  var bnr = BufnrForPath(path)
+  var published = get(s_diag_published, path, {})
   var changed = false
   if empty(items)
     # Keeping an empty bucket would make Health() and :SimpleCCDiagnostics!
     # report files that have nothing wrong with them.
     if has_key(by_server, server)
       remove(by_server, server)
+      remove(published, server)
       changed = true
     endif
   else
     changed = !has_key(by_server, server) || by_server[server] !=# items
     by_server[server] = items
+    published[server] = bnr > 0 && bufloaded(bnr) && empty(RemoteWorkspace())
+      ? [bnr, getbufvar(bnr, 'changedtick')] : []
   endif
   if empty(by_server)
     if has_key(s_diagnostics, path)
       remove(s_diagnostics, path)
+      remove(s_diag_published, path)
     endif
   else
     s_diagnostics[path] = by_server
+    s_diag_published[path] = published
   endif
   if changed
     s_diag_generation += 1
   endif
-  DisplayDiagnostics(path)
+  DisplayDiagnostics(path, bnr)
 enddef
 
 # Observers must not interrupt a diagnostic publish or document close.
@@ -3419,11 +3434,10 @@ def DiagnosticsChanged()
   endtry
 enddef
 
-def DisplayDiagnostics(path: string)
+def DisplayDiagnostics(path: string, bufnr: number = BufnrForPath(path))
   # Find buffer.  bufnr({name}) is a pattern match, so a path holding `.`
   # would otherwise paint signs onto a different buffer (and PathLine() would
   # read that buffer's text for UTF-16 columns).
-  var bufnr = BufnrForPath(path)
   if bufnr < 0
     return
   endif
@@ -3634,10 +3648,10 @@ export def DiagnosticEntries(buffer: number, lines: list<number>, severity: stri
 enddef
 
 def DiagnosticRows(buffer: number, lines: list<number>, severity: string,
-    entries: list<dict<any>> = null_list): list<dict<number>>
+    entries: list<dict<any>> = null_list, project: bool = false): list<dict<number>>
   var bnr = buffer == 0 ? bufnr() : buffer
   var wanted = DiagnosticSeverity(severity)
-  if bnr <= 0 || !bufloaded(bnr) || empty(lines) || wanted < 0
+  if bnr <= 0 || !bufloaded(bnr) || (!project && empty(lines)) || wanted < 0
     return []
   endif
   var visible: dict<bool> = {}
@@ -3646,7 +3660,7 @@ def DiagnosticRows(buffer: number, lines: list<number>, severity: string,
   endfor
   var items: list<dict<any>>
   try
-    items = AllDiagnostics(BufDiagKey(bnr))
+    items = AllDiagnostics(BufDiagKey(bnr), project ? bnr : 0)
   catch
     return []
   endtry
@@ -3656,7 +3670,7 @@ def DiagnosticRows(buffer: number, lines: list<number>, severity: string,
     var row = get(item, 'line', 0)
     var character = get(item, 'character', 0)
     var level = get(item, 'severity', 3)
-    if type(row) != v:t_number || row < 0 || !has_key(visible, row + 1)
+    if type(row) != v:t_number || row < 0 || (!project && !has_key(visible, row + 1))
         || type(character) != v:t_number || character < 0
         || type(level) != v:t_number || (wanted != 0 && level != wanted)
       continue
@@ -3762,6 +3776,61 @@ export def DiagList(workspace: bool = false, severity_name: string = '')
   var scope = workspace ? 'workspace' : fnamemodify(expand('%:p'), ':~:.')
   var filter_name = severity == 0 ? 'all' : tolower(severity_name)
   var title = printf('SimpleCC diagnostics (%s, %s)', scope, filter_name)
+  PublishDiagnosticList(qf_items, workspace, title, severity_name)
+enddef
+
+export def ProjectDiagnostics(severity: string = '')
+  if !ValidateNavigationSeverity(severity)
+    return
+  endif
+  if &buftype !=# '' || empty(bufname()) || bufname() =~# '^\a[[:alnum:]+.-]*://'
+      || !empty(RemoteWorkspace()) || !empty(get(b:, 'vimrc_remote', {}))
+    echo '[SimpleCC] Open a local project file first'
+    return
+  endif
+  # Never fall back to cwd. Two unrelated projects may share a parent, and
+  # a nested checkout or a symlink can cross a project boundary.
+  var roots: dict<string> = {}
+  var root = LocalMarkerRoot(expand('%:p:h'), true, roots)
+  if empty(root) || root ==# fnamemodify(root, ':h')
+    echo '[SimpleCC] No local project root marker found'
+    return
+  endif
+  var canonical = resolve(root)
+  var source = resolve(expand('%:p'))
+  if !UnderPath(source, canonical) || LocalMarkerRoot(fnamemodify(source, ':h'), true, roots) !=# canonical
+    echo '[SimpleCC] The current file resolves outside this project'
+    return
+  endif
+  var items: list<dict<any>> = []
+  for info in getbufinfo({bufloaded: 1, buflisted: 1})
+    if !has_key(s_diagnostics, info.name) || getbufvar(info.bufnr, '&buftype') !=# ''
+        || !empty(getbufvar(info.bufnr, 'vimrc_remote', {})) || !UnderPath(info.name, root)
+      continue
+    endif
+    var path = resolve(info.name)
+    if !UnderPath(path, canonical)
+        || LocalMarkerRoot(fnamemodify(info.name, ':h'), true, roots) !=# root
+        || LocalMarkerRoot(fnamemodify(path, ':h'), true, roots) !=# canonical
+      continue
+    endif
+    var rows: list<dict<any>> = []
+    DiagnosticRows(info.bufnr, [], severity, rows, true)
+    for row in rows
+      row.filename = info.name
+      add(items, row)
+    endfor
+  endfor
+  if empty(items)
+    echo '[SimpleCC] No matching up-to-date diagnostics in loaded project files'
+    return
+  endif
+  var title = printf('SimpleCC project diagnostics (%s, %s)', fnamemodify(root, ':~'),
+    empty(severity) ? 'all' : tolower(severity))
+  PublishDiagnosticList(items, true, title, severity)
+enddef
+
+def PublishDiagnosticList(qf_items: list<dict<any>>, workspace: bool, title: string, severity_name: string)
   sort(qf_items, CompareDiagnosticQf)
   # Append past the newest list even if the user is viewing an older one.
   # An empty filtered result also gets its own list, never stale entries.
@@ -8541,29 +8610,43 @@ def FindProjectRoot(): string
   if !empty(remote)
     return get(remote, 'root', '')
   endif
+  var dir = expand('%:p:h')
+  var ts = index(['typescript', 'typescriptreact', 'javascript', 'javascriptreact'], &l:filetype) >= 0
+  var root = LocalMarkerRoot(empty(dir) ? getcwd() : dir, ts, {})
+  return empty(root) ? getcwd() : root
+enddef
+
+def LocalMarkerRoot(start: string, ts: bool, cache: dict<string>): string
   var markers = ['.git', 'Cargo.toml', 'package.json', 'go.mod', 'pyproject.toml',
                  'Project.toml', 'JuliaProject.toml',
                  'Makefile', 'CMakeLists.txt', '.hg', '.svn']
-  if index(['typescript', 'typescriptreact', 'javascript', 'javascriptreact'], &l:filetype) >= 0
+  if ts
     extend(markers, ['tsconfig.json', 'jsconfig.json'])
   endif
-  var dir = expand('%:p:h')
-  if dir ==# ''
-    dir = getcwd()
-  endif
-
-  var prev = ''
-  while dir !=# prev
+  var dir = start
+  var visited: list<string> = []
+  while !has_key(cache, dir)
+    add(visited, dir)
     for m in markers
       if isdirectory(dir .. '/' .. m) || filereadable(dir .. '/' .. m)
-        return dir
+        cache[dir] = dir
+        break
       endif
     endfor
-    prev = dir
-    dir = fnamemodify(dir, ':h')
+    if has_key(cache, dir)
+      break
+    endif
+    var parent = fnamemodify(dir, ':h')
+    if parent ==# dir
+      cache[dir] = ''
+      break
+    endif
+    dir = parent
   endwhile
-
-  return getcwd()
+  for path in visited
+    cache[path] = cache[dir]
+  endfor
+  return cache[dir]
 enddef
 
 def ActiveConfigPath(): string
