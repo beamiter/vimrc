@@ -108,6 +108,16 @@ second one.
                         what is in a document does not open a window.  Falls
                         back to the location list when +popupwin is missing.
 
+                                                    *:SimpleMarkdownNextTask*
+                                                    *:SimpleMarkdownPrevTask*
+:[count]SimpleMarkdownNextTask[!]
+:[count]SimpleMarkdownPrevTask[!]
+                        Jump to the next or previous open task in Markdown
+                        source, excluding the current line. Add ! to include
+                        checked tasks. A count selects the Nth match without
+                        wrapping or moving part-way. Opens folds around the
+                        marker. Use CTRL-O to return. No picker required.
+
                                                     *:SimpleMarkdownPickTask*
 :SimpleMarkdownPickTask[!] [query]
                         Search open tasks in the current Markdown source by
@@ -383,6 +393,8 @@ Plugs, for your own bindings: >
     <Plug>(simplemarkdown-focus)
     <Plug>(simplemarkdown-toc)
     <Plug>(simplemarkdown-pick-task)
+    <Plug>(simplemarkdown-next-task)
+    <Plug>(simplemarkdown-prev-task)
     <Plug>(simplemarkdown-toggle-task)
     <Plug>(simplemarkdown-follow)
     <Plug>(simplemarkdown-format-table)

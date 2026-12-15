@@ -90,6 +90,8 @@ own documentation never replaces a working one.
 :SimpleMarkdownToc       " headings, in a popup
 :SimpleMarkdownPickTask  " search open tasks in the source with SimpleFinder
 :SimpleMarkdownPickTask! release  " include completed tasks, filter for release
+:2SimpleMarkdownNextTask  " jump to the second open task below the cursor
+:SimpleMarkdownPrevTask!  " go back one task, including completed items
 :3,20SimpleMarkdownToggleTask " invert parsed tasks on source lines 3 to 20
 :3,20SimpleMarkdownCheckTask  " mark the remaining tasks in this range done
 :%SimpleMarkdownCheckTask!    " reopen all completed tasks in this document
@@ -159,6 +161,11 @@ every save, silently.
 pick. With no preview open it asks the daemon for just the outline instead of
 splitting the window and starting a render — asking what is in a document
 should not open one. `]]`/`[[` move between headings in the source buffer too.
+
+In a Markdown source buffer, `:SimpleMarkdownNextTask` and
+`:SimpleMarkdownPrevTask` jump to open checkboxes. A count skips ahead or
+back by that many matches. Add `!` to include completed tasks. The cursor
+stays put if there are too few matches. Use Ctrl-O to return after a jump.
 
 Run `:SimpleMarkdownPickTask [query]` in a Markdown source buffer to search
 unfinished tasks by text or heading. Add `!` to include checked items. Press

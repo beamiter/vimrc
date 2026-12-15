@@ -43,6 +43,34 @@ try
   call setline(1, ['# 明天', '', '- [ ] 计划 🐱', '  - [X] child', '',
         \ '```md', '- [ ] sample', '```', '', '## quote', '', '> 1. [ ] 交付', '', '[ ] prose'])
   let s:tick = b:changedtick
+  setlocal foldmethod=manual
+  10,12fold
+  call assert_equal(10, foldclosed(12))
+  call cursor(1, 1)
+  setlocal readonly
+  2SimpleMarkdownNextTask
+  call assert_true(s:Wait('line(".") == 12'), 'jump over completed tasks and fences')
+  call assert_equal(6, col('.'))
+  call assert_equal(-1, foldclosed(12), 'open the destination fold')
+  call assert_equal(1, line("''"), 'return mark points to the origin')
+  execute "normal! \<C-O>"
+  call assert_equal(1, line('.'), 'jump list can return to the original position')
+  normal! zE
+  call cursor(12, 1)
+  SimpleMarkdownPrevTask!
+  call assert_equal([4, 5], [line('.'), col('.')], 'bang includes checked tasks')
+  SimpleMarkdownPrevTask
+  call assert_equal([3, 3], [line('.'), col('.')])
+  9SimpleMarkdownNextTask!
+  call assert_equal([3, 3], [line('.'), col('.')], 'no partial jump if count exceeds matches')
+  call cursor(1, 1)
+  call feedkeys("2\<Plug>(simplemarkdown-next-task)", 'xt')
+  call assert_equal([12, 6], [line('.'), col('.')])
+  call feedkeys("\<Plug>(simplemarkdown-prev-task)", 'xt')
+  call assert_equal([3, 3], [line('.'), col('.')])
+  call assert_equal(s:tick, b:changedtick)
+  setlocal noreadonly
+  call cursor(1, 1)
   SimpleMarkdownPickTask 交付
   call assert_true(s:Wait('s:real ? bufname() ==# "SimpleFinder" : !empty(g:received)'), 'picker opened')
   if s:real
@@ -125,6 +153,11 @@ try
   call setline(3, '- [ ] new')
   sleep 120m
   call assert_equal('- [ ] new', getline(3), 'late toggle after edit')
+  SimpleMarkdownNextTask
+  call cursor(4, 1)
+  call assert_true(s:Wait('simplemarkdown#core#PendingCount() == 0'))
+  call assert_equal(4, line('.'), 'late task jump discarded')
+  call cursor(3, 1)
   let g:received = {}
   SimpleMarkdownPickTask
   call cursor(12, 1)

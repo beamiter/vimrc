@@ -2587,6 +2587,39 @@ export def PickTask(query: string = '', include_done: bool = false)
 enddef
 
 
+# Traverse the parser's ordered index directly so a backwards jump neither
+# reverses the cached list nor allocates a second copy of it.
+def JumpToTask(index: dict<any>, direction: number, count: number, include_done: bool)
+  var i = direction > 0 ? 0 : len(index.entries) - 1
+  var remaining = count
+  var here = line('.')
+  while i >= 0 && i < len(index.entries)
+    var task = index.entries[i]
+    i += direction
+    if (!include_done && task.checked) || (direction > 0 ? task.src <= here : task.src >= here)
+      continue
+    endif
+    remaining -= 1
+    if remaining == 0
+      normal! m'
+      cursor(task.src, task.col)
+      normal! zv
+      return
+    endif
+  endwhile
+  Say(direction > 0 ? 'no matching task ahead.' : 'no matching task behind.')
+enddef
+
+
+export def MoveTask(direction: number, count: number, include_done: bool = false)
+  if (direction != 1 && direction != -1) || count < 1
+    Warn('expected a direction of 1 or -1 and a positive task count.')
+    return
+  endif
+  WithTasks((index) => JumpToTask(index, direction, count, include_done))
+enddef
+
+
 def EditTaskRange(index: dict<any>, first: number, last: number, action: string)
   if !&l:modifiable || &l:readonly
     Warn('source buffer is not writable.')

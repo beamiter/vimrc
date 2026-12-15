@@ -8,6 +8,8 @@ All notable changes to this project are documented here.  The format follows
 
 ### Task navigation
 
+- Navigate open tasks in source with counted `:SimpleMarkdownNextTask`
+  and `:SimpleMarkdownPrevTask`. Add `!` to include completed items.
 - Mark a source range done with `:SimpleMarkdownCheckTask` or reopen it with
   `!`. Task edits from either window respect a read-only source buffer.
 - Toggle a range of source tasks in one undo step, ignoring fenced examples.
