@@ -80,8 +80,17 @@ enddef
 
 def Render(id: number, menu: dict<any>)
   var raw = trim(menu.query)
+  # A leading @ narrows the command prefix before fuzzy scoring. An
+  # unmatched prefix must not fall back to actions from other plugins.
+  var candidates = menu.all
+  if raw =~# '^@'
+    var token = matchstr(raw, '^@\S*')
+    var prefix = substitute(tolower(strpart(token, 1)), '^simple', '', '')
+    candidates = filter(copy(menu.all), (_, row) => stridx(row.provider, prefix) == 0)
+    raw = trim(strpart(raw, strlen(token)))
+  endif
   var query = tolower(raw)
-  var rows = copy(menu.all)
+  var rows = copy(candidates)
   if !empty(query)
     var words = split(query)
     for word in words
@@ -89,7 +98,7 @@ def Render(id: number, menu: dict<any>)
     endfor
     # Vim's stable sort retains recent and catalog order for equal matches.
     if empty(rows)
-      rows = filter(copy(menu.all), (_, row) => FuzzyMatch(row, words))
+      rows = filter(copy(candidates), (_, row) => FuzzyMatch(row, words))
       sort(rows, (a, b) => a.fuzzy == b.fuzzy ? b.score - a.score : a.fuzzy - b.fuzzy)
     else
       for row in rows
@@ -129,6 +138,10 @@ def HandleKey(menu: dict<any>, id: number, key: string): bool
     popup_filter_menu(id, "\<Down>")
   elseif index(["\<Up>", "\<C-P>", "\<S-Tab>"], key) >= 0
     popup_filter_menu(id, "\<Up>")
+  elseif key ==# "\<PageDown>" || key ==# "\<PageUp>"
+    var step = max([1, winheight(id) - 1])
+    var target = line('.', id) + (key ==# "\<PageDown>" ? step : -step)
+    win_execute(id, 'call cursor(' .. max([1, min([len(menu.rows), target])]) .. ', 1)')
   elseif key ==# "\<Home>" || key ==# "\<End>"
     win_execute(id, key ==# "\<Home>" ? 'call cursor(1, 1)' : "call cursor(line('$'), 1)")
   else
@@ -176,6 +189,7 @@ def OpenPalette(query: string)
     var rank = index(recent, entry.id)
     add(rows, {
       id: entry.id, command: tolower(command), fields: fields, initials: initials,
+      provider: substitute(tolower(entry.command), '^simple', '', ''),
       hint: hint, search: tolower(join(fields + initials + [hint])),
       priority: rank < 0 ? len(recent) : rank,
       display: trim(printf('%s %-28S  %-30S  %s', rank < 0 ? ' ' : '*', entry.label, command, hint), ' ', 2),

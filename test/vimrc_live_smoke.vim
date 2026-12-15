@@ -48,6 +48,43 @@ def CheckReviewKeys()
   endtry
 enddef
 
+def CheckSuiteActions()
+  var source = win_getid()
+  var pos = getpos('.')
+  var item = {bufnr: bufnr(), lnum: 2, text: 'match'}
+  setqflist([], ' ', {title: 'before', items: [item]})
+  setqflist([], ' ', {title: 'after', items: [item]})
+  feedkeys(g:mapleader .. "qhbefore\<CR>", 'xt')
+  assert_equal(source, win_getid())
+  assert_equal(pos, getpos('.'))
+  assert_equal('before', getqflist({title: 0}).title)
+  assert_true(getqflist({winid: 0}).winid > 0)
+  silent! cclose
+  silent! cnewer
+  assert_equal('after', getqflist({title: 0}).title)
+  setqflist([], 'f')
+
+  # Older pinned plugin snapshots lack these commands.
+  if exists(':SimpleMultiFilter') == 2 && exists(':SimpleMultiSearch') == 2
+    @/ = '^[ot][nw][eo]$'
+    feedkeys(g:mapleader .. 'xs', 'xt')
+    assert_equal([1, 2], simplemulti#SelectionLines())
+    feedkeys(g:mapleader .. "xftwo\<CR>", 'xt')
+    assert_equal([2], simplemulti#SelectionLines())
+    SimpleMultiClear
+  endif
+  if exists(':SimplePairsChange') == 2
+    setline(1, '中(one)')
+    cursor(1, 5)
+    feedkeys(g:mapleader .. "cR( [\<CR>", 'xt')
+    assert_equal('中[one]', getline(1))
+    feedkeys(g:mapleader .. "cU[\<CR>", 'xt')
+    assert_equal('中one', getline(1))
+    setline(1, 'one')
+  endif
+  assert_equal([], ErrorMessages())
+enddef
+
 def Run()
   assert_equal(1, v:vim_did_enter)
   assert_equal(1, get(g:, 'vimrc_plugins_ready', 0))
@@ -92,6 +129,8 @@ def Run()
   feedkeys("\<Esc>", 'xt')
   assert_equal(source, win_getid())
   assert_equal([], ErrorMessages())
+
+  CheckSuiteActions()
 
   # 标签栏里只有标签：点击区域的标记不能被当成文本画出来。
   badd live_smoke_other.txt

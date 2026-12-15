@@ -12,6 +12,8 @@ const ACTIONS = [
   {id: 'simple_finder_git_files', command: 'SimpleFinderGitFiles', label: '查找 Git 仓库文件', title: 'Find files in Git repository', scope: 'any'},
   {id: 'simple_finder_marks', command: 'SimpleFinderMarks', label: '跳转到标记', title: 'Jump to a mark', scope: 'any'},
   {id: 'simple_finder_jumps', command: 'SimpleFinderJumps', label: '搜索跳转历史', title: 'Search jump history', scope: 'any'},
+  {id: 'simple_quickfix_history', command: 'QFHistory', label: '切换快速修复列表历史', title: 'Browse quickfix history', scope: 'qf-history'},
+  {id: 'simple_loclist_history', command: 'LLHistory', label: '切换窗口位置列表历史', title: 'Browse location list history', scope: 'll-history'},
   {id: 'simple_finder_quickfix', command: 'SimpleFinderQuickfix', label: '筛选快速修复列表', title: 'Filter quickfix results', scope: 'quickfix'},
   {id: 'simple_finder_loclist', command: 'SimpleFinderLoclist', label: '筛选当前窗口的位置列表', title: 'Filter this window’s location list', scope: 'loclist'},
   {id: 'simple_finder_help', command: 'SimpleFinderHelp', label: '搜索 Vim 帮助', title: 'Search Vim help tags', scope: 'any'},
@@ -138,6 +140,48 @@ const ACTIONS = [
   {id: 'simple_terminal_send_line', command: 'SimpleTerminalSend', label: '发送当前行到工作区终端', title: 'Send current line to this workspace terminal', scope: 'terminal_send'},
   {id: 'simple_terminal_list', command: 'SimpleTerminalList', label: '列出终端会话', title: 'List terminal sessions', scope: 'any'},
   {id: 'simple_terminal_health', command: 'SimpleTerminalHealth', label: '检查终端', title: 'Inspect terminal health', scope: 'any'},
+  {id: 'simple_finder_buffers_grep', command: 'SimpleFinderGrepBuffers', label: '搜索已加载缓冲区的内容', title: 'Search loaded buffers with a Vim pattern', scope: 'local-text', prompt: '搜索已加载缓冲区（Vim 正则）', handler: 'simplefinder#GrepBuffers'},
+  {id: 'simple_start_projects', command: 'SimpleStartifyProjects', label: '浏览最近项目', title: 'Browse recent projects', scope: 'any', requires: 'finder'},
+  {id: 'simple_start_sessions', command: 'SimpleStartifySessions', label: '搜索并预览已保存的会话', title: 'Browse saved sessions', scope: 'any', requires: 'finder'},
+  {id: 'simple_tree_bookmarks', command: 'SimpleTreePickBookmark', label: '查找文件树书签', title: 'Find tree bookmarks', scope: 'any', requires: 'finder'},
+  {id: 'simple_tree_marked', command: 'SimpleTreeMarkedQuickfix', label: '将标记文件加入快速修复列表', title: 'Export marked files to quickfix', scope: 'marked'},
+  {id: 'simple_tree_media', command: 'SimplePreviewMedia', label: '预览文件树中的图片或视频', title: 'Preview media under tree cursor', scope: 'tree-cursor'},
+  {id: 'simple_remote_buffers', command: 'SimpleRemoteBuffers', label: '搜索当前连接的远程文件', title: 'Find open remote buffers', scope: 'connected', requires: 'finder'},
+  {id: 'simple_remote_reload', command: 'SimpleRemoteReload', label: '重新读取远程文件', title: 'Reload clean remote file', scope: 'remote-clean'},
+  {id: 'simple_remote_cancel_reload', command: 'SimpleRemoteCancelReload', label: '取消读取远程文件', title: 'Cancel remote reload', scope: 'remote-loading'},
+  {id: 'simple_terminal_pick', command: 'SimpleTerminalPick', label: '搜索终端会话', title: 'Find terminal session', scope: 'any', requires: 'finder'},
+  {id: 'simple_terminal_quickfix', command: 'SimpleTerminalQuickfix', label: '导入终端诊断到快速修复列表', title: 'Import terminal diagnostics to quickfix', scope: 'terminal-local'},
+  {id: 'simple_preview_find_log', command: 'SimplePreviewFindLog', label: '搜索网页预览日志', title: 'Search preview logs', scope: 'any', requires: 'finder'},
+  {id: 'simple_key_search', command: 'SimpleWhichKeySearch', label: '搜索快捷键与插件动作', title: 'Search mappings and plugin actions', scope: 'keys', requires: 'finder'},
+  {id: 'simple_plugin_inspect', command: 'PlugInspect', label: '查看插件加载与依赖', title: 'Inspect plugin loading and dependencies', scope: 'any'},
+  {id: 'simple_plugin_browse', command: 'PlugBrowse', label: '搜索插件源码和帮助', title: 'Browse plugin sources and help', scope: 'any', requires: 'finder'},
+  {id: 'simple_git_pick_status', command: 'SimpleGitPickStatus', label: '搜索', title: 'Git 改动与冲突 Find changed and conflicted files', scope: 'local-text', requires: 'finder'},
+  {id: 'simple_git_pick_hunk', command: 'SimpleGitPickHunk', label: '搜索当前文件的修改块', title: 'Find Git hunks in current file', scope: 'hunk', requires: 'finder'},
+  {id: 'simple_treesitter_pick', command: 'TsHlPickSymbol', label: '搜索当前文件的语法符号', title: 'Find syntax symbols', scope: 'treesitter', requires: 'finder'},
+  {id: 'simple_treesitter_start', command: 'TsHlScopeStart', label: '跳到作用域开头', title: 'Jump to scope start', scope: 'treesitter'},
+  {id: 'simple_treesitter_end', command: 'TsHlScopeEnd', label: '跳到作用域末尾', title: 'Jump to scope end', scope: 'treesitter'},
+  {id: 'simple_motion_diagnostics', command: 'SimpleMotionDiagnostics', label: '跳转到可见诊断', title: 'Jump to visible diagnostics', scope: 'text'},
+  {id: 'simple_motion_selections', command: 'SimpleMotionSelections', label: '跳转到可见多选位置', title: 'Jump to visible selections', scope: 'text'},
+  {id: 'simple_edit_unicode', command: 'SimpleEditUnicode', label: '搜索并插入', title: 'Unicode 符号 Find and insert Unicode symbol', scope: 'edit', requires: 'finder'},
+  {id: 'simple_copy_paste', command: 'SimpleCopyPaste', label: '粘贴剪贴板原文', title: 'Paste literal clipboard text', scope: 'edit'},
+  {id: 'simple_pairs_surround', command: 'SimplePairsSurround', label: '包围单词或多选内容', title: 'Surround word or selections', scope: 'pairs'},
+  {id: 'simple_pairs_change', command: 'SimplePairsChange', label: '更换外层括号或引号', title: 'Change enclosing pair', scope: 'pairs', prompt: '旧符号 新符号（如 ( [）', handler: 'simplepairs#Change'},
+  {id: 'simple_pairs_unwrap', command: 'SimplePairsUnwrap', label: '移除外层括号或引号', title: 'Remove enclosing pair', scope: 'pairs', prompt: '要移除的符号', handler: 'simplepairs#Rewrap'},
+  {id: 'simple_multi_search', command: 'SimpleMultiSearch', label: '多选上次搜索的匹配', title: 'Select last search matches', scope: 'last-search'},
+  {id: 'simple_multi_filter', command: 'SimpleMultiFilter', label: '按模式筛选多选内容', title: 'Filter selections by pattern', scope: 'selections', prompt: '保留匹配项（Vim 正则）', handler: 'simplemulti#Filter'},
+  {id: 'simple_multi_copy', command: 'SimpleCopySelections', label: '复制多选内容到剪贴板', title: 'Copy selections to clipboard', scope: 'selections'},
+  {id: 'simple_multi_comment', command: 'SimpleCommentSelections', label: '切换多选行的注释', title: 'Toggle comments on selected lines', scope: 'selection-comment'},
+  {id: 'simple_multi_next_focus', command: 'SimpleMultiFocusNext', label: '聚焦下一处多选', title: 'Focus next selection', scope: 'selections'},
+  {id: 'simple_multi_prev_focus', command: 'SimpleMultiFocusPrev', label: '聚焦上一处多选', title: 'Focus previous selection', scope: 'selections'},
+  {id: 'simple_multi_linked', command: 'SimpleCCLinkedEdit', label: '多选语言服务关联文本', title: 'Select linked editing ranges', scope: 'select-code', feature: 'linked_editing'},
+  {id: 'simple_multi_references', command: 'SimpleCCSelectReferences', label: '多选当前文件中的引用', title: 'Select symbol references', scope: 'select-code', feature: 'document_highlight'},
+  {id: 'simple_multi_writes', command: 'SimpleCCSelectReferences', label: '多选符号写入位置', title: 'Select write references', scope: 'select-code', feature: 'document_highlight', argument: 'write'},
+  {id: 'simple_editorconfig_explain', command: 'SimpleEditorConfigExplain', label: '追溯缩进规则来源', title: 'Explain EditorConfig overrides', scope: 'editorconfig'},
+  {id: 'simple_editorconfig_all', command: 'SimpleEditorConfigReloadAll', label: '刷新本地文件的缩进规则', title: 'Refresh EditorConfig for all local buffers', scope: 'editorconfig-all'},
+  {id: 'simple_markdown_tasks', command: 'SimpleMarkdownPickTask', label: '查找未完成的任务', title: 'Find open Markdown tasks', scope: 'markdown', requires: 'finder'},
+  {id: 'simple_markdown_toggle_task', command: 'SimpleMarkdownToggleTask', label: '切换当前任务状态', title: 'Toggle Markdown task', scope: 'markdown-write'},
+  {id: 'simple_minimap_quickfix', command: 'SimpleMinimapOverlay', label: '切换缩略图快速修复标记', title: 'Toggle minimap quickfix overlay', scope: 'text', argument: 'quickfix'},
+  {id: 'simple_minimap_selections', command: 'SimpleMinimapOverlay', label: '切换缩略图多选标记', title: 'Toggle minimap selection overlay', scope: 'text', argument: 'selections'},
   {id: 'simple_workbench', command: 'VimrcWorkbench', label: '查看工作台集成状态', title: 'Inspect workbench integration', scope: 'any'},
   {id: 'definition', command: 'SimpleCCDefinition', label: '跳转到定义', title: 'Go to definition', scope: 'code'},
   {id: 'hover', command: 'SimpleCCHover', label: '查看悬浮文档', title: 'Show symbol documentation', scope: 'code'},
@@ -307,9 +351,11 @@ def TerminalTarget(): dict<any>
     [g:VimrcCachedRoot(), g:VimrcSourceWorkspace()]))
 enddef
 
-def LiveCode(entry: dict<string>): bool
-  var supported = Cached('simplecc#WorkbenchSupports', [entry.feature])
-  return index([v:t_bool, v:t_number], type(supported)) >= 0 && !!supported
+def LiveCode(entry: dict<string>, cache: dict<any>): bool
+  if !has_key(cache, entry.feature)
+    cache[entry.feature] = Boolean(Cached('simplecc#WorkbenchSupports', [entry.feature]))
+  endif
+  return cache[entry.feature]
 enddef
 
 def InScope(entry: dict<string>, cache: dict<any>): bool
@@ -357,9 +403,24 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
       return cache.task.running
     endif
     return !cache.task.running && (scope ==# 'task-rerun' ? cache.task.can_rerun : cache.task.configured)
+  elseif scope ==# 'marked'
+    return Count(Cached('simpletree#MarkedCount')) > 0
+  elseif scope ==# 'tree-cursor'
+    return &filetype ==# 'simpletree'
+  elseif scope ==# 'editorconfig-all'
+    return Flag('simpleeditorconfig_enable')
+  elseif scope ==# 'connected'
+    var status = get(g:, 'simpleremote_status', '')
+    return type(status) == v:t_string && !empty(status)
+      && status !=# 'disconnected' && status !~# '^connecting '
+      && !empty(Dictionary(get(g:, 'simpleremote_workspace', {})))
   elseif scope ==# 'remote-picker'
     return exists('*g:SimpleRemoteOpenWorkspace')
       && (exists('*g:SimpleRemoteRecentWorkspaces') || exists('*g:SimpleRemoteProfiles'))
+  elseif scope ==# 'qf-history'
+    return get(getqflist({nr: '$'}), 'nr', 0) > 0
+  elseif scope ==# 'll-history'
+    return get(getloclist(0, {nr: '$'}), 'nr', 0) > 0
   elseif scope ==# 'quickfix'
     return get(getqflist({size: 0}), 'size', 0) > 0
   elseif scope ==# 'loclist'
@@ -399,6 +460,14 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
   endif
   if scope ==# 'file'
     return !empty(bufname())
+  elseif scope ==# 'remote-loading' || scope ==# 'remote-clean'
+    if bufname() !~# '^remote://' || get(g:VimrcSourceWorkspace(), 'invalid', false)
+      return false
+    endif
+    var pending = Dictionary(get(b:, 'vimrc_remote_read', {}))
+    return scope ==# 'remote-loading' ? Boolean(get(pending, 'reload', false))
+      : empty(pending) && !&modified && &buftype ==# 'acwrite' && &modifiable && !&readonly
+        && get(Dictionary(get(b:, 'vimrc_remote_write_state', {})), 'status', '') !=# 'pending'
   elseif scope ==# 'multi'
     return !empty(get(Dictionary(get(b:, 'simplemulti_state', {})), 'items', []))
   elseif get(b:, 'vimrc_large_file', 0)
@@ -410,6 +479,24 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     return true
   elseif scope ==# 'edit'
     return writable
+  elseif scope ==# 'local-text'
+    return &buftype ==# '' && bufname() !~# '^\a[[:alnum:]+.-]*://'
+  elseif scope ==# 'terminal-local'
+    return &buftype ==# '' && empty(g:VimrcSourceWorkspace()) && !empty(TerminalTarget())
+  elseif scope ==# 'pairs'
+    var disabled = get(g:, 'simplepairs_disabled_filetypes', [])
+    return writable && !&paste && !get(b:, 'simplepairs_disable', false)
+      && (type(disabled) != v:t_list || index(disabled, &filetype) < 0)
+  elseif scope ==# 'last-search'
+    return writable && !empty(@/)
+  elseif scope ==# 'selections' || scope ==# 'selection-comment'
+    if !has_key(cache, 'selections')
+      cache.selections = !empty(Dictionary(Cached('simplemulti#Summary')))
+    endif
+    return cache.selections && (scope ==# 'selections' || (writable && stridx(&commentstring, '%s') >= 0))
+  elseif scope ==# 'select-code'
+    return writable && !empty(&filetype) && !empty(bufname())
+      && exists('*simplemulti#SelectRanges') && LiveCode(entry, cache)
   elseif scope ==# 'comment'
     return writable && stridx(&commentstring, '%s') >= 0
   elseif scope ==# 'editorconfig'
@@ -443,7 +530,7 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     var diagnostics = Dictionary(get(b:, 'simplecc_diag_counts', {}))
     return Count(get(diagnostics, 'error', 0)) > 0
   elseif scope ==# 'live_code'
-    return LiveCode(entry)
+    return LiveCode(entry, cache)
   endif
   return scope ==# 'code' || (scope ==# 'write' && writable)
 enddef
@@ -458,21 +545,30 @@ def AvailableActions(entries: list<dict<string>> = ACTIONS, cache: dict<any> = {
   var disabled: any = get(g:, 'vimrc_workbench_disabled_actions', [])
   var filter_ids = type(disabled) == v:t_list && !empty(disabled)
   var allowed: dict<bool> = {any: true}
+  var finder = exists(':SimpleFinderFiles') == 2 || exists('*simplefinder#Pick')
   var result: list<dict<string>> = []
   cache.file = FileBuffer()
   for entry in entries
     if filter_ids && index(disabled, entry.id) >= 0
       continue
     endif
-    if empty(ActionCommand(entry))
+    if !finder && get(entry, 'requires', '') ==# 'finder'
       continue
     endif
-    var key = get(entry, 'feature', entry.scope)
+    var command = ActionCommand(entry)
+    if empty(command)
+      continue
+    endif
+    # Selection actions have stronger write guards than highlighting, even
+    # when the language server feature is the same.
+    var key = has_key(entry, 'feature') ? entry.scope .. ':' .. entry.feature : entry.scope
     if !has_key(allowed, key)
       allowed[key] = InScope(entry, cache)
     endif
     if allowed[key]
-      add(result, entry)
+      # Resolve each command once per catalog read. A fallback must never
+      # overwrite the private wrapper preference for future dispatches.
+      add(result, command ==# entry.command ? entry : extend(copy(entry), {command: command}))
     endif
   endfor
   return result
@@ -568,7 +664,7 @@ enddef
 # resolved again against the private catalog and the current editing context.
 def g:VimrcWorkbenchActions(): list<dict<string>>
   return mapnew(AvailableActions(), (_, entry) => ({
-    id: entry.id, label: entry.label, title: entry.title, command: ActionCommand(entry),
+    id: entry.id, label: entry.label, title: entry.title, command: entry.command,
     argument: get(entry, 'argument', ''),
   }))
 enddef
@@ -607,7 +703,28 @@ def g:VimrcWorkbenchAction(action: string): bool
           throw '[vimrc] The source changed during confirmation; reopen the action menu'
         endif
       endif
-      if action ==# 'simple_terminal_send_line'
+      if has_key(entry, 'prompt')
+        # Prompt values are data. In particular a Vim pattern can contain
+        # quotes, command separators and backslashes. Never :execute it.
+        var origin = [win_getid(), bufnr(), bufname(), b:changedtick, line('.'), col('.')]
+        var selections = action ==# 'simple_multi_filter' ? deepcopy(get(b:, 'simplemulti_state', {})) : {}
+        var value = input(entry.prompt .. ' ')
+        if empty(value)
+          return false
+        endif
+        if origin !=# [win_getid(), bufnr(), bufname(), b:changedtick, line('.'), col('.')]
+            || (action ==# 'simple_multi_filter' && selections !=# get(b:, 'simplemulti_state', {}))
+            || empty(AvailableActions([entry]))
+          throw '[vimrc] 输入期间源文件或选区已变化，请重新执行'
+        endif
+        if action ==# 'simple_multi_filter'
+          if !call(entry.handler, [value])
+            return false
+          endif
+        else
+          call(entry.handler, [value])
+        endif
+      elseif action ==# 'simple_terminal_send_line'
         call('simpleterminal#SendWorkbenchLine',
           [g:VimrcCachedRoot(), g:VimrcSourceWorkspace(), getline('.')])
       elseif action ==# 'simple_task_run' || action ==# 'simple_task_rerun'

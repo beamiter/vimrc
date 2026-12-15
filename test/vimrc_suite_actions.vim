@@ -1,0 +1,144 @@
+vim9script
+
+set nomore
+const TMP = tempname()
+mkdir(TMP .. '/autoload', 'p')
+execute 'set runtimepath^=' .. fnameescape(TMP)
+
+def Has(action: string): bool
+  return index(g:VimrcWorkbenchCapabilities(), 'simple_' .. action) >= 0
+enddef
+
+def Lines(): list<string>
+  var panels = filter(popup_list(), (_, win) => getwinvar(win, 'vimrc_actions', false))
+  assert_equal(1, len(panels))
+  return getbufline(winbufnr(panels[0]), 1, '$')
+enddef
+
+enew
+file example.md
+setlocal filetype=markdown commentstring=#%s
+command! SimpleStartifySessions echo 'sessions'
+command! SimpleGitPickStatus echo 'status'
+command! SimpleMarkdownPickTask echo 'tasks'
+command! SimpleMarkdownToggleTask echo 'toggle'
+command! SimplePairsChange echo 'change'
+command! SimpleEditUnicode echo 'symbol'
+command! SimpleCopyPaste echo 'paste'
+command! SimpleFinderGrepBuffers echo 'grep'
+command! SimpleMultiFilter echo 'filter'
+command! SimpleCommentSelections echo 'comment'
+command! SimpleCCLinkedEdit echo 'linked'
+command! SimpleCCHighlight echo 'highlight'
+command! -nargs=? SimpleCCSelectReferences g:reference_kind = <q-args>
+command! -nargs=1 SimpleMinimapOverlay g:overlay_name = <q-args>
+command! SimpleTreeMarkedQuickfix echo 'quickfix'
+
+writefile(['vim9script', 'g:finder_loaded = true', 'export def GrepBuffers(pattern: string)',
+  '  g:finder_pattern = pattern', 'enddef'], TMP .. '/autoload/simplefinder.vim')
+for name in ['start_sessions', 'git_pick_status', 'markdown_tasks', 'edit_unicode',
+    'multi_filter', 'multi_comment', 'multi_linked', 'tree_marked']
+  assert_false(Has(name), name)
+endfor
+command! SimpleFinderFiles echo 'files'
+for name in ['start_sessions', 'git_pick_status', 'markdown_tasks', 'edit_unicode',
+    'pairs_change', 'markdown_toggle_task', 'copy_paste', 'finder_buffers_grep']
+  assert_true(Has(name), name)
+endfor
+assert_false(exists('g:finder_loaded'))
+
+# Prefix filters constrain both literal and fuzzy results, even after a miss.
+VimrcActions @SimpleGit
+assert_equal(1, len(Lines()))
+assert_match('SimpleGitPickStatus', Lines()[0])
+feedkeys("\<C-U>@finder GrpBff", 'xt')
+assert_equal(1, len(Lines()))
+assert_match('SimpleFinderGrepBuffers', Lines()[0])
+feedkeys("\<C-U>@no-such git", 'xt')
+assert_match('无匹配', Lines()[0])
+feedkeys("\<C-U>@finder GrepBuffers\<CR>中|let g:injected=1\<CR>", 'xt')
+assert_equal('中|let g:injected=1', get(g:, 'finder_pattern', ''))
+assert_false(exists('g:injected'))
+VimrcActions @finder
+assert_match('^\* .*SimpleFinderGrepBuffers', Lines()[0])
+feedkeys("\<Esc>", 'xt')
+VimrcActions
+var panel = popup_list()[0]
+feedkeys("\<PageDown>", 'xt')
+assert_true(line('.', panel) > 1)
+feedkeys("\<PageUp>", 'xt')
+assert_equal(1, line('.', panel))
+feedkeys("\<Esc>", 'xt')
+VimrcAction simple_minimap_quickfix
+assert_equal('quickfix', g:overlay_name)
+VimrcAction simple_minimap_selections
+assert_equal('selections', g:overlay_name)
+
+writefile(['vim9script', 'export def WorkbenchSupports(feature: string): bool',
+  "  return feature ==# 'document_highlight'", 'enddef'], TMP .. '/autoload/simplecc.vim')
+writefile(['vim9script', 'export def SelectRanges(ranges: list<any>)', 'enddef',
+  'export def Summary(): dict<any>', "  return get(b:, 'selections', {})", 'enddef',
+  'export def Filter(query: string): bool', '  g:filter_pattern = query',
+  '  return true', 'enddef'], TMP .. '/autoload/simplemulti.vim')
+writefile(['vim9script', 'export def MarkedCount(): number',
+  '  return 1', 'enddef'], TMP .. '/autoload/simpletree.vim')
+for provider in ['simplecc', 'simplemulti', 'simpletree']
+  execute 'source ' .. fnameescape(TMP .. '/autoload/' .. provider .. '.vim')
+endfor
+assert_true(Has('tree_marked'))
+assert_false(Has('multi_linked'))
+assert_true(Has('multi_references'))
+VimrcAction simple_multi_writes
+assert_equal('write', g:reference_kind)
+assert_false(Has('multi_filter'))
+b:selections = {count: 3}
+assert_true(Has('multi_filter'))
+assert_true(Has('multi_comment'))
+feedkeys(":VimrcAction simple_multi_filter\<CR>needle\<CR>", 'xt')
+assert_equal('needle', get(g:, 'filter_pattern', ''))
+setlocal readonly
+assert_true(Has('highlight_symbol'))
+assert_true(Has('markdown_tasks'))
+for name in ['multi_references', 'multi_comment', 'edit_unicode', 'pairs_change',
+    'markdown_toggle_task', 'copy_paste']
+  assert_false(Has(name), name)
+endfor
+setlocal noreadonly
+b:simplepairs_disable = 1
+assert_false(Has('pairs_change'))
+b:vimrc_large_file = 1
+assert_false(Has('multi_filter'))
+assert_false(Has('finder_buffers_grep'))
+
+# Only the matching live remote connection may reload a clean virtual file.
+enew!
+file remote:///src/a.md
+setlocal buftype=acwrite filetype=markdown
+command! SimpleRemoteReload echo 'reload'
+command! SimpleRemoteCancelReload echo 'cancel'
+g:simpleremote_workspace = {id: 2, root: '/src', kind: 'ssh', target: 'test'}
+g:simpleremote_status = 'ready'
+b:vimrc_remote = {path: '/src/a.md', uri: bufname(), generation: 1}
+assert_false(Has('remote_reload'))
+b:vimrc_remote.generation = 2
+assert_true(Has('remote_reload'))
+assert_false(Has('git_pick_status'))
+assert_false(Has('finder_buffers_grep'))
+setlocal modified
+assert_false(Has('remote_reload'))
+setlocal nomodified
+b:vimrc_remote_write_state = {status: 'pending'}
+assert_false(Has('remote_reload'))
+unlet b:vimrc_remote_write_state
+b:vimrc_remote_read = {reload: true, generation: 2}
+assert_false(Has('remote_reload'))
+assert_true(Has('remote_cancel_reload'))
+g:simpleremote_status = 'disconnected'
+assert_false(Has('remote_cancel_reload'))
+
+delete(TMP, 'rf')
+if !empty(v:errors)
+  writefile(v:errors, '/dev/stderr')
+  cquit 1
+endif
+qall!

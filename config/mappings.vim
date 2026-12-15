@@ -23,6 +23,8 @@ if empty(maparg(g:mapleader .. 'vA', 'n'))
   nnoremap <silent> <leader>vA <Cmd>VimrcActions<CR>
 endif
 const LOCAL_KEYS = [
+  ['qh', 'QFHistory', 'quickfix-history'],
+  ['qH', 'LLHistory', 'location-list-history'],
   ['fc', 'VimrcChanges', 'review-unsaved-files'],
   ['fD', 'VimrcDiff', 'compare-with-disk'],
   ['fU', 'VimrcTimeline undo', 'undo-history'],
@@ -590,6 +592,44 @@ if get(C, 'plugins_ready', false)
 
   # 只描述本配置拥有的键位。与动作面板共用可用性检查，兼容插件延迟加载。
   for [keys, action, label] in [
+    ['sb', 'simple_finder_buffers_grep', 'search-loaded-buffers'],
+    ['fP', 'simple_start_projects', 'recent-projects'],
+    ['fE', 'simple_start_sessions', 'browse-sessions'],
+    ['fB', 'simple_tree_bookmarks', 'find-tree-bookmarks'],
+    ['gF', 'simple_git_pick_status', 'find-changed-files'],
+    ['gP', 'simple_git_pick_hunk', 'find-git-hunks'],
+    ['jd', 'simple_motion_diagnostics', 'jump-to-diagnostic'],
+    ['js', 'simple_motion_selections', 'jump-to-selection'],
+    ['tf', 'simple_terminal_pick', 'find-terminal'],
+    ['tq', 'simple_terminal_quickfix', 'terminal-to-quickfix'],
+    ['tS', 'simple_treesitter_pick', 'find-syntax-symbol'],
+    ['t[', 'simple_treesitter_start', 'scope-start'],
+    ['t]', 'simple_treesitter_end', 'scope-end'],
+    ['qm', 'simple_tree_marked', 'marked-files-to-quickfix'],
+    ['mq', 'simple_minimap_quickfix', 'toggle-quickfix-overlay'],
+    ['pt', 'simple_markdown_toggle_task', 'toggle-task'],
+    ['pT', 'simple_markdown_tasks', 'find-open-tasks'],
+    ['cu', 'simple_edit_unicode', 'insert-unicode'],
+    ['cv', 'simple_copy_paste', 'paste-clipboard'],
+    ['ce', 'simple_editorconfig_explain', 'explain-editorconfig'],
+    ['cS', 'simple_pairs_surround', 'surround'],
+    ['cR', 'simple_pairs_change', 'change-pair'],
+    ['cU', 'simple_pairs_unwrap', 'unwrap-pair'],
+    ['xs', 'simple_multi_search', 'select-search-matches'],
+    ['xf', 'simple_multi_filter', 'filter-selections'],
+    ['xy', 'simple_multi_copy', 'copy-selections'],
+    ['xC', 'simple_multi_comment', 'comment-selections'],
+    ['xn', 'simple_multi_next_focus', 'next-selection'],
+    ['xp', 'simple_multi_prev_focus', 'previous-selection'],
+    ['xl', 'simple_multi_linked', 'linked-editing'],
+    ['xR', 'simple_multi_references', 'select-references'],
+    ['xW', 'simple_multi_writes', 'select-write-references'],
+    ['rb', 'simple_remote_buffers', 'remote-buffers'],
+    ['rr', 'simple_remote_reload', 'remote-reload'],
+    ['rX', 'simple_remote_cancel_reload', 'cancel-remote-reload'],
+    ['PI', 'simple_plugin_inspect', 'inspect-dependencies'],
+    ['Pb', 'simple_plugin_browse', 'browse-plugin-sources'],
+    ['vk', 'simple_key_search', 'search-mappings'],
     ['fR', 'simple_finder_resume', 'resume-search'],
     ['fl', 'simple_finder_lines', 'find-buffer-lines'],
     ['fq', 'simple_finder_quickfix', 'filter-quickfix'],
@@ -608,6 +648,18 @@ if get(C, 'plugins_ready', false)
       g:simplewhichkey_map[keys[0]][keys[1]] = label
     endif
   endfor
+
+  # Plugin entries may load after the vimrc. Keep Visual selections intact
+  # until the provider consumes them and leave personal mappings alone.
+  for [key, target] in items({vA: 'simplewhichkey-search', pt: 'simplemarkdown-toggle-task',
+      xa: 'simplemulti-all', xs: 'simplemulti-search', cS: 'simplepairs-surround'})
+    if empty(maparg(g:mapleader .. key, 'x'))
+      execute 'xmap <silent> <leader>' .. key .. ' <Plug>(' .. target .. ')'
+    endif
+  endfor
+  if empty(maparg('gc', 'o'))
+    omap <silent> gc <Plug>(simplecomment-block)
+  endif
 
   # 前缀键由插件自己接管（<leader>、<localleader>，以及 g/z/Z/<C-w>/[/]/"/'/`），
   # 这里只补描述。localleader 下的数字跳窗从 rhs 就能看懂，不必再写一遍。

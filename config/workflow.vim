@@ -462,6 +462,60 @@ def ToggleList(location: bool, focus: bool)
   endif
 enddef
 
+# Vim owns the stacks. Read only their metadata, so opening a picker is
+# independent of the total size of the searches, builds and diagnostics.
+def ListInfo(location: bool, what: dict<any>): dict<any>
+  return location ? getloclist(0, what) : getqflist(what)
+enddef
+
+def ChooseList(row: dict<any>, _mode: string)
+  if row.location && row.window != win_getid()
+    g:VimrcWarn('位置列表所属窗口已变化，请重新选择')
+    return
+  endif
+  # The stack can roll over while Finder is open, and Resume can replay
+  # old items. Resolve the actual number by ID, never by title or position.
+  var info = ListInfo(row.location, {id: row.list_id, nr: 0, changedtick: 0})
+  if get(info, 'id', 0) != row.list_id || info.changedtick != row.tick || info.nr <= 0
+    g:VimrcWarn('结果列表已更新或移除，请重新选择')
+    return
+  endif
+  execute 'silent :' .. info.nr .. (row.location ? 'lhistory' : 'chistory')
+  if ListInfo(row.location, {winid: 0}).winid == 0
+    ToggleList(row.location, false)
+  endif
+enddef
+
+def ListHistory(location: bool)
+  var count = get(ListInfo(location, {nr: '$'}), 'nr', 0)
+  if count == 0
+    g:VimrcWarn('暂无结果列表')
+    return
+  endif
+  var rows: list<dict<any>> = []
+  var current = ListInfo(location, {id: 0}).id
+  for nr in reverse(range(1, count))
+    var info = ListInfo(location, {nr: nr, id: 0, changedtick: 0, title: 0, size: 0, idx: 0})
+    var title = strtrans(strcharpart(info.title, 0, 240))
+    var label = printf('%s #%d  [%d/%d]  %s', current == info.id ? '*' : ' ',
+      nr, info.idx, info.size, empty(title) ? '(无标题)' : title)
+    add(rows, {display: label, location: location, window: win_getid(),
+      list_id: info.id, tick: info.changedtick})
+  endfor
+  var heading = location ? '位置列表历史' : 'Quickfix 历史'
+  if exists(':SimpleFinderFiles') == 2 || exists('*simplefinder#Pick')
+    simplefinder#Pick({title: heading, items: rows, Accept: ChooseList,
+      hint: 'Enter 切换列表  Esc 取消'})
+    return
+  endif
+  var choice = inputlist([heading] + mapnew(rows, (i, row) => (i + 1) .. '. ' .. row.display))
+  if choice >= 1 && choice <= len(rows)
+    ChooseList(rows[choice - 1], '')
+  endif
+enddef
+
+command! QFHistory call ListHistory(false)
+command! LLHistory call ListHistory(true)
 command! -nargs=? -complete=customlist,CompleteLargeFile VimrcLargeFile call SetLargeFilePolicy(<q-args>)
 command! -bang -nargs=? -complete=dir VimrcRoot call g:VimrcCdRoot(<bang>0 ? true : false, <f-args>)
 command! -bang QFToggle call ToggleList(false, <bang>0 ? true : false)

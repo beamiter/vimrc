@@ -353,6 +353,48 @@ IDE 默认关闭 SimpleCC 的自动 inlay hints 与签名弹窗，保留补全�
 下文的原生文字浮层可用于手动 hover、
 签名提示和 Git hunk 预览。
 
+** 从项目导航到多选编辑
+
+下面的键位使用默认的空格前缀。新增键位保留同名的个人映射。动作面板只列出当前
+上下文可用的命令。使用旧版插件时，可以先通过 =:PlugInspect= 查看加载状态和依赖。
+=:PlugInspect!= 只列出目录、运行路径或直接依赖有问题的项。
+
+| 默认键位 | 用途 |
+|-
+| =Space fP= / =fE= / =fB= | 查找最近项目、按文件路径筛选保存的会话、查找文件树书签 |
+| =Space sb= | 输入 Vim 正则，搜索已加载的普通缓冲区，包含尚未保存的修改 |
+| =Space gF= / =gP= | 搜索本地 Git 改动与冲突、搜索当前文件的修改块 |
+| =Space tS= / =t[= / =t]= | 查找语法符号、跳到当前作用域的起点或终点 |
+| =Space jd= / =js= | 给可见的诊断、多选位置打上跳转标签 |
+| =Space vk= / 可视模式 =Space vA= | 搜索快捷键与未绑定的插件动作、在原选区执行可视动作 |
+| =Space cu= / =cv= / =ce= | 插入 Unicode 符号、按原文粘贴系统剪贴板、查看 EditorConfig 规则来源 |
+| =Space cS= / =cR= / =cU= | 包围单词或选区、更换配对符、去掉配对符。更换时输入两个以空格分隔的符号，如 =( [= |
+| =Space pt= / =pT= | 切换当前 Markdown 任务的状态、查找未完成的任务。可视模式下 =pt= 可处理多行 |
+| =Space tf= / =tq= | 选择终端、将当前项目本地终端的诊断导入 quickfix |
+| =Space rb= / =rr= / =rX= | 查找当前连接的文件、重读未修改的远程文件、取消当前重读 |
+| =Space PI= / =Pb= | 查看插件加载与依赖、搜索插件源码和帮助 |
+
+多选可以从一次搜索开始。例如输入 =/item[0-9]= 后按回车，再按 =Space xs=
+选中当前文件的匹配项。在可视模式下，=Space xs= 只搜索选区所在的行，=Space xa= 按所选
+文字多选。也可以按 =Space xl= 选择语言服务器给出的关联编辑范围，或用 =Space xR=
+选择本文件内的符号引用，=Space xW= 只选写入位置。这些入口需要相应的语言服务支持。
+
+用 =Space xf= 输入模式筛选已有选区。=Space xn= 和 =Space xp= 逐个检查结果，
+=Space xy= 复制到剪贴板，=Space xC= 批量切换注释，=Space xc= 清空。也可以用
+=:SimpleMultiFilter! {pattern}= 剔除匹配项。普通模式下的 =dgc= 和 =ygc=
+分别删除、复制连续的注释块。
+
+*** 找回上一次搜索或编译的结果
+
+=Space qm= 将文件树里标记的文件导出到 quickfix。=Space mq= 开关缩略图中的
+quickfix 标记。需要把终端结果限制在当前窗口时，用 =:SimpleTerminalQuickfix!=。
+
+按 =Space qh=（=:QFHistory=）或 =Space qH=（=:LLHistory=）浏览 quickfix
+或当前窗口的位置列表历史。最新的排在前面，星号标出当前列表。通过 SimpleFinder
+搜索标题后回车切换，按 Esc 取消。没有 SimpleFinder 时按编号选择。切换会保留
+源窗口的光标位置，不复制结果。历史条目已更新、被替换，或位置列表所属窗口已
+变化时，请重新打开选择器。用 =Space fq= 或 =Space fL= 继续筛选列表内的结果。
+
 ** 在 Vim 中搜索 simple* 动作
 
 在要操作的文件里按 =Space vA=（大写 A），直接输入中文、英文、插件命令或动作
@@ -368,13 +410,19 @@ ID。还可键入命令首字母，如 =sff= 查文件、=sfl= 查行、=sgs= �
 :VimrcActions Fndr
 :VimrcActions Space lD
 :VimrcActions markdown 表格
+:VimrcActions @git 冲突
+:VimrcActions @multi 筛选
+:VimrcActions @vimrc 预览
 #+end_example
+
+首词以 =@= 开头时，先按命令前缀限定范围，可以省略 =Simple=。例如 =@git= 匹配
+=SimpleGit= 系列，=@tshl= 匹配 Tree-sitter 系列。后面的关键词仍可模糊搜索。
 
 面板右侧显示当前生效的简短 Normal 模式直接映射。最近从面板成功调用的
 5 个动作带星号并优先排列，精确匹配的动作 ID 和命令仍会排在前面。
 记录只存在当前 Vim 内存中，重载配置后清空。
 
-上下键、=Ctrl-N/P= 或 =Tab= / =Shift-Tab= 选择，=Home= / =End= 跳到首末项，
+上下键、=Ctrl-N/P= 或 =Tab= / =Shift-Tab= 选择，=PageUp/Down= 翻页，=Home= / =End= 跳到首末项，
 =Enter= 执行，=Esc= 取消。=Backspace= 删除一个字符，=Ctrl-W= 删除一个词，
 =Ctrl-U= 清空。搜索保留 SimpleFinder 上次的查询。输入只用于筛选，按回车时
 会重新检查命令与权限。源窗口、文件、内容或光标位置改变后，需重新打开面板。

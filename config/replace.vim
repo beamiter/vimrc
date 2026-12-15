@@ -364,10 +364,14 @@ def g:VimrcReplacePrompt(text: string = ''): bool
 enddef
 
 def g:VimrcReplaceVisual()
-  var kind = mode()
   var first = min([col('v'), col('.')])
   var last = max([col('v'), col('.')])
-  if line('v') != line('.') || (kind !=# 'v' && kind !=# 'V')
+  var single = line('v') == line('.')
+  # In a Visual <Cmd> mapping mode() reports 'c' under -es. Commit the
+  # selection before asking Vim for its type, keeping the original endpoints.
+  execute "normal! \<Esc>"
+  var kind = visualmode()
+  if !single || (kind !=# 'v' && kind !=# 'V')
     g:VimrcWarn('请选取单行文字')
     return
   endif
@@ -379,7 +383,6 @@ def g:VimrcReplaceVisual()
     endif
     text = strpart(text, first - 1, end - first + 1)
   endif
-  execute "normal! \<Esc>"
   if !empty(text)
     g:VimrcReplacePrompt(text)
   endif
