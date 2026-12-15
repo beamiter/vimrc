@@ -740,7 +740,9 @@ path if a change of working directory should keep the same cache.
         Enter opens the project's latest file even when the query matched
         an earlier one. Use CTRL-V or CTRL-X for a split,
         or CTRL-T for a new tab. Normal directory preferences apply. No
-        session file is loaded by the picker.
+        session file is loaded by the picker. Both views check recent
+        history when opening an entry. A forgotten file cannot be added
+        back by selecting its stale row in a resumed picker.
 
                                                  *:SimpleStartifyRefresh*
 :SimpleStartifyRefresh

@@ -114,6 +114,14 @@ try
   call assert_equal(s:global, getcwd(-1))
   close
   call assert_equal(s:repo, getcwd())
+  " A stale picker must not reopen and thereby record a forgotten file.
+  call insert(v:oldfiles, s:one)
+  SimpleStartifyProjects! one.txt
+  call assert_true(simplestartify#mru#Forget(s:one))
+  call s:Choose(s:one, 'edit')
+  call assert_equal(s:two, expand('%:p'))
+  call assert_false(simplestartify#mru#Contains(s:one))
+  call assert_equal('unsaved', getline(1))
   SimpleStartifyProjects inner
   call delete(s:sub .. '/.git')
   call s:Choose(s:three, 'edit')

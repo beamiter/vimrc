@@ -1418,7 +1418,7 @@ enddef
 
 def OpenProject(row: dict<any>, verb: string)
   if !filereadable(row.path) || ProjectRoot(row.path) !=# row.root
-      || simplestartify#mru#Skipped(row.path)
+      || simplestartify#mru#Skipped(row.path) || !simplestartify#mru#Contains(row.path)
     Notify('recent project changed. Run :SimpleStartifyProjects again', true)
     return
   endif

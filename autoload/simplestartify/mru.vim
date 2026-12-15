@@ -576,6 +576,13 @@ def HasVisibleOldfile(path: string): bool
   return false
 enddef
 
+# A resumed picker can outlive a Forget request, including one from a
+# sibling Vim. Check just the requested path without stat'ing other files.
+export def Contains(path: string): bool
+  Sync()
+  return Find(path) >= 0 || HasVisibleOldfile(path)
+enddef
+
 export def Forget(requested: string): bool
   # Sync() rather than Load(): a path that only a sibling Vim has recorded is
   # still a path the user can see on the dashboard and ask to forget. Track

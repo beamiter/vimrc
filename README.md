@@ -364,6 +364,8 @@ first.
 the dashboard. Worktrees and submodules have their own entries. Enter opens
 the most recent file. Ctrl-V, Ctrl-X and Ctrl-T open it in a vertical split,
 horizontal split or tab. The usual window-local directory settings apply.
+Both project views check history again on open. If you forget a file while
+the picker is open, selecting its old row leaves the current buffer intact.
 The optional key target is `<Plug>(simplestartify-projects)`.
 
 Omitting a session name normally prompts with completion from the configured
