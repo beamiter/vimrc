@@ -13,6 +13,12 @@ Tab to complete a name. The report uses the last applied snapshot and performs
 no network reads. Use `:SimpleEditorConfigReload` to read changes on disk.
 The optional mapping target is `<Plug>(simpleeditorconfig-explain)`.
 
+Run `:SimpleEditorConfigExplain! indent_size` to open a location list of
+matching local rules. The last assignment is selected. Press Enter to jump
+to its line or use `:lprevious` to inspect an earlier override. Omit the
+property to see all assignments in order. For virtual remote files use the
+plain report so server paths stay separate from local files.
+
 Saving a local `.editorconfig` refreshes settings for loaded files below
 its directory. Only options whose effective settings changed are reapplied.
 For example, changing `max_line_length` keeps a manual `shiftwidth`, while

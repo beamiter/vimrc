@@ -1,12 +1,15 @@
 *simpleeditorconfig.txt*  Local and remote EditorConfig for Vim9
 
                                                 *:SimpleEditorConfigExplain*
-:SimpleEditorConfigExplain [property]
+:SimpleEditorConfigExplain[!] [property]
         List each matching assignment in application order with its section,
         file, line, value and status (effective, overridden or unset). The
         names of matching properties can be completed with Tab. Reports the
         current buffer's applied snapshot without re-reading configuration.
         Use <Plug>(simpleeditorconfig-explain) for an optional mapping.
+        Add ! to open a new location list of matching local assignments.
+        When a property is given, the last assignment is selected. With
+        no matches, or in a virtual remote buffer, the list is unchanged.
 
 simpleeditorconfig#Trace([property])
         Return detached rows with key, value, pattern, path, lnum and status.

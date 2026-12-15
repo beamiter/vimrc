@@ -1388,16 +1388,49 @@ export def CompleteProperty(lead: string, _line: string, _pos: number): list<str
   return filter(names, (_, name) => stridx(name, tolower(lead)) == 0)
 enddef
 
-export def Explain(property: string = '')
+export def Explain(property: string = '', location: bool = false)
   var rows = Trace(property)
   if empty(rows)
     echo '[SimpleEditorConfig] No matching rules applied to this buffer'
     return
   endif
+  # A remote trace stores server paths. Giving those to setloclist() would
+  # open similarly named files on the local filesystem.
+  if location && (!empty(get(b:, 'simpleeditorconfig_remote_binding', {}))
+      || !empty(get(b:, 'vimrc_remote', {})) || bufname() =~# '^\a[[:alnum:]+.-]*://')
+    echo '[SimpleEditorConfig] Use :SimpleEditorConfigExplain without ! for virtual files'
+    return
+  endif
+  var items: list<dict<any>> = []
   for row in rows
-    echomsg printf('%-10s %s = %s  [%s]  %s:%d', row.status, strtrans(row.key),
-      strtrans(row.value), strtrans(row.pattern), strtrans(row.path), row.lnum)
+    var text = printf('%-10s %s = %s  [%s]', row.status, strtrans(row.key),
+      strtrans(row.value), strtrans(row.pattern))
+    if location
+      add(items, {filename: row.path, lnum: row.lnum, col: 1, text: text})
+    else
+      echomsg $'{text}  {strtrans(row.path)}:{row.lnum}'
+    endif
   endfor
+  if !location
+    return
+  endif
+  var source = win_getid()
+  var title = 'SimpleEditorConfig rules' .. (empty(property) ? '' : ' · ' .. tolower(property))
+  if setloclist(source, [], ' ', {nr: '$', title: title, items: items,
+      idx: empty(property) ? 1 : len(items)}) != 0
+    echo '[SimpleEditorConfig] Could not create location list'
+    return
+  endif
+  if exists('#User#SimpleResultsChanged')
+    try
+      silent doautocmd <nomodeline> User SimpleResultsChanged
+    catch
+      # Ignore optional listener failures after successful publication.
+    endtry
+  endif
+  if win_getid() == source
+    lopen
+  endif
 enddef
 
 export def Info()

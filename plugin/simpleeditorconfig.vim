@@ -19,8 +19,8 @@ g:simpleeditorconfig_verbose = get(g:, 'simpleeditorconfig_verbose', 0)
 command! SimpleEditorConfigReloadAll simpleeditorconfig#ReloadAll()
 command! SimpleEditorConfigReload simpleeditorconfig#Reload(bufnr())
 command! SimpleEditorConfigInfo simpleeditorconfig#Info()
-command! -nargs=? -complete=customlist,simpleeditorconfig#CompleteProperty
-  \ SimpleEditorConfigExplain simpleeditorconfig#Explain(<q-args>)
+command! -bang -nargs=? -complete=customlist,simpleeditorconfig#CompleteProperty
+  \ SimpleEditorConfigExplain simpleeditorconfig#Explain(<q-args>, <bang>0 ? true : false)
 command! SimpleEditorConfigHealth simpleeditorconfig#Health()
 
 nnoremap <silent> <Plug>(simpleeditorconfig-explain) <Cmd>SimpleEditorConfigExplain<CR>
