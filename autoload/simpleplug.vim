@@ -354,16 +354,23 @@ def ResolveDep(spec: string): dict<any>
   return {}
 enddef
 
+# An unresolved specification can be a private URL. Only show plain aliases.
+def DependencyLabel(spec: string): string
+  return spec =~# '^[A-Za-z0-9._-]\+$' ? spec : '<repository>'
+enddef
+
 # 依赖可以声明在被依赖者之前，所以解析必须推迟到注册表齐了以后。report 只在
 # End() 的那一次为真：同一个笔误没必要在每次延迟加载时再喊一遍。
-def DependencyNames(plug: dict<any>, report: bool = false): list<string>
+def DependencyNames(plug: dict<any>, report: bool = false,
+    unresolved: list<string> = []): list<string>
   var names: list<string> = []
   for spec in get(plug, 'deps', [])
     var dep = ResolveDep(spec)
     if dep == {}
+      add(unresolved, DependencyLabel(spec))
       if report
         echohl ErrorMsg
-        echom printf('[SimplePlug] %s depends on an unregistered plugin: %s', plug.name, spec)
+        echom printf('[SimplePlug] %s depends on an unregistered plugin: %s', plug.name, unresolved[-1])
         echohl None
       endif
       continue
@@ -737,8 +744,12 @@ export def LazyLoad(name: string, trigger: string = ''): bool
   s_lazy_loading[name] = true
   try
     for dep in DependencyNames(plug)
-      if !get(s_loaded_plugins, dep, false)
-        LazyLoad(dep, 'dependency of ' .. name)
+      # A cycle edge is already on the stack. A missing registered runtime,
+      # in contrast, must leave the dependant's trigger available for retry.
+      if !get(s_loaded_plugins, dep, false) && !get(s_lazy_loading, dep, false)
+          && !LazyLoad(dep, 'dependency of ' .. name)
+        RuntimeIssue(plug, 'waiting for dependency: ' .. dep, true)
+        return false
       endif
     endfor
   finally
@@ -2792,12 +2803,32 @@ export def CompletePluginNames(arglead: string, cmdline: string, cursorpos: numb
   return names
 enddef
 
+# Resolve each checkout once per inspection. Directory changes between calls
+# (including a replaced rtp symlink) must be visible before the next trigger.
+def InspectRuntime(plug: dict<any>): string
+  if !isdirectory(plug.dir)
+    return 'missing'
+  endif
+  if empty(plug.rtp)
+    return ''
+  endif
+  var runtime = RuntimeDir(plug)
+  if !isdirectory(runtime)
+    return 'missing runtime'
+  endif
+  return IsInsideCheckout(runtime, plug.dir) ? '' : 'runtime outside checkout'
+enddef
+
 # Describe the live registry without sourcing scripts or inspecting Git.
 # Repository URLs and install hooks can contain private arguments.
-def InspectLines(plug: dict<any>, users: list<string>): list<string>
-  var state = !isdirectory(plug.dir) ? 'missing'
+def InspectLines(plug: dict<any>, users: list<string>, deps: list<string>,
+    runtime_issue: string, issues: list<string>): list<string>
+  var state = !empty(runtime_issue) ? runtime_issue
     : get(s_loaded_plugins, plug.name, false) ? 'loaded'
     : IsLazy(plug) ? 'waiting' : 'registered'
+  if !empty(issues)
+    state ..= '  [' .. join(issues, ' / ') .. ']'
+  endif
   var lines = [plug.name .. '  ' .. state, 'Directory: ' .. plug.dir,
     'Runtime: ' .. RuntimeDir(plug)]
   if get(s_forced_eager, plug.name, false)
@@ -2810,7 +2841,6 @@ def InspectLines(plug: dict<any>, users: list<string>): list<string>
       add(lines, label .. ': ' .. string(value))
     endif
   endfor
-  var deps = DependencyNames(plug)
   if !empty(deps)
     add(lines, 'Dependencies: ' .. join(deps, ', '))
   endif
@@ -2820,10 +2850,16 @@ def InspectLines(plug: dict<any>, users: list<string>): list<string>
   return lines
 enddef
 
-export def Inspect(name: string = '')
+export def Inspect(name: string = '', problems_only: bool = false)
   var users: dict<list<string>> = {}
+  var dependencies: dict<list<string>> = {}
+  var unresolved: dict<list<string>> = {}
+  var runtime: dict<string> = {}
   for plug in s_plugins
-    for dep in DependencyNames(plug)
+    runtime[plug.name] = InspectRuntime(plug)
+    unresolved[plug.name] = []
+    dependencies[plug.name] = DependencyNames(plug, false, unresolved[plug.name])
+    for dep in dependencies[plug.name]
       if !has_key(users, dep)
         users[dep] = []
       endif
@@ -2835,17 +2871,33 @@ export def Inspect(name: string = '')
     if !empty(name) && name !=# plug.name
       continue
     endif
-    var lines = InspectLines(plug, get(users, plug.name, []))
+    var issues: list<string> = []
+    for dep in dependencies[plug.name]
+      if !empty(runtime[dep])
+        add(issues, 'unavailable dependency: ' .. dep)
+      endif
+    endfor
+    for label in unresolved[plug.name]
+      add(issues, 'unregistered dependency: ' .. label)
+    endfor
+    if problems_only && empty(runtime[plug.name]) && empty(issues)
+      continue
+    endif
+    var lines = InspectLines(plug, get(users, plug.name, []), dependencies[plug.name],
+      runtime[plug.name], issues)
     if !empty(name)
       echo join(lines, "\n")
       return
     endif
     add(rows, {display: lines[0], preview_lines: lines, preview_title: 'Registration', name: plug.name})
   endfor
-  if empty(rows)
+  if empty(rows) && problems_only && (empty(name) || !empty(FindPlugin(name)))
+    echo '[SimplePlug] No runtime or dependency issues found'
+  elseif empty(rows)
     echo '[SimplePlug] No matching plugin'
   elseif exists(':SimpleFinderFiles') == 2 || exists('*simplefinder#Pick')
-    simplefinder#Pick({title: 'Plugins', items: rows, Accept: (row, _verb) => Inspect(row.name)})
+    simplefinder#Pick({title: problems_only ? 'Plugin issues' : 'Plugins',
+      items: rows, Accept: (row, _verb) => Inspect(row.name)})
   else
     echo join(mapnew(rows, (_, row) => row.display), "\n")
   endif

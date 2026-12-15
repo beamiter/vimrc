@@ -74,10 +74,29 @@ $FAKE_PLUG_FAIL = ''
 $FAKE_PLUG_DUMP = TMP .. '/requests.jsonl'
 simpleplug#Update()
 assert_true(simpleplug#WorkbenchState().running)
-sleep 100m
-var requests = mapnew(readfile($FAKE_PLUG_DUMP), (_, value) => json_decode(value))
-var update = filter(requests, (_, request) => request.type ==# 'update')[0]
+# The fixture may still be starting or have logged only its handshake on
+# busy CI workers. Wait for the update record, ignoring any partial last line.
+var update: dict<any> = {}
+for _ in range(500)
+  sleep 10m
+  if filereadable($FAKE_PLUG_DUMP)
+    for line in readfile($FAKE_PLUG_DUMP, 'b')[: -2]
+      var request = json_decode(line)
+      if request.type ==# 'update'
+        update = request
+        break
+      endif
+    endfor
+  endif
+  if !empty(update)
+    break
+  endif
+endfor
 simpleplug#Stop()
+if empty(update)
+  writefile(['Timed out waiting for the fixture update request'], '/dev/stderr')
+  cquit 1
+endif
 var cancelled = simpleplug#WorkbenchState()
 assert_false(cancelled.running)
 assert_equal(3, cancelled.errors, 'cancelled tasks were reported as successful')

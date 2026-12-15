@@ -168,12 +168,11 @@ are resolved before every load; a symlink whose final target leaves the
 checkout is rejected. Its after/ directory is added independently even when
 the main runtime entry was already present.
 
-If an `on` or `for` trigger fires while its runtime directory is temporarily
-missing, SimplePlug reports the path and keeps the plugin unloaded. Command
-and mapping stubs remain usable, and FileType triggers remain registered, so
-restoring the directory and repeating the trigger retries the load. An `event`
-trigger is spent by the occurrence that fired it, missing directory or not, so
-that plugin waits for the next |:PlugInstall| or the next Vim.
+If a lazy trigger fires while a runtime directory of the plugin or one of
+its registered dependencies is unavailable, SimplePlug reports the path and
+keeps the plugin unloaded. Command and mapping stubs remain usable. FileType
+and event triggers remain registered too. Restore the missing runtime and
+repeat the trigger to retry the load.
 
 ==============================================================================
 4. COMMANDS                                              *simpleplug-commands*
@@ -237,10 +236,13 @@ that plugin waits for the next |:PlugInstall| or the next Vim.
         does not ask for confirmation.
 
                                                               *:PlugInspect*
-:PlugInspect [name]                               *<Plug>(simpleplug-inspect)*
+:PlugInspect[!] [name]                            *<Plug>(simpleplug-inspect)*
         Show the runtime directory, load state, lazy triggers, dependencies
         and dependants for a registered plugin. Without a name, browse the
         registry in SimpleFinder or print a summary if it is unavailable.
+        With [!] show only missing checkouts, missing or out-of-checkout
+        runtime directories, and plugins with unregistered or unavailable
+        direct dependencies. Repeat after a repair to check the current paths.
         Inspection does not load plugins, run hooks or contact Git.
 
                                                                 *:PlugBrowse*

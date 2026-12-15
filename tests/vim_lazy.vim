@@ -346,6 +346,30 @@ assert_equal(['core', 'user'], g:simpleplug_dep_order,
   'the dependency was not sourced before the plugin that declared it')
 assert_true(index(Rtp(), dep_core) >= 0, 'the dependency is not on runtimepath')
 
+# A missing registered dependency must not consume the dependant's stub.
+silent! delcommand DepUserCommand
+g:simpleplug_dep_order = []
+var retry_dir = tempname()
+mkdir(retry_dir, 'p')
+simpleplug#Begin(plugdir)
+simpleplug#Plug('local/dep-user', {as: 'retry-user', dir: dep_user,
+  on: 'DepUserCommand', dependencies: ['local/retry-core']})
+simpleplug#Plug('local/retry-core', {as: 'retry-core', dir: retry_dir, rtp: 'editor/vim'})
+silent simpleplug#End()
+silent DepUserCommand
+assert_equal([], g:simpleplug_dep_order)
+assert_equal(2, exists(':DepUserCommand'))
+var problems = execute('PlugInspect!')
+assert_match('retry-user.*unavailable dependency: retry-core', problems)
+assert_match('retry-core  missing runtime', problems)
+assert_match('Required by: retry-user', execute('PlugInspect retry-core'))
+mkdir(retry_dir .. '/editor/vim/plugin', 'p')
+writefile(['call add(g:simpleplug_dep_order, "core")'], retry_dir .. '/editor/vim/plugin/retry.vim')
+assert_match('No runtime or dependency issues', execute('PlugInspect!'))
+DepUserCommand
+assert_equal(['core', 'user'], g:simpleplug_dep_order)
+delete(retry_dir, 'rf')
+
 # A dependency may be named by the repository string it was declared with.
 silent! delcommand DepCoreCommand
 silent! delcommand DepUserCommand
@@ -414,9 +438,13 @@ simpleplug#Plug('local/dep-user', {
   as: 'dep-user-missing',
   dir: dep_user,
   on: 'DepUserCommand',
-  dependencies: ['not-declared-anywhere'],
+  dependencies: ['not-declared-anywhere', 'https://private.example/repo.git'],
 })
 silent simpleplug#End()
+var details = execute('PlugInspect! dep-user-missing')
+assert_match('unregistered dependency: not-declared-anywhere', details)
+assert_notmatch('private.example', details)
+assert_notmatch('private.example', execute('messages'))
 silent DepUserCommand
 assert_equal(['user'], g:simpleplug_dep_order,
   'an unresolvable dependency stopped its dependant from loading')

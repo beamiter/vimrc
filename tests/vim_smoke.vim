@@ -372,6 +372,7 @@ if executable('ln')
   assert_true(index(split(&runtimepath, ','), escape_runtime) < 0,
     'escaping symlink runtime entered runtimepath')
   assert_match('escape-rtp runtime directory escapes plugin directory:', execute('messages'))
+  assert_match('escape-rtp  runtime outside checkout', execute('PlugInspect!'))
   delete(escape_base, 'rf')
 endif
 

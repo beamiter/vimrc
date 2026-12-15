@@ -51,7 +51,17 @@ try
   call assert_match('LazyTest', s:details)
   call assert_notmatch('fixture-post-hook', s:details)
   call assert_match('missing', execute('PlugInspect missing'))
+  call assert_match('No runtime or dependency issues', execute('PlugInspect! renamed'))
+  call assert_match('No matching plugin', execute('PlugInspect! unknown'))
   call assert_false(exists('g:should_not_load'))
+  PlugInspect!
+  if s:real
+    call assert_match('missing', getline(4))
+    call assert_notmatch('renamed', join(getline(4, '$')))
+    call feedkeys("\<Esc>", 'xt')
+  else
+    call assert_equal(['missing'], map(copy(g:received.items), {_, v -> v.name}))
+  endif
   PlugInspect
   if s:real
     call assert_match('renamed', join(getline(4, '$')))
