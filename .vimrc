@@ -140,6 +140,7 @@ for module in [
   'compat.vim',
   'health.vim',
   'workflow.vim',
+  'results.vim',
   'buffers.vim',
   'save.vim',
   'selected_save.vim',

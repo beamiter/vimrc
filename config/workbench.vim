@@ -14,6 +14,12 @@ const ACTIONS = [
   {id: 'simple_finder_jumps', command: 'SimpleFinderJumps', label: '搜索跳转历史', title: 'Search jump history', scope: 'any'},
   {id: 'simple_quickfix_history', command: 'QFHistory', label: '切换快速修复列表历史', title: 'Browse quickfix history', scope: 'qf-history'},
   {id: 'simple_loclist_history', command: 'LLHistory', label: '切换窗口位置列表历史', title: 'Browse location list history', scope: 'll-history'},
+  {id: 'simple_quickfix_transfer', command: 'QFToLL', label: '快速修复列表 · 复制到当前窗口的位置列表', title: 'Copy quickfix to the window location list', scope: 'quickfix', result: 'transfer', stack: 'qf'},
+  {id: 'simple_quickfix_delta', command: 'QFNew', label: '快速修复列表 · 仅查看新增的结果', title: 'Show additions since previous quickfix', scope: 'qf-delta', result: 'delta', stack: 'qf'},
+  {id: 'simple_quickfix_source', command: 'QFSource', label: '快速修复列表 · 返回来源列表', title: 'Return to the source of this quickfix', scope: 'qf-source', result: 'source', stack: 'qf'},
+  {id: 'simple_loclist_transfer', command: 'LLToQF', label: '位置列表 · 复制到快速修复列表', title: 'Copy locations to quickfix', scope: 'loclist', result: 'transfer', stack: 'll'},
+  {id: 'simple_loclist_delta', command: 'LLNew', label: '位置列表 · 仅查看新增的结果', title: 'Show additions since previous location list', scope: 'll-delta', result: 'delta', stack: 'll'},
+  {id: 'simple_loclist_source', command: 'LLSource', label: '位置列表 · 返回来源列表', title: 'Return to the source of this location list', scope: 'll-source', result: 'source', stack: 'll'},
   {id: 'simple_quickfix_filter', command: 'QFFilter', label: '用正则筛选快速修复列表', title: 'Narrow quickfix by pattern', scope: 'quickfix', refine: 'pattern'},
   {id: 'simple_loclist_filter', command: 'LLFilter', label: '用正则筛选窗口位置列表', title: 'Narrow locations by pattern', scope: 'loclist', refine: 'pattern'},
   {id: 'simple_quickfix_files', command: 'QFFiles', label: '快速修复列表每文件保留一项', title: 'First quickfix result per file', scope: 'quickfix', refine: 'files'},
@@ -164,12 +170,29 @@ const ACTIONS = [
   {id: 'simple_treesitter_pick', command: 'TsHlPickSymbol', label: '搜索当前文件的语法符号', title: 'Find syntax symbols', scope: 'treesitter', requires: 'finder'},
   {id: 'simple_treesitter_start', command: 'TsHlScopeStart', label: '跳到作用域开头', title: 'Jump to scope start', scope: 'treesitter'},
   {id: 'simple_treesitter_end', command: 'TsHlScopeEnd', label: '跳到作用域末尾', title: 'Jump to scope end', scope: 'treesitter'},
+  {id: 'simple_copy_quickfix', command: 'SimpleCopyQuickfix', label: '复制快速修复列表到剪贴板', title: 'Copy quickfix results to clipboard', scope: 'quickfix'},
+  {id: 'simple_copy_loclist', command: 'SimpleCopyLoclist', label: '复制位置列表到剪贴板', title: 'Copy location list to clipboard', scope: 'loclist'},
+  {id: 'simple_tree_mark_quickfix', command: 'SimpleTreeMarkQuickfix', label: '在文件树标记快速修复列表的文件', title: 'Mark quickfix files in tree', scope: 'tree-quickfix'},
+  {id: 'simple_multi_loclist', command: 'SimpleMultiLoclist', label: '将多选导出到位置列表', title: 'Send selections to location list', scope: 'selection-text'},
+  {id: 'simple_multi_restore', command: 'SimpleMultiFromLoclist', label: '从位置列表恢复多选', title: 'Restore selections from location list', scope: 'selection-restore'},
+  {id: 'simple_multi_upper', command: 'SimpleMultiTransform', label: '多选文本转大写', title: 'Uppercase selected text', scope: 'selection-edit-text', argument: 'upper'},
+  {id: 'simple_multi_lower', command: 'SimpleMultiTransform', label: '多选文本转小写', title: 'Lowercase selected text', scope: 'selection-edit-text', argument: 'lower'},
+  {id: 'simple_multi_swapcase', command: 'SimpleMultiTransform', label: '多选文本反转大小写', title: 'Swap case of selected text', scope: 'selection-edit-text', argument: 'swapcase'},
+  {id: 'simple_motion_quickfix', command: 'SimpleMotionQuickfix', label: '跳到可见的快速修复结果', title: 'Jump to visible quickfix entries', scope: 'motion-quickfix'},
+  {id: 'simple_motion_locations', command: 'SimpleMotionLocations', label: '跳到可见的位置列表结果', title: 'Jump to visible locations', scope: 'motion-locations'},
+  {id: 'simple_project_diagnostics', command: 'SimpleCCProjectDiagnostics', label: '汇总本地项目缓存的诊断', title: 'Collect diagnostics for the local project', scope: 'project-diagnostics'},
+  {id: 'simple_git_hunk_list', command: 'SimpleGitHunkList', label: '将当前文件的改动块列入位置列表', title: 'List unstaged Git hunks in this window', scope: 'git-hunk-list'},
+  {id: 'simple_markdown_task_list', command: 'SimpleMarkdownTaskList', label: '将未完成任务列入位置列表', title: 'List open Markdown tasks in this window', scope: 'markdown'},
+  {id: 'simple_minimap_next_marker', command: 'SimpleMinimapNextMarker', label: '跳到下一个缩略图标记', title: 'Jump to next minimap marker', scope: 'minimap-nav'},
+  {id: 'simple_minimap_prev_marker', command: 'SimpleMinimapPrevMarker', label: '跳到上一个缩略图标记', title: 'Jump to previous minimap marker', scope: 'minimap-nav'},
+  {id: 'simple_plugin_retry', command: 'PlugRetry', label: '重试安装或更新失败的插件', title: 'Retry failed plugin installs or updates', scope: 'plugin-retry'},
+  {id: 'simple_preview_copy_log', command: 'SimplePreviewCopyLog', label: '复制预览日志到剪贴板', title: 'Copy preview logs to clipboard', scope: 'clipboard'},
   {id: 'simple_motion_loclist', command: 'SimpleMotionLoclist', label: '将可见诊断导入窗口位置列表', title: 'Send visible diagnostics to location list', scope: 'visible-diagnostics'},
   {id: 'simple_markdown_next_task', command: 'SimpleMarkdownNextTask', label: '下一项未完成任务', title: 'Next open Markdown task', scope: 'markdown'},
   {id: 'simple_markdown_prev_task', command: 'SimpleMarkdownPrevTask', label: '上一项未完成任务', title: 'Previous open Markdown task', scope: 'markdown'},
   {id: 'simple_copy_paste_after', command: 'SimpleCopyPasteAfter', label: '在光标后粘贴剪贴板原文', title: 'Paste literal clipboard text after cursor', scope: 'edit'},
   {id: 'simple_multi_lines', command: 'SimpleMultiLines', label: '多选扩展到所在行的正文', title: 'Expand selections to trimmed lines', scope: 'selection-write'},
-  {id: 'simple_multi_unique', command: 'SimpleMultiUnique', label: '按文本去重多选内容', title: 'Keep unique selections by text', scope: 'selection-write'},
+  {id: 'simple_multi_unique', command: 'SimpleMultiUnique', label: '按文本去重多选内容', title: 'Keep unique selections by text', scope: 'selection-edit-text'},
   {id: 'simple_motion_diagnostics', command: 'SimpleMotionDiagnostics', label: '跳转到可见诊断', title: 'Jump to visible diagnostics', scope: 'text'},
   {id: 'simple_motion_selections', command: 'SimpleMotionSelections', label: '跳转到可见多选位置', title: 'Jump to visible selections', scope: 'text'},
   {id: 'simple_edit_unicode', command: 'SimpleEditUnicode', label: '搜索并插入', title: 'Unicode 符号 Find and insert Unicode symbol', scope: 'edit', requires: 'finder'},
@@ -178,7 +201,7 @@ const ACTIONS = [
   {id: 'simple_pairs_change', command: 'SimplePairsChange', label: '更换外层括号或引号', title: 'Change enclosing pair', scope: 'pairs', prompt: '旧符号 新符号（如 ( [）', handler: 'simplepairs#Change'},
   {id: 'simple_pairs_unwrap', command: 'SimplePairsUnwrap', label: '移除外层括号或引号', title: 'Remove enclosing pair', scope: 'pairs', prompt: '要移除的符号', handler: 'simplepairs#Rewrap'},
   {id: 'simple_multi_search', command: 'SimpleMultiSearch', label: '多选上次搜索的匹配', title: 'Select last search matches', scope: 'last-search'},
-  {id: 'simple_multi_filter', command: 'SimpleMultiFilter', label: '按模式筛选多选内容', title: 'Filter selections by pattern', scope: 'selection-write', prompt: '保留匹配项（Vim 正则）', handler: 'simplemulti#Filter'},
+  {id: 'simple_multi_filter', command: 'SimpleMultiFilter', label: '按模式筛选多选内容', title: 'Filter selections by pattern', scope: 'selection-edit-text', prompt: '保留匹配项（Vim 正则）', handler: 'simplemulti#Filter'},
   {id: 'simple_multi_copy', command: 'SimpleCopySelections', label: '复制多选内容到剪贴板', title: 'Copy selections to clipboard', scope: 'selections'},
   {id: 'simple_multi_comment', command: 'SimpleCommentSelections', label: '切换多选行的注释', title: 'Toggle comments on selected lines', scope: 'selection-comment'},
   {id: 'simple_multi_next_focus', command: 'SimpleMultiFocusNext', label: '聚焦下一处多选', title: 'Focus next selection', scope: 'selections'},
@@ -368,6 +391,20 @@ def LiveCode(entry: dict<string>, cache: dict<any>): bool
   return cache[entry.feature]
 enddef
 
+# Read at most one row while building the menu. SimpleMulti checks every
+# range and the exported revision again before it changes the active set.
+def RestorableSelections(): bool
+  var first = get(getloclist(0, {items: 0, idx: 1}), 'items', [])
+  if empty(first)
+    return false
+  endif
+  var data = Dictionary(get(first[0], 'user_data', {}))
+  return Boolean(get(data, 'simplemulti', false))
+    && get(data, 'winid', 0) is win_getid()
+    && get(data, 'bufnr', 0) is bufnr()
+    && get(data, 'changedtick', 0) is b:changedtick
+enddef
+
 def InScope(entry: dict<string>, cache: dict<any>): bool
   var scope = entry.scope
   if scope ==# 'keys'
@@ -431,12 +468,26 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     return get(getqflist({nr: '$'}), 'nr', 0) > 0
   elseif scope ==# 'll-history'
     return get(getloclist(0, {nr: '$'}), 'nr', 0) > 0
+  elseif scope ==# 'qf-source' || scope ==# 'll-source'
+    return g:VimrcHasResultSource(scope ==# 'll-source')
+  elseif scope ==# 'qf-delta'
+    return get(getqflist({nr: 0}), 'nr', 0) > 1
+  elseif scope ==# 'll-delta'
+    return get(getloclist(0, {nr: 0}), 'nr', 0) > 1
   elseif scope ==# 'quickfix'
     return get(getqflist({size: 0}), 'size', 0) > 0
   elseif scope ==# 'loclist'
     return get(getloclist(0, {size: 0}), 'size', 0) > 0
   elseif scope ==# 'tree'
     return TreeVisible()
+  elseif scope ==# 'tree-quickfix'
+    return get(getqflist({size: 0}), 'size', 0) > 0 && TreeVisible()
+  elseif scope ==# 'plugin-retry'
+    return Boolean(Cached('simpleplug#CanRetry'))
+  elseif scope ==# 'clipboard'
+    return exists(':SimpleCopyYank') == 2 || exists('*simpleclipboard#CopyText')
+  elseif scope ==# 'minimap-nav'
+    return Boolean(Cached('simpleminimap#CanMoveMarker'))
   elseif scope ==# 'plugin-running' || scope ==# 'plugin-idle'
     if !has_key(cache, 'plugins')
       cache.plugins = PluginState()
@@ -489,6 +540,18 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     return true
   elseif scope ==# 'visible-diagnostics'
     return exists('*simplecc#DiagnosticEntries') == 1
+  elseif scope ==# 'motion-quickfix'
+    return get(getqflist({size: 0}), 'size', 0) > 0
+  elseif scope ==# 'motion-locations'
+    return get(getloclist(0, {size: 0}), 'size', 0) > 0
+  elseif scope ==# 'selection-restore'
+    return writable && RestorableSelections()
+  elseif scope ==# 'project-diagnostics'
+    return g:VimrcLocalSource() && empty(get(b:, 'vimrc_remote', {}))
+      && empty(get(g:, 'vimrc_remote_workspace', {}))
+  elseif scope ==# 'git-hunk-list'
+    var existing = get(get(roots, string(win_getid()), {}), 'existing', '')
+    return !empty(existing) && existing ==# expand('%:p')
   elseif scope ==# 'edit'
     return writable
   elseif scope ==# 'local-text'
@@ -501,12 +564,19 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
       && (type(disabled) != v:t_list || index(disabled, &filetype) < 0)
   elseif scope ==# 'last-search'
     return writable && !empty(@/)
-  elseif scope ==# 'selections' || scope ==# 'selection-comment' || scope ==# 'selection-write'
+  elseif scope ==# 'selections' || scope =~# '^selection-'
     if !has_key(cache, 'selections')
-      cache.selections = !empty(Dictionary(Cached('simplemulti#Summary')))
+      cache.selections = Dictionary(Cached('simplemulti#Summary'))
     endif
-    return cache.selections && (scope ==# 'selections'
-      || (writable && (scope ==# 'selection-write' || stridx(&commentstring, '%s') >= 0)))
+    if empty(cache.selections)
+      return false
+    endif
+    if scope ==# 'selection-text' || scope ==# 'selection-edit-text'
+      return (scope ==# 'selection-text' || writable)
+        && get(cache.selections, 'kind', '') !=# 'vertical'
+    endif
+    return scope ==# 'selections'
+      || (writable && (scope ==# 'selection-write' || stridx(&commentstring, '%s') >= 0))
   elseif scope ==# 'select-code'
     return writable && !empty(&filetype) && !empty(bufname())
       && exists('*simplemulti#SelectRanges') && LiveCode(entry, cache)
@@ -716,7 +786,11 @@ def g:VimrcWorkbenchAction(action: string): bool
           throw '[vimrc] The source changed during confirmation; reopen the action menu'
         endif
       endif
-      if has_key(entry, 'refine')
+      if has_key(entry, 'result')
+        if !g:VimrcResultAction(entry.stack ==# 'll', entry.result)
+          return false
+        endif
+      elseif has_key(entry, 'refine')
         if !g:VimrcRefineResults(entry.scope ==# 'loclist', entry.refine ==# 'files')
           return false
         endif
@@ -796,7 +870,11 @@ def g:VimrcWorkbenchAction(action: string): bool
       # In particular, a SimpleLine toggle has no provider event of its own.
       # Tell native hosts to refresh once; do not add a polling timer.
       if exists('#User#VimrcWorkbenchChanged')
-        silent doautocmd <nomodeline> User VimrcWorkbenchChanged
+        try
+          silent doautocmd <nomodeline> User VimrcWorkbenchChanged
+        catch
+          g:VimrcWarn('动作已执行，工作台刷新失败 ' .. v:exception)
+        endtry
       endif
       return true
     endif

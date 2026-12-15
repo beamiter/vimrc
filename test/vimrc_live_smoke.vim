@@ -78,6 +78,27 @@ def CheckSuiteActions()
       feedkeys(g:mapleader .. 'xL' .. g:mapleader .. 'xu', 'xt')
       assert_equal(['item 1', 'item 2'], simplemulti#SelectionTexts())
       SimpleMultiClear
+      if exists(':SimpleMultiFromLoclist') == 2 && exists(':SimpleMultiTransform') == 2
+        setline(1, ['api_one', 'api_two', 'label'])
+        SimpleMultiSearch \w\+
+        feedkeys(g:mapleader .. 'xq', 'xt')
+        SimpleMultiClear
+        LLFilter ^api_
+        LLToQF
+        QFToLL
+        assert_true(index(g:VimrcWorkbenchCapabilities(), 'simple_multi_restore') >= 0)
+        feedkeys(g:mapleader .. 'xQ', 'xt')
+        assert_equal(['api_one', 'api_two'], simplemulti#SelectionTexts())
+        VimrcAction simple_multi_upper
+        assert_equal(['API_ONE', 'API_TWO', 'label'], getline(1, 3))
+        assert_equal(-1, index(g:VimrcWorkbenchCapabilities(), 'simple_multi_restore'))
+        assert_equal(source, win_getid())
+        SimpleMultiClear
+        silent! lclose
+        silent! cclose
+        setloclist(0, [], 'f')
+        setqflist([], 'f')
+      endif
       setline(1, ['one', 'two', 'three'])
     endif
   endif

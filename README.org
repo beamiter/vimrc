@@ -18,7 +18,8 @@
     ├── behavior.vim   FileType、缩进规则、尾随空白与核心自动命令
     ├── compat.vim     插件兼容层（侧栏 statusline、补全 Enter、配对开关）
     ├── health.vim     健康检查、可复制报告、模块加载耗时
-    ├── workflow.vim   大文件保护、项目根目录、quickfix 工作流
+    ├── workflow.vim   大文件保护与项目根目录
+    ├── results.vim    quickfix 与窗口位置列表的历史、筛选、互转和对比
     ├── buffers.vim    关闭与恢复文件、保留分屏布局
     ├── save.vim       按项目启用的保存流程
     ├── selected_save.vim  所选文件的冲突检查、逐个保存与结果核对
@@ -192,6 +193,10 @@ ${XDG_CONFIG_HOME:-$HOME/.config}/simplecc/simplecc.json
 :PlugStatus
 :PlugUpdate
 #+end_example
+
+如果部分插件安装或更新失败，可在进度窗口按 =R=，也可在窗口关闭后运行
+=:PlugRetry=（=Space PR=）。只重试上次失败的插件。补齐依赖后，SimplePlug
+会按顺序激活之前等待依赖的插件。若插件声明或安装目录已变更，请重新运行原命令。
 
 SimplePlug 自身跟踪的 =doc/tags= 可能落后于帮助正文，更新后自动生成索引会让
 下一次 =:PlugUpdate= 报 dirty。配置在启动和 =SimplePlugComplete= 后，仅当
@@ -375,6 +380,10 @@ IDE 默认关闭 SimpleCC 的自动 inlay hints 与签名弹窗，保留补全�
 | =Space tf= / =tq= | 选择终端、将当前项目本地终端的诊断导入 quickfix |
 | =Space rb= / =rr= / =rX= | 查找当前连接的文件、重读未修改的远程文件、取消当前重读 |
 | =Space PI= / =Pb= | 查看插件加载与依赖、搜索插件源码和帮助 |
+| =Space qP= | 将当前本地项目已加载文件的有效诊断汇总到 quickfix |
+| =Space gL= | 把当前文件未暂存的 Git 改动块列入位置列表 |
+| =Space pL= | 将未完成的 Markdown 任务列入位置列表 |
+| =Space mn= / =mp= | 在已打开的缩略图上跳到下一行或上一行标记 |
 
 多选可以从一次搜索开始。例如输入 =/item[0-9]= 后按回车，再按 =Space xs=
 选中当前文件的匹配项。在可视模式下，=Space xs= 只搜索选区所在的行，=Space xa= 按所选
@@ -395,6 +404,22 @@ IDE 默认关闭 SimpleCC 的自动 inlay hints 与签名弹窗，保留补全�
 这两步只改变选区。要把多处箭头换成同一个符号，可以运行
 =:SimpleMultiSearch ->= 和 =:SimpleEditUnicode! rightarrow=，一次 =u= 即可撤销。
 
+*** 只编辑筛选后留下的选区
+
+例如只想把以 =api_= 开头的标识符改为大写，可以先在同一窗口收集和筛选选区。
+
+#+begin_example
+:SimpleMultiSearch \<\w\+\>
+:SimpleMultiLoclist
+:LLFilter ^api_
+#+end_example
+
+第二步也可以按 =Space xq=。筛选也会匹配路径和模块名，没有命中时旧列表保持不变。
+确认列表中只剩要修改的标识符后，按 =Space xQ=（=:SimpleMultiFromLoclist=）恢复
+多选，再执行 =:SimpleMultiTransform upper=。恢复只接受原窗口、原缓冲区中仍然有效的
+选区，期间改过正文请重新选择。=upper=、=lower=、=swapcase= 分别转换成大写、
+小写或反转大小写，整批改动按一次 =u= 即可撤销。
+
 *** 找回上一次搜索或编译的结果
 
 =Space qm= 将文件树里标记的文件导出到 quickfix。=Space mq= 开关缩略图中的
@@ -414,13 +439,41 @@ quickfix 标记。需要把终端结果限制在当前窗口时，用 =:SimpleTe
 | 按 Vim 正则筛选文件名、消息或模块 | =Space qf= | =Space qF= |
 | 按原顺序为每个文件保留首条有效结果 | =Space qu= | =Space qU= |
 | 查看历史 | =Space qh= | =Space qH= |
+| 查看相比上一条历史新增的结果 | =Space qa= | =Space qA= |
+| 复制到另一种列表 | =Space qt= | =Space qT= |
+| 返回生成当前结果的来源列表 | =Space qr= | =Space qR= |
+| 用跳转标签定位屏幕内的结果 | =Space jq= | =Space jl= |
+| 复制有效位置和消息到系统剪贴板 | =Space qy= | =Space qY= |
 
 例如先用 =:QFFilter! vendor/= 排除依赖目录，再用 =:QFFiles= 查看涉及的文件。
 对应的位置列表命令是 =:LLFilter!= 和 =:LLFiles=。去掉 =!= 即可保留匹配项，
 用 =\c= 忽略大小写。每次成功筛选都在历史末尾新建列表，从旧结果开始筛选也能
-保留之后的记录，历史长度受 Vim 限制。没有匹配项或正则无效时仍显示原列表。
+保留之后的记录。历史已满时 Vim 会淘汰最旧的一条，可能正是筛选前使用的列表。
+没有匹配项或正则无效时仍显示原列表。
 搜索完成、切换历史和筛选后会通知 =User SimpleResultsChanged=，让 SimpleLine
 和 SimpleMinimap 刷新列表进度与标记。
+
+*** 对比两次构建或诊断
+
+连续运行两次构建，等第二次的结果完整写入 quickfix 后，执行 =:QFNew= 查看
+新增项。用 =:QFSource= 返回第二次构建，再用 =:QFNew!= 查看消失的项目。
+也可以先从 =:QFHistory= 找到基准编号，再用 =:QFNew 3= 与第 3 条历史比较。
+位置列表对应 =:LLNew[!]= 和 =:LLSource=。
+
+比较按缓冲区、行列范围、类型、编号、模块和消息等字段精确匹配。重复项按次数
+抵消，忽略无效行和提供者附加的数据。位置移动也会算作变化。新增项保留本次
+结果的原顺序和详细信息，消失项保留基准列表的信息。返回来源时会检查列表身份
+和版本，来源已被修改、原窗口已关闭或旧记录已被 Vim 淘汰时不会跳到其他列表。
+
+若要为某个分屏保留搜索结果，先在该分屏执行 =:QFToLL=。此后项目的 quickfix
+可以继续接收新的构建结果。用 =:LLToQF= 把窗口结果交给其他分屏。两条命令加
+=!= 时只复制当前文件的有效项。按 =Space qM= 将 quickfix 中项目内的可读文件
+加入已打开的文件树标记。=:SimpleTreeMarkQuickfix!= 从位置列表读取。
+
+也可以用 =:SimpleMarkdownTaskList!= 列出包括已完成项的全部任务，
+=:TsHlSymbols function= 只列出函数，或用 =:SimpleEditorConfigExplain!=
+逐项定位缩进规则来源。=:SimpleCopyQuickfix!= 和 =:SimpleCopyLoclist!=
+按绝对路径复制。=:SimplePreviewCopyLog error= 只复制含有指定文字的预览日志。
 
 ** 在 Vim 中搜索 simple* 动作
 
@@ -1533,19 +1586,20 @@ SimpleRemote 联合测试已通过；默认检查和已有 =--full= 用法不变
 分别默认指向调用者的 =~/.cargo= 和 =~/.rustup=。
 这个入口不安装其他插件后端，不替代 =simpleremote= 的真正联合测试或原生验收。
 
-回归用固定组合见 [[file:test/snapshots/vim9-local-v4.json][Vim9 本地烟测快照 v4]]，涵盖缓冲区搜索与多选、
-诊断导出、列表刷新、插件加载和远程任务取消。它列出 21 个精确提交，供在隔离
+回归用固定组合见 [[file:test/snapshots/vim9-local-v5.json][Vim9 本地烟测快照 v5]]，涵盖多选恢复、结果对比与互转、
+诊断导出、插件重试和远程连接管理。它列出 21 个精确提交，供在隔离
 HOME 重跑上述烟测，不会改变日常安装或自动更新的版本。仍可通过
-[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]] 重现之前的组合。
+[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]] 重现之前的组合。
 可以从快照的 =plugins= 字段逐个克隆 =url=，并以 detached HEAD 检出 =commit=；
 不要用已有的日常 HOME。
 
 #+begin_src sh
-./utils/check.sh --pinned-full test/snapshots/vim9-local-v4.json /path/to/private-test-home
+./utils/check.sh --pinned-full test/snapshots/vim9-local-v5.json /path/to/private-test-home
 #+end_src
 
-v4 已在 Vim 9.1 下通过本地启动与集成烟测。默认 CI 只校验快照格式和插件清单，
-不下载该组合。快照测试未覆盖 SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
+v5 已在 Vim 9.1.2141 下通过本地固定版本集成测试。默认 CI 只校验快照格式和
+插件清单，不下载该组合。快照测试未覆盖
+SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
 
 检查内容包括：
 

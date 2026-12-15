@@ -37,6 +37,19 @@ command! -nargs=1 SimpleMinimapOverlay g:overlay_name = <q-args>
 command! SimpleTreeMarkedQuickfix echo 'quickfix'
 command! SimpleMotionLoclist echo 'diagnostics'
 assert_false(Has('motion_loclist'))
+command! SimpleGitHunkList echo 'hunks'
+command! SimpleCCProjectDiagnostics echo 'project'
+command! SimpleMultiLoclist echo 'export'
+command! -nargs=1 SimpleMultiTransform g:transform = <q-args>
+command! SimpleMultiFromLoclist echo 'restore'
+command! PlugRetry echo 'retry'
+assert_false(Has('plugin_retry'))
+assert_false(Has('multi_restore'))
+assert_false(Has('git_hunk_list'))
+assert_true(Has('project_diagnostics'))
+g:simpleremote_workspace = {kind: 'ssh', root: '/remote', target: 'test'}
+assert_false(Has('project_diagnostics'))
+unlet g:simpleremote_workspace
 
 writefile(['vim9script', 'g:finder_loaded = true', 'export def GrepBuffers(pattern: string)',
   '  g:finder_pattern = pattern', 'enddef'], TMP .. '/autoload/simplefinder.vim')
@@ -97,7 +110,15 @@ assert_true(Has('multi_references'))
 VimrcAction simple_multi_writes
 assert_equal('write', g:reference_kind)
 assert_false(Has('multi_filter'))
+b:selections = {count: 2, kind: 'vertical'}
+assert_true(Has('multi_lines'))
+for name in ['multi_filter', 'multi_unique', 'multi_loclist', 'multi_upper', 'multi_swapcase']
+  assert_false(Has(name), name)
+endfor
 b:selections = {count: 3}
+assert_true(Has('multi_loclist'))
+VimrcAction simple_multi_swapcase
+assert_equal('swapcase', g:transform)
 assert_true(Has('multi_filter'))
 assert_true(Has('multi_lines'))
 assert_true(Has('multi_unique'))
@@ -119,6 +140,8 @@ endtry
 cunmap <F6>
 assert_equal('needle', g:filter_pattern)
 setlocal readonly
+assert_true(Has('multi_loclist'))
+assert_false(Has('multi_lower'))
 assert_true(Has('highlight_symbol'))
 assert_true(Has('markdown_tasks'))
 for name in ['multi_references', 'multi_comment', 'multi_filter', 'multi_lines', 'multi_unique', 'edit_unicode', 'pairs_change',
