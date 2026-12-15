@@ -798,6 +798,10 @@ enddef
 # before replacing any existing selections. Do not retain caller-owned data
 # or fall back to a buffer-wide text scan on a later SelectAll().
 export def SelectRanges(ranges: list<any>): bool
+  return InstallRanges(ranges, {})
+enddef
+
+def InstallRanges(ranges: list<any>, preferred: dict<any>): bool
   if !&l:modifiable || &l:readonly || empty(ranges) || len(ranges) > MaximumSelections()
     return false
   endif
@@ -812,6 +816,8 @@ export def SelectRanges(ranges: list<any>): bool
     add(source, {lnum: item.lnum, col: item.col, length: item.length})
   endfor
   source = FileOrder(source)
+  var focus_row = get(preferred, 'lnum', line('.'))
+  var focus_col = get(preferred, 'col', col('.'))
   var primary = 0
   var row = 0
   var text = ''
@@ -836,7 +842,7 @@ export def SelectRanges(ranges: list<any>): bool
       return false
     endif
     stop = start + item.length
-    if row == line('.') && col('.') > start && col('.') <= stop
+    if row == focus_row && focus_col > start && focus_col <= stop
       primary = i
     endif
   endfor
@@ -1050,6 +1056,134 @@ def SelectedText(ordered: list<dict<any>>): list<string>
     add(rows, strpart(text, item.col - 1, item.length))
   endfor
   return rows
+enddef
+
+# Filtered lists can replace the title, context and order. Keep an
+# independent source identity on each entry, including its original span.
+def LocationContext(): dict<any>
+  return {simplemulti: true, winid: win_getid(), bufnr: bufnr(), changedtick: b:changedtick}
+enddef
+
+def LocationData(context: dict<any>, revision: number, item: dict<any>): dict<any>
+  return extendnew(context, {revision: revision, lnum: item.lnum,
+    col: item.col, length: item.length})
+enddef
+
+export def Loclist(): bool
+  var state = LiveState(bufnr())
+  var revision = get(b:, 'simplemulti_revision', 0)
+  if empty(state) || type(revision) != v:t_number || revision < 1
+    echo '[SimpleMulti] No active selections'
+    return false
+  endif
+  var ordered = FileOrder(state.items)
+  var texts = SelectedText(ordered)
+  if empty(texts)
+    echo '[SimpleMulti] Location lists require text selections'
+    return false
+  endif
+  var context = LocationContext()
+  var rows: list<dict<any>> = []
+  var selected = 1
+  for i in range(len(ordered))
+    var item = ordered[i]
+    if item is state.items[state.primary]
+      selected = i + 1
+    endif
+    # Like :vimgrep, end_col is the first byte after the match.
+    add(rows, {bufnr: context.bufnr, lnum: item.lnum, end_lnum: item.lnum,
+      col: item.col, end_col: item.col + item.length, text: texts[i],
+      user_data: LocationData(context, revision, item)})
+  endfor
+  if setloclist(context.winid, [], ' ', {nr: '$', title: 'SimpleMulti selections',
+      items: rows, idx: selected, context: context}) != 0
+    echo '[SimpleMulti] Could not create a location list'
+    return false
+  endif
+  if exists('#User#SimpleResultsChanged')
+    try
+      silent doautocmd <nomodeline> User SimpleResultsChanged
+    catch
+      # A redraw hook cannot invalidate a successfully published list.
+    endtry
+  endif
+  return true
+enddef
+
+# The selection may have been cleared since export. Require a common
+# exported revision and check the current buffer's text tick.
+export def FromLoclist(): bool
+  var size = get(getloclist(0, {size: 0}), 'size', 0)
+  if &l:readonly || !&l:modifiable
+    echo '[SimpleMulti] Return to the editable source buffer'
+    return false
+  endif
+  if size == 0 || size > MaximumSelections()
+    echo '[SimpleMulti] Empty location list or selection limit exceeded'
+    return false
+  endif
+  var info = getloclist(0, {items: 0, idx: 0})
+  var context = LocationContext()
+  var revision = -1
+  var ranges: list<dict<any>> = []
+  for row in info.items
+    var data = get(row, 'user_data', 0)
+    if empty(ranges) && type(data) == v:t_dict && type(get(data, 'revision', '')) == v:t_number
+      revision = data.revision
+    endif
+    var item = {lnum: row.lnum, col: row.col, length: row.end_col - row.col}
+    if revision < 1 || type(data) != v:t_dict || row.bufnr != context.bufnr
+        || !row.valid || row.vcol || !empty(row.pattern) || row.end_lnum != row.lnum
+        || item.lnum < 1 || item.lnum > line('$') || item.col < 1 || item.length < 1
+        || data !=# LocationData(context, revision, item)
+      echo '[SimpleMulti] Expected unchanged SimpleMulti entries in their original window and buffer'
+      return false
+    endif
+    add(ranges, item)
+  endfor
+  if info.idx < 1 || info.idx > len(ranges)
+      || SelectedText(ranges) !=# mapnew(info.items, (_, row) => row.text)
+      || !InstallRanges(ranges, ranges[info.idx - 1])
+    echo '[SimpleMulti] Invalid or overlapping location list entries'
+    return false
+  endif
+  return true
+enddef
+
+def SwapCase(match: list<string>): string
+  var upper = toupper(match[0])
+  return match[0] ==# upper ? tolower(match[0]) : upper
+enddef
+
+export def Transform(kind: string): bool
+  var state = LiveState(bufnr())
+  if empty(state) || !&l:modifiable || &l:readonly
+    return false
+  endif
+  var values = SelectedText(FileOrder(state.items))
+  if empty(values)
+    echo '[SimpleMulti] Transform requires text selections'
+    return false
+  endif
+  var changed = false
+  for i in range(len(values))
+    var text = values[i]
+    if kind ==# 'upper'
+      values[i] = toupper(text)
+    elseif kind ==# 'lower'
+      values[i] = tolower(text)
+    elseif kind ==# 'swapcase'
+      values[i] = substitute(text, '\m.', SwapCase, 'g')
+    else
+      echo '[SimpleMulti] Choose upper, lower or swapcase'
+      return false
+    endif
+    changed = changed || values[i] !=# text
+  endfor
+  if changed
+    Apply(state, 'replace', values)
+  endif
+  return changed
 enddef
 
 export def Yank(name: string = '')

@@ -33,11 +33,18 @@ def Select(visual: bool, all: bool)
   endif
 enddef
 
+def CompleteTransform(lead: string, _line: string, _pos: number): list<string>
+  return filter(['upper', 'lower', 'swapcase'], (_, name) => stridx(name, lead) == 0)
+enddef
+
 command! -range SimpleMultiNext call <SID>Select(<range> != 0, v:false)
 command! -range SimpleMultiAll call <SID>Select(<range> != 0, v:true)
 command! -bang -nargs=+ SimpleMultiFilter simplemulti#Filter(<q-args>, '<bang>' ==# '!')
 command! -bang SimpleMultiLines simplemulti#Lines('<bang>' ==# '!')
 command! -bang SimpleMultiUnique simplemulti#Unique('<bang>' ==# '!')
+command! SimpleMultiLoclist simplemulti#Loclist()
+command! SimpleMultiFromLoclist simplemulti#FromLoclist()
+command! -nargs=1 -complete=customlist,<SID>CompleteTransform SimpleMultiTransform simplemulti#Transform(<q-args>)
 command! -range=% -nargs=* SimpleMultiSearch simplemulti#Search(<line1>, <line2>, <q-args>)
 command! SimpleMultiSkip simplemulti#Skip()
 command! -count=1 SimpleMultiFocusNext simplemulti#Cycle(<count>)
@@ -62,6 +69,8 @@ xnoremap <silent> <Plug>(simplemulti-next) <ScriptCmd>simplemulti#SelectVisual(f
 xnoremap <silent> <Plug>(simplemulti-all) <ScriptCmd>simplemulti#SelectVisual(true)<CR>
 nnoremap <silent> <Plug>(simplemulti-lines) <Cmd>SimpleMultiLines<CR>
 nnoremap <silent> <Plug>(simplemulti-unique) <Cmd>SimpleMultiUnique<CR>
+nnoremap <silent> <Plug>(simplemulti-loclist) <Cmd>SimpleMultiLoclist<CR>
+nnoremap <silent> <Plug>(simplemulti-from-loclist) <Cmd>SimpleMultiFromLoclist<CR>
 nnoremap <silent> <Plug>(simplemulti-skip) <ScriptCmd>simplemulti#Skip()<CR>
 nnoremap <silent> <Plug>(simplemulti-focus-next) <ScriptCmd>simplemulti#Cycle(v:count1)<CR>
 nnoremap <silent> <Plug>(simplemulti-focus-prev) <ScriptCmd>simplemulti#Cycle(-v:count1)<CR>

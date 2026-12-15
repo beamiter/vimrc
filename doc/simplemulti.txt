@@ -97,6 +97,36 @@ keys. Example for copying distinct matching lines to register a >
     matches leave existing selections intact. Neither @/ nor the last
     substitute command is changed.
 
+                                                    *:SimpleMultiLoclist*
+:SimpleMultiLoclist
+    Export active text selections in file order as a new entry at the end
+    of this window's location list history. The current item is the primary
+    selection. Each row contains its selected text, one-based byte column
+    and exclusive end_col. Does not open a split, move the cursor or change
+    quickfix. Fires User SimpleResultsChanged once after success.
+    Use :lopen to inspect the list. Vertical cursors are unsupported.
+
+                                                *:SimpleMultiFromLoclist*
+:SimpleMultiFromLoclist
+    In the original source window, restore text selections from its current
+    location list. The list's current entry becomes primary without moving
+    the cursor. :SimpleMultiAll will stay within the restored set. Clearing
+    the original selections is safe. Filtering or reordering is supported
+    if the rows keep their user_data, text and original byte ranges.
+
+    A source edit (including edit followed by undo), a list with duplicate
+    ranges or mixed selection revisions, or missing or modified metadata
+    invalidate the import. A failed import preserves the existing set.
+    Normal targets <Plug>(simplemulti-loclist) and
+    <Plug>(simplemulti-from-loclist) have no default key.
+
+                                                  *:SimpleMultiTransform*
+:SimpleMultiTransform {upper|lower|swapcase}
+    Change the case of all selected text using Vim's toupper() and
+    tolower() in a single undo step. Tab completes available operations.
+    A successful edit clears the selections. Unchanged text, insertion
+    cursors and read-only buffers leave the selections intact.
+
 Yank and Paste default to the unnamed register. Paste broadcasts one line,
 or assigns exactly one register line per selection in file order even after
 a wrapped search. Other sizes are rejected. Vertical cursors accept Paste

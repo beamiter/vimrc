@@ -1,6 +1,6 @@
-.PHONY: check defcompile test regressions mappings prompt-changes selections
+.PHONY: check defcompile test regressions mappings prompt-changes selections loclist transform
 
-check: defcompile test regressions mappings selections prompt-changes filter
+check: defcompile test regressions mappings selections prompt-changes filter loclist transform
 
 defcompile:
 	vim -N -u NONE -n -i NONE -es -S tests/defcompile.vim
@@ -35,3 +35,9 @@ workbench:
 filter:
 	vim -N -u NONE -n -i NONE -es -S tests/filter.vim
 	vim -N -u NONE -n -i NONE -es -S tests/refine.vim
+
+loclist:
+	vim -N -u NONE -n -i NONE -es -S tests/loclist.vim
+
+transform:
+	vim -N -u NONE -n -i NONE -es -S tests/transform.vim

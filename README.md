@@ -55,6 +55,38 @@ file order. Use `:SimpleMultiUnique!` for case-insensitive comparison. Both
 commands only change the selection. You can review it before copying or
 editing, and `:SimpleMultiAll` remains limited to that set.
 
+### Review and filter selections in the location list
+
+`:SimpleMultiLoclist` adds a new entry to the current window's location list
+history. It leaves the cursor, split layout and global quickfix list alone.
+Use `:lopen` to inspect the results, or use the Vimrc workbench's `:LLFilter`
+to narrow the list. Back in the original file window, run
+`:SimpleMultiFromLoclist` to make the remaining entries the active selections.
+
+For example, with Vimrc installed, select words, keep the ones prefixed with
+`api_` and convert those to uppercase.
+
+```vim
+:SimpleMultiSearch \k\+
+:SimpleMultiLoclist
+:LLFilter ^api_
+:SimpleMultiFromLoclist
+:SimpleMultiTransform upper
+```
+
+The two location list commands work without Vimrc too. The list remembers
+the original source window, buffer and text version. Editing the buffer
+invalidates the export, even after undo. Clearing the selections does not.
+A stale entry, a duplicate or a missing metadata field stops the whole
+import and leaves the current selections untouched. Only text selections
+can be exported. For vertical cursors, use `:SimpleMultiLines` first.
+
+`:SimpleMultiTransform` accepts `upper`, `lower` or `swapcase`. It edits all
+selected text in one undo step and preserves your registers. A conversion
+that changes nothing keeps the selection active.
+
+### More editing operations
+
 Select a fragment such as `http://` or part of an identifier in characterwise
 Visual mode. Type `:SimpleMultiAll` with the Visual range to select literal
 matches on every line. `:SimpleMultiNext` takes the fragment and the next
