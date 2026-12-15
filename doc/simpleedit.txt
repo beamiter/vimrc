@@ -3,13 +3,22 @@
 SimpleEdit highlights yanked text and exposes Julia-compatible Unicode input.
 
                                                         *:SimpleEditUnicode*
-:SimpleEditUnicode [name]                         *<Plug>(simpleedit-unicode)*
+:SimpleEditUnicode[!] [name]                      *<Plug>(simpleedit-unicode)*
         Insert a symbol before the cursor in any filetype. Exact names like
         alpha or \alpha work standalone. Tab completes up to 100 names
         matching the case-sensitive prefix, with or without a backslash.
         With SimpleFinder, omit the name or give a partial query to search
         the bundled symbol table. Changing the buffer or cursor while
         picking cancels insertion.
+
+        With !, replace the active SimpleMulti selections or insert the
+        symbol at each vertical cursor. The edit is a single undo step.
+        Requires a live selection and a version of SimpleMulti providing
+        simplemulti#SelectionSnapshot(). Changing the selected set while
+        picking cancels insertion, even if the cursor stays put. Example >
+            :SimpleMultiSearch ->
+            :SimpleEditUnicode! rightarrow
+<
 
 :SimpleEditHealth       Show feature health.
 :SimpleEditClearYank    Remove the active yank highlight.

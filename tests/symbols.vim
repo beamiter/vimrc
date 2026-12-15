@@ -18,6 +18,10 @@ assert_equal('α', getline(1))
 feedkeys(":SimpleEditUnicode \\bet\<Tab>\<CR>", 'xt')
 assert_equal('βα', getline(1))
 
+# A missing selection provider must never become a single insertion.
+SimpleEditUnicode! alpha
+assert_equal('βα', getline(1))
+
 setline(1, '中a')
 cursor(1, 4)
 setreg('"', 'keep')

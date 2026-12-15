@@ -31,3 +31,11 @@ symbols:
 .PHONY: vim-finder
 vim-finder:
 	SIMPLEEDIT_TEST_FINDER=1 vim -N -u NONE -n -i NONE -es -S tests/symbols.vim
+
+.PHONY: vim-multi
+vim-multi:
+	vim -N -u NONE -n -i NONE -es -S tests/multi_symbols.vim
+
+.PHONY: vim-multi-finder
+vim-multi-finder:
+	SIMPLEEDIT_TEST_FINDER=1 vim -N -u NONE -n -i NONE -es -S tests/multi_symbols.vim

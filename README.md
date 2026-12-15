@@ -23,6 +23,20 @@ completion, even without plugins for search.
 With SimpleFinder, `:SimpleEditUnicode` opens the bundled table for fuzzy
 search. Use `make vim-finder` to exercise the picker with a sibling checkout.
 
+To replace several occurrences at once, select them with SimpleMulti and
+add `!` to the Unicode command. For example, to turn arrows into →, run
+
+```vim
+:SimpleMultiSearch ->
+:SimpleEditUnicode! rightarrow
+```
+
+Vertical cursors insert the symbol without replacing any text. Undo restores
+the entire change in one step. Without active selections, the bang form
+leaves the buffer alone. If you use the symbol picker, changing the selection
+while it is open cancels the insertion. Run `make vim-multi` with a sibling
+SimpleMulti checkout, or `make vim-multi-finder` with SimpleFinder as well.
+
 ## Move and duplicate lines
 
 `:SimpleEditMoveUp` and `:SimpleEditMoveDown` move the current line or an

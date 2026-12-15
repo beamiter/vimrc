@@ -332,14 +332,28 @@ def UnicodeKeys(): list<string>
   return s_unicode_keys
 enddef
 
-def InsertSymbol(origin: list<number>, token: string)
+# The active selections can change while a picker is open, even when
+# neither the source cursor nor b:changedtick moves.
+def SelectionRevision(): number
+  if !exists('*simplemulti#SelectionSnapshot') || !exists('*simplemulti#Edit')
+    return -1
+  endif
+  return get(simplemulti#SelectionSnapshot(), 'revision', -1)
+enddef
+
+def InsertSymbol(origin: list<number>, revision: number, token: string)
   if !&l:modifiable || &l:readonly
       || origin != [win_getid(), bufnr(), b:changedtick, line('.'), col('.')]
+      || (revision >= 0 && SelectionRevision() != revision)
     echo '[SimpleEdit] Unicode insertion cancelled, editing context changed'
     return
   endif
   var symbol = get(UnicodeTable(), token, '')
   if !empty(symbol)
+    if revision >= 0
+      simplemulti#Edit('replace', symbol)
+      return
+    endif
     var text = getline('.')
     var at = col('.') - 1
     setline('.', strpart(text, 0, at) .. symbol .. strpart(text, at))
@@ -347,19 +361,25 @@ def InsertSymbol(origin: list<number>, token: string)
   endif
 enddef
 
-export def Unicode(query: string = '')
+export def Unicode(query: string = '', multi: bool = false)
+  var revision = multi ? SelectionRevision() : -1
+  if multi && revision < 0
+    echo '[SimpleEdit] Start a SimpleMulti selection first'
+    return
+  endif
   var origin = [win_getid(), bufnr(), b:changedtick, line('.'), col('.')]
   var token = strpart(query, 0, 1) ==# '\' ? query : '\' .. query
   var table = UnicodeTable()
   if has_key(table, token)
-    InsertSymbol(origin, token)
+    InsertSymbol(origin, revision, token)
   elseif exists(':SimpleFinderFiles') == 2 || exists('*simplefinder#Pick')
     var rows: list<dict<any>> = []
     for key in UnicodeKeys()
       add(rows, {display: key .. '  ' .. table[key], token: key, aliases: [key, strpart(key, 1)]})
     endfor
-    simplefinder#Pick({title: 'Unicode', items: rows, query: query, exact_key: 'aliases',
-      Accept: (row, _mode) => InsertSymbol(origin, row.token)})
+    var title = multi ? 'Unicode for selections' : 'Unicode'
+    simplefinder#Pick({title: title, items: rows, query: query, exact_key: 'aliases',
+      Accept: (row, _mode) => InsertSymbol(origin, revision, row.token)})
   else
     echo '[SimpleEdit] Supply an exact Unicode name or install SimpleFinder'
   endif
