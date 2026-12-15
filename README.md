@@ -91,6 +91,8 @@ own documentation never replaces a working one.
 :SimpleMarkdownPickTask  " search open tasks in the source with SimpleFinder
 :SimpleMarkdownPickTask! release  " include completed tasks, filter for release
 :3,20SimpleMarkdownToggleTask " invert parsed tasks on source lines 3 to 20
+:3,20SimpleMarkdownCheckTask  " mark the remaining tasks in this range done
+:%SimpleMarkdownCheckTask!    " reopen all completed tasks in this document
 :SimpleMarkdownToggleTask " toggle the task under either cursor
 :SimpleMarkdownFollow    " follow the link under the cursor, source side too
 :SimpleMarkdownFormatTable " realign the table the cursor is in
@@ -163,7 +165,10 @@ unfinished tasks by text or heading. Add `!` to include checked items. Press
 Enter to jump to the checkbox, then `:SimpleMarkdownToggleTask` to change it
 with one undo step. The index comes from the current buffer, so unsaved tasks
 appear and examples in code blocks stay out. Only the picker needs SimpleFinder.
-Both commands work without opening a preview. Rebuild the daemon with
+Use `:SimpleMarkdownCheckTask` to mark the current task or a selected range
+done. Add `!` to clear completed tasks. Already matching markers keep their
+spelling, including `[X]`, and an unchanged range adds no undo step.
+These commands work without opening a preview. Rebuild the daemon with
 `./install.sh` after upgrading, then run `:SimpleMarkdownRestart`.
 
 Set `g:simplemarkdown_folding` to fold the source by heading, with the fold

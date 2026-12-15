@@ -1,4 +1,5 @@
 :SimpleMarkdown	simplemarkdown.txt	/*:SimpleMarkdown*
+:SimpleMarkdownCheckTask	simplemarkdown.txt	/*:SimpleMarkdownCheckTask*
 :SimpleMarkdownClose	simplemarkdown.txt	/*:SimpleMarkdownClose*
 :SimpleMarkdownDebug	simplemarkdown.txt	/*:SimpleMarkdownDebug*
 :SimpleMarkdownDemote	simplemarkdown.txt	/*:SimpleMarkdownDemote*

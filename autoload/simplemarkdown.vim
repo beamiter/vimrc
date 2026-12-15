@@ -2587,7 +2587,7 @@ export def PickTask(query: string = '', include_done: bool = false)
 enddef
 
 
-def ToggleTaskRange(index: dict<any>, first: number, last: number)
+def EditTaskRange(index: dict<any>, first: number, last: number, action: string)
   if !&l:modifiable || &l:readonly
     Warn('source buffer is not writable.')
     return
@@ -2595,6 +2595,7 @@ def ToggleTaskRange(index: dict<any>, first: number, last: number)
   # Validate the full plan before writing. Leave intervening lines and their
   # text properties alone and group the replacements into one undo step.
   var edits: list<dict<any>> = []
+  var matched = 0
   for task in index.entries
     if task.src < first || task.src > last
       continue
@@ -2604,11 +2605,21 @@ def ToggleTaskRange(index: dict<any>, first: number, last: number)
       Warn('task marker changed.')
       return
     endif
-    var mark = text[task.col] =~# '[xX]' ? ' ' : 'x'
+    matched += 1
+    var checked = strpart(text, task.col, 1) =~# '[xX]'
+    var wanted = action ==# 'toggle' ? !checked : action ==# 'check'
+    if checked == wanted
+      continue
+    endif
+    var mark = wanted ? 'x' : ' '
     add(edits, {row: task.src, text: strpart(text, 0, task.col) .. mark .. strpart(text, task.col + 1)})
   endfor
-  if empty(edits)
+  if matched == 0
     Warn('no tasks in the selected lines.')
+    return
+  endif
+  if empty(edits)
+    Say('all selected tasks already have the requested state.')
     return
   endif
   for i in range(len(edits))
@@ -2618,7 +2629,12 @@ def ToggleTaskRange(index: dict<any>, first: number, last: number)
     setline(edits[i].row, edits[i].text)
   endfor
   ScheduleSourceSessions(bufnr(), 0)
-  Say(printf('toggled %d tasks.', len(edits)))
+  Say(printf('%s %d tasks.', action ==# 'toggle' ? 'toggled' : action .. 'ed', len(edits)))
+enddef
+
+
+export def CheckTask(first: number, last: number, clear: bool)
+  WithTasks((index) => EditTaskRange(index, first, last, clear ? 'uncheck' : 'check'))
 enddef
 
 
@@ -2672,7 +2688,7 @@ enddef
 # real task above them.
 export def ToggleTask(first: number = 0, last: number = 0)
   if first > 0
-    WithTasks((index) => ToggleTaskRange(index, first, last))
+    WithTasks((index) => EditTaskRange(index, first, last, 'toggle'))
     return
   endif
   var key = CurrentPreviewSession()
@@ -2712,8 +2728,8 @@ enddef
 
 
 def UpdateTask(buf: number, src: number, marker: number)
-  if !getbufvar(buf, '&modifiable')
-    Warn('source buffer is not modifiable.')
+  if !getbufvar(buf, '&modifiable') || getbufvar(buf, '&readonly')
+    Warn('source buffer is not writable.')
     return
   endif
   var source = get(getbufline(buf, src), 0, '')
@@ -2721,7 +2737,7 @@ def UpdateTask(buf: number, src: number, marker: number)
     Warn('source line is not a task item.')
     return
   endif
-  var checked = source[marker + 1] =~# '[xX]'
+  var checked = strpart(source, marker + 1, 1) =~# '[xX]'
   var replacement = checked ? ' ' : 'x'
   var updated = strpart(source, 0, marker + 1) .. replacement
         \ .. strpart(source, marker + 2)

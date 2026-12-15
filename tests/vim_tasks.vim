@@ -5,7 +5,14 @@ execute 'set runtimepath^=' .. fnameescape(s:root)
 let s:real = $SIMPLEMARKDOWN_TEST_FINDER ==# '1'
 let s:tmp = tempname()
 call mkdir(s:tmp .. '/autoload', 'p')
-let g:simplemarkdown_daemon_path = s:root .. '/target/release/simplemarkdown-daemon'
+let s:debug = s:root .. '/target/debug/simplemarkdown-daemon'
+let s:release = s:root .. '/target/release/simplemarkdown-daemon'
+let g:simplemarkdown_daemon_path = executable(s:release) ? s:release : s:debug
+if g:simplemarkdown_daemon_path ==# s:debug
+  " Debug builds can spend the entire render deadline compiling syntax
+  " grammars. Task recognition uses the Markdown parser alone.
+  let g:simplemarkdown_syntax = 0
+endif
 let g:simplemarkdown_auto_open = 0
 let g:simplefinder_panel_width = 42
 let g:received = {}
@@ -75,6 +82,24 @@ try
   undo
   call assert_equal('- [ ] 计划 🐱', getline(3))
   call assert_equal('  - [X] child', getline(4))
+  let &l:undolevels = &l:undolevels
+  :%SimpleMarkdownCheckTask
+  call assert_true(s:Wait('getline(3) =~# "x"'))
+  call assert_equal('  - [X] child', getline(4), 'keep uppercase done markers')
+  call assert_equal('- [ ] sample', getline(7), 'skip fenced samples')
+  call assert_equal('> 1. [x] 交付', getline(12))
+  let s:done_tick = b:changedtick
+  :%SimpleMarkdownCheckTask
+  call assert_true(s:Wait('simplemarkdown#core#PendingCount() == 0'))
+  call assert_equal(s:done_tick, b:changedtick, 'checking twice makes no extra edit')
+  undo
+  call assert_equal('- [ ] 计划 🐱', getline(3))
+  call assert_equal('> 1. [ ] 交付', getline(12), 'single undo for all tasks')
+  call cursor(4, 1)
+  SimpleMarkdownCheckTask!
+  call assert_true(s:Wait('getline(4) ==# "  - [ ] child"'))
+  undo
+  call assert_equal('  - [X] child', getline(4))
   call cursor(7, 1)
   SimpleMarkdownToggleTask
   call assert_true(s:Wait('get(get(b:, "simplemarkdown_tasks", {}), "tick", -1) == b:changedtick'))
@@ -83,6 +108,11 @@ try
   SimpleMarkdownToggleTask
   call assert_equal('[ ] prose', getline(14))
   call cursor(3, 1)
+  setlocal readonly
+  SimpleMarkdownToggleTask
+  :%SimpleMarkdownCheckTask
+  call assert_equal('- [ ] 计划 🐱', getline(3))
+  setlocal noreadonly
   setlocal nomodifiable
   SimpleMarkdownToggleTask
   call assert_equal('- [ ] 计划 🐱', getline(3))

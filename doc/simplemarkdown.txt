@@ -118,6 +118,14 @@ second one.
                         Rebuild the daemon after upgrading with ./install.sh
                         and run |:SimpleMarkdownRestart|.
 
+                                                   *:SimpleMarkdownCheckTask*
+:[range]SimpleMarkdownCheckTask[!]
+                        Mark parsed tasks in the source range complete.
+                        Add ! to reopen tasks. Defaults to the cursor line.
+                        Preserves matching markers and skips code samples.
+                        All changes share one undo step. A range with nothing
+                        to change leaves the undo history intact.
+
                                                   *:SimpleMarkdownToggleTask*
 :[range]SimpleMarkdownToggleTask                  *simplemarkdown-task-range*
                         With a source range, invert each parsed task in one

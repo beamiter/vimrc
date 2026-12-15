@@ -39,6 +39,7 @@ command! SimpleMarkdownFocus simplemarkdown#Focus()
 command! SimpleMarkdownToc simplemarkdown#Toc()
 command! -bang -nargs=* SimpleMarkdownPickTask simplemarkdown#PickTask(<q-args>, <bang>0 ? true : false)
 command! -range SimpleMarkdownToggleTask simplemarkdown#ToggleTask(<range> == 0 ? 0 : <line1>, <line2>)
+command! -range -bang SimpleMarkdownCheckTask simplemarkdown#CheckTask(<line1>, <line2>, <bang>0 ? true : false)
 xnoremap <silent> <Plug>(simplemarkdown-toggle-task) :SimpleMarkdownToggleTask<CR>
 command! SimpleMarkdownFollow simplemarkdown#FollowUnderCursor()
 command! SimpleMarkdownFormatTable simplemarkdown#FormatTable()
