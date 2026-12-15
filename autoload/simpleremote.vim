@@ -1066,12 +1066,30 @@ def ResolveRemotePath(path: string): string
   return remote
 enddef
 
+# Claim only our own read. Disconnect fails pending callbacks after invalidating
+# the generation, so retire the old marker even when we must ignore the reply.
+def TakeRemoteRead(buf: number, generation: number, request_id: number): dict<any>
+  if !bufloaded(buf)
+    return {}
+  endif
+  var pending = getbufvar(buf, 'vimrc_remote_read', {})
+  if get(pending, 'request_id', -1) != request_id || get(pending, 'generation', -1) != generation
+    return {}
+  endif
+  setbufvar(buf, 'vimrc_remote_read', {})
+  return IsCurrent(generation) ? pending : {}
+enddef
+
 # Both metadata probes and file replies can arrive after the user starts typing.
 def ReadCanReplace(buf: number, pending: dict<any>): bool
+  var info = getbufvar(buf, 'vimrc_remote', {})
   if getbufvar(buf, 'changedtick', -1) != get(pending, 'tick', -2)
         || (getbufvar(buf, '&modified') && !get(pending, 'discard', false))
         || (get(pending, 'reload', false) && (!getbufvar(buf, '&modifiable')
+          || getbufvar(buf, '&buftype') !=# 'acwrite'
+          || get(info, 'generation', -1) != pending.generation || get(info, 'path', '') !=# pending.path
           || bufname(buf) !=# 'remote://' .. pending.path || getbufvar(buf, '&readonly')
+          || RemoteSaveFormat(buf) !=# pending.save_format || BufferHasFinalEol(buf) != pending.final_eol
           || getbufvar(buf, '&endofline') != pending.eol))
     Error('[VimrcRemote] read result ignored because the buffer changed')
     return false
@@ -1087,15 +1105,8 @@ enddef
 
 def ApplyRemoteRead(buf: number, generation: number, request_id: number,
     remote_path: string, uri: string, ok: bool, body: list<string>, snapshot: string = '')
-  if !IsCurrent(generation) || !bufexists(buf)
-    return
-  endif
-  var pending = getbufvar(buf, 'vimrc_remote_read', {})
-  if get(pending, 'request_id', -1) != request_id
-    return
-  endif
-  setbufvar(buf, 'vimrc_remote_read', {})
-  if !ReadCanReplace(buf, pending)
+  var pending = TakeRemoteRead(buf, generation, request_id)
+  if empty(pending) || !ReadCanReplace(buf, pending)
     return
   endif
   if !ok
@@ -1122,7 +1133,7 @@ def ApplyRemoteRead(buf: number, generation: number, request_id: number,
     # Only our own hint makes a successful replacement writable.
     setbufvar(buf, '&modifiable', 1)
   endif
-  var old_count = len(getbufline(buf, 1, '$'))
+  var old_count = getbufinfo(buf)[0].linecount
   setbufline(buf, 1, lines)
   if old_count > len(lines)
     deletebufline(buf, len(lines) + 1, old_count)
@@ -1246,6 +1257,8 @@ def StartRemoteRead(buf: number, generation: number, remote_path: string,
       reload: reload !=# '',
       discard: reload ==# 'discard',
       eol: getbufvar(buf, '&endofline'),
+      final_eol: reload !=# '' && BufferHasFinalEol(buf),
+      save_format: reload !=# '' ? RemoteSaveFormat(buf) : {},
       limit: limit,
     })
   endif
@@ -1315,15 +1328,8 @@ enddef
 
 def FinishSizeProbe(buf: number, generation: number, request_id: number,
     remote_path: string, uri: string, limit: number, ok: bool, body: string)
-  if !IsCurrent(generation) || !bufexists(buf)
-    return
-  endif
-  var pending = getbufvar(buf, 'vimrc_remote_read', {})
-  if get(pending, 'request_id', -1) != request_id
-    return
-  endif
-  if !ReadCanReplace(buf, pending)
-    setbufvar(buf, 'vimrc_remote_read', {})
+  var pending = TakeRemoteRead(buf, generation, request_id)
+  if empty(pending) || !ReadCanReplace(buf, pending)
     return
   endif
   # A size that could not be read is no reason to hold the file back: the read
@@ -5348,11 +5354,15 @@ def ExecOutput(key: string, text: string)
   if !has_key(s_exec, key)
     return
   endif
-  if strlen(s_exec[key].output) + strlen(text) > 8 * 1024 * 1024
+  # Raw callbacks may arrive in thousands of chunks. Repeatedly appending to
+  # one string copies the entire output so far on every callback.
+  var entry = s_exec[key]
+  entry.bytes += strlen(text)
+  if entry.bytes > 8 * 1024 * 1024
     StopExec(key, 'command output limit exceeded; remote command outcome is unknown')
     return
   endif
-  s_exec[key].output ..= text
+  add(entry.chunks, text)
 enddef
 
 def ExecFinished(key: string)
@@ -5361,7 +5371,7 @@ def ExecFinished(key: string)
   endif
   var entry = remove(s_exec, key)
   StopRequestTimer(entry)
-  call(entry.callback, [entry.status == 0, entry.output])
+  call(entry.callback, [entry.status == 0, join(entry.chunks, '')])
 enddef
 
 def ExecClosed(key: string)
@@ -5397,7 +5407,7 @@ def g:SimpleRemoteExecute(command: string, Callback: func,
   var key = string(id)
   var timeout = timeout_ms >= 0 ? timeout_ms : RequestTimeout()
   s_exec[key] = {callback: Callback, generation: s_remote.generation,
-    output: '', status: -1, exited: false, closed: false, timer: 0}
+    chunks: [], bytes: 0, status: -1, exited: false, closed: false, timer: 0}
   try
     var job = job_start(argv, {
       in_io: 'null', out_io: 'pipe', err_io: 'out', out_mode: 'raw',
@@ -5682,12 +5692,33 @@ def g:SimpleRemoteReload(force: bool = false)
     Error('[SimpleRemote] wait for the pending remote write')
     return
   endif
+  if !empty(get(b:, 'vimrc_remote_read', {}))
+    Error('[SimpleRemote] wait for the pending read or use :SimpleRemoteCancelReload for a reload')
+    return
+  endif
   if &l:modified && !force
     Error('[SimpleRemote] unsaved changes. Use :SimpleRemoteReload! to discard them')
     return
   endif
   StartRemoteRead(bufnr(), info.generation, path, bufname(), -1, -1,
     force ? 'discard' : 'clean')
+enddef
+
+# Forget the reply and release its timer. The transport may already have sent
+# the read; a later reply for this id is ignored by OnLine.
+def g:SimpleRemoteCancelReload()
+  var pending = get(b:, 'vimrc_remote_read', {})
+  if !get(pending, 'reload', false) || !IsCurrent(get(pending, 'generation', -1))
+    echomsg '[SimpleRemote] no pending reload for this buffer'
+    return
+  endif
+  var key = string(pending.request_id)
+  var entry = get(s_remote.pending, key, {})
+  if index(['read-snapshot', 'read-snapshot-limited'], get(entry, 'operation', '')) >= 0
+    StopRequestTimer(remove(s_remote.pending, key))
+  endif
+  b:vimrc_remote_read = {}
+  echomsg '[SimpleRemote] reload canceled'
 enddef
 
 def g:VimrcRemoteRead(uri: string)
@@ -5925,7 +5956,9 @@ def g:VimrcRemoteActivateBuffer()
   UnmapDeferredLoad(bufnr())
   var pending = get(b:, 'vimrc_remote_read', {})
   if !empty(pending)
-    if !&modified
+    # Only a fresh BufReadCmd needs its post-load tick. A reload started on
+    # live text must retain its original tick, even after an edit and undo.
+    if !&modified && !get(pending, 'reload', false)
       pending.tick = b:changedtick
       b:vimrc_remote_read = pending
     endif

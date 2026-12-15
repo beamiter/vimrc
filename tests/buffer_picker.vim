@@ -118,6 +118,23 @@ def Run()
   SimpleRemoteReload
   assert_equal({}, get(b:, 'vimrc_remote_read', {}))
   assert_true(&modified)
+  var old_snapshot = b:vimrc_remote.snapshot
+  SimpleRemoteReload!
+  assert_match('pending read', execute('SimpleRemoteReload!'))
+  SimpleRemoteCancelReload
+  assert_equal({}, b:vimrc_remote_read)
+  assert_match('no pending reload', execute('SimpleRemoteCancelReload'))
+  # A second request acts as a barrier for the canceled reply.
+  b:simpleeditorconfig = {end_of_line: 'lf'}
+  SimpleRemoteReload!
+  setlocal fileformat=dos
+  assert_true(WaitFor(() => empty(b:vimrc_remote_read)))
+  assert_equal('draft', getline(1))
+  assert_equal(old_snapshot, b:vimrc_remote.snapshot)
+  assert_true(&modified)
+  assert_equal(reads, g:reads)
+  setlocal fileformat=unix
+  unlet b:simpleeditorconfig
   SimpleRemoteReload!
   setline(1, 'newer draft')
   assert_true(WaitFor(() => empty(get(b:, 'vimrc_remote_read', {}))))
@@ -130,8 +147,22 @@ def Run()
   assert_equal('newer draft', getline(1))
   writefile(['updated'], BASE .. '/lib/item1.txt')
   SimpleRemoteReload!
+  b:vimrc_remote.path = BASE .. '/lib/renamed.txt'
+  assert_true(WaitFor(() => empty(b:vimrc_remote_read)))
+  assert_equal('newer draft', getline(1), 'retargeted buffer keeps its text')
+  b:vimrc_remote.path = BASE .. '/lib/item1.txt'
+  SimpleRemoteReload!
   assert_true(WaitFor(() => getline(1) ==# 'updated'))
   assert_false(&modified)
+  # Returning to a clean-looking buffer must not bless a newer changedtick.
+  SimpleRemoteReload
+  setline(1, 'edited after request')
+  setlocal nomodified
+  doautocmd <nomodeline> BufEnter
+  assert_true(WaitFor(() => empty(b:vimrc_remote_read)))
+  assert_equal('edited after request', getline(1))
+  SimpleRemoteReload
+  assert_true(WaitFor(() => getline(1) ==# 'updated'))
   reads = g:reads
 
   # The hint is navigable, but selecting it must never accept the large read.
@@ -151,7 +182,12 @@ def Run()
   assert_equal(other, bufnr(), 'a wiped buffer stays closed')
 
   Pick('modified', first, 'modified.*src/item1')
+  if !REAL
+    SimpleRemoteReload
+    assert_true(b:vimrc_remote_read.reload)
+  endif
   SimpleRemoteDisconnect
+  assert_equal({}, getbufvar(other, 'vimrc_remote_read', {}))
   Connect()
   Choose()
   assert_equal(other, bufnr(), 'no switching to a previous connection')

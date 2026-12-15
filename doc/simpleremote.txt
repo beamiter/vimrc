@@ -47,7 +47,14 @@ functions cannot be made transparent in virtual mode.
         Read a fresh snapshot of this writable virtual file from the active
         connection. Unsaved edits require ! and are replaced only on success.
         The bang never bypasses the size limit, a pending write or edits made
-        after the request started. Failed reads leave the old text intact.
+        after the request started. A changed save format, file identity or
+        connection invalidates the reply too. Failed reads keep the old text.
+
+                                                 *:SimpleRemoteCancelReload*
+:SimpleRemoteCancelReload                *<Plug>(simpleremote-cancel-reload)*
+        Cancel this buffer's pending reload, including a forced reload. The
+        remote read may finish but its reply will be ignored. Initial reads,
+        writes and reloads in other buffers are unaffected.
 
 :SimpleRemoteReconnect        Reconnect the current or most recent target.
 :SimpleRemoteWorkspace [dir]  Open the workspace tree or reconnect at {dir}.

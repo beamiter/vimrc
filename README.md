@@ -128,8 +128,11 @@ integration API.
 
 Use `:SimpleRemoteReload` to fetch a new snapshot on the active connection.
 `:SimpleRemoteReload!` discards unsaved edits only when the replacement
-arrives successfully. A pending write, a failed or oversized read, or edits
-made while waiting leave your text intact.
+arrives successfully. Wait for any pending write first. A failed or oversized
+read leaves your text intact. Editing the buffer or changing its save format
+while waiting also invalidates the reply.
+Use `:SimpleRemoteCancelReload` to keep the current buffer and ignore the
+pending reply. You can immediately start another reload.
 
 ## Large files
 

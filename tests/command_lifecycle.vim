@@ -62,6 +62,15 @@ def Run()
     assert_true(WaitFor(() => len(replies) == 1))
     assert_equal([false, "out\nerr\n"], replies[0])
 
+    # Preserve all raw chunks, including the final partial line, at the limit.
+    replies = []
+    g:SimpleRemoteExecute('head -c 8388607 /dev/zero | tr "\\000" x; printf y',
+      (ok, body) => add(replies, [ok, body]))
+    assert_true(WaitFor(() => len(replies) == 1, 10.0))
+    assert_true(replies[0][0])
+    assert_equal(8388608, strlen(replies[0][1]))
+    assert_equal('xxy', replies[0][1][-3 :])
+
     replies = []
     g:SimpleRemoteExecute('head -c 8500000 /dev/zero | tr "\\000" x',
       (ok, body) => add(replies, [ok, body]))
