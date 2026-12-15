@@ -7,6 +7,7 @@ const REPO = $SIMPLEREMOTE_TEST_ROOT
 const TARGET = $SIMPLEREMOTE_TEST_TARGET
 const BASE = tempname()
 mkdir(BASE, 'p')
+mkdir(BASE .. '/latest')
 
 g:simpleremote_use_daemon = 1
 g:simpleremote_daemon_path = REPO .. '/target/debug/simpleremote-daemon'
@@ -116,6 +117,29 @@ def Run()
     sleep 150m
     assert_equal(5, len(replies), 'late completion duplicated disconnect callback')
     assert_equal(2, len(reads), 'late file reply after disconnect')
+
+    # A command's failure callback can open a newer workspace while an older
+    # reconnect is still tearing down its first transport. Only the newest
+    # request owns a job. An overwritten job would stay alive on its pipe.
+    g:SimpleRemoteConnect('ssh', TARGET, BASE)
+    assert_true(WaitFor(() => get(get(g:, 'simpleremote_workspace', {}), 'root', '') ==# BASE))
+    g:SimpleRemoteExecute('sleep 4', (ok, body) => {
+      assert_false(ok)
+      g:SimpleRemoteConnect('ssh', TARGET, BASE .. '/latest')
+    }, 0)
+    g:SimpleRemoteConnect('ssh', TARGET, BASE)
+    assert_true(WaitFor(() => get(get(g:, 'simpleremote_workspace', {}), 'root', '') ==# BASE .. '/latest'),
+      'an older reconnect overwrote the callback workspace')
+    SimpleRemoteDisconnect
+    assert_true(WaitFor(() => empty(filter(job_info(), (_, job) => job_status(job) ==# 'run'))),
+      'a transport job survived disconnect')
+
+    # A synchronous Connecting handler can abort the handshake before ping.
+    autocmd User SimpleRemoteConnecting ++once SimpleRemoteDisconnect
+    messages clear
+    g:SimpleRemoteConnect('ssh', TARGET, BASE)
+    assert_equal('disconnected', g:simpleremote_status)
+    assert_notmatch('not connected', execute('messages'), 'ping sent after synchronous disconnect')
   endfor
 enddef
 

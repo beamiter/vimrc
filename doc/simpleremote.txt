@@ -249,6 +249,10 @@ Events expose their payload in g:simpleremote_event.  Every payload carries
 
 g:simpleremote_workspace is unlet before Disconnected fires, so a listener
 that needs to know which workspace went away must have remembered it.
+If a pending command's failure callback connects to a new workspace during
+cleanup, that newer connection takes precedence. Cleanup releases the old
+transport and suppresses a late Disconnected event for it. A Connecting
+handler may disconnect immediately to cancel an in-progress handshake.
 WorkspaceChanged can arrive BEFORE Connected: a projection discovered during
 the handshake (local-map, docker-bind, an already-mounted sshfs) is activated
 inside it.  The Connected snapshot is always authoritative.

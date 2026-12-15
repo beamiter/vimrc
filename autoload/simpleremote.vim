@@ -504,15 +504,28 @@ def FailPending(remote: dict<any>, message: string)
   endfor
 enddef
 
+def StopTransportJobs(remote: dict<any>)
+  for name in ['job', 'probe_job']
+    var job = get(remote, name, v:null)
+    if job != v:null && job_status(job) ==# 'run'
+      job_stop(job, 'term')
+    endif
+  endfor
+enddef
+
 def OnExit(generation: number, _job: any, status: number)
   if !IsCurrent(generation)
     return
   endif
   var remote = s_remote
   s_remote = {}
-  DeactivateWorkspace(remote)
   ClearGlobals()
+  DeactivateWorkspace(remote)
+  StopTransportJobs(remote)
   FailPending(remote, printf('connection closed (%d)', status))
+  if s_generation != generation
+    return
+  endif
   var detail = empty(remote.stderr) ? '' : ': ' .. remote.stderr[-1]
   echomsg printf('[VimrcRemote] connection closed (%d)%s', status, detail)
   Emit('SimpleRemoteDisconnected', {reason: 'disconnect', cause: 'transport-exit', code: status})
@@ -749,34 +762,34 @@ def TargetCommand(kind: string, target: string, agent: string): list<string>
   return ['ssh', '-T', target, 'sh', '-c', ShellLiteral(script)]
 enddef
 
-def Disconnect(show_message: bool = true, reason: string = 'disconnect')
+# Cleanup runs user callbacks and autocmds. A nested connect or disconnect
+# supersedes the request which triggered cleanup, even if no job is left.
+def Disconnect(show_message: bool = true, reason: string = 'disconnect'): bool
+  s_generation += 1
+  var owner = s_generation
   if s_workspace_switch_timer > 0
     timer_stop(s_workspace_switch_timer)
     s_workspace_switch_timer = 0
   endif
   if empty(s_remote)
-    CloseRemoteTree()
     ClearGlobals()
-    return
+    CloseRemoteTree()
+    return owner == s_generation
   endif
   var remote = s_remote
-  s_generation += 1
   s_remote = {}
-  DeactivateWorkspace(remote)
   ClearGlobals()
+  DeactivateWorkspace(remote)
+  StopTransportJobs(remote)
   FailPending(remote, 'connection closed')
-  var job = get(remote, 'job', v:null)
-  if job != v:null && job_status(job) ==# 'run'
-    job_stop(job, 'term')
-  endif
-  var probe_job = get(remote, 'probe_job', v:null)
-  if probe_job != v:null && job_status(probe_job) ==# 'run'
-    job_stop(probe_job, 'term')
+  if owner != s_generation
+    return false
   endif
   if show_message
     echomsg '[SimpleRemote] disconnected'
   endif
   Emit('SimpleRemoteDisconnected', {reason: reason})
+  return owner == s_generation
 enddef
 
 # Whether this connection should put a tree on screen.  An option carried by
@@ -898,9 +911,10 @@ def Connect(kind: string, target: string, root: string,
   # A connection replaced by another is reported as 'reconnect', so consumers
   # such as SimpleFinder can keep their state instead of flashing an error
   # between the Disconnected and Connected events of a workspace switch.
-  Disconnect(false, empty(s_remote) ? 'disconnect' : 'reconnect')
+  if !Disconnect(false, empty(s_remote) ? 'disconnect' : 'reconnect')
+    return
+  endif
   s_connect_spec = copy(options)
-  s_generation += 1
   var generation = s_generation
   var job = job_start(TargetCommand(kind, target, AgentPath()), {
     in_io: 'pipe', out_io: 'pipe', err_io: 'pipe', out_mode: 'nl',
@@ -951,6 +965,9 @@ def Connect(kind: string, target: string, root: string,
   unlet! g:vimrc_remote_simplecc_config
   unlet! g:simpleremote_workspace
   Emit('SimpleRemoteConnecting', copy(s_last_spec))
+  if !IsCurrent(generation)
+    return
+  endif
 
   Send('ping', {}, (ok, body) => {
     if !IsCurrent(generation)
