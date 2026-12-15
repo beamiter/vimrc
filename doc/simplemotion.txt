@@ -4,10 +4,12 @@
 :SimpleMotionDown      Jump to a visible line below the cursor.
 :SimpleMotionUp        Jump to a visible line above the cursor.
                                                   *:SimpleMotionDiagnostics*
-:SimpleMotionDiagnostics                    *<Plug>(simplemotion-diagnostics)*
-        Label visible SimpleCC diagnostic locations across this tab. Skips
-        closed folds and merges messages at the same position. Uses the
-        existing snapshot (up to 256 diagnostics per buffer).
+:SimpleMotionDiagnostics [severity]         *<Plug>(simplemotion-diagnostics)*
+        Label visible SimpleCC diagnostic locations across this tab. Choose
+        all (default), error, warning, info or hint. Closed folds are skipped
+        and messages at the same position share a label. A withdrawn target
+        cancels the jump. Current SimpleCC checks all visible lines. Older
+        releases supply only the first 256 diagnostics in each buffer.
 
 :SimpleMotionSelections                           *:SimpleMotionSelections*
         Label visible SimpleMulti selections across this tab. Choose a

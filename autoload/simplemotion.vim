@@ -246,13 +246,36 @@ export def SelectionTargets(): list<dict<any>>
   return SnapshotTargets(false)
 enddef
 
-export def DiagnosticTargets(): list<dict<any>>
-  return SnapshotTargets(true)
+const SEVERITIES = ['all', 'error', 'warning', 'info', 'hint']
+
+export def CompleteSeverity(lead: string, _line: string, _pos: number): list<string>
+  return filter(copy(SEVERITIES), (_, name) => stridx(name, tolower(lead)) == 0)
 enddef
 
-def SnapshotTargets(diagnostics: bool): list<dict<any>>
+export def DiagnosticTargets(severity: string = ''): list<dict<any>>
+  var kind = severity ==# '' ? 'all' : tolower(severity)
+  if index(SEVERITIES, kind) < 0
+    echo '[SimpleMotion] Expected all, error, warning, info or hint'
+    return []
+  endif
+  return SnapshotTargets(true, kind)
+enddef
+
+def Locations(buf: number, lines: list<number>, kind: string): list<dict<any>>
+  if exists('*simplecc#DiagnosticLocations')
+    return simplecc#DiagnosticLocations(buf, lines, kind)
+  endif
+  # Older SimpleCC versions expose only a bounded, detached snapshot.
+  if exists('*simplecc#DiagnosticSnapshot')
+    var items = simplecc#DiagnosticSnapshot(buf).items
+    return kind ==# 'all' ? items : filter(copy(items), (_, item) => get(item, 'kind', '') ==# kind)
+  endif
+  return []
+enddef
+
+def SnapshotTargets(diagnostics: bool, kind: string = ''): list<dict<any>>
   var maximum = MaxTargets()
-  if maximum == 0 || (diagnostics ? !exists('*simplecc#DiagnosticSnapshot')
+  if maximum == 0 || (diagnostics ? !exists('*simplecc#DiagnosticSnapshot') && !exists('*simplecc#DiagnosticLocations')
       : (!exists('*simplemulti#SelectionSnapshot') || !exists('*simplemulti#FocusAt')))
     return []
   endif
@@ -262,20 +285,21 @@ def SnapshotTargets(diagnostics: bool): list<dict<any>>
     if info.tabnr != tabpagenr() || !JumpableBuffer(info.bufnr)
       continue
     endif
-    if !has_key(snapshots, info.bufnr)
-      snapshots[info.bufnr] = diagnostics ? simplecc#DiagnosticSnapshot(info.bufnr)
-        : simplemulti#SelectionSnapshot(info.bufnr)
+    if !diagnostics && !has_key(snapshots, info.bufnr)
+      snapshots[info.bufnr] = simplemulti#SelectionSnapshot(info.bufnr)
     endif
-    var snap = snapshots[info.bufnr]
-    if empty(snap)
+    var snap = get(snapshots, info.bufnr, {})
+    if !diagnostics && empty(snap)
       continue
     endif
     var visible: dict<bool> = {}
-    for lnum in VisibleLines(info.winid, info.topline, info.botline)
+    var lines = VisibleLines(info.winid, info.topline, info.botline)
+    for lnum in lines
       visible[lnum] = true
     endfor
     var seen: dict<bool> = {}
-    for span in snap.items
+    var spans = diagnostics ? Locations(info.bufnr, lines, kind) : snap.items
+    for span in spans
       var row = diagnostics ? span.line : span.lnum
       var column = diagnostics ? span.column : span.col
       var key = $'{row}:{column}'
@@ -287,7 +311,9 @@ def SnapshotTargets(diagnostics: bool): list<dict<any>>
       var screen = screenpos(info.winid, row, column)
       if get(screen, 'row', 0) > 0 && get(screen, 'col', 0) > 0
         var target: dict<any> = {winid: info.winid, bufnr: info.bufnr, lnum: row, col: column}
-        if !diagnostics
+        if diagnostics
+          target.severity = kind
+        else
           target.revision = snap.revision
         endif
         add(targets, target)
@@ -493,11 +519,21 @@ enddef
 # Never apply the old position to that new state (including WinEnter callbacks).
 def TargetValid(target: dict<any>): bool
   var info = getwininfo(target.winid)
-  return !empty(info) && info[0].tabnr == tabpagenr()
-    && info[0].bufnr == target.bufnr
-    && getbufvar(target.bufnr, 'changedtick', -1) == target.tick
-    && (!has_key(target, 'revision')
-      || target.revision == getbufvar(target.bufnr, 'simplemulti_revision', 0))
+  if empty(info) || info[0].tabnr != tabpagenr() || info[0].bufnr != target.bufnr
+      || getbufvar(target.bufnr, 'changedtick', -1) != target.tick
+    return false
+  endif
+  if has_key(target, 'severity')
+    # Diagnostics can be republished without touching changedtick.
+    for item in Locations(target.bufnr, [target.lnum], target.severity)
+      if item.line == target.lnum && item.column == target.col
+        return true
+      endif
+    endfor
+    return false
+  endif
+  return !has_key(target, 'revision')
+    || target.revision == getbufvar(target.bufnr, 'simplemulti_revision', 0)
 enddef
 
 def GoToTarget(target: dict<any>)
@@ -513,7 +549,7 @@ def GoToTarget(target: dict<any>)
   endif
 enddef
 
-export def Jump(kind: string)
+export def Jump(kind: string, severity: string = '')
   var targets: list<dict<any>>
   if kind ==# 'f2'
     var needle = ReadNeedle()
@@ -524,7 +560,7 @@ export def Jump(kind: string)
   elseif kind ==# 'down' || kind ==# 'up'
     targets = LineTargets(kind)
   elseif kind ==# 'diagnostics'
-    targets = DiagnosticTargets()
+    targets = DiagnosticTargets(severity)
   elseif kind ==# 'selections'
     targets = SelectionTargets()
   else

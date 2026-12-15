@@ -9,7 +9,9 @@ untouched. It operates on displayed Vim buffers, so local and SimpleRemote
 buffers behave identically.
 
 With SimpleCC, `:SimpleMotionDiagnostics` labels visible diagnostic locations
-across the tab. Messages at the same position share a label. The optional
+across the tab. Add `error`, `warning`, `info` or `hint` to select a severity.
+Messages at the same position share a label. If that position no longer
+matches when the server refreshes diagnostics, the jump is cancelled. The optional
 mapping target is `<Plug>(simplemotion-diagnostics)`.
 
 With SimpleMulti, use `:SimpleMotionSelections` to label visible selections
@@ -29,3 +31,8 @@ let g:simplemotion_max_targets = 500
 `g:simplemotion_max_targets` is a hard non-negative cap shared by searches and
 line motions; `0` disables target collection. Invalid option types fall back to
 the defaults, and an unusable key alphabet falls back to `asdfghjkl`.
+
+Run `make check` for standalone tests, `make check-integration` with sibling
+SimpleWhichKey and SimpleMulti checkouts, and `make vim-cc` with a sibling
+SimpleCC checkout supporting `DiagnosticLocations()`. Override these paths
+with `SIMPLEWHICHKEY_ROOT`, `SIMPLEMULTI_ROOT` or `SIMPLECC_ROOT`.

@@ -4,7 +4,8 @@ set nocompatible encoding=utf-8 hidden nomore
 set lines=36 columns=120
 const ROOT = fnamemodify(resolve(expand('<sfile>:p')), ':h:h')
 execute 'set runtimepath^=' .. fnameescape(ROOT)
-execute 'set runtimepath^=' .. fnameescape(ROOT .. '/../simplemulti')
+const MULTI = empty($SIMPLEMULTI_ROOT) ? ROOT .. '/../simplemulti' : $SIMPLEMULTI_ROOT
+execute 'set runtimepath^=' .. fnameescape(MULTI)
 g:simplemulti_default_mappings = 0
 g:simplemotion_keys = 'asdf'
 runtime plugin/simplemulti.vim

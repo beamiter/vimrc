@@ -19,7 +19,7 @@ g:simplemotion_max_targets = get(g:, 'simplemotion_max_targets', 500)
 command! SimpleMotion simplemotion#Jump('f2')
 command! SimpleMotionDown simplemotion#Jump('down')
 command! SimpleMotionUp simplemotion#Jump('up')
-command! SimpleMotionDiagnostics simplemotion#Jump('diagnostics')
+command! -nargs=? -complete=customlist,simplemotion#CompleteSeverity SimpleMotionDiagnostics simplemotion#Jump('diagnostics', <q-args>)
 nnoremap <silent> <Plug>(simplemotion-diagnostics) <ScriptCmd>simplemotion#Jump('diagnostics')<CR>
 command! SimpleMotionSelections simplemotion#Jump('selections')
 command! SimpleMotionHealth simplemotion#Health()

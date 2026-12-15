@@ -28,6 +28,13 @@ jobs:
           ref: 86e75d0bce8e1d3a35915c887c52a226241b0c2a
           path: .deps/simplewhichkey
 
+      - name: Check out tested SimpleMulti revision
+        uses: actions/checkout@v4
+        with:
+          repository: beamiter/simplemulti
+          ref: 58a4d8729a26375510e5f65c6bd3480e9b3aeab7
+          path: .deps/simplemulti
+
       # vim-nox rather than the minimal build: the suite compiles every :def
       # ahead of time and drives real popups and terminals, none of which the
       # tiny build has.
@@ -42,6 +49,7 @@ jobs:
       - name: Run the quality gate
         env:
           SIMPLEWHICHKEY_ROOT: ${{ github.workspace }}/.deps/simplewhichkey
+          SIMPLEMULTI_ROOT: ${{ github.workspace }}/.deps/simplemulti
         run: make check-integration
 
       - name: Validate help tags

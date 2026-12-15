@@ -10,6 +10,7 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+MULTI = os.environ.get('SIMPLEMULTI_ROOT') or str(ROOT.parent / 'simplemulti')
 
 
 class JumpLifecycle(unittest.TestCase):
@@ -72,10 +73,21 @@ qa!
     def test_unchanged_target_jumps(self):
         self.run_case('  # no change', 2)
 
+    def test_diagnostic_withdrawn_during_hint(self):
+        setup = """
+var stub = expand('<sfile>:p:h') .. '/autoload/simplecc.vim'
+mkdir(fnamemodify(stub, ':h'), 'p')
+writefile(['function! simplecc#DiagnosticSnapshot(buf)',
+    '  return {"items": g:items}', 'endfunction'], stub)
+execute 'source ' .. fnameescape(stub)
+g:items = [{line: 2, column: 1}, {line: 3, column: 1}]
+"""
+        self.run_case('  remove(g:items, 0)', 1, setup=setup, kind='diagnostics')
+
     @unittest.skipUnless(os.environ.get('SIMPLEMOTION_TEST_MULTI') == '1', 'requires SimpleMulti checkout')
     def test_selection_replaced_during_hint(self):
         setup = f"""
-execute 'set runtimepath^=' .. fnameescape({str(ROOT.parent / 'simplemulti')!r})
+execute 'set runtimepath^=' .. fnameescape({MULTI!r})
 runtime plugin/simplemulti.vim
 cursor(2, 1)
 SimpleMultiAll

@@ -22,6 +22,24 @@ try
   assert_equal(1, len(simplemotion#DiagnosticTargets()))
   SimpleMotionDiagnostics
   assert_equal([4, 4], getcurpos()[1 : 2])
+  cursor(1, 1)
+  normal! zt
+  redraw!
+  g:items = [{line: 1, column: 2, kind: 'warning'}, {line: 4, column: 4, kind: 'error'}]
+  assert_equal(['warning'], getcompletion('SimpleMotionDiagnostics wa', 'cmdline'))
+  assert_equal([], simplemotion#DiagnosticTargets('hint'))
+  SimpleMotionDiagnostics warning
+  assert_equal([1, 2], getcurpos()[1 : 2])
+  writefile(['function! simplecc#DiagnosticLocations(buf, lines, kind)',
+    '  let g:queried = copy(a:lines)',
+    '  return a:kind ==# "error" ? [{"line": 4, "column": 4}] : []',
+    'endfunction'], stub)
+  execute 'source ' .. fnameescape(stub)
+  assert_equal(1, len(simplemotion#DiagnosticTargets('error')))
+  assert_equal([1, 4], g:queried)
+  SimpleMotionDiagnostics error
+  assert_equal([4, 4], getcurpos()[1 : 2])
+  assert_equal([4], g:queried, 'recheck only the destination line')
 finally
   delete(dir, 'rf')
 endtry

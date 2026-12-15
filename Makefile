@@ -32,3 +32,7 @@ test-whichkey:
 .PHONY: diagnostics
 diagnostics:
 	vim -N -u NONE -n -i NONE -es -S tests/diagnostics.vim
+
+.PHONY: vim-cc
+vim-cc:
+	vim -N -u NONE -n -i NONE -es -S tests/vim_cc.vim
