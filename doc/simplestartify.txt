@@ -729,8 +729,10 @@ path if a change of working directory should keep the same cache.
                                            *<Plug>(simplestartify-projects)*
 :SimpleStartifyProjects [query]
         Group the filtered recent history by the closest .git file or
-        directory. Requires SimpleFinder. Preview a project's recent paths
-        and use Enter to open its latest file, CTRL-V or CTRL-X for a split,
+        directory. Requires SimpleFinder. Search any path in the preview.
+        Exact project names, relative paths and filenames rank first.
+        Enter opens the project's latest file even when the query matched
+        an earlier one. Use CTRL-V or CTRL-X for a split,
         or CTRL-T for a new tab. Normal directory preferences apply. No
         session file is loaded by the picker.
 

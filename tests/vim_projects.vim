@@ -55,6 +55,7 @@ try
     call feedkeys("\<Esc>", 'xt')
   else
     call assert_match('sample.*example.txt', g:received.items[0][g:received.key])
+    call assert_equal(['sample'], g:received.items[0][g:received.exact_key])
     call assert_match('example.txt', join(g:received.items[0].preview_lines))
     call assert_notmatch('session_loaded', string(g:received))
     call delete(s:session)
@@ -68,7 +69,9 @@ try
   if s:real
     call assert_match('2 results', getline(1))
     call feedkeys("\<Esc>", 'xt')
-    SimpleStartifyProjects two
+    " The project is searchable by an earlier filename even when a
+    " different project's directory is a fuzzy match for it.
+    SimpleStartifyProjects one.txt
     let s:preview = getbufline(winbufnr(popup_list()[0]), 1, '$')
     call assert_match('two.txt.*one.txt', join(s:preview))
     call assert_notmatch('three.txt', join(s:preview))
@@ -76,6 +79,8 @@ try
     call assert_equal('outer', g:received.query)
     call assert_equal([s:sub, s:repo], map(copy(g:received.items), {_, v -> v.root}))
     call assert_equal(['lib/two.txt', 'one.txt'], g:received.items[1].preview_lines[2:])
+    call assert_match('one.txt', g:received.items[1][g:received.key])
+    call assert_true(index(g:received.items[1][g:received.exact_key], 'one.txt') >= 0)
   endif
   call s:Choose(s:two, 'edit')
   call assert_equal(s:two, expand('%:p'))

@@ -1468,14 +1468,15 @@ export def Sessions(query: string = '')
         continue
       endtry
     endif
-    add(rows, {display: label, search: join(preview, ' '), name: name, session_path: path, time: stamp,
-      size: size, preview_title: 'Session files', preview_lines: preview})
+    add(rows, {display: label, search: join(preview, ' '), aliases: [name],
+      name: name, session_path: path, time: stamp, size: size,
+      preview_title: 'Session files', preview_lines: preview})
   endfor
   if empty(rows)
     Notify('no saved sessions')
     return
   endif
-  simplefinder#Pick({title: 'Sessions', key: 'search', query: query, items: rows,
+  simplefinder#Pick({title: 'Sessions', key: 'search', exact_key: 'aliases', query: query, items: rows,
     hint: '⏎ load  ^f edit  ^e preview  esc', Accept: OpenSession})
 enddef
 
@@ -1496,17 +1497,27 @@ export def Projects(query: string = '')
     if !has_key(slots, root)
       slots[root] = len(rows)
       var label = CleanLabel(fnamemodify(root, ':~'))
-      add(rows, {display: printf('%s  %s  %s', CleanLabel(fnamemodify(root, ':t')),
-        name, label), root: root, path: path, preview_title: 'Recent files',
+      var project = CleanLabel(fnamemodify(root, ':t'))
+      add(rows, {display: printf('%s  %s  %s', project, name, label), aliases: [project],
+        root: root, path: path, preview_title: 'Recent files',
         preview_lines: [label, '']})
     endif
-    add(rows[slots[root]].preview_lines, name)
+    var row = rows[slots[root]]
+    add(row.preview_lines, name)
+    add(row.aliases, name)
+    add(row.aliases, fnamemodify(name, ':t'))
   endfor
   if empty(rows)
     Notify('no recent Git projects')
     return
   endif
-  simplefinder#Pick({title: 'Recent projects', query: query, items: rows, Accept: OpenProject})
+  # Match every already-filtered recent path, keeping the latest file as
+  # the stable open target. Build the search text once per project.
+  for row in rows
+    row.search = join([row.display] + row.preview_lines[3 :], ' ')
+  endfor
+  simplefinder#Pick({title: 'Recent projects', key: 'search', exact_key: 'aliases',
+    query: query, items: rows, Accept: OpenProject})
 enddef
 
 def OpenBookmark(path: string, verb: string)
