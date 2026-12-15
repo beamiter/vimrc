@@ -503,7 +503,7 @@ def BufferBaseline(buf: number): dict<any>
     fileformat: getbufvar(buf, '&fileformat'),
     # BeforeRead may have forced decoding through global 'fileencodings'.  The
     # resulting local value belongs to EditorConfig, not to the editor state
-    # RestoreBaseline must recover if `charset` is later removed.
+    # a reload must recover if `charset` is later removed.
     fileencoding: type(pre_read_fileencoding) == v:t_string
       ? pre_read_fileencoding : getbufvar(buf, '&fileencoding'),
     bomb: getbufvar(buf, '&bomb'),
@@ -526,16 +526,6 @@ def RefreshReadEol(buf: number)
   endif
 enddef
 
-def SetOption(buf: number, name: string, value: any)
-  setbufvar(buf, '&' .. name, value)
-enddef
-
-def RestoreBaseline(buf: number)
-  for [name, value] in items(BufferBaseline(buf))
-    SetOption(buf, name, value)
-  endfor
-enddef
-
 def Positive(value: string): number
   return value =~# '^\d\+$' && str2nr(value) > 0 ? str2nr(value) : 0
 enddef
@@ -553,6 +543,70 @@ def CharsetEncoding(charset: string): string
   }, tolower(charset), '')
 enddef
 
+# Return only the options this configuration controls. Explicit reloads
+# still restore every unmanaged option to the buffer's original baseline.
+def OptionValues(properties: dict<any>, default_tabstop: number): dict<any>
+  var options: dict<any> = {}
+  var configured_tab_width = Positive(get(properties, 'tab_width', ''))
+  var indent_value = tolower(get(properties, 'indent_size', ''))
+  var indent_size = indent_value ==# 'tab'
+    ? (configured_tab_width > 0
+      ? configured_tab_width : default_tabstop)
+    : Positive(indent_value)
+  # Per EditorConfig, tab_width defaults to a numeric indent_size regardless
+  # of indent_style.  Previously that inheritance happened only for spaces,
+  # leaving `indent_style = tab, indent_size = 4` at the editor's old tabstop.
+  var tab_width = configured_tab_width > 0
+    ? configured_tab_width : indent_size
+  var indent_style = tolower(get(properties, 'indent_style', ''))
+  if indent_style ==# 'space'
+    options.expandtab = 1
+  elseif indent_style ==# 'tab'
+    options.expandtab = 0
+  endif
+  if tab_width > 0
+    options.tabstop = tab_width
+  endif
+  if indent_size > 0
+    options.shiftwidth = indent_size
+    options.softtabstop = indent_size
+  endif
+  var endings = {lf: 'unix', crlf: 'dos', cr: 'mac'}
+  var ending = tolower(get(properties, 'end_of_line', ''))
+  if has_key(endings, ending)
+    options.fileformat = endings[ending]
+  endif
+  var charset = tolower(get(properties, 'charset', ''))
+  var encoding = CharsetEncoding(charset)
+  if !empty(encoding)
+    options.fileencoding = encoding
+    # 'bomb' is independent of trailing-whitespace cleanup.  Keeping it as a
+    # deferred flag in BeforeWrite() meant `charset = utf-8-bom` did nothing
+    # unless the same section also enabled trim_trailing_whitespace.  Set the
+    # buffer option with the rest of the charset now. The baseline
+    # also clears a BOM when a reload removes or changes the property.
+    options.bomb = charset ==# 'utf-8-bom' ? 1 : 0
+  endif
+  var maximum = tolower(get(properties, 'max_line_length', ''))
+  if maximum ==# 'off'
+    options.textwidth = 0
+  elseif Positive(maximum) > 0
+    options.textwidth = Positive(maximum)
+  endif
+  var final_newline = tolower(get(properties, 'insert_final_newline', ''))
+  if final_newline ==# 'true'
+    options.fixendofline = 1
+    options.endofline = 1
+  elseif final_newline ==# 'false'
+    # 'fixendofline' only stops Vim from repairing a missing newline.  'eol'
+    # records whether this buffer is meant to have one at all and must be
+    # cleared as well to ensure the next write removes an existing terminator.
+    options.fixendofline = 0
+    options.endofline = 0
+  endif
+  return options
+enddef
+
 def ApplyConfigs(buf: number, configs: list<dict<any>>, path: string, only_changed: bool = false)
   if !bufexists(buf)
     return
@@ -563,70 +617,25 @@ def ApplyConfigs(buf: number, configs: list<dict<any>>, path: string, only_chang
   # A save may move an assignment to a different line without changing its
   # meaning. Refresh Explain even then, but leave local overrides intact for
   # unrelated globs, nested roots and values overridden by nearer files.
-  if only_changed && properties ==# getbufvar(buf, 'simpleeditorconfig', v:null)
+  var previous = getbufvar(buf, 'simpleeditorconfig', v:null)
+  if only_changed && properties ==# previous
     setbufvar(buf, 'simpleeditorconfig_sources', sources)
     setbufvar(buf, 'simpleeditorconfig_trace', trace)
     return
   endif
-  RestoreBaseline(buf)
-  var configured_tab_width = Positive(get(properties, 'tab_width', ''))
-  var indent_value = tolower(get(properties, 'indent_size', ''))
-  var indent_size = indent_value ==# 'tab'
-    ? (configured_tab_width > 0
-      ? configured_tab_width : getbufvar(buf, '&tabstop'))
-    : Positive(indent_value)
-  # Per EditorConfig, tab_width defaults to a numeric indent_size regardless
-  # of indent_style.  Previously that inheritance happened only for spaces,
-  # leaving `indent_style = tab, indent_size = 4` at the editor's old tabstop.
-  var tab_width = configured_tab_width > 0
-    ? configured_tab_width : indent_size
-  var indent_style = tolower(get(properties, 'indent_style', ''))
-  if indent_style ==# 'space'
-    SetOption(buf, 'expandtab', 1)
-  elseif indent_style ==# 'tab'
-    SetOption(buf, 'expandtab', 0)
-  endif
-  if tab_width > 0
-    SetOption(buf, 'tabstop', tab_width)
-  endif
-  if indent_size > 0
-    SetOption(buf, 'shiftwidth', indent_size)
-    SetOption(buf, 'softtabstop', indent_size)
-  endif
-  var endings = {lf: 'unix', crlf: 'dos', cr: 'mac'}
-  var ending = tolower(get(properties, 'end_of_line', ''))
-  if has_key(endings, ending)
-    SetOption(buf, 'fileformat', endings[ending])
-  endif
-  var charset = tolower(get(properties, 'charset', ''))
-  var encoding = CharsetEncoding(charset)
-  if !empty(encoding)
-    SetOption(buf, 'fileencoding', encoding)
-    # 'bomb' is independent of trailing-whitespace cleanup.  Keeping it as a
-    # deferred flag in BeforeWrite() meant `charset = utf-8-bom` did nothing
-    # unless the same section also enabled trim_trailing_whitespace.  Set the
-    # buffer option with the rest of the charset now; RestoreBaseline() above
-    # also clears a BOM when a reload removes or changes the property.
-    SetOption(buf, 'bomb', charset ==# 'utf-8-bom' ? 1 : 0)
-  endif
+  var baseline = BufferBaseline(buf)
+  var options = OptionValues(properties, baseline.tabstop)
+  var selective = only_changed && type(previous) == v:t_dict
+  var prior = selective ? OptionValues(previous, baseline.tabstop) : {}
+  # Compare the derived options, including indent_size/tab_width inheritance.
+  # An absent value relinquishes control of that option to its initial value.
+  for [name, value] in items(baseline)
+    if selective && get(prior, name, v:null) ==# get(options, name, v:null)
+      continue
+    endif
+    setbufvar(buf, '&' .. name, get(options, name, value))
+  endfor
   setbufvar(buf, 'simpleeditorconfig_bomb', !!getbufvar(buf, '&bomb'))
-  var maximum = tolower(get(properties, 'max_line_length', ''))
-  if maximum ==# 'off'
-    SetOption(buf, 'textwidth', 0)
-  elseif Positive(maximum) > 0
-    SetOption(buf, 'textwidth', Positive(maximum))
-  endif
-  var final_newline = tolower(get(properties, 'insert_final_newline', ''))
-  if final_newline ==# 'true'
-    SetOption(buf, 'fixendofline', 1)
-    SetOption(buf, 'endofline', 1)
-  elseif final_newline ==# 'false'
-    # 'fixendofline' only stops Vim from repairing a missing newline.  'eol'
-    # records whether this buffer is meant to have one at all and must be
-    # cleared as well to ensure the next write removes an existing terminator.
-    SetOption(buf, 'fixendofline', 0)
-    SetOption(buf, 'endofline', 0)
-  endif
   setbufvar(buf, 'simpleeditorconfig', properties)
   setbufvar(buf, 'simpleeditorconfig_sources', sources)
   setbufvar(buf, 'simpleeditorconfig_trace', trace)

@@ -14,8 +14,10 @@ no network reads. Use `:SimpleEditorConfigReload` to read changes on disk.
 The optional mapping target is `<Plug>(simpleeditorconfig-explain)`.
 
 Saving a local `.editorconfig` refreshes settings for loaded files below
-its directory. Files with unchanged effective properties keep local overrides,
-including files under a nested `root = true`. Assignment line numbers in
+its directory. Only options whose effective settings changed are reapplied.
+For example, changing `max_line_length` keeps a manual `shiftwidth`, while
+changing `tab_width` also updates `shiftwidth` when `indent_size = tab`.
+Files under a nested `root = true` retain local overrides. Assignment line numbers in
 `:SimpleEditorConfigExplain` still update. Run `:SimpleEditorConfigReloadAll`
 to reapply local and remote settings without reloading buffer text.
 

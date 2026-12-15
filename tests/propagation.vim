@@ -41,9 +41,30 @@ try
   silent write
   assert_equal(6, getbufvar(src, '&shiftwidth'))
   assert_equal(4, getbufvar(src, 'simpleeditorconfig_trace')[0].lnum)
+  # A change to text width must leave the manual indent override in place.
+  setbufvar(src, '&textwidth', 72)
+  append(4, ['max_line_length = off', 'insert_final_newline = false'])
+  silent write
+  assert_equal(6, getbufvar(src, '&shiftwidth'))
+  assert_equal(0, getbufvar(src, '&textwidth'))
+  assert_false(getbufvar(src, '&endofline'))
+  setbufvar(src, '&textwidth', 70)
+  setline(4, 'indent_size = tab')
+  append(6, 'tab_width = 3')
+  silent write
+  assert_equal(3, getbufvar(src, '&shiftwidth'), 'indent inherits tab width')
+  assert_equal(3, getbufvar(src, '&tabstop'))
+  assert_equal(70, getbufvar(src, '&textwidth'), 'preserve locally adjusted width')
+  setline(7, 'tab_width = 5')
+  silent write
+  assert_equal(5, getbufvar(src, '&shiftwidth'))
+  assert_equal(5, getbufvar(src, '&softtabstop'))
+  assert_equal(70, getbufvar(src, '&textwidth'))
   setline(4, 'indent_size = unset')
   silent write
   assert_equal(getbufvar(src, 'simpleeditorconfig_baseline').shiftwidth, getbufvar(src, '&shiftwidth'))
+  assert_equal(5, getbufvar(src, '&tabstop'))
+  assert_equal(['unsaved'], getbufline(src, 1))
   writefile(['root = true', '[*.py]', 'indent_size = 3'], file)
   SimpleEditorConfigReloadAll
   assert_equal(3, getbufvar(src, '&shiftwidth'))
