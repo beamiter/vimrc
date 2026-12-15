@@ -110,6 +110,7 @@ Set options before Simpleline loads. After changing a visual/runtime option, run
 | `g:simpleline_show_results` | `1` | Show the selected index and size of open quickfix and location lists, e.g. `QF 3/20 LL 1/4`. Reads only metadata. |
 | `g:simpleline_show_recording` | `1` | Show `REC @reg` while recording a macro. |
 | `g:simpleline_show_diagnostics` | `1` | Show error/warning counts from coc.nvim, SimpleCC, ALE, or vim-lsp. |
+| `g:simpleline_show_diagnostic_details` | `0` | Add information and hint counts (`I:2 H:4`) when diagnostics are enabled. |
 | `g:simpleline_filename_mode` | `'native'` | Statusline filename: `'native'`, `'tail'`, `'rel'`, `'abbr'`, or `'abs'`. simpleremote `remote://` buffers render relative to the remote root in every mode. |
 | `g:simpleline_filetype_icons` | `{}` | Dictionary merged over built-in icons. |
 | `g:simpleline_custom_left` | `[]` | User segments before the filename, see below. |

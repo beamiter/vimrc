@@ -11,6 +11,17 @@ call assert_match('selections', string(simpleline#SegmentNames()))
 call assert_notmatch(' SEL ', simpleline#ActiveStatusline())
 let b:simplecc_diag_counts = {'error': 2, 'warning': 5, 'hint': 3}
 call assert_match('E:2 .*W:5', simpleline#ActiveStatusline())
+call assert_notmatch(' H:3 ', simpleline#ActiveStatusline(), 'details are opt-in')
+let g:simpleline_show_diagnostic_details = 1
+let b:simplecc_diag_counts.info = 4
+call assert_match('I:4 .*H:3 ', simpleline#ActiveStatusline())
+let s:detail_misses = simpleline#CacheStats().diag_misses
+let b:simplecc_diag_counts.unused = repeat(['unrelated data'], 10000)
+call simpleline#ActiveStatusline()
+call assert_equal(s:detail_misses, simpleline#CacheStats().diag_misses,
+      \ 'unrelated provider data is outside the numeric cache key')
+let b:simplecc_diag_counts.hint = 9
+call assert_match(' H:9 ', simpleline#ActiveStatusline(), 'in-place count changes are visible')
 call assert_match('diagnostics provider: simplecc', execute('SimpleLineHealth'))
 let b:simplecc_diag_counts.error = 7
 call assert_match('E:7 ', simpleline#ActiveStatusline())
@@ -20,11 +31,17 @@ call assert_equal(s:misses, simpleline#CacheStats().diag_misses)
 doautocmd User SimpleCCDiagnosticsChanged
 call simpleline#ActiveStatusline()
 call assert_true(simpleline#CacheStats().diag_misses > s:misses)
-let b:coc_diagnostic_info = {'error': 1}
+let b:coc_diagnostic_info = {'error': 1, 'information': 8, 'hint': -1}
 call assert_match(' E:1 ', simpleline#ActiveStatusline())
-unlet b:coc_diagnostic_info
-let b:simplecc_diag_counts = {'error': '%m', 'warning': -1}
+call assert_match(' I:8 ', simpleline#ActiveStatusline())
+call assert_notmatch(' H:', simpleline#ActiveStatusline())
+let g:simpleline_show_diagnostics = 0
 call assert_notmatch('SimpleLineDiag', simpleline#ActiveStatusline())
+let g:simpleline_show_diagnostics = 1
+unlet b:coc_diagnostic_info
+let b:simplecc_diag_counts = {'error': '%m', 'warning': -1, 'hint': '%f', 'info': []}
+call assert_notmatch('SimpleLineDiag', simpleline#ActiveStatusline())
+let g:simpleline_show_diagnostic_details = 0
 
 " A late, partial or failing sibling never breaks the line. The selected
 " window owns the counts even when a different window is current.

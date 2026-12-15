@@ -70,6 +70,7 @@ g:simpleline_show_recording = ConfigFlag('simpleline_show_recording', 1)
 g:simpleline_show_selections = ConfigFlag('simpleline_show_selections', 1)
 g:simpleline_show_results = ConfigFlag('simpleline_show_results', 1)
 g:simpleline_show_diagnostics = ConfigFlag('simpleline_show_diagnostics', 1)
+g:simpleline_show_diagnostic_details = ConfigFlag('simpleline_show_diagnostic_details', 0)
 g:simpleline_filetype_icons = get(g:, 'simpleline_filetype_icons', {})
 # Keep Vim's native %f rendering unless the user explicitly asks for a path
 # policy shared with the buffer tabline. Runtime reads validate the value too,

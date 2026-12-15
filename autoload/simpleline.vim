@@ -796,41 +796,50 @@ def PositiveCount(value: any): number
   return type(value) == v:t_number && value > 0 ? value : 0
 enddef
 
-# Buffer-local publishers first, then providers that require a call.
-# The provider that answered is returned with its counts so that the memo and
-# :SimpleLineHealth can never disagree about who is being asked.
-def DiagnosticProbe(buf: number): dict<any>
+# Keep a detached numeric snapshot. Provider dictionaries can contain
+# diagnostics, messages and other data that must never be serialized on redraw.
+def SeverityCounts(counts: dict<any>): dict<number>
+  return {
+    error: PositiveCount(get(counts, 'error', 0)),
+    warning: PositiveCount(get(counts, 'warning', 0)),
+    info: PositiveCount(get(counts, 'info', get(counts, 'information', 0))),
+    hint: PositiveCount(get(counts, 'hint', 0)),
+  }
+enddef
+
+def PublishedDiagnostics(buf: number): dict<any>
   # Keep coc.nvim's precedence when both clients publish for this buffer.
   for [provider, key] in [['coc', 'coc_diagnostic_info'], ['simplecc', 'simplecc_diag_counts']]
     var counts: any = getbufvar(buf, key, {})
     if type(counts) == v:t_dict && !empty(counts)
-      return {provider: provider, counts: {
-        error: PositiveCount(get(counts, 'error', 0)),
-        warning: PositiveCount(get(counts, 'warning', 0)),
-      }}
+      return {provider: provider, counts: SeverityCounts(counts)}
     endif
   endfor
+  return {}
+enddef
+
+def DiagnosticProbe(buf: number, published: dict<any>): dict<any>
+  if !empty(published)
+    return published
+  endif
   if exists('*ale#statusline#Count')
     try
       var counts = ale#statusline#Count(buf)
-      return {provider: 'ale', counts: {
-        error: PositiveCount(get(counts, 'error', 0)) + PositiveCount(get(counts, 'style_error', 0)),
-        warning: PositiveCount(get(counts, 'warning', 0)) + PositiveCount(get(counts, 'style_warning', 0)),
-      }}
+      var totals = SeverityCounts(counts)
+      totals.error += PositiveCount(get(counts, 'style_error', 0))
+      totals.warning += PositiveCount(get(counts, 'style_warning', 0))
+      return {provider: 'ale', counts: totals}
     catch
     endtry
   endif
   if buf == bufnr() && exists('*lsp#get_buffer_diagnostics_counts')
     try
       var counts = lsp#get_buffer_diagnostics_counts()
-      return {provider: 'vim-lsp', counts: {
-        error: PositiveCount(get(counts, 'error', 0)),
-        warning: PositiveCount(get(counts, 'warning', 0)),
-      }}
+      return {provider: 'vim-lsp', counts: SeverityCounts(counts)}
     catch
     endtry
   endif
-  return {provider: 'none', counts: {error: 0, warning: 0}}
+  return {provider: 'none', counts: SeverityCounts({})}
 enddef
 
 # The probe above ran on every redraw: an exists() sweep plus a provider call
@@ -838,33 +847,33 @@ enddef
 # the provider says so, so memoize on exactly that.
 var s_diag_provider: string = 'none'
 var s_diag_tick: number = 0
-var s_diag_key: string = ''
-var s_diag_value: dict<number> = {error: 0, warning: 0}
+var s_diag_key: list<any> = []
+var s_diag_value = SeverityCounts({})
 var s_diag_hits: number = 0
 var s_diag_misses: number = 0
 
 def DiagnosticCounts(): dict<number>
   var bufnum = TargetBufnr()
-  # Keep both publishers' values in the key even when nested autocmds
-  # prevent a User notification. No diagnostic list is built on redraw.
-  var key = printf('%d:%d:%d:%s:%s', bufnum,
-        \ getbufvar(bufnum, 'changedtick', 0), s_diag_tick,
-        \ string(getbufvar(bufnum, 'coc_diagnostic_info', {})),
-        \ string(getbufvar(bufnum, 'simplecc_diag_counts', {})))
+  var published = PublishedDiagnostics(bufnum)
+  # vim-lsp only serves the current buffer. Provider changes are visible even
+  # when nested autocommands suppress an event or a dict is updated in place.
+  var key = [bufnum, getbufvar(bufnum, 'changedtick', 0), s_diag_tick,
+    bufnum == bufnr(), published]
   if key ==# s_diag_key
     s_diag_hits += 1
     return s_diag_value
   endif
   s_diag_misses += 1
   s_diag_key = key
-  var probe = DiagnosticProbe(bufnum)
+  var probe = DiagnosticProbe(bufnum, published)
   s_diag_provider = probe.provider
   s_diag_value = probe.counts
   return s_diag_value
 enddef
 
 def DiagProviderName(): string
-  return DiagnosticProbe(TargetBufnr()).provider
+  var buf = TargetBufnr()
+  return DiagnosticProbe(buf, PublishedDiagnostics(buf)).provider
 enddef
 
 # Providers publish results asynchronously, without touching b:changedtick, so
@@ -886,8 +895,8 @@ def ResetRenderCaches()
   s_search_slow = {}
   s_search_hits = 0
   s_search_misses = 0
-  s_diag_key = ''
-  s_diag_value = {error: 0, warning: 0}
+  s_diag_key = []
+  s_diag_value = SeverityCounts({})
   s_diag_provider = 'none'
   s_diag_hits = 0
   s_diag_misses = 0
@@ -958,6 +967,8 @@ def SetupHighlights()
   # Diagnostics
   highlight default SimpleLineDiagError guibg=#3e4452 guifg=#e06c75 ctermfg=168 ctermbg=238
   highlight default SimpleLineDiagWarn  guibg=#3e4452 guifg=#e5c07b ctermfg=180 ctermbg=238
+  highlight default link SimpleLineDiagInfo SimpleLineLSP
+  highlight default link SimpleLineDiagHint SimpleLineMid
 
   # Search count
   highlight default SimpleLineSearch    guibg=#3e4452 guifg=#98c379 ctermfg=114 ctermbg=238
@@ -1041,6 +1052,14 @@ def SegDiagnostics(): string
   endif
   if diag.warning > 0
     out ..= '%#SimpleLineDiagWarn# W:' .. diag.warning .. ' '
+  endif
+  if ConfBool('simpleline_show_diagnostic_details', false)
+    if diag.info > 0
+      out ..= '%#SimpleLineDiagInfo# I:' .. diag.info .. ' '
+    endif
+    if diag.hint > 0
+      out ..= '%#SimpleLineDiagHint# H:' .. diag.hint .. ' '
+    endif
   endif
   return out
 enddef

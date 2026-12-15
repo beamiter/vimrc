@@ -137,6 +137,7 @@ g:simpleline_show_selections          1 (SimpleMulti SEL primary/total)
 g:simpleline_show_results             1 (visible QF / LL index and size)
 g:simpleline_show_recording           1 (REC @reg while recording)
 g:simpleline_show_diagnostics         1 (E:n W:n from coc/SimpleCC/ALE/vim-lsp)
+g:simpleline_show_diagnostic_details  0 (also I:n H:n for information and hints)
 g:simpleline_filename_mode            'native' (native, tail, rel, abbr, abs)
 
 The default "native" keeps Vim's %f behavior.  "rel" and "abbr" use the
@@ -173,8 +174,9 @@ and are now memoized:
   g:simpleline_search_timeout is reported as no count, and that pattern is not
   retried in that buffer — one pathological pattern degrades once instead of
   on every frame. Clear the state with :SimpleLineReload.
-- The diagnostics counts are cached on the buffer, b:changedtick and
-  both b:coc_diagnostic_info and b:simplecc_diag_counts. The SimpleCC
+- The diagnostics cache tracks the buffer, b:changedtick and four numeric
+  counts from b:coc_diagnostic_info or b:simplecc_diag_counts. Other
+  provider data is never serialized during a redraw. The SimpleCC
   event User SimpleCCDiagnosticsChanged also triggers a refresh. ALE and
   vim-lsp cost a
   function call and are not in the key; they publish asynchronously without
