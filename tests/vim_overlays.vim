@@ -158,7 +158,13 @@ call simpleminimap#OnOverlaysChanged()
 call assert_equal([s:RowFor(90)], s:Session().sign_rows,
       \ 'the location list of the tracked window projects')
 call assert_equal('warning', s:Session().sign_categories[string(s:RowFor(90))])
+let s:prior_scans = s:Session().result_cache.loclist.scans
+call simpleminimap#OnOverlaysChanged()
+call assert_equal(s:prior_scans, s:Session().result_cache.loclist.scans)
 call setloclist(s:source_winid, [])
+doautocmd User SimpleResultsChanged
+sleep 55m
+call assert_equal([], s:Session().sign_rows, 'location-only overlay responds to list changes')
 
 " ---------------------------------------------------------------------------
 " marks: only the ones a user sets on purpose
@@ -245,6 +251,34 @@ if has('diff')
         \ 'the diff overlay is inert outside diff mode')
 endif
 
+" Refresh programmatic list changes as one batch. A selection or diagnostic
+" update must not walk thousands of unrelated result rows a second time.
+call win_gotoid(s:source_winid)
+let g:simpleminimap_overlays = ['quickfix', 'signs']
+let s:item = {'bufnr': s:source_bufnr, 'lnum': 20, 'type': 'E', 'text': 'private log text'}
+call setqflist(repeat([s:item], 2000))
+let s:prior_scans = s:Session().result_cache.quickfix.scans
+for s:i in range(8)
+  doautocmd User SimpleResultsChanged
+endfor
+sleep 70m
+call assert_equal([s:RowFor(20)], s:Session().sign_rows)
+let s:cache = s:Session().result_cache.quickfix
+call assert_equal(s:prior_scans + 1, s:cache.scans)
+call assert_equal(1, len(s:cache.entries))
+call assert_notmatch('private log text', string(s:cache))
+call simpleminimap#OnSignsChanged(s:source_bufnr)
+call assert_equal(s:cache.scans, s:Session().result_cache.quickfix.scans)
+call setqflist([extend(copy(s:item), {'lnum': 60})])
+call simpleminimap#OnOverlaysChanged()
+call assert_equal([s:RowFor(60)], s:Session().sign_rows, 'different list with the same tick')
+call setqflist([extend(copy(s:item), {'lnum': 100})], 'r')
+call simpleminimap#OnOverlaysChanged()
+call assert_equal([s:RowFor(100)], s:Session().sign_rows, 'same list, new tick')
+call append(1, repeat(['inserted'], 20))
+call simpleminimap#OnOverlaysChanged()
+call assert_equal([s:RowFor(120)], s:Session().sign_rows, 'Vim moved the item after a source edit')
+setlocal nomodified
 let g:simpleminimap_overlays = ['signs', 'search']
 SimpleMinimapClose
 call simpleminimap#Stop()

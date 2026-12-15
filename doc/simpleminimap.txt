@@ -299,6 +299,11 @@ All options must be set before the plugin is loaded.
         The quickfix and location list overlays refresh on |QuickFixCmdPost|
         as well as on |CursorHold|, so a fresh :grep is visible immediately
         rather than after 'updatetime'.
+        After setqflist() or setloclist(), a producer can notify open maps
+        with :doautocmd <nomodeline> User SimpleResultsChanged. Bursts share
+        one redraw. Each map reuses the projection until the list, source
+        buffer or row bands change. It retains at most one marker per band
+        for each list and keeps no result text.
                                           *simpleminimap#RegisterOverlay()*
                                           *simpleminimap#OverlayNames()*
                                           *simpleminimap#OverlayEnabled()*

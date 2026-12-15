@@ -174,6 +174,7 @@ augroup SimpleMinimap
   # for the next CursorHold would leave the previous result set on screen for
   # up to 'updatetime'.
   autocmd QuickFixCmdPost * try | call simpleminimap#OnOverlaysChanged() | catch | endtry
+  autocmd User SimpleResultsChanged call simpleminimap#OnResultsChanged()
   autocmd User SimpleMultiChanged call simpleminimap#QueueOverlay('selections', bufnr())
   autocmd User SimpleCCDiagnosticsChanged call simpleminimap#QueueOverlay('signs', 0)
   autocmd WinClosed * try | call simpleminimap#OnWinClosed(str2nr(expand('<amatch>'))) | catch | endtry

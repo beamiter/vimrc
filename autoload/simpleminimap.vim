@@ -2117,16 +2117,40 @@ def QuickfixEntries(items: list<any>, bufnr: number): list<dict<any>>
 enddef
 
 
+# An overlay pass can run for every selection burst. Re-read a result
+# list only when it or the tracked source changed. Vim adjusts quickfix
+# line numbers on edits without incrementing the list's own changedtick.
+def ResultEntries(context: dict<any>, location: bool): list<dict<any>>
+  var name = location ? 'loclist' : 'quickfix'
+  var fields = {id: 0, changedtick: 0}
+  var info = location ? getloclist(context.winid, fields) : getqflist(fields)
+  var key = [get(info, 'id', 0), get(info, 'changedtick', 0),
+    context.winid, context.bufnr, getbufvar(context.bufnr, 'changedtick', 0), context.render_count]
+  var old = get(context.result_cache, name, {})
+  if key == get(old, 'key', [])
+    return old.entries
+  endif
+  var rows: list<dict<any>> = []
+  if key[0] > 0
+    var results = location ? getloclist(context.winid) : getqflist()
+    var projected = ProjectEntries(context.rows, QuickfixEntries(results, context.bufnr))
+    for [row, category] in items(projected)
+      add(rows, {lnum: context.rows[str2nr(row) - 1].start, category: category})
+    endfor
+  endif
+  # Retain at most one entry per visible band. Never retain user text.
+  context.result_cache[name] = {key: key, entries: rows, scans: get(old, 'scans', 0) + 1}
+  return rows
+enddef
+
+
 def QuickfixOverlay(context: dict<any>): list<dict<any>>
-  return QuickfixEntries(getqflist(), context.bufnr)
+  return ResultEntries(context, false)
 enddef
 
 
 def LoclistOverlay(context: dict<any>): list<dict<any>>
-  if context.winid <= 0
-    return []
-  endif
-  return QuickfixEntries(getloclist(context.winid), context.bufnr)
+  return context.winid <= 0 ? [] : ResultEntries(context, true)
 enddef
 
 
@@ -2235,14 +2259,6 @@ def DiffOverlay(context: dict<any>): list<dict<any>>
 enddef
 
 
-RegisterOverlay('signs', SignsOverlay)
-RegisterOverlay('selections', SelectionsOverlay)
-RegisterOverlay('quickfix', QuickfixOverlay)
-RegisterOverlay('loclist', LoclistOverlay)
-RegisterOverlay('marks', MarksOverlay)
-RegisterOverlay('diff', DiffOverlay)
-
-
 def CollectOverlayEntries(session: dict<any>): list<any>
   var context = {
     bufnr: session.source_bufnr,
@@ -2261,7 +2277,12 @@ def CollectOverlayEntries(session: dict<any>): list<any>
     # third-party provider would fail with E117.
     var Provider: func = overlay_providers[name].Provider
     try
-      entries += Provider(context)
+      if name ==# 'quickfix' || name ==# 'loclist'
+        entries += Provider(extendnew(context,
+          {result_cache: session.result_cache, render_count: session.render_count}))
+      else
+        entries += Provider(context)
+      endif
     catch
       Log(printf('overlay provider %s failed: %s', name, v:exception))
     endtry
@@ -2270,39 +2291,28 @@ def CollectOverlayEntries(session: dict<any>): list<any>
 enddef
 
 
-def UpdateOverlays(key: string)
-  if !has_key(sessions, key)
-    return
-  endif
-  var session = sessions[key]
-  ClearSignMatches(key)
-  if !WindowExists(session.winid)
-      || empty(session.rows)
-      || !bufexists(session.source_bufnr)
-    return
-  endif
-
+def ProjectEntries(rows: list<any>, entries: list<any>): dict<string>
   var row_category: dict<string> = {}
   # A file can carry thousands of signs or quickfix entries projected onto a
   # few dozen rows, so stop as soon as every row has reached the category
   # nothing can outrank.
   var settled = 0
-  var row_count = len(session.rows)
-  for entry in CollectOverlayEntries(session)
+  var row_count = len(rows)
+  for entry in entries
     if type(entry) != v:t_dict
       continue
     endif
     var source_line = get(entry, 'lnum', 0)
     # A stale position must not be clamped onto the last row by the
     # viewport projection, which deliberately clamps out-of-range lines.
-    if type(source_line) != v:t_number || source_line < 1 || source_line > session.rows[-1].end
+    if type(source_line) != v:t_number || source_line < 1 || source_line > rows[-1].end
       continue
     endif
-    var minimap_row = RowForSourceLine(session.rows, source_line)
+    var minimap_row = RowForSourceLine(rows, source_line)
     # Project only the endpoints, never expand a range into source lines.
     var last = get(entry, 'end_lnum', 0)
     var end_row = type(last) == v:t_number && last > source_line
-      ? RowForSourceLine(session.rows, last) : minimap_row
+      ? RowForSourceLine(rows, last) : minimap_row
     var category = get(entry, 'category', 'other')
     if type(category) != v:t_string || !has_key(OVERLAY_PRIORITY, category)
       category = 'other'
@@ -2322,6 +2332,23 @@ def UpdateOverlays(key: string)
       break
     endif
   endfor
+  return row_category
+enddef
+
+
+def UpdateOverlays(key: string)
+  if !has_key(sessions, key)
+    return
+  endif
+  var session = sessions[key]
+  ClearSignMatches(key)
+  if !WindowExists(session.winid)
+      || empty(session.rows)
+      || !bufexists(session.source_bufnr)
+    return
+  endif
+
+  var row_category = ProjectEntries(session.rows, CollectOverlayEntries(session))
   if empty(row_category)
     return
   endif
@@ -2948,6 +2975,7 @@ def OpenForCurrentTab()
       sign_matches: [],
       sign_rows: [],
       sign_categories: {},
+      result_cache: {},
       search_rows: [],
       search_partial: false,
       search_state: [],
@@ -3839,6 +3867,14 @@ export def QueueOverlay(name: string, buf: number)
 enddef
 
 
+# setqflist() and setloclist() do not fire QuickFixCmdPost.
+export def OnResultsChanged()
+  if !internal_change && !empty(sessions)
+    QueueOverlay(OverlayEnabled('quickfix') ? 'quickfix' : 'loclist', 0)
+  endif
+enddef
+
+
 export def OnWinScrolled(winid: number)
   for [key, session] in items(sessions)
     if get(session, 'source_winid', 0) == winid
@@ -4186,3 +4222,12 @@ export def Stop()
   backend_handshake_timeouts = 0
   consecutive_timeouts = 0
 enddef
+
+
+# Register after the projection helpers. Vim9 type-checks providers here.
+RegisterOverlay('signs', SignsOverlay)
+RegisterOverlay('selections', SelectionsOverlay)
+RegisterOverlay('quickfix', QuickfixOverlay)
+RegisterOverlay('loclist', LoclistOverlay)
+RegisterOverlay('marks', MarksOverlay)
+RegisterOverlay('diff', DiffOverlay)
