@@ -19,6 +19,8 @@ g:simplemotion_max_targets = get(g:, 'simplemotion_max_targets', 500)
 command! SimpleMotion simplemotion#Jump('f2')
 command! SimpleMotionDown simplemotion#Jump('down')
 command! SimpleMotionUp simplemotion#Jump('up')
+command! SimpleMotionQuickfix simplemotion#Jump('quickfix')
+command! SimpleMotionLocations simplemotion#Jump('locations')
 command! -bang -nargs=? -complete=customlist,simplemotion#CompleteSeverity SimpleMotionDiagnostics
   \ simplemotion#Diagnostics('<bang>' ==# '!', <q-args>)
 command! -nargs=? -complete=customlist,simplemotion#CompleteSeverity SimpleMotionLoclist
@@ -30,6 +32,8 @@ command! SimpleMotionHealth simplemotion#Health()
 nnoremap <silent> <Plug>(simplemotion-overwin-f2) <ScriptCmd>simplemotion#Jump('f2')<CR>
 nnoremap <silent> <Plug>(simplemotion-down) <ScriptCmd>simplemotion#Jump('down')<CR>
 nnoremap <silent> <Plug>(simplemotion-up) <ScriptCmd>simplemotion#Jump('up')<CR>
+nnoremap <silent> <Plug>(simplemotion-quickfix) <ScriptCmd>simplemotion#Jump('quickfix')<CR>
+nnoremap <silent> <Plug>(simplemotion-locations) <ScriptCmd>simplemotion#Jump('locations')<CR>
 nnoremap <silent> <Plug>(simplemotion-selections) <ScriptCmd>simplemotion#Jump('selections')<CR>
 
 highlight default SimpleMotionLabel cterm=bold ctermfg=Black ctermbg=Yellow gui=bold guifg=#282828 guibg=#ffcc66

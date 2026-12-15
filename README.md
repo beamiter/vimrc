@@ -8,6 +8,12 @@ The plugin exposes `<Plug>(simplemotion-overwin-f2)`,
 untouched. It operates on displayed Vim buffers, so local and SimpleRemote
 buffers behave identically.
 
+`:SimpleMotionQuickfix` labels visible quickfix results across the current
+tab. `:SimpleMotionLocations` uses the invoking window's location list.
+Both leave the list index and history untouched. Results in closed folds
+or hidden files get no labels. Replacing or editing a list while labels
+are visible cancels the jump.
+
 With SimpleCC, `:SimpleMotionDiagnostics` labels visible diagnostic locations
 across the tab. Add `error`, `warning`, `info` or `hint` to select a severity.
 Messages at the same position share a label. If that position no longer

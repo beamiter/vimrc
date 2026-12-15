@@ -246,6 +246,71 @@ export def SelectionTargets(): list<dict<any>>
   return SnapshotTargets(false)
 enddef
 
+# Never run :cc or :ll while choosing a label. Those commands can open
+# hidden files, change the list index and move focus to a different split.
+export def ResultTargets(location: bool): list<dict<any>>
+  var maximum = MaxTargets()
+  if maximum == 0
+    return []
+  endif
+  var owner = location ? win_getid() : 0
+  var what = {id: 0, changedtick: 0, items: 0}
+  var results = location ? getloclist(owner, what) : getqflist(what)
+  if empty(get(results, 'items', []))
+    return []
+  endif
+  var state = {id: results.id, changedtick: results.changedtick}
+  var windows: dict<list<number>> = {}
+  var visible: dict<dict<bool>> = {}
+  for info in getwininfo()
+    if info.tabnr != tabpagenr() || !JumpableBuffer(info.bufnr)
+      continue
+    endif
+    if !has_key(windows, info.bufnr)
+      windows[info.bufnr] = []
+    endif
+    add(windows[info.bufnr], info.winid)
+    visible[info.winid] = {}
+    for row in VisibleLines(info.winid, info.topline, info.botline)
+      visible[info.winid][row] = true
+    endfor
+  endfor
+  var seen: dict<bool> = {}
+  var targets: list<dict<any>> = []
+  for item in results.items
+    if !item.valid || item.lnum <= 0 || !has_key(windows, item.bufnr)
+      continue
+    endif
+    for win in windows[item.bufnr]
+      if !has_key(visible[win], item.lnum)
+        continue
+      endif
+      var text = getbufline(item.bufnr, item.lnum)[0]
+      var column = item.col == 0 ? max([1, match(text, '\S') + 1])
+        : item.vcol ? virtcol2col(win, item.lnum, item.col) : item.col
+      var key = $'{win}:{item.lnum}:{column}'
+      # virtcol2col() clamps an obsolete virtual column to the last byte.
+      if column <= 0 || has_key(seen, key) || column > max([1, strlen(text)])
+          || (item.vcol && item.col > virtcol([item.lnum, column], true, win)[1])
+          || (column > 1 && byteidx(text, charidx(text, column - 1)) != column - 1)
+        continue
+      endif
+      seen[key] = true
+      probed += 1
+      var pos = screenpos(win, item.lnum, column)
+      if pos.row <= 0 || pos.col <= 0
+        continue
+      endif
+      add(targets, {winid: win, bufnr: item.bufnr, lnum: item.lnum, col: column,
+        list_owner: owner, list_state: state})
+      if len(targets) >= maximum
+        return targets
+      endif
+    endfor
+  endfor
+  return targets
+enddef
+
 const SEVERITIES = ['all', 'error', 'warning', 'info', 'hint']
 
 export def CompleteSeverity(lead: string, _line: string, _pos: number): list<string>
@@ -594,6 +659,11 @@ def TargetValid(target: dict<any>): bool
     endfor
     return false
   endif
+  if has_key(target, 'list_owner')
+    var what = {id: 0, changedtick: 0}
+    return target.list_state == (target.list_owner == 0
+      ? getqflist(what) : getloclist(target.list_owner, what))
+  endif
   return !has_key(target, 'revision')
     || target.revision == getbufvar(target.bufnr, 'simplemulti_revision', 0)
 enddef
@@ -623,6 +693,8 @@ export def Jump(kind: string, severity: string = '')
     targets = LineTargets(kind)
   elseif kind ==# 'diagnostics'
     targets = DiagnosticTargets(severity)
+  elseif kind ==# 'quickfix' || kind ==# 'locations'
+    targets = ResultTargets(kind ==# 'locations')
   elseif kind ==# 'selections'
     targets = SelectionTargets()
   else

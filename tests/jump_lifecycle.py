@@ -73,6 +73,15 @@ qa!
     def test_unchanged_target_jumps(self):
         self.run_case('  # no change', 2)
 
+    def test_results_replaced_during_hint(self):
+        for kind, setter in [('quickfix', 'setqflist('), ('locations', 'setloclist(0, ')]:
+            for action in ['r', ' ']:
+                with self.subTest(kind=kind, action=action):
+                    self.run_case(
+                        f"  {setter}[{{bufnr: bufnr(), lnum: 4}}], '{action}')", 1,
+                        setup=f"{setter}[{{bufnr: bufnr(), lnum: 2}}, {{bufnr: bufnr(), lnum: 3}}])",
+                        kind=kind)
+
     def test_diagnostic_withdrawn_during_hint(self):
         setup = """
 var stub = expand('<sfile>:p:h') .. '/autoload/simplecc.vim'

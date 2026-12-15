@@ -3,6 +3,16 @@
 :SimpleMotion          Type two characters and jump across visible windows.
 :SimpleMotionDown      Jump to a visible line below the cursor.
 :SimpleMotionUp        Jump to a visible line above the cursor.
+                                                   *:SimpleMotionQuickfix*
+:SimpleMotionQuickfix                       *<Plug>(simplemotion-quickfix)*
+        Label visible quickfix positions in this tab, in list order.
+                                                  *:SimpleMotionLocations*
+:SimpleMotionLocations                    *<Plug>(simplemotion-locations)*
+        Label visible entries of the invoking split's location list.
+        Both commands skip hidden files, folded rows and invalid positions.
+        Coincident results share a label. Virtual columns use the target
+        window's display options. Choosing a label keeps the current list
+        index and history. A replaced or edited list cancels the jump.
                                                   *:SimpleMotionDiagnostics*
 :SimpleMotionDiagnostics [severity]         *<Plug>(simplemotion-diagnostics)*
         Label visible SimpleCC diagnostic locations across this tab. Choose
