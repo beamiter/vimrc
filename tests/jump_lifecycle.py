@@ -73,6 +73,24 @@ qa!
     def test_unchanged_target_jumps(self):
         self.run_case('  # no change', 2)
 
+    def test_results_folded_during_hint(self):
+        self.run_case("  :2,3fold\n  cursor(1, 1)", 1,
+                      setup="setqflist([{bufnr: bufnr(), lnum: 2}, {bufnr: bufnr(), lnum: 3}])",
+                      kind='quickfix')
+
+    def test_result_labels_moved_during_hint(self):
+        self.run_case("  setlocal number", 1,
+                      setup="setloclist(0, [{bufnr: bufnr(), lnum: 2}, {bufnr: bufnr(), lnum: 3}])",
+                      kind='locations')
+
+    def test_location_owner_changed_buffer(self):
+        self.run_case("  enew\n  setline(1, 'replacement')", 1, 'replacement', setup="""
+var target = bufnr()
+vnew
+setline(1, 'owner')
+setloclist(0, [{bufnr: target, lnum: 2}, {bufnr: target, lnum: 3}])
+""", kind='locations')
+
     def test_results_replaced_during_hint(self):
         for kind, setter in [('quickfix', 'setqflist('), ('locations', 'setloclist(0, ')]:
             for action in ['r', ' ']:

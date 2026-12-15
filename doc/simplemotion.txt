@@ -13,6 +13,8 @@
         Coincident results share a label. Virtual columns use the target
         window's display options. Choosing a label keeps the current list
         index and history. A replaced or edited list cancels the jump.
+        If the target folds or moves away from the displayed label while
+        you are choosing a result, run the command again for fresh labels.
                                                   *:SimpleMotionDiagnostics*
 :SimpleMotionDiagnostics [severity]         *<Plug>(simplemotion-diagnostics)*
         Label visible SimpleCC diagnostic locations across this tab. Choose

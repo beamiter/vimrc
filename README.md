@@ -11,8 +11,9 @@ buffers behave identically.
 `:SimpleMotionQuickfix` labels visible quickfix results across the current
 tab. `:SimpleMotionLocations` uses the invoking window's location list.
 Both leave the list index and history untouched. Results in closed folds
-or hidden files get no labels. Replacing or editing a list while labels
-are visible cancels the jump.
+or hidden files get no labels. Editing a list, folding a target or moving
+its text away from the label cancels the jump. Consecutive results on a
+line share one read of that line, including when it appears in two splits.
 
 With SimpleCC, `:SimpleMotionDiagnostics` labels visible diagnostic locations
 across the tab. Add `error`, `warning`, `info` or `hint` to select a severity.

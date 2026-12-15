@@ -31,6 +31,16 @@ assert_equal([5, 2], getcurpos()[1 : 2])
 assert_equal(BEFORE, getqflist({id: 0, idx: 0, changedtick: 0}))
 assert_false(bufloaded(UNLOADED))
 assert_equal([], popup_list())
+# Multiple columns and repeated diagnostics share one copy of each visible
+# line. Virtual and byte columns that coincide still get a single label.
+var repeated = repeat([{bufnr: FIRST, lnum: 5, col: 9, vcol: 1}], 5000)
+add(repeated, {bufnr: FIRST, lnum: 5, col: 2})
+add(repeated, {bufnr: FIRST, lnum: 5, col: 3})
+add(repeated, {bufnr: FIRST, lnum: 5, col: 99})
+setloclist(0, [], ' ', {items: repeated})
+const READS = simplemotion#Counters().result_line_reads
+assert_equal([2, 3], mapnew(simplemotion#ResultTargets(true), (_, t) => t.col))
+assert_equal(1, simplemotion#Counters().result_line_reads - READS)
 g:simplemotion_max_targets = 1
 redraw!
 assert_equal(1, len(simplemotion#ResultTargets(false)))

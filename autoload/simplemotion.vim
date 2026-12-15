@@ -74,9 +74,11 @@ var scanned = 0
 var hinted = 0
 var probed = 0
 var regex_bytes = 0
+var result_line_reads = 0
 
 export def Counters(): dict<number>
-  return {scanned: scanned, hinted: hinted, probed: probed, regex_bytes: regex_bytes}
+  return {scanned: scanned, hinted: hinted, probed: probed,
+    regex_bytes: regex_bytes, result_line_reads: result_line_reads}
 enddef
 
 # foldclosed() and foldclosedend() only ever answer for the window that happens
@@ -254,6 +256,7 @@ export def ResultTargets(location: bool): list<dict<any>>
     return []
   endif
   var owner = location ? win_getid() : 0
+  var owner_buf = location ? bufnr() : 0
   var what = {id: 0, changedtick: 0, items: 0}
   var results = location ? getloclist(owner, what) : getqflist(what)
   if empty(get(results, 'items', []))
@@ -277,15 +280,32 @@ export def ResultTargets(location: bool): list<dict<any>>
   endfor
   var seen: dict<bool> = {}
   var targets: list<dict<any>> = []
+  # Diagnostics and grep hits commonly arrive grouped by line. Reuse one
+  # copy even across splits, and skip adjacent duplicate virtual columns
+  # before asking Vim to walk the line again. Keep the cache size constant.
+  var last_buf = -1
+  var last_line = -1
+  var text = ''
+  var previous: dict<any> = {}
   for item in results.items
     if !item.valid || item.lnum <= 0 || !has_key(windows, item.bufnr)
       continue
     endif
+    if !empty(previous) && previous.bufnr == item.bufnr && previous.lnum == item.lnum
+        && previous.col == item.col && previous.vcol == item.vcol
+      continue
+    endif
+    previous = item
     for win in windows[item.bufnr]
       if !has_key(visible[win], item.lnum)
         continue
       endif
-      var text = getbufline(item.bufnr, item.lnum)[0]
+      if last_buf != item.bufnr || last_line != item.lnum
+        last_buf = item.bufnr
+        last_line = item.lnum
+        text = getbufline(last_buf, last_line)[0]
+        result_line_reads += 1
+      endif
       var column = item.col == 0 ? max([1, match(text, '\S') + 1])
         : item.vcol ? virtcol2col(win, item.lnum, item.col) : item.col
       var key = $'{win}:{item.lnum}:{column}'
@@ -302,7 +322,8 @@ export def ResultTargets(location: bool): list<dict<any>>
         continue
       endif
       add(targets, {winid: win, bufnr: item.bufnr, lnum: item.lnum, col: column,
-        list_owner: owner, list_state: state})
+        list_owner: owner, owner_buf: owner_buf, list_state: state,
+        screen_row: pos.row, screen_col: pos.col})
       if len(targets) >= maximum
         return targets
       endif
@@ -660,6 +681,19 @@ def TargetValid(target: dict<any>): bool
     return false
   endif
   if has_key(target, 'list_owner')
+    if target.list_owner != 0 && winbufnr(target.list_owner) != target.owner_buf
+      return false
+    endif
+    # Folding or scrolling can replace the text under a label without
+    # touching either changedtick. A fold header may have the same screen
+    # coordinates, so check its actual buffer line as well.
+    # In silent Ex mode getcharstr() can leave the window without a screen
+    # (botline=0) until the next cursor motion.
+    var pos = screenpos(target.winid, target.lnum, target.col)
+    if (info[0].botline > 0 && (pos.row != target.screen_row || pos.col != target.screen_col))
+        || index(VisibleLines(target.winid, target.lnum, target.lnum), target.lnum) < 0
+      return false
+    endif
     var what = {id: 0, changedtick: 0}
     return target.list_state == (target.list_owner == 0
       ? getqflist(what) : getloclist(target.list_owner, what))
