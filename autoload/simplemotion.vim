@@ -261,6 +261,68 @@ export def DiagnosticTargets(severity: string = ''): list<dict<any>>
   return SnapshotTargets(true, kind)
 enddef
 
+export def Diagnostics(as_list: bool, severity: string = '')
+  if !as_list
+    Jump('diagnostics', severity)
+    return
+  endif
+  var kind = severity ==# '' ? 'all' : tolower(severity)
+  if index(SEVERITIES, kind) < 0
+    echo '[SimpleMotion] Expected all, error, warning, info or hint'
+    return
+  endif
+  if !exists('*simplecc#DiagnosticEntries')
+    echo '[SimpleMotion] Listing diagnostics requires SimpleCC with DiagnosticEntries()'
+    return
+  endif
+  if !JumpableBuffer(bufnr())
+    echo '[SimpleMotion] Run this command from a document window'
+    return
+  endif
+  var source = win_getid()
+  var items: list<dict<any>> = []
+  # A diagnostic shown in two splits belongs in the list once. Retain
+  # distinct messages at one position, even though they share a jump label.
+  var owners: dict<number> = {}
+  for info in getwininfo()
+    if info.tabnr != tabpagenr() || !JumpableBuffer(info.bufnr)
+      continue
+    endif
+    var lines = VisibleLines(info.winid, info.topline, info.botline)
+    for item in simplecc#DiagnosticEntries(info.bufnr, lines, kind)
+      var key = $'{item.bufnr}:{item.lnum}:{item.col}'
+      if !has_key(owners, key)
+        var pos = screenpos(info.winid, item.lnum, item.col)
+        if get(pos, 'row', 0) <= 0 || get(pos, 'col', 0) <= 0
+          continue
+        endif
+        owners[key] = info.winid
+      endif
+      if owners[key] == info.winid
+        add(items, item)
+      endif
+    endfor
+  endfor
+  if empty(items)
+    echo '[SimpleMotion] No matching visible diagnostics'
+    return
+  endif
+  sort(items, (a, b) => a.bufnr != b.bufnr ? a.bufnr - b.bufnr
+    : a.lnum != b.lnum ? a.lnum - b.lnum : a.col - b.col)
+  if setloclist(source, [], ' ', {nr: '$', title: $'Visible diagnostics ({kind})', items: items}) != 0
+    echo '[SimpleMotion] Could not create location list'
+    return
+  endif
+  try
+    silent doautocmd <nomodeline> User SimpleResultsChanged
+  catch
+    # An optional redraw hook cannot undo the list.
+  endtry
+  if source == win_getid()
+    lopen
+  endif
+enddef
+
 def Locations(buf: number, lines: list<number>, kind: string): list<dict<any>>
   if exists('*simplecc#DiagnosticLocations')
     return simplecc#DiagnosticLocations(buf, lines, kind)

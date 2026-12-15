@@ -14,6 +14,13 @@ Messages at the same position share a label. If that position no longer
 matches when the server refreshes diagnostics, the jump is cancelled. The optional
 mapping target is `<Plug>(simplemotion-diagnostics)`.
 
+Use `:SimpleMotionLoclist warning` or `:SimpleMotionDiagnostics! warning`
+to review visible warnings from every split in the current tab. A new
+location list opens in the invoking split. `:lolder` returns to the previous
+list. Quickfix stays untouched. A message visible in multiple splits appears
+once, while different messages at one position stay separate. This requires
+SimpleCC with `DiagnosticEntries()`.
+
 With SimpleMulti, use `:SimpleMotionSelections` to label visible selections
 across the current tab. Pick a label to make that range primary, then
 `:SimpleMultiRemove` to exclude it from the next edit. Closed folds and
@@ -34,5 +41,5 @@ the defaults, and an unusable key alphabet falls back to `asdfghjkl`.
 
 Run `make check` for standalone tests, `make check-integration` with sibling
 SimpleWhichKey and SimpleMulti checkouts, and `make vim-cc` with a sibling
-SimpleCC checkout supporting `DiagnosticLocations()`. Override these paths
+SimpleCC checkout supporting `DiagnosticEntries()`. Override these paths
 with `SIMPLEWHICHKEY_ROOT`, `SIMPLEMULTI_ROOT` or `SIMPLECC_ROOT`.
