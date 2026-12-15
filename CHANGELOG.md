@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Keep Git status labels and rename paths when exporting matches from the
+  status picker to quickfix or a location list.
+
 - Search repository changes by path and state with `:SimpleGitPickStatus`.
   The picker keeps the status window's repository and runs independently of refreshes.
 

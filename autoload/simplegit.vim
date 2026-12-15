@@ -3676,7 +3676,9 @@ def ShowStatusPicker(entries: list<any>, root: string, query: string)
     if xy =~# 'D'
       label ..= ' deleted'
     endif
-    add(rows, {path: path, display: printf('%s  %s  %s', xy, label, name)})
+    # Keep status and the original path visible in quickfix/location exports.
+    var display = printf('%s  %s  %s', xy, label, name)
+    add(rows, {path: path, lnum: 1, col: 1, text: display, display: display})
   endfor
   if empty(rows)
     echo '[SimpleGit] Working tree clean'

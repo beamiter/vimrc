@@ -75,10 +75,17 @@ try
     call feedkeys("\<CR>", 'xt')
     call assert_equal(s:buf, bufnr())
     call assert_equal('unsaved 中文', getline(2))
+    SimpleGitPickStatus staged
+    call s:Wait()
+    call feedkeys("\<C-l>", 'xt')
+    lclose
+    call assert_match('staged.*sample.txt', getloclist(0)[0].text)
+    call assert_equal(s:buf, getloclist(0)[0].bufnr)
   else
     call assert_equal('staged', g:received.query)
     call assert_match('staged', g:received.items[0].display)
     call assert_match('conflict', g:received.items[1].display)
+    call assert_match('conflict.*conflict.txt', g:received.items[1].text)
     call assert_match('untracked', g:received.items[2].display)
     call assert_equal(s:repo .. '/sample.txt', g:received.items[0].path)
     let g:received = {}

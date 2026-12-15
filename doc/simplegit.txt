@@ -140,6 +140,8 @@ COMMANDS                                                   *simplegit-commands*
         Preview and open available files without changing the index.
         In a status window the picker uses that window's repository.
         A background refresh and a pending picker may finish in either order.
+        CTRL-Q exports to quickfix and CTRL-L to the source location list.
+        Each entry includes the status label and any original rename path.
         Use :SimpleGitStatus for remote repositories.
 
 :SimpleGitPickHunk [query]                               *:SimpleGitPickHunk*
