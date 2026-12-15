@@ -31,6 +31,7 @@ Open a local file in an existing project, then:
 :SimplePreviewStatus
 :SimplePreviewLogs
 :SimplePreviewFindLog error
+:SimplePreviewCopyLog error
 :SimplePreviewOpen
 :SimplePreviewStop
 ```
@@ -40,6 +41,11 @@ output, newest first. The preview includes up to three lines on either
 side. Enter locates that exact occurrence in the read-only log. Output
 is treated as text, including paths and URLs. The mapping target is
 `<Plug>(simplepreview-find-log)`.
+
+With SimpleClipboard installed, `:SimplePreviewCopyLog [text]` copies the
+retained output in chronological order. The optional filter is a literal,
+case-sensitive substring. No match leaves the clipboard unchanged. Terminal
+styling is removed. Check logs for secrets before sharing them.
 
 Start uses the nearest ancestor `package.json` of the current file, or Vim's
 working directory for an unnamed buffer. It runs `npm run dev` by default and

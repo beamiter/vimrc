@@ -9,6 +9,11 @@ call mkdir(s:tmp .. '/autoload', 'p')
 call writefile(['{}'], s:tmp .. '/package.json')
 runtime plugin/simplepreview.vim
 call assert_match('SimpleFinder', execute('SimplePreviewFindLog'))
+call assert_match('SimpleClipboard', execute('SimplePreviewCopyLog'))
+let g:copied = []
+call writefile(['function! simpleclipboard#CopyToSystemClipboard(text) abort',
+      \ '  call add(g:copied, a:text)', '  return v:true', 'endfunction'], s:tmp .. '/autoload/simpleclipboard.vim')
+execute 'source ' .. fnameescape(s:tmp .. '/autoload/simpleclipboard.vim')
 if s:real
   execute 'set runtimepath^=' .. fnameescape(s:root .. '/../simplefinder')
   runtime plugin/simplefinder.vim
@@ -33,6 +38,7 @@ function! s:Wait(condition) abort
 endfunction
 try
   call assert_match('no output', execute('SimplePreviewFindLog'))
+  call assert_match('no matching', execute('SimplePreviewCopyLog'))
   call assert_equal('idle', simplepreview#Status().state)
   let s:program = join(['import time,os', 'print("context")', 'print("repeated")',
         \ 'print("\x1b[31mrepeated\x1b[0m",flush=True)',
@@ -41,6 +47,12 @@ try
   call writefile(split(s:program, "\n"), s:tmp .. '/fixture.py')
   call simplepreview#Start(['python3', 'fixture.py'], s:tmp)
   call s:Wait('simplepreview#Status().last_line ==# "repeated"')
+  SimplePreviewCopyLog .*
+  call assert_equal([], g:copied, 'filter is literal and an empty match preserves the clipboard')
+  SimplePreviewCopyLog repeated
+  SimplePreviewCopyLog
+  call assert_equal(["repeated\nrepeated", "context\nrepeated\nrepeated"], g:copied)
+  call assert_equal(1, winnr('$'))
   SimplePreviewFindLog repeated
   if s:real
     call assert_match('3  repeated', getline(4))
@@ -59,6 +71,9 @@ try
   call assert_equal(2, line('.'), 'one line rotated out, newest duplicate is now second')
   call assert_equal('repeated', getline('.'))
   call assert_false(&modifiable)
+  SimplePreviewCopyLog
+  call assert_equal(200, len(split(g:copied[-1], "\n")))
+  call assert_notmatch('context', g:copied[-1], 'dropped lines stay out of the copy')
   close
   let s:origin = win_getid()
   SimplePreviewFindLog tail

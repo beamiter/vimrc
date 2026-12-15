@@ -33,6 +33,13 @@ COMMANDS                                           *simplepreview-commands*
     Start from this window can reuse the managed session's project directory.
     Flood backpressure may drop output; this is not a complete build log.
 
+:SimplePreviewCopyLog [text]                        *:SimplePreviewCopyLog*
+    Copy the retained log tail in chronological order through SimpleClipboard.
+    Supply literal, case-sensitive text to copy only lines containing it.
+    Vim registers stay intact. No match leaves the clipboard unchanged.
+    Review sensitive output before
+    sharing. Opening a log window or picker is optional.
+
 :SimplePreviewFindLog [query]                       *:SimplePreviewFindLog*
     Search the retained log tail, newest first, with SimpleFinder. Preview
     up to three lines on either side of a match. Enter opens the log at the

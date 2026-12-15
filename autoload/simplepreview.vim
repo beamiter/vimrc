@@ -185,6 +185,30 @@ export def FindLog(query: string = '')
   simplefinder#Pick({title: 'Preview logs', query: query, items: rows, Accept: OpenLogLine})
 enddef
 
+export def CopyLog(query: string = '')
+  if !exists('*simpleclipboard#CopyToSystemClipboard') && exists(':SimpleCopyYank') != 2
+    echomsg '[SimplePreview] SimpleClipboard required. Use :SimplePreviewLogs to read the output'
+    return
+  endif
+  # Copy exactly the retained, cleaned output. Treat even regex and shell
+  # punctuation in the filter as literal text and keep chronological order.
+  var rows = filter(copy(log_lines), (_, line) => stridx(line, query) >= 0)
+  var text = join(rows, "\n")
+  if empty(trim(text))
+    echomsg '[SimplePreview] no matching output to copy'
+    return
+  endif
+  try
+    if simpleclipboard#CopyToSystemClipboard(text)
+      echomsg $'[SimplePreview] sent {len(rows)} log lines to SimpleClipboard'
+      return
+    endif
+  catch
+    # Avoid echoing exception text that might include the log payload.
+  endtry
+  echomsg '[SimplePreview] log copy failed. Check :SimpleCopyStatus'
+enddef
+
 def ReadLine(line: string)
   var clean = substitute(line, '\e\].\{-}\%(\%x07\|\e\\\)', '', 'g')
   clean = substitute(clean, '\e\[[0-?]*[ -/]*[@-~]', '', 'g')
