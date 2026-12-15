@@ -1150,6 +1150,10 @@ export def FromLoclist(): bool
   return true
 enddef
 
+export def CompleteTransform(lead: string, _line: string, _pos: number): list<string>
+  return filter(['upper', 'lower', 'swapcase'], (_, name) => stridx(name, lead) == 0)
+enddef
+
 def SwapCase(match: list<string>): string
   var upper = toupper(match[0])
   return match[0] ==# upper ? tolower(match[0]) : upper
