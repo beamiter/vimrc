@@ -2059,6 +2059,9 @@ def PopulateSymbolLoclist(buf: number, syms: list<dict<any>>, request: dict<any>
   endif
   var entries: list<dict<any>> = []
   for s in syms
+    if request.kind !=# '' && get(s, 'kind', '') !=# request.kind
+      continue
+    endif
     var text = get(s, 'kind', '') .. ': ' .. get(s, 'name', '')
     var container = get(s, 'container_name', '')
     if type(container) == v:t_string && container !=# ''
@@ -2067,7 +2070,7 @@ def PopulateSymbolLoclist(buf: number, syms: list<dict<any>>, request: dict<any>
     entries->add({bufnr: buf, lnum: get(s, 'lnum', 1), col: get(s, 'col', 1), text: text})
   endfor
   if empty(entries)
-    echo '[ts-hl] No symbols in this buffer'
+    echo '[ts-hl] No matching symbols in this buffer'
     return
   endif
   if !win_gotoid(request.winid) || win_getid() != request.winid
@@ -2075,7 +2078,8 @@ def PopulateSymbolLoclist(buf: number, syms: list<dict<any>>, request: dict<any>
       || getloclist(request.winid, {id: 0, changedtick: 0}) != request.list_state
     return
   endif
-  if setloclist(request.winid, [], ' ', {nr: '$', title: '[ts-hl] symbols', items: entries}) != 0
+  var title = '[ts-hl] symbols' .. (request.kind ==# '' ? '' : ' · ' .. request.kind)
+  if setloclist(request.winid, [], ' ', {nr: '$', title: title, items: entries}) != 0
     echo '[ts-hl] Could not create symbol list'
     return
   endif
@@ -2387,7 +2391,19 @@ export def PickSymbol(query: string = '')
   RequestFullSymbols(buf)
 enddef
 
-export def SymbolsToLoclist()
+const SYMBOL_KINDS = ['class', 'const', 'enum', 'event', 'field', 'function',
+  'macro', 'mapping', 'method', 'module', 'namespace', 'property', 'struct',
+  'type', 'variable', 'variant']
+
+export def SymbolKindComplete(arg: string, _line: string, _pos: number): list<string>
+  return filter(copy(SYMBOL_KINDS), (_, kind) => stridx(kind, arg) == 0)
+enddef
+
+export def SymbolsToLoclist(kind: string = '')
+  if kind !=# '' && index(SYMBOL_KINDS, kind) < 0
+    echo '[ts-hl] Unknown symbol kind: ' .. kind
+    return
+  endif
   var buf = bufnr()
   var target = win_getid()
   if buf == s_outline_buf && s_outline_src_buf != 0
@@ -2409,7 +2425,7 @@ export def SymbolsToLoclist()
     return
   endif
   CancelSymbolConsumers(buf)
-  s_loclist_pending[buf] = {winid: target, origin: win_getid(), origin_buf: bufnr(),
+  s_loclist_pending[buf] = {winid: target, origin: win_getid(), origin_buf: bufnr(), kind: kind,
     revision: BufferRevision(buf), lang: DetectLang(buf),
     list_state: getloclist(target, {id: 0, changedtick: 0})}
   RequestFullSymbols(buf)

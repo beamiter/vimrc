@@ -137,7 +137,8 @@ command! -nargs=* TsHlOutlineFilter call simpletreesitter#OutlineFilter(<q-args>
 command! TsHlDumpAST        call simpletreesitter#DumpAST()
 command! -bang TsHlInspect  call simpletreesitter#Inspect(<bang>0)
 command! TsHlStatus         call simpletreesitter#Status()
-command! TsHlSymbols        call simpletreesitter#SymbolsToLoclist()
+command! -nargs=? -complete=customlist,simpletreesitter#SymbolKindComplete TsHlSymbols
+  \ call simpletreesitter#SymbolsToLoclist(<q-args>)
 command! -nargs=* TsHlPickSymbol call simpletreesitter#PickSymbol(<q-args>)
 command! -count=1 -nargs=? -complete=customlist,simpletreesitter#ScopeComplete TsHlScopeStart
   \ call simpletreesitter#ScopeBoundary(0, <count>, <q-args>)

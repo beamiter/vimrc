@@ -119,7 +119,10 @@ Build or update the daemon from the plugin directory: >
                         command does not start a stopped daemon.
 
                                                 *:TsHlSymbols*
-:TsHlSymbols            Open a new symbol location list in the source split.
+:TsHlSymbols [kind]     Open a new symbol location list in the source split.
+                        Use :TsHlSymbols function for functions only or Tab
+                        to complete a kind. Filtering reuses the full symbol
+                        cache. No match leaves the existing list untouched.
                         Switching splits, editing the source or replacing its
                         list while waiting cancels the pending result. Use
                         :lolder for previous lists. A successful publication

@@ -343,7 +343,7 @@ call assert_false(has_key(s:State().s_pending_splice, '999'))
 " End-to-end incremental sync: an edit after the first full sync travels via
 " edit_lines and highlights keep tracking the buffer.
 enew
-call setline(1, ['fn incr_one() {', '    let a = 1;', '}'])
+call setline(1, ['fn incr_one() {', '    let a = 1;', '}', 'struct Bucket { value: i32 }'])
 setfiletype rust
 let s:incr = bufnr()
 call simpletreesitter#Enable()
@@ -400,6 +400,22 @@ call assert_equal(s:previous.id, getloclist(s:owner, {'nr': s:previous.nr, 'id':
 call assert_equal([s:owner], g:symbol_notifications)
 lclose
 call win_gotoid(s:owner)
+call assert_equal(['function'], getcompletion('TsHlSymbols fun', 'cmdline'))
+let s:before_kind = s:State().s_next_symbol_request_id
+TsHlSymbols function
+call assert_equal(['function: incr_one'], map(getloclist(s:owner), 'v:val.text'))
+lclose
+call win_gotoid(s:owner)
+TsHlSymbols struct
+call assert_equal(['struct: Bucket'], map(getloclist(s:owner), 'v:val.text'))
+lclose
+call win_gotoid(s:owner)
+let s:filtered = getloclist(s:owner, {'id': 0, 'changedtick': 0})
+TsHlSymbols method
+TsHlSymbols unknown
+call assert_equal(s:filtered, getloclist(s:owner, {'id': 0, 'changedtick': 0}))
+call assert_equal(s:owner, win_getid())
+call assert_equal(s:before_kind, s:State().s_next_symbol_request_id, 'filter the cached full response')
 only
 augroup TsHlResultsTest
   autocmd!
