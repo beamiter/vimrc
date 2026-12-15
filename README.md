@@ -347,6 +347,7 @@ first.
 | `:SimpleStartifyRefresh` | rebuild the current style without rerolling it |
 | `:SimpleStartifySessions [query]` | search sessions by name, timestamp or previewed file path without sourcing them. Enter runs `:SLoad`, so choose trusted sessions only |
 | `:SimpleStartifyProjects [query]` | find a Git project by its name or any recent path with SimpleFinder. Enter opens the latest file in that project |
+| `:SimpleStartifyProjects! [query]` | pick recent files across Git projects individually. Enter opens the selected file. Ctrl-Q and Ctrl-L send marked files or all matches to quickfix or the location list |
 | `:SimpleStartifyNextStyle` | make a new eligible random draw while on the dashboard |
 | `:SimpleStartifyHealth` | open a report of environment, styles, sections, SimpleRemote, recent-file sources and session state, one `[OK]`/`[WARN]`/`[ERROR]` line per fact |
 | `:SimpleStartifyClean` | delete leftover `.simplestartify-tmp-*` files from an interrupted save |

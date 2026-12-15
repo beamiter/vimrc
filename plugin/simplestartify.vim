@@ -398,7 +398,7 @@ command! -nargs=? -bar -complete=customlist,simplestartify#CompleteStyle
 command! -nargs=0 -bar SimpleStartifyRefresh call simplestartify#Refresh()
 command! -nargs=* SimpleStartifySessions simplestartify#Sessions(<q-args>)
 nnoremap <silent> <Plug>(simplestartify-sessions) <Cmd>SimpleStartifySessions<CR>
-command! -nargs=* SimpleStartifyProjects simplestartify#Projects(<q-args>)
+command! -bang -nargs=* SimpleStartifyProjects simplestartify#Projects(<q-args>, '<bang>' ==# '!')
 command! -nargs=0 -bar SimpleStartifyNextStyle call simplestartify#NextStyle()
 command! -nargs=0 -bar SimpleStartifyHealth call simplestartify#HealthReport()
 command! -nargs=0 -bar SimpleStartifyClean call simplestartify#CleanSessions()
@@ -417,6 +417,7 @@ command! -nargs=0 -bar -bang SClose call simplestartify#session#Close(<bang>0)
 
 nnoremap <silent> <Plug>(simplestartify-open) <Cmd>SimpleStartify<CR>
 nnoremap <silent> <Plug>(simplestartify-projects) <Cmd>SimpleStartifyProjects<CR>
+nnoremap <silent> <Plug>(simplestartify-project-files) <Cmd>SimpleStartifyProjects!<CR>
 nnoremap <silent> <Plug>(simplestartify-refresh) <Cmd>SimpleStartifyRefresh<CR>
 nnoremap <silent> <Plug>(simplestartify-next-style) <Cmd>SimpleStartifyNextStyle<CR>
 nnoremap <silent> <Plug>(simplestartify-forget) <Cmd>SimpleStartifyForget<CR>

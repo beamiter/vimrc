@@ -85,6 +85,24 @@ try
   call s:Choose(s:two, 'edit')
   call assert_equal(s:two, expand('%:p'))
   call assert_equal(s:repo, getcwd())
+  SimpleStartifyProjects! one.txt
+  if s:real
+    call assert_match('one.txt', getline(4))
+  else
+    call assert_equal([s:two, s:three, s:one], map(copy(g:received.items), {_, v -> v.path}))
+    call assert_equal('one.txt', g:received.items[2].text)
+  endif
+  call s:Choose(s:one, 'edit')
+  call assert_equal(s:one, expand('%:p'), 'file mode opens an earlier match directly')
+  if s:real
+    SimpleStartifyProjects! lib/two.txt
+    call feedkeys("\<C-q>", 'xt')
+    call assert_equal([bufnr(s:two)], map(getqflist(), {_, v -> v.bufnr}))
+    call assert_equal('lib/two.txt', getqflist()[0].text)
+    cclose
+    call assert_equal(s:one, expand('%:p'))
+  endif
+  execute 'edit ' .. fnameescape(s:two)
   call setline(1, 'unsaved')
   SimpleStartifyProjects two
   call s:Choose(s:two, 'edit')

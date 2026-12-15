@@ -727,7 +727,13 @@ path if a change of working directory should keep the same cache.
 
                                                  *:SimpleStartifyProjects*
                                            *<Plug>(simplestartify-projects)*
-:SimpleStartifyProjects [query]
+:SimpleStartifyProjects[!] [query]
+        With ! show one entry per recent local Git file. Enter opens that
+        file. Mark files with Tab, then use CTRL-Q for quickfix or CTRL-L
+        for the window's location list. Without marks, export all matches.
+        The mapping target is <Plug>(simplestartify-project-files).
+
+        Without !, show one entry per project.
         Group the filtered recent history by the closest .git file or
         directory. Requires SimpleFinder. Search any path in the preview.
         Exact project names, relative paths and filenames rank first.

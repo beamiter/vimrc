@@ -1480,7 +1480,7 @@ export def Sessions(query: string = '')
     hint: '⏎ load  ^f edit  ^e preview  esc', Accept: OpenSession})
 enddef
 
-export def Projects(query: string = '')
+export def Projects(query: string = '', files: bool = false)
   if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
     Notify('SimpleStartifyProjects requires SimpleFinder. Use :SimpleStartify for recent files')
     return
@@ -1494,6 +1494,14 @@ export def Projects(query: string = '')
       continue
     endif
     var name = CleanLabel(strpart(path, strlen(root) + 1))
+    if files
+      # One real location per candidate, in MRU order. Finder can export
+      # selected paths without opening any file or changing directories.
+      var display = name .. '  ' .. CleanLabel(fnamemodify(root, ':~'))
+      add(rows, {root: root, path: path, display: display, text: name,
+        lnum: 1, col: 1, aliases: [name, fnamemodify(name, ':t')]})
+      continue
+    endif
     if !has_key(slots, root)
       slots[root] = len(rows)
       var label = CleanLabel(fnamemodify(root, ':~'))
@@ -1509,6 +1517,12 @@ export def Projects(query: string = '')
   endfor
   if empty(rows)
     Notify('no recent Git projects')
+    return
+  endif
+  if files
+    simplefinder#Pick({title: 'Recent project files', exact_key: 'aliases',
+      query: query, items: rows, Accept: OpenProject,
+      hint: '⏎ open  tab mark  ^q quickfix  ^l locations  esc'})
     return
   endif
   # Match every already-filtered recent path, keeping the latest file as
