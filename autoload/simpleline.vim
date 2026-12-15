@@ -953,6 +953,7 @@ def SetupHighlights()
   # Macro recording indicator
   highlight default SimpleLineRec       guibg=#e06c75 guifg=#282c34 gui=bold ctermfg=235 ctermbg=168 cterm=bold
   highlight default link SimpleLineSelections SimpleLineLSP
+  highlight default link SimpleLineResults SimpleLineSearch
 
   # Diagnostics
   highlight default SimpleLineDiagError guibg=#3e4452 guifg=#e06c75 ctermfg=168 ctermbg=238
@@ -1079,6 +1080,30 @@ def SegSearch(): string
   return search ==# '' ? '' : '%#SimpleLineSearch# ' .. search .. ' '
 enddef
 
+# Read only the current index, size and window ID. Collecting list entries
+# on every cursor move would copy entire compiler logs into the redraw path.
+def SegResults(): string
+  if !ConfBool('simpleline_show_results', true)
+    return ''
+  endif
+  var winid = get(g:, 'statusline_winid', win_getid())
+  if type(winid) != v:t_number || win_id2win(winid) == 0
+    return ''
+  endif
+  var kind = getbufvar(winbufnr(winid), '&buftype')
+  if kind !=# '' && kind !=# 'acwrite' && kind !=# 'quickfix'
+    return ''
+  endif
+  var fields = {idx: 0, size: 0, winid: 0}
+  var parts: list<string> = []
+  for [label, info] in [['QF', getqflist(fields)], ['LL', getloclist(winid, fields)]]
+    if get(info, 'size', 0) > 0 && info.winid > 0 && (kind !=# 'quickfix' || info.winid == winid)
+      add(parts, printf('%s %d/%d', label, info.idx, info.size))
+    endif
+  endfor
+  return empty(parts) ? '' : '%#SimpleLineResults# ' .. join(parts, ' ') .. ' '
+enddef
+
 # LSP status (simplecc compatibility provider)
 def SegLsp(): string
   var lsp = get(g:, 'simplecc_status', '')
@@ -1179,6 +1204,7 @@ def Segments(): dict<func(): string>
       custom_left: SegCustomLeft,
       filename: SegFilename,
       search: SegSearch,
+      results: SegResults,
       lsp: SegLsp,
       custom_right: SegCustomRight,
       metadata: SegMetadata,
@@ -1202,7 +1228,7 @@ var s_unknown_segments: dict<bool> = {}
 # tests/vim/sections.vim pins that against a golden string.
 const DEFAULT_SECTIONS: dict<list<any>> = {
   left: ['mode', 'remote', 'recording', 'selections', 'git', 'hunks', 'diagnostics', 'custom_left', 'filename'],
-  right: ['search', 'lsp', 'custom_right', 'metadata', 'position'],
+  right: ['search', 'results', 'lsp', 'custom_right', 'metadata', 'position'],
 }
 
 export def RegisterSegment(name: string, spec: dict<any>)
@@ -3188,6 +3214,9 @@ export def Enable()
     # simplegit fires this whenever the buffer's status dictionary changes; it
     # is what makes the handed-off branch appear without waiting for a poll.
     autocmd User SimpleGitUpdate,SimpleMultiChanged redrawstatus
+    # The next normal redraw reads fresh metadata even if a callback fires
+    # while Vim disallows a redraw. No provider or list mutation runs here.
+    autocmd User SimpleResultsChanged silent! redrawstatus
     # simpleremote's connection lifecycle and workspace moves: the remote
     # segment and the remote buffers' tabline labels follow them at once.
     # Harmless when nothing fires them.

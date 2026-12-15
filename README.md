@@ -107,6 +107,7 @@ Set options before Simpleline loads. After changing a visual/runtime option, run
 | `g:simpleline_search_maxcount` | `99` | `searchcount()` match limit; exceeding it renders `1/99+`. `0` counts every match. |
 | `g:simpleline_search_timeout` | `20` | `searchcount()` budget in ms. A pattern that exceeds it is not retried in that buffer. `0` never gives up. |
 | `g:simpleline_show_selections` | `1` | Show the active SimpleMulti selection and count, e.g. `SEL 2/5`. |
+| `g:simpleline_show_results` | `1` | Show the selected index and size of open quickfix and location lists, e.g. `QF 3/20 LL 1/4`. Reads only metadata. |
 | `g:simpleline_show_recording` | `1` | Show `REC @reg` while recording a macro. |
 | `g:simpleline_show_diagnostics` | `1` | Show error/warning counts from coc.nvim, SimpleCC, ALE, or vim-lsp. |
 | `g:simpleline_filename_mode` | `'native'` | Statusline filename: `'native'`, `'tail'`, `'rel'`, `'abbr'`, or `'abs'`. simpleremote `remote://` buffers render relative to the remote root in every mode. |
@@ -224,7 +225,7 @@ The legacy `:BufferJump1` … `:BufferJump0` commands remain available.
         \ }
   ```
 
-  `left` is packed against the left edge and `right` against the right; the `%=` between them is the only thing the walk itself contributes. The built-in names, in default order, are `mode`, `remote`, `recording`, `selections`, `git`, `hunks`, `diagnostics`, `custom_left`, `filename` on the left and `search`, `lsp`, `custom_right`, `metadata`, `position` on the right — `custom_left`/`custom_right` render the two lists above in place, so both mechanisms compose. A side that is not mentioned keeps its default, an explicit empty list clears that side, and a malformed value falls back to the default rather than breaking a redraw. An unknown name is skipped and `:SimpleLineHealth` lists it under `segments unknown`.
+  `left` is packed against the left edge and `right` against the right; the `%=` between them is the only thing the walk itself contributes. The built-in names, in default order, are `mode`, `remote`, `recording`, `selections`, `git`, `hunks`, `diagnostics`, `custom_left`, `filename` on the left and `search`, `results`, `lsp`, `custom_right`, `metadata`, `position` on the right — `custom_left`/`custom_right` render the two lists above in place, so both mechanisms compose. A side that is not mentioned keeps its default, an explicit empty list clears that side, and a malformed value falls back to the default rather than breaking a redraw. An unknown name is skipped and `:SimpleLineHealth` lists it under `segments unknown`.
 
   An entry may also be a `{'fn': ..., 'hl': ...}` dictionary inline, needing no registration. `simpleline#RegisterSegment('ticket', {'fn': 'MyTicket', 'hl': 'SimpleLineGit'})` gives one a name a layout can use; `simpleline#SegmentNames()` lists everything available. A registration cannot take a built-in name: built-ins emit Vim format items on purpose, while a registered segment's text is always escaped.
 

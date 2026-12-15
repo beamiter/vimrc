@@ -57,7 +57,33 @@ for s:bad in [v:null, {}, {'primary': '3', 'count': 4}, {'primary': 3, 'count': 
 endfor
 let g:fail = 1
 call assert_equal('%=', simpleline#ActiveStatusline())
+let g:simpleline_sections = {'left': [], 'right': ['results']}
+let s:items = [{'bufnr': bufnr(), 'lnum': 1, 'text': 'item 1'},
+      \ {'bufnr': bufnr(), 'lnum': 1, 'text': 'item 2'}]
+call setqflist([], ' ', {'items': s:items, 'idx': 1})
+call setloclist(s:origin, [], ' ', {'items': s:items, 'idx': 2})
+call assert_equal('%=', simpleline#ActiveStatusline(), 'hidden lists')
+lopen
+let s:ll = win_getid()
+copen
+call assert_equal('%=%#SimpleLineResults# QF 1/2 ', simpleline#ActiveStatusline())
+let g:statusline_winid = s:ll
+call assert_equal('%=%#SimpleLineResults# LL 2/2 ', simpleline#ActiveStatusline())
+unlet g:statusline_winid
+call win_gotoid(s:origin)
+call assert_match('QF 1/2 LL 2/2', simpleline#ActiveStatusline())
+call setqflist([], 'a', {'idx': 2})
+doautocmd User SimpleResultsChanged
+call assert_match('QF 2/2 LL 2/2', simpleline#ActiveStatusline())
+let g:simpleline_show_results = 0
+call assert_equal('%=', simpleline#ActiveStatusline())
+let g:simpleline_show_results = 1
+lclose
+call assert_equal('%=%#SimpleLineResults# QF 2/2 ', simpleline#ActiveStatusline())
+cclose
+call assert_equal('%=', simpleline#ActiveStatusline())
 call simpleline#Disable()
+call assert_false(exists('#SimpleLineAutoUpdate#User#SimpleResultsChanged'))
 call assert_false(exists('#SimpleLineAutoUpdate#User#SimpleCCDiagnosticsChanged'))
 if !empty(v:errors)
   call writefile(v:errors, '/dev/stderr')

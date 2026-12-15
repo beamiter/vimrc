@@ -134,6 +134,7 @@ g:simpleline_show_search              1 (current/total while v:hlsearch)
 g:simpleline_search_maxcount          99 (0 counts every match)
 g:simpleline_search_timeout           20 ms (0 or less never gives up)
 g:simpleline_show_selections          1 (SimpleMulti SEL primary/total)
+g:simpleline_show_results             1 (visible QF / LL index and size)
 g:simpleline_show_recording           1 (REC @reg while recording)
 g:simpleline_show_diagnostics         1 (E:n W:n from coc/SimpleCC/ALE/vim-lsp)
 g:simpleline_filename_mode            'native' (native, tail, rel, abbr, abs)
@@ -478,7 +479,13 @@ The built-in segment names, in default order:
 
   left     mode, remote, recording, selections, git, hunks, diagnostics,
            custom_left, filename
-  right    search, lsp, custom_right, metadata, position
+  right    search, results, lsp, custom_right, metadata, position
+
+The results segment shows the selected entry in an open quickfix window
+(QF 2/10) and the active window's open location list (LL 1/4). A list
+window shows only its own progress. Closing a list hides its count.
+The segment reads metadata only, without fetching entries or list titles.
+Plugins can fire User SimpleResultsChanged after publishing new results.
 
 custom_left and custom_right render g:simpleline_custom_left and
 g:simpleline_custom_right in place, so the two mechanisms compose. Every
