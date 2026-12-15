@@ -45,6 +45,19 @@ assert_equal(1, g:simplecc_signature_help)
 $JTERM_VIM9_TOKEN = 'fixture-only-token'
 Reload()
 assert_true(g:VimrcNativeIde())
+if has('menu') && has('clipboard') && !has('gui_running')
+  for m in ['n', 'x', 'i']
+    assert_match('FilePasteMenu', maparg('<RightMouse>', m))
+  endfor
+  assert_equal('"+p', menu_info(']VimrcPaste.粘贴', 'n').rhs)
+  assert_equal('"+P', menu_info(']VimrcPaste.粘贴', 'x').rhs)
+  for m in ['i', 'n']
+    assert_equal('<C-R><C-O>+', menu_info(']VimrcInsertPaste.粘贴', m).rhs)
+  endfor
+  nnoremap <RightMouse> <Nop>
+  Reload()
+  assert_equal('<Nop>', maparg('<RightMouse>', 'n'), 'keep personal mouse bindings on reload')
+endif
 AssertNative('native gitcommit')
 assert_equal(72, &l:textwidth)
 assert_equal(0, g:simplecc_inlay_hints)

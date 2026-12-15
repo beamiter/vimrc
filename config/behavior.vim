@@ -119,6 +119,31 @@ def EditingBuffer(): bool
         && index(SIDEBAR_FILETYPES, &filetype) < 0
 enddef
 
+# With mouse=a the terminal forwards right clicks to Vim. Offer a deliberate
+# paste at the editing cursor, leaving other windows and mouse models alone.
+def FilePasteMenu(): string
+  if &mousemodel !=# 'extend' || !EditingBuffer() || !&modifiable || &readonly
+      || getmousepos().winid != win_getid() || !has('clipboard_working')
+    return "\<RightMouse>"
+  endif
+  return mode() =~# '^[iR]' ? "\<Cmd>popup! ]VimrcInsertPaste\<CR>" : "\<Cmd>popup! ]VimrcPaste\<CR>"
+enddef
+
+if has('menu') && has('clipboard') && !has('gui_running')
+    && (g:VimrcNativeIde() || $TERM_PROGRAM =~? '^\%(anvil\|forge\|ember\|frost\|aether\)\%(-kitty\)\?$')
+  nnoremenu ]VimrcPaste.粘贴 "+p
+  xnoremenu ]VimrcPaste.粘贴 "+P
+  # Terminal :popup checks the Insert entry but can execute its Normal RHS
+  # while still inserting. Both must insert the register literally.
+  nnoremenu ]VimrcInsertPaste.粘贴 <C-R><C-O>+
+  inoremenu ]VimrcInsertPaste.粘贴 <C-R><C-O>+
+  for m in ['n', 'x', 'i']
+    if empty(maparg('<RightMouse>', m))
+      execute m .. 'noremap <silent> <expr> <RightMouse> <SID>FilePasteMenu()'
+    endif
+  endfor
+endif
+
 # Match the provider's published virtual-buffer identity without probing or
 # autoloading SimpleRemote. Generic acwrite buffers retain their own view.
 def NativeRemoteBuffer(): bool
