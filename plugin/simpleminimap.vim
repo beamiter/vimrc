@@ -112,6 +112,8 @@ command! SimpleMinimapRestart simpleminimap#Restart()
 command! -nargs=? SimpleMinimapResize simpleminimap#Resize(<q-args>)
 command! -nargs=? -complete=customlist,simpleminimap#CompleteStyle SimpleMinimapStyle simpleminimap#SetStyle(<q-args>)
 command! -nargs=1 -complete=customlist,simpleminimap#CompleteOverlay SimpleMinimapOverlay simpleminimap#ToggleOverlay(<q-args>)
+command! -count=1 -nargs=? -complete=customlist,simpleminimap#CompleteMarker SimpleMinimapNextMarker simpleminimap#MoveMarker(1, <count>, <q-args>)
+command! -count=1 -nargs=? -complete=customlist,simpleminimap#CompleteMarker SimpleMinimapPrevMarker simpleminimap#MoveMarker(-1, <count>, <q-args>)
 command! SimpleMinimapHealth simpleminimap#Health()
 command! SimpleMinimapDebug echo simpleminimap#DebugStatus()
 command! SimpleMinimapLog call simpleminimap#ShowLog()
@@ -128,6 +130,8 @@ nnoremap <silent> <Plug>(simpleminimap-close) <Cmd>SimpleMinimapClose<CR>
 nnoremap <silent> <Plug>(simpleminimap-unpin) <Cmd>SimpleMinimapUnpin<CR>
 nnoremap <silent> <Plug>(simpleminimap-refresh) <Cmd>SimpleMinimapRefresh<CR>
 nnoremap <silent> <Plug>(simpleminimap-refresh-all) <Cmd>SimpleMinimapRefresh!<CR>
+nnoremap <silent> <Plug>(simpleminimap-next-marker) <Cmd>call simpleminimap#MoveMarker(1, v:count1)<CR>
+nnoremap <silent> <Plug>(simpleminimap-prev-marker) <Cmd>call simpleminimap#MoveMarker(-1, v:count1)<CR>
 nnoremap <silent> <Plug>(simpleminimap-style) <Cmd>SimpleMinimapStyle<CR>
 nnoremap <silent> <Plug>(simpleminimap-restart) <Cmd>SimpleMinimapRestart<CR>
 nnoremap <silent> <Plug>(simpleminimap-health) <Cmd>SimpleMinimapHealth<CR>

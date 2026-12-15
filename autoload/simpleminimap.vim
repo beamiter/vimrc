@@ -1504,6 +1504,7 @@ def BuildRequestBody(key: string): dict<any>
   # id), so this is exactly the state the rows on screen will correspond to
   # even if the buffer changes again while the daemon is working.
   session.request_tick = BufferTick(session.source_bufnr)
+  session.request_bufnr = session.source_bufnr
   var row_count = RowCountFor(height, source_lines)
   var max_columns = Clamp(get(g:, 'simpleminimap_max_columns', 120), 20, 1000)
   var tabstop = Clamp(getbufvar(session.source_bufnr, '&tabstop'), 1, 64)
@@ -1659,6 +1660,7 @@ def RenderSession(key: string)
     # behind for ever and make every later BufEnter/WinEnter rebuild this same
     # no-op request.
     session.source_tick = get(session, 'request_tick', 0)
+    session.rendered_bufnr = session.request_bufnr
     UpdateOverlays(key)
     UpdateViewport(key)
     UpdateSearch(key)
@@ -2133,9 +2135,10 @@ def ResultEntries(context: dict<any>, location: bool): list<dict<any>>
   var rows: list<dict<any>> = []
   if key[0] > 0
     var results = location ? getloclist(context.winid) : getqflist()
-    var projected = ProjectEntries(context.rows, QuickfixEntries(results, context.bufnr))
+    var targets: dict<number> = {}
+    var projected = ProjectEntries(context.rows, QuickfixEntries(results, context.bufnr), targets)
     for [row, category] in items(projected)
-      add(rows, {lnum: context.rows[str2nr(row) - 1].start, category: category})
+      add(rows, {lnum: targets[row], category: category})
     endfor
   endif
   # Retain at most one entry per visible band. Never retain user text.
@@ -2259,7 +2262,7 @@ def DiffOverlay(context: dict<any>): list<dict<any>>
 enddef
 
 
-def CollectOverlayEntries(session: dict<any>): list<any>
+def CollectOverlayEntries(session: dict<any>, only: string = ''): list<any>
   var context = {
     bufnr: session.source_bufnr,
     winid: get(session, 'source_winid', 0),
@@ -2268,7 +2271,7 @@ def CollectOverlayEntries(session: dict<any>): list<any>
   var entries: list<any> = []
   var configured = ConfiguredOverlays()
   for name in overlay_order
-    if index(configured, name) < 0
+    if (only !=# '' && only !=# name) || index(configured, name) < 0
       continue
     endif
     # Invoked directly, never through call(): call() resolves a Funcref built
@@ -2291,7 +2294,7 @@ def CollectOverlayEntries(session: dict<any>): list<any>
 enddef
 
 
-def ProjectEntries(rows: list<any>, entries: list<any>): dict<string>
+def ProjectEntries(rows: list<any>, entries: list<any>, targets: dict<number> = {}): dict<string>
   var row_category: dict<string> = {}
   # A file can carry thousands of signs or quickfix entries projected onto a
   # few dozen rows, so stop as soon as every row has reached the category
@@ -2322,6 +2325,9 @@ def ProjectEntries(rows: list<any>, entries: list<any>): dict<string>
       var existing = get(row_category, row_key, '')
       if existing ==# '' || OVERLAY_PRIORITY[category] > OVERLAY_PRIORITY[existing]
         row_category[row_key] = category
+        # A range can span many bands. Keep its first covered line in each
+        # band so a marker jump lands on the entry instead of the midpoint.
+        targets[row_key] = max([source_line, rows[minimap_row - 1].start])
         if category ==# 'error'
           settled += 1
         endif
@@ -2727,6 +2733,7 @@ def ApplyRows(key: string, rows: list<any>, source_lines: number)
   session.rows = rows
   session.source_lines = source_lines
   session.source_tick = get(session, 'request_tick', 0)
+  session.rendered_bufnr = session.request_bufnr
   session.last_signature = get(session, 'request_signature', '')
   session.render_count = get(session, 'render_count', 0) + 1
   var started = get(session, 'request_started', [])
@@ -3707,6 +3714,94 @@ def SourceStale(session: dict<any>, bufnr: number): bool
     return false
   endif
   return BufferTick(bufnr) != rendered_tick
+enddef
+
+
+export def CompleteMarker(lead: string, _cmd: string, _pos: number): list<string>
+  return filter(copy(overlay_order), (_, name) => OverlayEnabled(name) && stridx(name, lead) == 0)
+enddef
+
+
+def CanNavigate(session: dict<any>): bool
+  return !empty(session.rows) && session.source_bufnr == get(session, 'rendered_bufnr', -1)
+    && winbufnr(session.source_winid) == session.source_bufnr
+    && !SourceStale(session, session.source_bufnr)
+enddef
+
+
+# A palette may ask on every keystroke. Never open a map, prune sessions,
+# invoke providers or scan the result lists to answer this question.
+export def CanMoveMarker(): bool
+  if internal_change
+    return false
+  endif
+  var window = win_getid()
+  for session in values(sessions)
+    if (window == session.source_winid || (window == session.winid && bufnr() == session.bufnr))
+        && !empty(session.sign_rows) && WindowExists(session.winid)
+      return CanNavigate(session)
+    endif
+  endfor
+  return false
+enddef
+
+
+# Use the same priority and range projection as the visible bands, but
+# consult providers again. List replacements need not fire an autocmd.
+export def MoveMarker(direction: number, count: number, overlay: string = ''): bool
+  var key = CurrentSessionKey()
+  if key ==# '' || internal_change
+    echo '[SimpleMinimap] Open a minimap first'
+    return false
+  endif
+  var session = sessions[key]
+  var window = win_getid()
+  var in_map = window == session.winid && bufnr() == session.bufnr
+  if (!in_map && window != session.source_winid) || !CanNavigate(session)
+    echo '[SimpleMinimap] Return to the tracked source and refresh the map'
+    return false
+  endif
+  if overlay !=# '' && (index(overlay_order, overlay) < 0 || !OverlayEnabled(overlay))
+    echo '[SimpleMinimap] Marker overlay unavailable: ' .. overlay
+    return false
+  endif
+  var source = session.source_bufnr
+  var bands = session.rows
+  var entries = CollectOverlayEntries(session, overlay)
+  # A custom provider can close the map or replace its source.
+  if win_getid() != window || get(sessions, key, {}) isnot session
+      || session.source_bufnr != source || session.rows isnot bands || !CanNavigate(session)
+    return false
+  endif
+  var targets: dict<number> = {}
+  ProjectEntries(bands, entries, targets)
+  var positions = in_map ? mapnew(keys(targets), (_, row) => str2nr(row)) : values(targets)
+  if empty(positions)
+    echo '[SimpleMinimap] No matching markers'
+    return false
+  endif
+  sort(positions, 'n')
+  if direction < 0
+    reverse(positions)
+  endif
+  var first = 0
+  while first < len(positions) && direction * (positions[first] - line('.')) <= 0
+    first += 1
+  endwhile
+  var offset = first + max([1, count]) - 1
+  if offset >= len(positions) && !&wrapscan
+    echo '[SimpleMinimap] No further markers'
+    return false
+  endif
+  var target = positions[offset % len(positions)]
+  if in_map
+    cursor(target, 1)
+  elseif target != line('.')
+    execute 'normal! ' .. target .. 'G'
+    normal! zv
+    UpdateViewport(key)
+  endif
+  return true
 enddef
 
 

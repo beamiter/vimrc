@@ -4,9 +4,11 @@
 :SimpleMinimapFocus	simpleminimap.txt	/*:SimpleMinimapFocus*
 :SimpleMinimapHealth	simpleminimap.txt	/*:SimpleMinimapHealth*
 :SimpleMinimapLog	simpleminimap.txt	/*:SimpleMinimapLog*
+:SimpleMinimapNextMarker	simpleminimap.txt	/*:SimpleMinimapNextMarker*
 :SimpleMinimapOpen	simpleminimap.txt	/*:SimpleMinimapOpen*
 :SimpleMinimapOverlay	simpleminimap.txt	/*:SimpleMinimapOverlay*
 :SimpleMinimapPin	simpleminimap.txt	/*:SimpleMinimapPin*
+:SimpleMinimapPrevMarker	simpleminimap.txt	/*:SimpleMinimapPrevMarker*
 :SimpleMinimapRefresh	simpleminimap.txt	/*:SimpleMinimapRefresh*
 :SimpleMinimapResize	simpleminimap.txt	/*:SimpleMinimapResize*
 :SimpleMinimapRestart	simpleminimap.txt	/*:SimpleMinimapRestart*

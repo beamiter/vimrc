@@ -116,6 +116,8 @@ cp target/release/simpleminimap-daemon lib/
 ```vim
 :SimpleMinimap          " 打开/关闭
 :SimpleMinimapOverlay quickfix  " 在所有小地图切换 quickfix 标记，可用 Tab 补全图层名
+:SimpleMinimapNextMarker        " 跳到下一个标记所在行，按小地图行合并，遵循 wrapscan
+:2SimpleMinimapPrevMarker quickfix  " 向上跳两处 quickfix 标记，不改结果列表的当前位置
 :SimpleMinimapOpen      " 打开
 :SimpleMinimapClose     " 关闭
 :SimpleMinimapRefresh   " 立即重绘当前 tab

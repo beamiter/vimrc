@@ -24,6 +24,8 @@ call writefile(map(range(1, 200), 'printf("line %03d has some content", v:val)')
 execute 'edit' fnameescape(s:file)
 let s:source_winid = win_getid()
 let s:source_bufnr = bufnr()
+call assert_false(simpleminimap#CanMoveMarker())
+call assert_false(simpleminimap#DebugStatus().backend_running)
 SimpleMinimapOpen
 
 function! s:Session() abort
@@ -93,6 +95,13 @@ call sign_place(1, 'selections', 'SimpleCCWarn', s:source_bufnr, {'lnum': 20})
 doautocmd User SimpleCCDiagnosticsChanged
 sleep 55m
 call assert_equal('warning', s:Session().sign_categories[string(s:RowFor(20))])
+call cursor(1, 1)
+SimpleMinimapNextMarker selections
+call assert_equal(20, line('.'), 'a filter reaches selections masked by a warning')
+SimpleMinimapNextMarker selections
+call assert_equal(120, line('.'))
+SimpleMinimapPrevMarker signs
+call assert_equal(20, line('.'))
 call sign_unplace('selections')
 doautocmd User SimpleCCDiagnosticsChanged
 sleep 55m
@@ -133,6 +142,40 @@ call assert_equal('warning', s:session.sign_categories[string(s:RowFor(120))])
 call assert_equal('info', s:session.sign_categories[string(s:RowFor(160))])
 call assert_true(len(s:session.sign_matches) > 0, 'the rows are actually highlighted')
 
+" Navigation follows the strongest marker's exact source line in each band,
+" independent of the list's selected index. Never move a cursor in a
+" different window, change search state or consume a quickfix entry.
+let s:qf_state = getqflist({'id': 0, 'idx': 0, 'changedtick': 0})
+let s:search_state = [@/, v:hlsearch]
+call assert_true(simpleminimap#CanMoveMarker())
+call cursor(1, 1)
+set nowrapscan
+call assert_equal(['quickfix'], getcompletion('SimpleMinimapNextMarker qui', 'cmdline'))
+2SimpleMinimapNextMarker quickfix
+call assert_equal(120, line('.'))
+SimpleMinimapPrevMarker
+call assert_equal(20, line('.'))
+SimpleMinimapPrevMarker
+call assert_equal(20, line('.'), 'nowrapscan stops at the first band')
+set wrapscan
+SimpleMinimapPrevMarker
+call assert_equal(160, line('.'))
+call feedkeys("2\<Plug>(simpleminimap-next-marker)", 'xt')
+call assert_equal(120, line('.'), 'count on <Plug> wraps by visible bands')
+SimpleMinimapNextMarker loclist
+call assert_equal(120, line('.'), 'disabled overlay does not fall back to all')
+call assert_equal(s:qf_state, getqflist({'id': 0, 'idx': 0, 'changedtick': 0}))
+call assert_equal(s:search_state, [@/, v:hlsearch])
+call assert_equal(s:session.result_cache.quickfix.scans, s:Session().result_cache.quickfix.scans)
+SimpleMinimapFocus
+call assert_true(simpleminimap#CanMoveMarker())
+call cursor(1, 1)
+SimpleMinimapNextMarker
+call assert_equal(s:RowFor(20), line('.'))
+call assert_equal(s:session.winid, win_getid())
+call assert_equal(120, getcurpos(s:source_winid)[1])
+call win_gotoid(s:source_winid)
+
 " An entry in another file, and one with no line number, are not projected.
 call assert_equal(3, len(s:session.sign_rows))
 
@@ -146,6 +189,12 @@ call simpleminimap#OnOverlaysChanged()
 call assert_equal(range(s:RowFor(20), s:RowFor(80)), s:Session().sign_rows)
 call assert_equal('error', s:Session().sign_categories[string(s:RowFor(50))])
 call assert_equal('warning', s:Session().sign_categories[string(s:RowFor(80))])
+call cursor(1, 1)
+SimpleMinimapNextMarker quickfix
+call assert_equal(20, line('.'))
+call cursor(39, 1)
+SimpleMinimapNextMarker quickfix
+call assert_true(line('.') > 39 && line('.') <= 50)
 
 " ---------------------------------------------------------------------------
 " location list: per window, and distinct from the quickfix list
@@ -158,6 +207,9 @@ call simpleminimap#OnOverlaysChanged()
 call assert_equal([s:RowFor(90)], s:Session().sign_rows,
       \ 'the location list of the tracked window projects')
 call assert_equal('warning', s:Session().sign_categories[string(s:RowFor(90))])
+call cursor(1, 1)
+SimpleMinimapNextMarker loclist
+call assert_equal(90, line('.'))
 let s:prior_scans = s:Session().result_cache.loclist.scans
 call simpleminimap#OnOverlaysChanged()
 call assert_equal(s:prior_scans, s:Session().result_cache.loclist.scans)
@@ -273,9 +325,16 @@ call setqflist([extend(copy(s:item), {'lnum': 60})])
 call simpleminimap#OnOverlaysChanged()
 call assert_equal([s:RowFor(60)], s:Session().sign_rows, 'different list with the same tick')
 call setqflist([extend(copy(s:item), {'lnum': 100})], 'r')
+call cursor(1, 1)
+SimpleMinimapNextMarker quickfix
+call assert_equal(100, line('.'), 'read fresh positions before a provider redraw')
 call simpleminimap#OnOverlaysChanged()
 call assert_equal([s:RowFor(100)], s:Session().sign_rows, 'same list, new tick')
 call append(1, repeat(['inserted'], 20))
+call assert_false(simpleminimap#CanMoveMarker(), 'stale source')
+call cursor(1, 1)
+SimpleMinimapNextMarker quickfix
+call assert_equal(1, line('.'), 'a stale map cannot navigate')
 call simpleminimap#OnOverlaysChanged()
 call assert_equal([s:RowFor(120)], s:Session().sign_rows, 'Vim moved the item after a source edit')
 setlocal nomodified

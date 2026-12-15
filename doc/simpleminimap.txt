@@ -84,6 +84,26 @@ Both values must be 1.
         :SimpleMinimapOverlay quickfix shows or hides quickfix markers.
         Provider-specific settings such as g:simpleminimap_show_signs apply.
 
+                                                   *:SimpleMinimapNextMarker*
+                                                   *:SimpleMinimapPrevMarker*
+:[count]SimpleMinimapNextMarker [overlay]
+:[count]SimpleMinimapPrevMarker [overlay]
+        Visit the next or previous marked band. From the tracked source,
+        jump to the line of the highest priority marker in each band. A
+        multiline marker contributes the first line it covers in each band.
+        From a focused split minimap, move only the minimap cursor.
+
+        Use Tab to complete enabled marker providers. For example, use
+        :2SimpleMinimapNextMarker quickfix to skip to the second following
+        quickfix band. An explicit provider is considered on its own, even
+        under another provider's highlight. Search uses |n| and |N|.
+        Honors 'wrapscan'. Leaves result lists and their indices alone.
+        Requires an open, current map. If a render is pending after edits,
+        wait for it or run |:SimpleMinimapRefresh| before retrying.
+        simpleminimap#CanMoveMarker() reports whether the current window
+        has a map with visible markers from a current source snapshot.
+        It does not start the renderer or call overlay providers.
+
 :SimpleMinimapStyle [style]                           *:SimpleMinimapStyle*
         Set "braille", "blocks" or "ascii" and redraw all sessions.  With
         no argument, cycle to the next style.
@@ -140,6 +160,8 @@ The plugin exposes one target per command:      *<Plug>(simpleminimap-toggle)*
   <Plug>(simpleminimap-toggle-pin)          *<Plug>(simpleminimap-toggle-pin)*
   <Plug>(simpleminimap-refresh)       :SimpleMinimapRefresh
   <Plug>(simpleminimap-refresh-all)   :SimpleMinimapRefresh!
+  <Plug>(simpleminimap-next-marker)   :SimpleMinimapNextMarker
+  <Plug>(simpleminimap-prev-marker)   :SimpleMinimapPrevMarker
   <Plug>(simpleminimap-style)         :SimpleMinimapStyle
   <Plug>(simpleminimap-restart)       :SimpleMinimapRestart
   <Plug>(simpleminimap-health)        :SimpleMinimapHealth
