@@ -99,6 +99,28 @@ lclose
 call assert_equal('%=%#SimpleLineResults# QF 2/2 ', simpleline#ActiveStatusline())
 cclose
 call assert_equal('%=', simpleline#ActiveStatusline())
+let g:simpleline_show_hidden_results = 1
+let g:simpleline_show_result_history = 1
+call assert_equal('%=%#SimpleLineResults# QF 2/2 LL 2/2 ', simpleline#ActiveStatusline())
+call setqflist([], ' ', {'items': s:items, 'idx': 1, 'title': '%{execute("quit!")} '})
+call setloclist(s:origin, [], ' ', {'items': s:items[:0]})
+silent colder
+call assert_equal('%=%#SimpleLineResults# QF[1/2] 2/2 LL[2/2] 1/1 ', simpleline#ActiveStatusline())
+silent cnewer
+silent lolder
+call assert_equal('%=%#SimpleLineResults# QF[2/2] 1/2 LL[1/2] 2/2 ', simpleline#ActiveStatusline())
+new
+call setloclist(0, [], 'f')
+call assert_equal('%=%#SimpleLineResults# QF[2/2] 1/2 ', simpleline#ActiveStatusline())
+let g:statusline_winid = s:origin
+call assert_match('LL\[1/2\] 2/2', simpleline#ActiveStatusline())
+unlet g:statusline_winid
+close
+lopen
+call assert_equal('%=%#SimpleLineResults# LL[1/2] 2/2 ', simpleline#ActiveStatusline())
+lclose
+let g:simpleline_show_results = 0
+call assert_equal('%=', simpleline#ActiveStatusline())
 call simpleline#Disable()
 call assert_false(exists('#SimpleLineAutoUpdate#User#SimpleResultsChanged'))
 call assert_false(exists('#SimpleLineAutoUpdate#User#SimpleCCDiagnosticsChanged'))

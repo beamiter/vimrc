@@ -135,6 +135,8 @@ g:simpleline_search_maxcount          99 (0 counts every match)
 g:simpleline_search_timeout           20 ms (0 or less never gives up)
 g:simpleline_show_selections          1 (SimpleMulti SEL primary/total)
 g:simpleline_show_results             1 (visible QF / LL index and size)
+g:simpleline_show_hidden_results      0 (include closed lists in file windows)
+g:simpleline_show_result_history      0 (add the history position)
 g:simpleline_show_recording           1 (REC @reg while recording)
 g:simpleline_show_diagnostics         1 (E:n W:n from coc/SimpleCC/ALE/vim-lsp)
 g:simpleline_show_diagnostic_details  0 (also I:n H:n for information and hints)
@@ -486,6 +488,11 @@ The built-in segment names, in default order:
 The results segment shows the selected entry in an open quickfix window
 (QF 2/10) and the active window's open location list (LL 1/4). A list
 window shows only its own progress. Closing a list hides its count.
+Set g:simpleline_show_hidden_results to 1 to keep nonempty counts in file
+windows. Set g:simpleline_show_result_history to 1 to see which list is
+selected after :colder, :cnewer, :lolder or :lnewer. QF[2/3] 4/10 means
+the fourth entry of ten in the second of three quickfix lists. A single
+list has no bracketed history indicator.
 The segment reads metadata only, without fetching entries or list titles.
 Plugins can fire User SimpleResultsChanged after publishing new results.
 

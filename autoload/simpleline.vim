@@ -1099,7 +1099,7 @@ def SegSearch(): string
   return search ==# '' ? '' : '%#SimpleLineSearch# ' .. search .. ' '
 enddef
 
-# Read only the current index, size and window ID. Collecting list entries
+# Read only numeric list metadata. Collecting list entries
 # on every cursor move would copy entire compiler logs into the redraw path.
 def SegResults(): string
   if !ConfBool('simpleline_show_results', true)
@@ -1113,12 +1113,26 @@ def SegResults(): string
   if kind !=# '' && kind !=# 'acwrite' && kind !=# 'quickfix'
     return ''
   endif
+  var history = ConfBool('simpleline_show_result_history', false)
+  var hidden = kind !=# 'quickfix' && ConfBool('simpleline_show_hidden_results', false)
   var fields = {idx: 0, size: 0, winid: 0}
+  if history
+    fields.nr = 0
+  endif
   var parts: list<string> = []
   for [label, info] in [['QF', getqflist(fields)], ['LL', getloclist(winid, fields)]]
-    if get(info, 'size', 0) > 0 && info.winid > 0 && (kind !=# 'quickfix' || info.winid == winid)
-      add(parts, printf('%s %d/%d', label, info.idx, info.size))
+    if get(info, 'size', 0) <= 0 || (!hidden && info.winid <= 0)
+        || (kind ==# 'quickfix' && info.winid != winid)
+      continue
     endif
+    var stack = ''
+    if history
+      var last = label ==# 'QF' ? getqflist({nr: '$'}) : getloclist(winid, {nr: '$'})
+      if get(last, 'nr', 0) > 1
+        stack = printf('[%d/%d]', info.nr, last.nr)
+      endif
+    endif
+    add(parts, printf('%s%s %d/%d', label, stack, info.idx, info.size))
   endfor
   return empty(parts) ? '' : '%#SimpleLineResults# ' .. join(parts, ' ') .. ' '
 enddef

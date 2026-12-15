@@ -108,6 +108,8 @@ Set options before Simpleline loads. After changing a visual/runtime option, run
 | `g:simpleline_search_timeout` | `20` | `searchcount()` budget in ms. A pattern that exceeds it is not retried in that buffer. `0` never gives up. |
 | `g:simpleline_show_selections` | `1` | Show the active SimpleMulti selection and count, e.g. `SEL 2/5`. |
 | `g:simpleline_show_results` | `1` | Show the selected index and size of open quickfix and location lists, e.g. `QF 3/20 LL 1/4`. Reads only metadata. |
+| `g:simpleline_show_hidden_results` | `0` | Keep nonempty list counts on file status lines after closing the list window. |
+| `g:simpleline_show_result_history` | `0` | Add the history position when several lists exist. `LL[2/3] 1/4` means entry 1 of 4 in the second of three location lists. |
 | `g:simpleline_show_recording` | `1` | Show `REC @reg` while recording a macro. |
 | `g:simpleline_show_diagnostics` | `1` | Show error/warning counts from coc.nvim, SimpleCC, ALE, or vim-lsp. |
 | `g:simpleline_show_diagnostic_details` | `0` | Add information and hint counts (`I:2 H:4`) when diagnostics are enabled. |
