@@ -1796,6 +1796,8 @@ def SearchMappings(query: string, layer: string)
       if chinese && terms !=# '' && (label ==# '' || label ==# name)
         label = matchstr(terms, '^\S\+')
       endif
+    elseif layer ==# 'n' && !entry.expr && stridx(entry.rhs, '<Cmd>') == 0
+      terms = simplewhichkey#actions#CommandTerms(entry.rhs)
     endif
     var display = label ==# '' || label ==# action ? action : action .. '  ' .. label
     var path = get(scripts, entry.sid, '')

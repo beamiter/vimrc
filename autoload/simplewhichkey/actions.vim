@@ -59,6 +59,8 @@ const TERMS: dict<string> = {
   'simplecopytoggle': '切换自动复制',
   'simplecopypath': '复制文件路径',
   'simplecopylocation': '复制文件位置',
+  'simplecopyquickfix': '复制快速修复列表',
+  'simplecopyloclist': '复制窗口位置列表',
   'simplecomment-toggle-line': '切换行注释',
   'simplecomment-toggle': '切换选区注释 注释选中行',
   'simplecomment-operator': '按动作注释',
@@ -88,6 +90,7 @@ const TERMS: dict<string> = {
   'simplefinder-remote-workspaces': '远程工作区',
   'simplegit-pick-hunk': '搜索改动 变更块 差异预览 改动',
   'simplegit-hunk-next': '下一处改动',
+  'simplegit-hunk-list': '列出文件变更块',
   'simplegit-hunk-prev': '上一处改动',
   'simplegit-hunk-preview': '预览当前改动',
   'simplegit-selected-lines-preview': '预览选中行差异',
@@ -121,6 +124,7 @@ const TERMS: dict<string> = {
   'simplemarkdown-preview-refresh': '刷新文档预览',
   'simplemarkdown-preview-help': '查看预览帮助',
   'simplemarkdown-pick-task': '查找待办任务',
+  'simplemarkdown-task-list': '列出未完成任务',
   'simplemarkdown-next-task': '下一个未完成任务 下一项待办',
   'simplemarkdown-prev-task': '上一个未完成任务 上一项待办',
   'simplemarkdown-toggle-task': '切换任务完成状态',
@@ -134,6 +138,8 @@ const TERMS: dict<string> = {
   'simpleminimap-toggle-pin': '切换小地图固定状态',
   'simpleminimap-refresh': '刷新小地图',
   'simpleminimap-refresh-all': '刷新全部小地图',
+  'simpleminimap-next-marker': '下一个小地图标记',
+  'simpleminimap-prev-marker': '上一个小地图标记',
   'simpleminimap-style': '设置小地图样式',
   'simpleminimap-health': '检查小地图状态',
   'simpleminimap-log': '查看小地图日志',
@@ -142,9 +148,13 @@ const TERMS: dict<string> = {
   'simplemotion-up': '向上跳转',
   'simplemotion-down': '向下跳转',
   'simplemotion-selections': '跳转选区 选区标签',
+  'simplemotion-quickfix': '跳转可见快速修复项',
+  'simplemotion-locations': '跳转可见位置列表项',
   'simplemulti-next': '选择下一个匹配',
   'simplemulti-all': '选择全部匹配 多光标 多选',
   'simplemulti-lines': '选择选区所在行 按行多选',
+  'simplemulti-loclist': '将多选区导出到位置列表',
+  'simplemulti-from-loclist': '从位置列表恢复多选区',
   'simplemulti-unique': '选区去重 保留首个选区',
   'simplemulti-search': '选择搜索结果 正则多选',
   'simplemulti-skip': '跳过匹配',
@@ -172,6 +182,7 @@ const TERMS: dict<string> = {
   'simpleremote-buffers': '远程缓冲区 远程文件状态',
   'simplestartify-open': '启动页',
   'simplestartify-projects': '最近项目 切换项目',
+  'simplestartify-project-files': '跨项目查找最近文件',
   'simplestartify-forget': '移除最近文件记录',
   'simplestartify-refresh': '刷新启动页',
   'simplestartify-help': '查看启动页帮助',
@@ -183,6 +194,7 @@ const TERMS: dict<string> = {
   'simpleterminal-next': '下一个终端',
   'simpleterminal-prev': '上一个终端',
   'simpletree-toggle': '切换文件树',
+  'simpletree-mark-quickfix': '标记快速修复列表中的文件',
   'simpletree-pick-bookmark': '搜索书签',
   'simpletreesitter-pick-symbol': '查找文档符号 语法树符号',
   'simpletreesitter-outline-toggle': '语法树大纲',
@@ -194,6 +206,35 @@ const TERMS: dict<string> = {
   'simpletreesitter-prev-symbol': '上一个符号',
   'simplewhichkey-toggle': '切换按键提示',
 }
+
+# Only an exact, existing shortcut gets an alias. There is no command
+# registration or execution here and no matching of mappings with arguments.
+const COMMAND_TERMS = {
+  QFHistory: '快速修复列表历史',
+  LLHistory: '窗口位置列表历史',
+  QFFilter: '按正则筛选快速修复列表',
+  LLFilter: '按正则筛选位置列表',
+  QFFiles: '快速修复列表每文件一项',
+  LLFiles: '位置列表每文件一项',
+  QFToLL: '将快速修复列表复制到位置列表',
+  LLToQF: '将位置列表复制到快速修复列表',
+  QFNew: '查看新增快速修复项',
+  LLNew: '查看新增位置列表项',
+  QFSource: '返回快速修复列表来源',
+  LLSource: '返回位置列表来源',
+  SimpleCCProjectDiagnostics: '列出当前项目诊断',
+  SimpleMotionQuickfix: TERMS['simplemotion-quickfix'],
+  SimpleMotionLocations: TERMS['simplemotion-locations'],
+  SimpleMinimapNextMarker: TERMS['simpleminimap-next-marker'],
+  SimpleMinimapPrevMarker: TERMS['simpleminimap-prev-marker'],
+  SimplePreviewCopyLog: '复制预览日志',
+  TsHlSymbols: '列出语法树符号',
+  PlugRetry: '重试失败的插件安装或更新',
+}
+
+export def CommandTerms(rhs: string): string
+  return get(COMMAND_TERMS, matchstr(rhs, '^<Cmd>\zs\u\w*\ze<CR>$'), '')
+enddef
 
 # These mappings share names with Normal actions, but a range applies to
 # every touched hunk, including lines outside the selected text.

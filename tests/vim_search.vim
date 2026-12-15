@@ -127,6 +127,14 @@ try
   call s:Choose('simplecc-definition')
   call assert_equal('direct', g:ran[-1])
   call assert_equal(6, len(g:ran))
+  command! -bang -nargs=? QFNew let g:result_action = 'QFNew' .. '<bang>' .. <q-args>
+  nnoremap <leader>qn <Cmd>QFNew<CR>
+  nnoremap <leader>qb <Cmd>QFNew!<CR>
+  nnoremap <leader>qa <Cmd>QFNew 1<CR>
+  call s:Choose('查看新增快速修复项')
+  call assert_equal('QFNew', g:result_action)
+  call assert_equal('列出语法树符号', simplewhichkey#actions#CommandTerms('<Cmd>TsHlSymbols<CR>'))
+  call assert_equal('', simplewhichkey#actions#CommandTerms('<Cmd>TsHlSymbols class<CR>'))
   " Ambiguous command aliases must not be assigned to an arbitrary key.
   nnoremap <Plug>(simplecc-references) <Cmd>TestDefinition<CR>
   SimpleWhichKeySearch 跳转到定义
