@@ -553,13 +553,21 @@ def CharsetEncoding(charset: string): string
   }, tolower(charset), '')
 enddef
 
-def ApplyConfigs(buf: number, configs: list<dict<any>>, path: string)
+def ApplyConfigs(buf: number, configs: list<dict<any>>, path: string, only_changed: bool = false)
   if !bufexists(buf)
     return
   endif
   var trace: list<dict<any>> = []
   var properties = Effective(configs, path, trace)
   var sources = mapnew(configs, (_, config) => config.path)
+  # A save may move an assignment to a different line without changing its
+  # meaning. Refresh Explain even then, but leave local overrides intact for
+  # unrelated globs, nested roots and values overridden by nearer files.
+  if only_changed && properties ==# getbufvar(buf, 'simpleeditorconfig', v:null)
+    setbufvar(buf, 'simpleeditorconfig_sources', sources)
+    setbufvar(buf, 'simpleeditorconfig_trace', trace)
+    return
+  endif
   RestoreBaseline(buf)
   var configured_tab_width = Positive(get(properties, 'tab_width', ''))
   var indent_value = tolower(get(properties, 'indent_size', ''))
@@ -1158,7 +1166,7 @@ def ApplyRemote(buf: number, path: string, token: number)
   Collect(buf, path, RemoteDirs(path, root), scope, token)
 enddef
 
-export def Apply(buf: number = bufnr())
+export def Apply(buf: number = bufnr(), only_changed: bool = false)
   if !bufexists(buf)
     return
   endif
@@ -1202,7 +1210,7 @@ export def Apply(buf: number = bufnr())
   endif
   var path = resolve(fnamemodify(name, ':p'))
   var configs = LocalConfigs(path, ProjectionRoot(path))
-  ApplyConfigs(buf, configs, path)
+  ApplyConfigs(buf, configs, path, only_changed)
 enddef
 
 # :SimpleEditorConfigReload — the user asking for a fresh read, so the cached
@@ -1271,7 +1279,7 @@ def RefreshLoaded(root: string = '')
         || info.name =~# '^\a[[:alnum:]+.-]*://' || !UnderRoot(resolve(info.name), root))
       continue
     endif
-    Apply(info.bufnr)
+    Apply(info.bufnr, !empty(root))
   endfor
 enddef
 

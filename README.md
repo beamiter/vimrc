@@ -14,7 +14,9 @@ no network reads. Use `:SimpleEditorConfigReload` to read changes on disk.
 The optional mapping target is `<Plug>(simpleeditorconfig-explain)`.
 
 Saving a local `.editorconfig` refreshes settings for loaded files below
-its directory. After an external change, run `:SimpleEditorConfigReloadAll`
+its directory. Files with unchanged effective properties keep local overrides,
+including files under a nested `root = true`. Assignment line numbers in
+`:SimpleEditorConfigExplain` still update. Run `:SimpleEditorConfigReloadAll`
 to reapply local and remote settings without reloading buffer text.
 
 ## SimpleRemote workspaces

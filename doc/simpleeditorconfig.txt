@@ -16,8 +16,10 @@ simpleeditorconfig#Trace([property])
 :SimpleEditorConfigReloadAll
         Clear both caches and reapply settings to loaded named buffers.
         Saving a local .editorconfig automatically refreshes local buffers
-        under its directory, including hidden buffers. Neither operation
-        reloads file contents or discards unsaved edits.
+        under its directory, including hidden buffers. Automatic refresh
+        preserves local overrides when effective properties are unchanged.
+        Explicit reload reapplies settings even in that case. Both preserve
+        unsaved buffer text.
 
 :SimpleEditorConfigReload   Re-read configuration for the current buffer.
                             Cached local and remote .editorconfig answers are
