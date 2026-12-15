@@ -1661,6 +1661,11 @@ impl LspClient {
             "completion": caps.completion_provider.is_some(),
             "definition": provides(&caps.definition_provider),
             "references": provides(&caps.references_provider),
+            "document_highlight": provides(&caps.document_highlight_provider),
+            "linked_editing": !matches!(
+                caps.linked_editing_range_provider,
+                None | Some(lsp_types::LinkedEditingRangeServerCapabilities::Simple(false))
+            ),
             "hover": match caps.hover_provider {
                 Some(lsp_types::HoverProviderCapability::Simple(on)) => on,
                 Some(lsp_types::HoverProviderCapability::Options(_)) => true,

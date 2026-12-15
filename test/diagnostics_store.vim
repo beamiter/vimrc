@@ -207,6 +207,25 @@ let s:many = map(range(300), {_, n -> s:Diag(0, 1, 'row ' .. n)})
 call s:Publish({'uri': s:file, 'server': 'snapshot', 'items': s:many})
 call assert_equal(300, simplecc#DiagnosticSnapshot().total)
 call assert_equal(256, len(simplecc#DiagnosticSnapshot().items))
+" Motion targets look through the report limit and deduplicate *after*
+" filtering. A half-surrogate or a stale offset must not become a jump.
+call setline(2, '中😀here')
+let s:late = extend(s:Diag(1, 2, 'below cutoff'), {'character': 3})
+let s:many += [s:late, extend(copy(s:late), {'severity': 1}),
+      \ extend(copy(s:late), {'character': 2}), extend(copy(s:late), {'character': 99})]
+call s:Publish({'uri': s:file, 'server': 'snapshot', 'items': s:many})
+let s:visible = [{'line': 2, 'column': 8}]
+call assert_equal(s:visible, simplecc#DiagnosticLocations(0, [2]))
+call assert_equal(s:visible, simplecc#DiagnosticLocations(bufnr(), [2], 'error'))
+call assert_equal(s:visible, simplecc#DiagnosticLocations(0, [1, 2], 'warning'))
+call assert_equal([], simplecc#DiagnosticLocations(0, [1], 'warning'))
+call assert_equal([], simplecc#DiagnosticLocations(-1, [2]))
+call assert_equal([], simplecc#DiagnosticLocations(0, [2], 'unknown'))
+let g:simplecc_diag_sources = ['other']
+call assert_equal([], simplecc#DiagnosticLocations(0, [2]))
+let g:simplecc_diag_sources = []
+call assert_equal(s:before_qf, getqflist({'id': 0, 'changedtick': 0}))
+call assert_equal(s:before_loc, getloclist(0, {'id': 0, 'changedtick': 0}))
 " A malformed cached diagnostic must not break a read-only consumer, even
 " when an older publisher supplied invalid position/message types.
 try

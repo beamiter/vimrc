@@ -668,6 +668,15 @@ simplecc#DiagnosticSnapshot([{bufnr}])
         Repeated reads reuse one bounded snapshot until text, source filtering,
         buffer identity or diagnostic publication changes. Results are copies.
 
+                                           *simplecc#DiagnosticLocations()*
+simplecc#DiagnosticLocations({bufnr}, {lines} [, {severity}])
+        Return distinct {line, column} positions on the requested one-based
+        line numbers in a loaded buffer (0 for current). Columns are one-based
+        byte offsets. Use all, error, warning, info or hint. The source filter
+        applies. This read-only query includes locations beyond the first 256
+        messages in the report, skips invalid UTF-16 offsets and never loads
+        a buffer. Use :SimpleMotionDiagnostics to label matching positions.
+
                                        *SimpleCCDiagnosticsChanged*
 User SimpleCCDiagnosticsChanged
         Fired after diagnostic rendering/cache updates, including clearing a

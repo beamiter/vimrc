@@ -1,6 +1,11 @@
 " Exercise the real request and late-reply handlers without requiring a
 " sibling checkout or a language server. pyright_selections.vim tests both.
 set nocompatible encoding=utf-8 hidden nomore noswapfile
+" In Ex mode Vim 9.1 can report 'ce' even during a :normal! selection.
+" Leave Ex mode so the reply handler sees the interactive selection mode.
+if mode(1) ==# 'ce'
+  visual
+endif
 let s:root = fnamemodify(resolve(expand('<sfile>:p')), ':h:h')
 execute 'set rtp^=' .. fnameescape(s:root)
 let g:simplecc_auto_start = 0
@@ -38,6 +43,18 @@ try
   call s:Call('OnBackendEvent', {'type':'initialized'})
   execute 'edit ' .. fnameescape(s:dir .. '/sample.rs')
   setlocal filetype=rust
+  call assert_false(simplecc#WorkbenchSupports('linked_editing'))
+  let s:server = {'type': 'serverStatus', 'server': 'test', 'status': 'running', 'filetypes': ['rust']}
+  call s:Call('OnBackendEvent', s:server)
+  call assert_true(simplecc#WorkbenchSupports('linked_editing'), 'old daemon fallback')
+  let s:server.capabilities = {'linked_editing': v:false, 'document_highlight': v:true}
+  call s:Call('OnBackendEvent', s:server)
+  call assert_false(simplecc#WorkbenchSupports('linked_editing'))
+  call assert_true(simplecc#WorkbenchSupports('document_highlight'))
+  let s:server.capabilities = {'linked_editing': v:true, 'document_highlight': v:false}
+  call s:Call('OnBackendEvent', s:server)
+  call assert_true(simplecc#WorkbenchSupports('linked_editing'))
+  call assert_false(simplecc#WorkbenchSupports('document_highlight'))
   call setline(1, ['中😀alpha', 'alpha = 2', 'other'])
   call cursor(1, 9)
   call setqflist([{'lnum': 3, 'text': 'existing'}])
@@ -107,6 +124,7 @@ try
   for s:keys in ["\<C-v>", 'gh', 'gH']
     let s:id = s:Request()
     execute 'normal! ' .. s:keys
+    call assert_true(index(["\<C-v>", 's', 'S'], mode(1)) >= 0, mode(1))
     call s:Reply(s:id, s:hits)
     execute "normal! \<Esc>"
     call assert_equal([], g:ranges, s:keys)

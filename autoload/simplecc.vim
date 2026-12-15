@@ -3619,6 +3619,53 @@ def DiagnosticSeverity(value: string): number
   return get(severities, name, -1)
 enddef
 
+# Motions need positions on the visible lines, including those below the
+# bounded report snapshot. Filter before converting columns or copying text.
+export def DiagnosticLocations(buffer: number, lines: list<number>, severity: string = ''): list<dict<number>>
+  var bnr = buffer == 0 ? bufnr() : buffer
+  var wanted = DiagnosticSeverity(severity)
+  if bnr <= 0 || !bufloaded(bnr) || empty(lines) || wanted < 0
+    return []
+  endif
+  var visible: dict<bool> = {}
+  for lnum in lines
+    visible[lnum] = true
+  endfor
+  var items: list<dict<any>>
+  try
+    items = AllDiagnostics(BufDiagKey(bnr))
+  catch
+    return []
+  endtry
+  var locations: list<dict<number>> = []
+  var seen: dict<bool> = {}
+  for item in items
+    var row = get(item, 'line', 0)
+    var character = get(item, 'character', 0)
+    var level = get(item, 'severity', 3)
+    if type(row) != v:t_number || row < 0 || !has_key(visible, row + 1)
+        || type(character) != v:t_number || character < 0
+        || type(level) != v:t_number || (wanted != 0 && level != wanted)
+      continue
+    endif
+    var key = $'{row}:{character}'
+    if has_key(seen, key)
+      continue
+    endif
+    seen[key] = true
+    var text = getbufline(bnr, row + 1)
+    if empty(text)
+      continue
+    endif
+    var start = Utf16ToByteOffset(text[0], character)
+    # Reject stale offsets beyond the line and positions inside a surrogate.
+    if ByteOffsetToUtf16(text[0], start) == character
+      add(locations, {line: row + 1, column: start + 1})
+    endif
+  endfor
+  return locations
+enddef
+
 def DiagnosticType(severity: number): string
   return severity == 1 ? 'E' : severity == 2 ? 'W' : severity == 4 ? 'H' : 'I'
 enddef
@@ -8292,7 +8339,7 @@ export def WorkbenchSupports(feature: string): bool
   if feature ==# 'clear_highlights'
     return s_dochighlight_bufnr == bufnr() && bufexists(s_dochighlight_bufnr)
   endif
-  if index(['document_highlight', 'diagnostics'], feature) < 0
+  if index(['document_highlight', 'linked_editing', 'diagnostics'], feature) < 0
     return false
   endif
   return s_initialized && ServerSupports(feature, BufFt())

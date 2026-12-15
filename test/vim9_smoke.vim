@@ -249,9 +249,18 @@ call assert_equal(['[Hint] (no diagnostic message)'],
 call popup_close(s:new_popups[0])
 call cursor(2, 6)
 
+function! s:WaitForDefinition() abort
+  " Both replies leave the unrelated split. Wait for the actual transition
+  " instead of assuming a fake server always runs within a quarter second.
+  let started = reltime()
+  while win_getid() == s:other_winid && reltimefloat(reltime(started)) < 3.0
+    sleep 10m
+  endwhile
+endfunction
+
 call simplecc#Definition()
 call win_gotoid(s:other_winid)
-sleep 250m
+call s:WaitForDefinition()
 
 let s:list_winid = win_getid()
 call assert_equal(1, get(getwininfo(s:list_winid), 0, {})->get('loclist', 0))
@@ -271,7 +280,7 @@ call assert_equal([2, 6], [line('.'), col('.')])
 call cursor(1, 3)
 call simplecc#Definition()
 call win_gotoid(s:other_winid)
-sleep 250m
+call s:WaitForDefinition()
 call assert_equal(s:source_winid, win_getid())
 call assert_equal(s:source_file, expand('%:p'))
 call assert_equal([3, 2], [line('.'), col('.')])

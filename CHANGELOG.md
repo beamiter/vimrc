@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 新增 `simplecc#DiagnosticLocations()`，按可见行号和严重程度筛选可跳转的位置，不受报告前 256 条的限制。
+- 工作台可按当前语言服务器实际声明的能力显示联动编辑和文档高亮。
 - 新增 `:SimpleCCLinkedEdit`，可将语言服务器返回的联动编辑范围交给 SimpleMulti。
 - 新增 `:SimpleCCSelectReferences [all|read|write]`，用语言服务器的
   documentHighlight 选中当前缓冲区的同名引用，交给 SimpleMulti 复核和编辑。

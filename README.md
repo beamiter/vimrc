@@ -350,6 +350,11 @@ available with older daemons.
 | <code>:SimpleCCJuliaActivate [dir]</code> | Activate a Julia environment |
 | <code>:SimpleCCJuliaRefresh</code> | Refresh LanguageServer.jl caches |
 
+With SimpleMotion installed, `:SimpleMotionDiagnostics error` labels visible
+errors across the tab. `simplecc#DiagnosticLocations()` filters by visible
+lines before converting UTF-16 positions, including matches beyond the first
+256 diagnostics in a report.
+
 `:SimpleCCDiagnostics` opens a location list owned by the current split.
 `:SimpleCCDiagnostics!` gathers every diagnostic snapshot currently known to
 SimpleCC into the global quickfix list. The optional severity is one of
