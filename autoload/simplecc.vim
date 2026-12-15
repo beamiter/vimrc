@@ -87,6 +87,7 @@ var s_diagnostics: dict<dict<list<dict<any>>>> = {}
 # particular buffer was loaded, at its current changedtick, per server.
 var s_diag_published: dict<dict<list<number>>> = {}
 var s_diag_generation = 0
+var s_diag_path_generation: dict<number> = {}
 # Keep only the most recent bounded view; never retain one entry per buffer.
 var s_diag_snapshot_key: list<any> = []
 var s_diag_snapshot: dict<any> = {items: [], total: 0}
@@ -1664,6 +1665,7 @@ export def OnBufClose(buffer: number = 0)
   if has_key(s_diagnostics, diag_key)
     remove(s_diagnostics, diag_key)
     remove(s_diag_published, diag_key)
+    remove(s_diag_path_generation, diag_key)
     s_diag_generation += 1
   endif
   DisplayDiagnostics(diag_key)
@@ -3422,6 +3424,11 @@ def OnDiagnostics(ev: dict<any>)
   endif
   if changed
     s_diag_generation += 1
+    if empty(by_server)
+      remove(s_diag_path_generation, path)
+    else
+      s_diag_path_generation[path] = s_diag_generation
+    endif
   endif
   DisplayDiagnostics(path, bnr)
 enddef
@@ -3693,9 +3700,14 @@ def DiagnosticRows(buffer: number, lines: list<number>, severity: string,
       continue
     endif
     if entries isnot null_list
+      var data: dict<any> = {character: character}
+      if project
+        data.source = DiagnosticSource(item)
+        data.code = DiagnosticCode(item)
+      endif
       add(entries, {bufnr: bnr, lnum: row + 1, col: columns[key],
         type: DiagnosticType(level), text: DiagnosticText(item),
-        user_data: {character: character}})
+        user_data: data})
     else
       add(locations, {line: row + 1, column: columns[key]})
     endif
@@ -3779,14 +3791,14 @@ export def DiagList(workspace: bool = false, severity_name: string = '')
   PublishDiagnosticList(qf_items, workspace, title, severity_name)
 enddef
 
-export def ProjectDiagnostics(severity: string = '')
+def ProjectDiagnosticRows(severity: string, picker: bool = false): dict<any>
   if !ValidateNavigationSeverity(severity)
-    return
+    return {}
   endif
   if &buftype !=# '' || empty(bufname()) || bufname() =~# '^\a[[:alnum:]+.-]*://'
       || !empty(RemoteWorkspace()) || !empty(get(b:, 'vimrc_remote', {}))
     echo '[SimpleCC] Open a local project file first'
-    return
+    return {}
   endif
   # Never fall back to cwd. Two unrelated projects may share a parent, and
   # a nested checkout or a symlink can cross a project boundary.
@@ -3794,13 +3806,13 @@ export def ProjectDiagnostics(severity: string = '')
   var root = LocalMarkerRoot(expand('%:p:h'), true, roots)
   if empty(root) || root ==# fnamemodify(root, ':h')
     echo '[SimpleCC] No local project root marker found'
-    return
+    return {}
   endif
   var canonical = resolve(root)
   var source = resolve(expand('%:p'))
   if !UnderPath(source, canonical) || LocalMarkerRoot(fnamemodify(source, ':h'), true, roots) !=# canonical
     echo '[SimpleCC] The current file resolves outside this project'
-    return
+    return {}
   endif
   var items: list<dict<any>> = []
   for info in getbufinfo({bufloaded: 1, buflisted: 1})
@@ -3818,16 +3830,64 @@ export def ProjectDiagnostics(severity: string = '')
     DiagnosticRows(info.bufnr, [], severity, rows, true)
     for row in rows
       row.filename = info.name
+      if picker
+        row.changedtick = info.changedtick
+        row.publication = s_diag_path_generation[info.name]
+      endif
       add(items, row)
     endfor
   endfor
   if empty(items)
     echo '[SimpleCC] No matching up-to-date diagnostics in loaded project files'
+    return {}
+  endif
+  return {root: root, items: items}
+enddef
+
+export def ProjectDiagnostics(severity: string = '')
+  var results = ProjectDiagnosticRows(severity)
+  if empty(results)
     return
   endif
-  var title = printf('SimpleCC project diagnostics (%s, %s)', fnamemodify(root, ':~'),
+  var title = printf('SimpleCC project diagnostics (%s, %s)', fnamemodify(results.root, ':~'),
     empty(severity) ? 'all' : tolower(severity))
-  PublishDiagnosticList(items, true, title, severity)
+  PublishDiagnosticList(results.items, true, title, severity)
+enddef
+
+# A server can withdraw its results without editing the buffer. Compare
+# the publication for this file only, including on a resumed or marked row.
+def DiagnosticStillCurrent(row: dict<any>): bool
+  return bufloaded(row.bufnr) && buflisted(row.bufnr) && empty(RemoteWorkspace())
+    && empty(getbufvar(row.bufnr, 'vimrc_remote', {}))
+    && getbufvar(row.bufnr, '&buftype') ==# ''
+    && getbufvar(row.bufnr, 'changedtick') == row.changedtick
+    && fnamemodify(bufname(row.bufnr), ':p') ==# row.filename
+    && get(s_diag_path_generation, row.filename, -1) == row.publication
+    && DiagSources() ==# row.sources
+enddef
+
+export def PickDiagnostics(query: string = '')
+  if !get(g:, 'simplefinder_pick_validate', 0)
+      || (exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick'))
+    echo '[SimpleCC] Update SimpleFinder for validated pickers or use :SimpleCCProjectDiagnostics'
+    return
+  endif
+  var results = ProjectDiagnosticRows('', true)
+  if empty(results)
+    return
+  endif
+  var sources = DiagSources()
+  var levels = {E: 'error', W: 'warning', I: 'info', H: 'hint'}
+  var prefix = strlen(results.root) + 1
+  for row in sort(results.items, CompareDiagnosticQf)
+    row.sources = sources
+    var fields = [levels[row.type], row.user_data.source, row.user_data.code,
+      printf('%s:%d:%d', strpart(row.filename, prefix), row.lnum, row.col),
+      strcharpart(row.text, 0, 2048)]
+    row.display = strtrans(join(filter(fields, (_, value) => !empty(value)), '  '))
+  endfor
+  simplefinder#Pick({title: 'Project diagnostics', query: query, items: results.items,
+    Validate: DiagnosticStillCurrent})
 enddef
 
 def PublishDiagnosticList(qf_items: list<dict<any>>, workspace: bool, title: string, severity_name: string)

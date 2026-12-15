@@ -24,6 +24,10 @@ vim-pyright:
 workbench:
 	SIMPLECC_TEST_WORKBENCH=1 python3 ../simplemulti/tests/with_tty.py test/pyright_selections.vim
 
+.PHONY: vim-finder
+vim-finder:
+	SIMPLECC_TEST_FINDER=1 vim -Nu NONE -n -i NONE -es -S test/diagnostic_picker.vim
+
 vim-test:
 	vim -Nu NONE -n -i NONE -es -S test/file_rename.vim
 	vim -Nu NONE -n -i NONE -es -S test/vim9_smoke.vim
@@ -32,6 +36,7 @@ vim-test:
 	vim -Nu NONE -n -i NONE -es -S test/completion_items.vim
 	vim -Nu NONE -n -i NONE -es -S test/diagnostics_store.vim
 	vim -Nu NONE -n -i NONE -es -S test/project_diagnostics.vim
+	vim -Nu NONE -n -i NONE -es -S test/diagnostic_picker.vim
 	vim -Nu NONE -n -i NONE -es -S test/daemon_restart.vim
 	vim -Nu NONE -n -i NONE -es -S test/stale_props.vim
 	vim -Nu NONE -n -i NONE -es -S test/range_requests.vim

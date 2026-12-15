@@ -344,6 +344,7 @@ available with older daemons.
 | --- | --- |
 | <code>:SimpleCCDiagnostics[!] [severity]</code> | List current-buffer diagnostics; use `!` for the workspace and optionally filter one severity |
 | <code>:SimpleCCProjectDiagnostics [severity]</code> | Collect fresh diagnostics from loaded files in the current local project into quickfix |
+| <code>:SimpleCCPickDiagnostics [query]</code> | Search those diagnostics by severity, source, code, path or message with SimpleFinder |
 | <code>:SimpleCCDiag</code> | Show all visible diagnostics on the current line, including source and code |
 | <code>:SimpleCCNextDiag [severity]</code> | Jump to the next diagnostic, optionally filtering one severity |
 | <code>:SimpleCCPrevDiag [severity]</code> | Jump to the previous diagnostic, optionally filtering one severity |
@@ -364,6 +365,13 @@ publication against the current buffer and its edit counter, skips nested
 projects and symlinks that leave the project, and requests no new diagnostics.
 If the file has no project marker, a remote workspace is active or there
 are no matching messages, the previous quickfix list stays selected.
+
+`:SimpleCCPickDiagnostics Ruff F401` searches the same cache using
+SimpleFinder. Press Enter to jump, Ctrl-Q to export the
+selection to quickfix or Ctrl-L to export it to the location list. Searching
+and jumping leave both lists alone. If a file changes or its server withdraws
+diagnostics, open a fresh picker. This also applies after `:SimpleFinderResume`.
+The picker requires SimpleFinder with row validation and has no default key.
 
 `:SimpleCCDiagnostics` opens a location list owned by the current split.
 `:SimpleCCDiagnostics!` gathers every diagnostic snapshot currently known to

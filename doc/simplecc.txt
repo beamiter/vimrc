@@ -271,6 +271,15 @@ Diagnostics and Julia ~
         jsconfig.json for all filetypes. Nested projects and symlink escapes
         are excluded. No marker, no matches or an active remote workspace
         leaves quickfix untouched. No language server request is made.
+*:SimpleCCPickDiagnostics* [query]
+        Search the same project cache in SimpleFinder. For example >
+            :SimpleCCPickDiagnostics Ruff F401
+<       Rows include severity, source, code, relative path, position and
+        up to 2048 characters of the message. Enter jumps, CTRL-Q exports
+        to quickfix and CTRL-L to a location list. A changed buffer or
+        replaced diagnostic set invalidates its rows even after a resume.
+        Requires SimpleFinder with picker validation. Map
+        <Plug>(simplecc-pick-diagnostics) to open it without a query.
 *:SimpleCCDiag*                 Show every visible diagnostic on the current
                                 line, including its source and string/integer
                                 code. Multiple entries are ordered by severity
