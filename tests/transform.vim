@@ -4,7 +4,9 @@ set nocompatible encoding=utf-8 hidden nomore ignorecase nomagic
 const ROOT = fnamemodify(resolve(expand('<sfile>:p')), ':h:h')
 execute 'set runtimepath^=' .. fnameescape(ROOT)
 runtime plugin/simplemulti.vim
-assert_equal(['swapcase'], getcompletion('SimpleMultiTransform s', 'cmdline'))
+assert_equal(['sort', 'swapcase'], sort(getcompletion('SimpleMultiTransform s', 'cmdline')))
+assert_equal(['reverse'], getcompletion('SimpleMultiTransform rev', 'cmdline'))
+assert_equal(['sort'], simplemulti#CompleteTransform('sort', '', 0))
 
 setreg('"', 'keep')
 @/ = 'original'
@@ -24,6 +26,35 @@ for [choice, wanted] in [
   silent undo
   doautocmd <nomodeline> TextChanged
   assert_equal(lines, getline(1, '$'))
+endfor
+
+# Slots retain their separators and indentation. Sorting is case-sensitive
+# even under 'ignorecase'. Reversing moves whole values across line breaks.
+var slots = ['猫, z; ABC', '    a, z']
+setline(1, slots)
+&l:undolevels = &l:undolevels
+for [choice, wanted] in [
+    ['sort', ['ABC, a; z', '    z, 猫']],
+    ['reverse', ['z, a; ABC', '    z, 猫']]]
+  cursor(2, 5)
+  :1,2SimpleMultiSearch \m[^ ,;]\+
+  execute 'SimpleMultiTransform ' .. choice
+  assert_equal(wanted, getline(1, 2), choice)
+  assert_equal({}, simplemulti#Summary())
+  assert_equal('keep', getreg('"'))
+  assert_equal('original', @/)
+  if choice ==# 'sort'
+    :1,2SimpleMultiSearch \m[^ ,;]\+
+    var sorted = simplemulti#SelectionSnapshot()
+    var before = b:changedtick
+    assert_false(simplemulti#Transform('sort'))
+    assert_equal(before, b:changedtick)
+    assert_equal(sorted, simplemulti#SelectionSnapshot())
+    SimpleMultiClear
+  endif
+  silent undo
+  doautocmd <nomodeline> TextChanged
+  assert_equal(slots, getline(1, 2))
 endfor
 
 # Byte width can change while several ranges on the same line are replaced.

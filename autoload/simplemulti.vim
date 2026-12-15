@@ -1151,7 +1151,7 @@ export def FromLoclist(): bool
 enddef
 
 export def CompleteTransform(lead: string, _line: string, _pos: number): list<string>
-  return filter(['upper', 'lower', 'swapcase'], (_, name) => stridx(name, lead) == 0)
+  return filter(['upper', 'lower', 'swapcase', 'sort', 'reverse'], (_, name) => stridx(name, lead) == 0)
 enddef
 
 def SwapCase(match: list<string>): string
@@ -1169,25 +1169,28 @@ export def Transform(kind: string): bool
     echo '[SimpleMulti] Transform requires text selections'
     return false
   endif
-  var changed = false
-  for i in range(len(values))
-    var text = values[i]
-    if kind ==# 'upper'
-      values[i] = toupper(text)
-    elseif kind ==# 'lower'
-      values[i] = tolower(text)
-    elseif kind ==# 'swapcase'
-      values[i] = substitute(text, '\m.', SwapCase, 'g')
-    else
-      echo '[SimpleMulti] Choose upper, lower or swapcase'
-      return false
-    endif
-    changed = changed || values[i] !=# text
-  endfor
-  if changed
-    Apply(state, 'replace', values)
+  # Apply consumes values in file order. Reorder only the text so that
+  # delimiters, indentation and gaps stay in place even as widths change.
+  var result: list<string>
+  if kind ==# 'sort'
+    result = sort(copy(values))
+  elseif kind ==# 'reverse'
+    result = reverse(copy(values))
+  elseif kind ==# 'upper'
+    result = mapnew(values, (_, text) => toupper(text))
+  elseif kind ==# 'lower'
+    result = mapnew(values, (_, text) => tolower(text))
+  elseif kind ==# 'swapcase'
+    result = mapnew(values, (_, text) => substitute(text, '\m.', SwapCase, 'g'))
+  else
+    echo '[SimpleMulti] Choose upper, lower, swapcase, sort or reverse'
+    return false
   endif
-  return changed
+  if result ==# values
+    return false
+  endif
+  Apply(state, 'replace', result)
+  return true
 enddef
 
 export def Yank(name: string = '')

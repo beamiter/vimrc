@@ -81,8 +81,14 @@ A stale entry, a duplicate or a missing metadata field stops the whole
 import and leaves the current selections untouched. Only text selections
 can be exported. For vertical cursors, use `:SimpleMultiLines` first.
 
-`:SimpleMultiTransform` accepts `upper`, `lower` or `swapcase`. It edits all
-selected text in one undo step and preserves your registers. A conversion
+`:SimpleMultiTransform` accepts `upper`, `lower`, `swapcase`, `sort` or
+`reverse`. To alphabetize identifiers in a list such as `pear, fig, apple`,
+select them with `:.SimpleMultiSearch \k\+` and run
+`:SimpleMultiTransform sort`. The result is `apple, fig, pear`. Sorting uses
+case-sensitive byte order. `reverse` swaps the order of whole values.
+Both commands fill the selected positions in file order, leaving commas,
+indentation and other unselected text in place, even across lines. Every
+transform uses one undo step and preserves your registers. A conversion
 that changes nothing keeps the selection active.
 
 ### More editing operations

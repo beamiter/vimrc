@@ -121,9 +121,16 @@ keys. Example for copying distinct matching lines to register a >
     <Plug>(simplemulti-from-loclist) have no default key.
 
                                                   *:SimpleMultiTransform*
-:SimpleMultiTransform {upper|lower|swapcase}
-    Change the case of all selected text using Vim's toupper() and
-    tolower() in a single undo step. Tab completes available operations.
+:SimpleMultiTransform {upper|lower|swapcase|sort|reverse}
+    Change case using Vim's toupper() and tolower(), or reorder whole
+    selections in file order. Use sort for case-sensitive byte order.
+    Use reverse to put the last value first, the first last and so on.
+    Both preserve duplicates and all text between selections, including
+    line breaks. For example, sort identifiers on the current line with >
+        :.SimpleMultiSearch \k\+
+        :SimpleMultiTransform sort
+<
+    Tab completes operations. One undo restores all changed selections.
     A successful edit clears the selections. Unchanged text, insertion
     cursors and read-only buffers leave the selections intact.
 
