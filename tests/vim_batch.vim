@@ -230,6 +230,70 @@ assert_false(exists('g:simpleplug_batch_optout_loaded'),
   'g:simpleplug_activate_on_install = 0 still activated the plugin')
 g:simpleplug_activate_on_install = 1
 
+# Activation must use the same dependency order as a normal startup, even
+# when declarations and daemon result rows put the consumer first.
+var consumer_dir = home .. '/batch-consumer'
+var library_dir = home .. '/batch-library'
+g:simpleplug_batch_order = []
+PlantTemplate(consumer_dir, ["call add(g:simpleplug_batch_order, 'consumer')"])
+PlantTemplate(library_dir, ["call add(g:simpleplug_batch_order, 'library')"])
+simpleplug#Begin(home)
+simpleplug#Plug('local/batch-consumer', {dir: consumer_dir, dependencies: ['local/batch-library']})
+simpleplug#Plug('local/batch-library', {dir: library_dir, as: 'library', on: 'BatchLibrary'})
+simpleplug#End()
+PlugInstall!
+assert_equal(['library', 'consumer'], g:simpleplug_batch_order)
+var installed_paths = split(&runtimepath, ',')
+assert_true(index(installed_paths, library_dir) >= 0)
+assert_true(index(installed_paths, library_dir) < index(installed_paths, consumer_dir))
+
+# A failed install must not partially activate its eager dependants.
+var blocked_dir = home .. '/batch-blocked'
+PlantTemplate(blocked_dir, ['let g:blocked_loaded = 1'])
+simpleplug#Begin(home)
+simpleplug#Plug('local/batch-blocked', {dir: blocked_dir, dependencies: ['batch-failing']})
+simpleplug#Plug('local/batch-failing', {dir: home .. '/batch-failing'})
+simpleplug#End()
+PlugInstall!
+assert_false(exists('g:blocked_loaded'))
+assert_equal(-1, index(split(&runtimepath, ','), blocked_dir))
+assert_match('unavailable dependencies: batch-failing', execute('messages'))
+
+# Reloading identical declarations during an install still permits activation.
+simpleplug#Stop()
+$FAKE_PLUG_DELAY_MS = '150'
+var same_dir = home .. '/unchanged'
+PlantTemplate(same_dir, ['let g:unchanged_sourced = 1'])
+simpleplug#Begin(home)
+simpleplug#Plug('local/unchanged', {dir: same_dir})
+simpleplug#End()
+PlugInstall
+simpleplug#Begin(home)
+simpleplug#Plug('local/unchanged', {dir: same_dir})
+simpleplug#End()
+simpleplug#Await(10)
+assert_equal(1, get(g:, 'unchanged_sourced', 0))
+
+# A changed vimrc can reuse an alias with a different checkout while the daemon
+# is busy. A late install must not source its replacement.
+var old_dir = home .. '/old'
+var replacement = home .. '/replacement'
+PlantTemplate(old_dir, ['let g:old_batch_sourced = 1'])
+mkdir(replacement .. '/plugin', 'p')
+writefile(['let g:replacement_sourced = 1'], replacement .. '/plugin/entry.vim')
+simpleplug#Begin(home)
+simpleplug#Plug('local/old', {dir: old_dir, as: 'reused'})
+simpleplug#End()
+PlugInstall
+simpleplug#Begin(home)
+simpleplug#Plug('local/replacement', {dir: replacement, as: 'reused'})
+simpleplug#Await(10)
+$FAKE_PLUG_DELAY_MS = ''
+assert_equal(1, get(simpleplug#LastResult(), 'installed', -1))
+assert_match('plugin registration changed during batch', execute('messages'))
+assert_false(exists('g:replacement_sourced'), 'stale batch activated a different checkout')
+assert_false(exists('g:old_batch_sourced'), 'stale batch sourced a removed plugin')
+
 # ── activation must not be able to void the completion contract ─────────────
 # `on: 'fzf'` is a plausible typo: a lazy trigger has to be a valid user
 # command name, so :command! throws E183 from inside ActivateInstalled. That

@@ -387,7 +387,7 @@ enddef
 #
 # 没有插件声明 dependencies 时每个节点的入度都是 0，结果逐字等于声明顺序——
 # 多一个特性不该改变别人 rtp 里的先后。
-def LoadOrder(): list<dict<any>>
+def LoadOrder(report: bool = true): list<dict<any>>
   var deps_of: dict<list<string>> = {}
   var indegree: dict<number> = {}
   for plug in s_plugins
@@ -395,7 +395,7 @@ def LoadOrder(): list<dict<any>>
     deps_of[plug.name] = []
   endfor
   for plug in s_plugins
-    for dep in DependencyNames(plug, true)
+    for dep in DependencyNames(plug, report)
       add(deps_of[plug.name], dep)
       indegree[dep] += 1
     endfor
@@ -428,10 +428,12 @@ def LoadOrder(): list<dict<any>>
     # 也不该让环里的插件从 rtp 上消失。
     var stuck = mapnew(filter(copy(s_plugins), (_, p) => !get(emitted, p.name, false)),
       (_, p) => p.name)
-    echohl ErrorMsg
-    echom '[SimplePlug] dependency cycle, falling back to declaration order: '
-      .. join(stuck, ', ')
-    echohl None
+    if report
+      echohl ErrorMsg
+      echom '[SimplePlug] dependency cycle, falling back to declaration order: '
+        .. join(stuck, ', ')
+      echohl None
+    endif
     for plug in s_plugins
       if !get(emitted, plug.name, false)
         add(order, plug)
@@ -1620,6 +1622,10 @@ def RunBatch(mode: string, plugs: list<dict<any>>, specs: list<dict<any>>)
   s_ui_finished = 0
   s_ui_start_time = reltime()
   s_update_detail = {}
+  # A vimrc reload can reuse the same alias for another checkout before the
+  # daemon completes. Compare declarations so an unchanged reload still works.
+  var registry = copy(s_plugins)
+  var home = PlugDir()
   InitPlugStates(plugs, 'waiting', '·')
   UIOpen()
   s_cbs[id] = {
@@ -1632,9 +1638,17 @@ def RunBatch(mode: string, plugs: list<dict<any>>, specs: list<dict<any>>)
       # User SimplePlugComplete”，这个承诺不能被第三方插件或用户配置里的一个
       # 异常作废，否则 :PlugInstall! 会悄悄返回一份上一次的结果字典。
       try
-        ActivateInstalled()
-        GenerateHelptags()
-        SaveUpdateDetail()
+        if registry ==# s_plugins && home ==# PlugDir()
+          ActivateInstalled()
+        endif
+        # Activation itself runs third-party scripts that can source a vimrc.
+        if registry ==# s_plugins && home ==# PlugDir()
+          GenerateHelptags()
+          SaveUpdateDetail()
+        else
+          s_update_detail = {}
+          echom '[SimplePlug] plugin registration changed during batch; reload your vimrc to activate'
+        endif
       catch
         Log('post-batch activation failed: ' .. v:exception, 'WarningMsg')
       finally
@@ -1660,13 +1674,22 @@ def ActivateInstalled()
     return
   endif
   var activated = 0
-  for name in s_ui_targets
-    var st = get(s_ui_plug_state, name, {})
-    if get(st, 'action', '') !=# 'installed' || get(s_loaded_plugins, name, false)
+  # Match End(): plan in source order, prepend in reverse order so the
+  # runtimepath and source order agree. Daemon progress can arrive in any order.
+  var registry = s_plugins
+  var eager: list<dict<any>> = []
+  var unavailable: dict<bool> = {}
+  for plug in reverse(LoadOrder(false))
+    if registry isnot s_plugins
+      return
+    endif
+    var name = plug.name
+    if get(s_loaded_plugins, name, false)
       continue
     endif
-    var plug = FindPlugin(name)
-    if plug == {}
+    var st = get(s_ui_plug_state, name, {})
+    unavailable[name] = true
+    if get(st, 'action', '') !=# 'installed'
       continue
     endif
     # 第三方代码在一个不寻常的时刻运行：单个插件失败只记在它自己那一行上，
@@ -1688,15 +1711,55 @@ def ActivateInstalled()
         # End() 当时整个跳过了这个插件（目录还不存在），触发器是第一次装上。
         s_loaded_plugins[name] = false
         SetupLazyLoad(plug, dir)
+        activated += 1
       else
-        s_loaded_plugins[name] = true
-        AddRuntimePath(dir)
-        var failures = SourcePluginScripts(name, dir, 'install')
-        SourceFtdetect(name, dir, 'install')
-        if !empty(failures)
-          st.msg = get(st, 'msg', '') .. ' | activate: ' .. failures[0]
-          s_ui_plug_state[name] = st
+        var blocked = filter(DependencyNames(plug), (_, dep) => get(unavailable, dep, false))
+        if !empty(blocked)
+          st.msg = get(st, 'msg', '') .. ' | waiting for: ' .. join(blocked, ', ')
+          RuntimeIssue(plug, 'not activated; unavailable dependencies: ' .. join(blocked, ', '), true)
+          continue
         endif
+        unavailable[name] = false
+        add(eager, plug)
+      endif
+    catch
+      st.msg = get(st, 'msg', '') .. ' | activate: ' .. v:exception
+      s_ui_plug_state[name] = st
+      Log('activation of ' .. name .. ' failed: ' .. v:exception, 'WarningMsg')
+    endtry
+  endfor
+  for plug in reverse(copy(eager))
+    if registry isnot s_plugins
+      return
+    endif
+    try
+      AddRuntimePath(RuntimeDir(plug))
+    catch
+      unavailable[plug.name] = true
+      s_ui_plug_state[plug.name].msg ..= ' | activate: ' .. v:exception
+    endtry
+  endfor
+  for plug in eager
+    if registry isnot s_plugins
+      return
+    endif
+    var name = plug.name
+    var st = s_ui_plug_state[name]
+    try
+      # A preceding script may have loaded this dependency or retargeted rtp.
+      if unavailable[name] || get(s_loaded_plugins, name, false)
+        continue
+      endif
+      var dir = CheckedRuntimeDir(plug, true)
+      if empty(dir)
+        st.msg = get(st, 'msg', '') .. ' | not activated'
+        continue
+      endif
+      s_loaded_plugins[name] = true
+      var failures = SourcePluginScripts(name, dir, 'install')
+      SourceFtdetect(name, dir, 'install')
+      if !empty(failures)
+        st.msg = get(st, 'msg', '') .. ' | activate: ' .. failures[0]
       endif
       activated += 1
     catch
@@ -1705,7 +1768,7 @@ def ActivateInstalled()
       Log('activation of ' .. name .. ' failed: ' .. v:exception, 'WarningMsg')
     endtry
   endfor
-  if activated > 0
+  if activated > 0 && registry is s_plugins
     # 已经打开的 buffer 也该认出新插件带来的 filetype。
     silent! doautoall filetypedetect BufRead
   endif

@@ -573,7 +573,14 @@ filetype the plugin introduces takes effect immediately. A plugin declared
 with `for`, `on` or `event` only gets its triggers armed — it stays unloaded
 until one of them fires, as usual, unless something eager depends on it (see
 |simpleplug-lazy-deps|). A plugin whose directory did not actually appear is
-reported and left unloaded.
+reported and left unloaded. New eager plugins are sourced in dependency
+order. If a dependency failed to install, its dependants stay inactive.
+Install the missing dependency and source your vimrc again.
+
+Changing the plugin declarations or plugin home while a batch is running
+invalidates automatic activation and rollback recording for that batch.
+The installation result and |SimplePlugComplete| still describe the original
+batch. Source your vimrc to activate the current declarations.
 
 Anything that goes wrong while a plugin is being activated — a script that
 throws, an `on` trigger that is not a usable command name or mapping, a
