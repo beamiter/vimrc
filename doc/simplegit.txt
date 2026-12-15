@@ -138,6 +138,9 @@ COMMANDS                                                   *simplegit-commands*
         Search local Git status in SimpleFinder by path, status code or
         keyword (staged, modified, conflict, untracked, renamed, deleted).
         Preview and open available files without changing the index.
+        The picker and local status view reuse loaded buffers, including
+        hidden edits. If opening another file would abandon unsaved edits,
+        they open a split to keep the source visible.
         In a status window the picker uses that window's repository.
         A background refresh and a pending picker may finish in either order.
         CTRL-Q exports to quickfix and CTRL-L to the source location list.
@@ -160,8 +163,13 @@ COMMANDS                                                   *simplegit-commands*
   type (add, change, delete), counts or first nonblank added/removed text.
   The preview shows the diff against the index, including pure deletions.
   Use <CR> to jump, <C-v> for a vertical split, <Tab> to mark hunks and
-  <C-q> to export their positions. The picker never stages or writes text.
+  <C-q> for quickfix or <C-l> for the source window's location list.
+  Recent SimpleFinder versions preserve the same ranges and user_data as
+  :SimpleGitHunkList. The picker never stages or writes text.
   Unsaved changes require the live diff to fit |g:simplegit_live_max_bytes|.
+  With a SimpleFinder that supports Validate, a hunk refresh invalidates
+  earlier picks, including resumed sessions. Run :SimpleGitPickHunk again
+  to jump or export from the refreshed diff.
   A late response cannot open a panel in another window. Map the optional
   <Plug>(simplegit-pick-hunk) target to choose a key.
 

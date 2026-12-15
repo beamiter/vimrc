@@ -87,6 +87,20 @@ try
     call assert_match('conflict', g:received.items[1].display)
     call assert_match('conflict.*conflict.txt', g:received.items[1].text)
     call assert_match('untracked', g:received.items[2].display)
+    call writefile(['disk'], s:repo .. '/untracked.txt')
+    let s:other = bufadd(s:repo .. '/untracked.txt')
+    call bufload(s:other)
+    call setbufline(s:other, 1, 'unsaved in hidden buffer')
+    set nohidden
+    let s:count = winnr('$')
+    call g:received.Accept(g:received.items[2], 'edit')
+    call assert_equal(s:count + 1, winnr('$'))
+    call assert_equal(s:other, bufnr())
+    call assert_equal('unsaved in hidden buffer', getline(1))
+    set hidden
+    close
+    call assert_equal(s:buf, bufnr())
+    call assert_equal('unsaved 中文', getline(2))
     call assert_equal(s:repo .. '/sample.txt', g:received.items[0].path)
     let g:received = {}
     " Opening the picker from the scratch view addresses its repository,
@@ -131,6 +145,20 @@ try
     call assert_match('-gone here', join(getbufline(winbufnr(popup_list()[0]), 1, '$')))
     call feedkeys("\<CR>", 'xt')
     call assert_equal([s:buf, 5], [bufnr(), line('.')])
+    if get(g:, 'simplefinder_pick_validate', 0)
+      SimpleFinderResume
+      call feedkeys("\<C-l>", 'xt')
+      lclose
+      let s:delete = getloclist(0)
+      call assert_equal(1, len(s:delete))
+      call assert_equal(0, s:delete[0].user_data.new_count)
+      call simplegit#OnBufWrite()
+      SimpleFinderResume
+      call feedkeys("\<C-q>\<CR>", 'xt')
+      call assert_equal('SimpleFinder', bufname(), 'recomputed index invalidates old hunks')
+      call assert_equal(s:qf, getqflist())
+      call feedkeys("\<Esc>", 'xt')
+    endif
     SimpleGitHunkList
     for s:i in range(300)
       if getloclist(0, {'title': 0}).title =~# 'SimpleGit unstaged' | break | endif
@@ -139,6 +167,9 @@ try
     call assert_equal([2, 5], map(getloclist(0), 'v:val.lnum'))
     call assert_match('unsaved 中文', getloclist(0)[0].text)
     call assert_equal(0, getloclist(0)[1].user_data.new_count)
+    if exists('s:delete')
+      call assert_equal(s:delete[0], getloclist(0)[1])
+    endif
     call assert_equal(s:index, system(s:git .. 'write-tree'))
   else
     call assert_equal('unsaved', g:received.query)

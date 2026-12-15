@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Open local Git status rows in the existing buffer when available. Keep a
+  modified source visible in a split if switching would abandon its edits.
+- Reject stale hunk jumps and exports after a refresh when SimpleFinder
+  supports the Validate callback.
+
 - Add `:SimpleGitHunkList` to review unstaged hunks through a window-local
   list without disturbing quickfix, focus or the Git index.
 

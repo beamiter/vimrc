@@ -2629,29 +2629,35 @@ def FinishHunkPicker(buf: number, ctx: dict<any>, request: dict<any>)
       endif
     endfor
     var label = HunkLabel(hunk, lines)
-    if listing
-      var start = HunkLine(hunk)
-      var finish = start + max([1, hunk.new_count]) - 1
-      if start > line('$') || finish > line('$') || hunk.new_count < 0 || hunk.old_count < 0
-        Warn('hunk positions no longer match this buffer')
-        return
-      endif
-      add(items, {bufnr: buf, lnum: start, end_lnum: finish, col: 1,
-        text: trim(label),
-        user_data: {old_start: hunk.old_start, old_count: hunk.old_count,
-          new_start: hunk.new_start, new_count: hunk.new_count}})
-      continue
+    var start = HunkLine(hunk)
+    var finish = start + max([1, hunk.new_count]) - 1
+    if start > line('$') || finish > line('$') || hunk.new_count < 0 || hunk.old_count < 0
+      Warn('hunk positions no longer match this buffer')
+      return
     endif
-    add(items, {display: label, text: trim(label), bufnr: buf, changedtick: request.tick,
-      lnum: HunkLine(hunk), col: 1, preview_lines: lines, preview_syntax: 'diff',
-      preview_title: expand('%:t') .. ' · index → buffer'})
+    var item: dict<any> = {bufnr: buf, lnum: start, end_lnum: finish, col: 1,
+      text: trim(label),
+      user_data: {old_start: hunk.old_start, old_count: hunk.old_count,
+        new_start: hunk.new_start, new_count: hunk.new_count}}
+    if !listing
+      extend(item, {display: label, changedtick: request.tick,
+        preview_lines: lines, preview_syntax: 'diff',
+        preview_title: expand('%:t') .. ' · index → buffer'})
+    endif
+    add(items, item)
   endfor
   if empty(items)
     echo '[SimpleGit] No unstaged hunks'
     return
   endif
   if !listing
-    simplefinder#Pick({title: 'Git hunks', query: request.query, items: items})
+    # An index refresh can invalidate hunk positions without changing the
+    # text tick. Recheck this generation on resumed jumps and list exports.
+    var key = string(buf)
+    var generation = get(s_hunk_latest, key, 0)
+    simplefinder#Pick({title: 'Git hunks', query: request.query, items: items,
+      Validate: (_) => has_key(s_hunk_cache, key) && get(s_hunk_latest, key, 0) == generation
+        && request.path ==# BufFilePath(buf)})
     return
   endif
   var spec = {nr: '$', title: 'SimpleGit unstaged hunks: ' .. expand('%:t'),
@@ -3679,6 +3685,38 @@ def LocalPathFor(remote_path: string): string
   return type(local) == v:t_string ? local : ''
 enddef
 
+# A worktree row can refer to a hidden, unsaved buffer. Prefer that exact
+# buffer over re-reading the file and protect a modified source under nohidden.
+def OpenWorktreeFile(path: string, verb: string): bool
+  if index(['edit', 'split', 'vsplit', 'tabedit'], verb) < 0
+    return false
+  endif
+  var target = 0
+  for info in getbufinfo({bufloaded: 1})
+    if info.name ==# path && getbufvar(info.bufnr, '&buftype') ==# ''
+      target = info.bufnr
+      break
+    endif
+  endfor
+  if target == 0 && (getftype(resolve(path)) !=# 'file' || !filereadable(path))
+    Warn('file is no longer available')
+    return false
+  endif
+  if verb ==# 'edit' && target == bufnr()
+    return true
+  endif
+  var keep = &l:modified && ((!&hidden && empty(&l:bufhidden))
+    || index(['wipe', 'delete', 'unload'], &l:bufhidden) >= 0)
+  var action = verb ==# 'edit' && keep ? 'split' : verb
+  if target > 0
+    var commands = {edit: 'buffer', split: 'sbuffer', vsplit: 'vertical sbuffer', tabedit: 'tab sbuffer'}
+    execute commands[action] .. ' ' .. target
+  else
+    execute action .. ' ' .. fnameescape(path)
+  endif
+  return true
+enddef
+
 def StatusOpen(diff_it: bool)
   var paths = get(b:, 'simplegit_paths', [])
   var dir = get(b:, 'simplegit_dir', getcwd())
@@ -3699,7 +3737,11 @@ def StatusOpen(diff_it: bool)
     full = local !=# '' ? local : REMOTE_PREFIX .. full
   endif
   close
-  execute 'edit ' .. fnameescape(full)
+  if IsRemotePath(dir)
+    execute 'edit ' .. fnameescape(full)
+  elseif !OpenWorktreeFile(full, 'edit')
+    return
+  endif
   if diff_it
     Diff('')
   endif
@@ -3737,17 +3779,7 @@ def ShowStatusPicker(entries: list<any>, root: string, query: string)
     return
   endif
   simplefinder#Pick({title: 'Git status', query: query, items: rows,
-    Accept: (row, verb) => {
-      if !filereadable(row.path)
-        Warn('file is no longer available')
-      elseif index(['edit', 'split', 'vsplit', 'tabedit'], verb) >= 0
-        # A status row describes the worktree. Opening the current file
-        # again with :edit can discard its local state or refuse unsaved text.
-        if verb !=# 'edit' || expand('%:p') !=# row.path
-          execute verb .. ' ' .. fnameescape(row.path)
-        endif
-      endif
-    }})
+    Accept: (row, verb) => OpenWorktreeFile(row.path, verb)})
 enddef
 
 export def PickStatus(query: string = '')
