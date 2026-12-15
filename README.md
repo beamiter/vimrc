@@ -24,6 +24,8 @@ with Vim's `errorformat`. Paths are relative to the launch directory.
 Use `:cnext` to visit the reported locations. No matches leave quickfix intact.
 Use `:SimpleTerminalQuickfix!` and `:lnext` for a window-local list while
 keeping project search results in quickfix.
+Repeated diagnostics from watch builds appear once in first-seen order.
+Distinct messages or ranges at the same file and line are kept.
 Repeating an unchanged import preserves the current list and its history.
 The list context records the terminal buffer number and launch directory.
 

@@ -919,8 +919,16 @@ export def Quickfix(location: bool = false)
   var entries: list<dict<any>> = []
   try
     var parsed = ParseOutput(lines, cwd)
+    # Watch commands can print the same diagnostics on every build. Keep
+    # distinct messages, severities and ranges, even at a shared location.
+    var seen: dict<bool> = {}
     for item in get(parsed, 'items', [])
       if item.valid && item.bufnr > 0 && item.lnum > 0
+        var key = string(item)
+        if has_key(seen, key)
+          continue
+        endif
+        seen[key] = true
         add(entries, item)
       endif
     endfor

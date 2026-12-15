@@ -7,7 +7,7 @@ execute 'source ' .. fnameescape(ROOT .. '/plugin/simpleterminal.vim')
 
 def TestSpec(_argument: string): dict<any>
   return {
-    command: ['sh', '-c', 'echo sample.c:7:2:problem; sleep 3'],
+    command: ['sh', '-c', 'for i in 1 2; do echo sample.c:7:2:problem; echo sample.c:7:5:problem; echo sample.c:7:2:other; done; sleep 3'],
     cwd: '/tmp',
     name: 'test-shell',
     remote: false,
@@ -42,7 +42,8 @@ assert_equal(1, g:result_events)
 assert_equal('newest', getqflist({nr: 2, title: 0}).title)
 assert_equal(saved, getcwd())
 var qf = getqflist()
-assert_equal(1, len(qf))
+assert_equal([2, 5, 2], mapnew(qf, (_, item) => item.col))
+assert_equal(['problem', 'problem', 'other'], mapnew(qf, (_, item) => item.text))
 if !empty(qf)
   assert_equal('/tmp/sample.c', fnamemodify(bufname(qf[0].bufnr), ':p'))
   assert_equal([7, 2, 'problem'], [qf[0].lnum, qf[0].col, qf[0].text])

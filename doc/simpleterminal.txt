@@ -87,6 +87,8 @@ Requires Vim 9.1 with |+terminal| and |+popupwin|.
         with 'errorformat'. Only valid file locations go to a new quickfix
         list. No matches leave the current list intact. Relative paths use
         the launch directory. A later shell cd is not tracked.
+        Identical diagnostics from repeated builds appear once in order of
+        first occurrence. Different messages, ranges and severities survive.
         With ! create a new location list for the current window, leaving
         quickfix alone. Use |:lopen| or |:lnext|, and |:lolder| to go back.
         Exports append after the newest list, even when viewing older
