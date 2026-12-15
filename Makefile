@@ -2,11 +2,12 @@
 
 check: defcompile test mappings nomappings perf replace julia-quotes surround rewrap
 
+# Ex mode can hide the active Visual mode from <ScriptCmd> mappings.
 surround:
-	vim -N -u NONE -n -i NONE -es -S tests/surround.vim
+	vim -N -u NONE -n -i NONE --not-a-term -S tests/surround.vim -c cquit </dev/null >/dev/null 2>&1
 
 vim-multi:
-	SIMPLEPAIRS_TEST_MULTI=1 vim -N -u NONE -n -i NONE -es -S tests/surround.vim
+	SIMPLEPAIRS_TEST_MULTI=1 vim -N -u NONE -n -i NONE --not-a-term -S tests/surround.vim -c cquit </dev/null >/dev/null 2>&1
 
 defcompile:
 	vim -N -u NONE -n -i NONE -es -S tests/defcompile.vim

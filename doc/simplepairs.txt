@@ -16,9 +16,13 @@ without pairing, skipping, or paired deletion, preserving replaced source text.
         For example, :SimplePairsChange ( 【 turns (word) into 【word】.
         Uses the delimiters from :SimplePairsSurround. Escaped delimiters
         are skipped. Quotes are paired from the left, without syntax parsing.
+        A change preserves the cursor on the same character or delimiter.
+        Choosing the current pair leaves the buffer and undo history intact.
                                                 *:SimplePairsUnwrap*
 :SimplePairsUnwrap {old}
-        Remove just the delimiters. Unmatched text is left alone.
+        Remove just the delimiters. Unmatched text is left alone. From the
+        closing delimiter the cursor moves to the last enclosed character,
+        if any.
 
                                                 *:SimplePairsSurround*
 :[range]SimplePairsSurround [pair]

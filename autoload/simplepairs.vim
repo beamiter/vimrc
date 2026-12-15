@@ -336,15 +336,20 @@ export def Rewrap(source: string, target: string = '')
   endif
   var pair = ReadPair(source)
   var replacement = empty(target) ? ['', ''] : ReadPair(target)
-  if empty(pair) || empty(replacement)
+  if empty(pair) || empty(replacement) || pair ==# replacement
     return
   endif
   var text = getline('.')
   var pos = col('.') - 1
   var stack: list<number> = []
   var offset = 0
-  for ch in split(text, '\zs')
-    if (ch ==# pair[0] || ch ==# pair[1]) && !PrecedingEscaped(text, offset)
+  # Split only at requested delimiters. Pass a bounded prefix to the
+  # escape check so Vim9 never copies the full line for each bracket.
+  for chunk in split(text, '\V\ze\%(' .. pair[0] .. '\|' .. pair[1] .. '\)')
+    var ch = matchstr(chunk, '\m^.')
+    var size = min([offset, PREFIX_TAIL + 1])
+    if (ch ==# pair[0] || ch ==# pair[1])
+        && !PrecedingEscaped(strpart(text, offset - size, size), size)
       if ch ==# pair[1] && !empty(stack)
         var start = remove(stack, -1)
         if start <= pos && pos <= offset
@@ -352,14 +357,20 @@ export def Rewrap(source: string, target: string = '')
           var body = strpart(text, inside, offset - inside)
           var suffix = strpart(text, offset + strlen(pair[1]))
           setline('.', strpart(text, 0, start) .. replacement[0] .. body .. replacement[1] .. suffix)
-          cursor(line('.'), start + strlen(replacement[0]) + max([0, pos - inside]) + 1)
+          # Keep the cursor on the corresponding opener or body glyph.
+          # Removing a closer should not jump into an unrelated suffix.
+          var dest = pos == start ? start : start + strlen(replacement[0]) + pos - inside
+          if empty(target) && pos == offset && !empty(body)
+            dest = start + byteidx(body, strchars(body, true) - 1)
+          endif
+          cursor(line('.'), dest + 1)
           return
         endif
       elseif ch ==# pair[0]
         add(stack, offset)
       endif
     endif
-    offset += strlen(ch)
+    offset += strlen(chunk)
   endfor
 enddef
 

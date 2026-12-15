@@ -22,7 +22,9 @@ the current buffer.
 To replace an existing pair on the current line, put the cursor inside
 `(text)` and run `:SimplePairsChange ( 【`. The result is `【text】`.
 `:SimplePairsUnwrap 【` removes the delimiters. Nested brackets use the
-innermost matching pair. Escaped delimiters are skipped.
+innermost matching pair. Escaped delimiters are skipped. Changing a pair
+preserves the cursor on the corresponding character. Repeating the same
+pair creates no undo entry.
 
 `:SimplePairsSurround ]` wraps the word under the cursor in square brackets.
 Either end or the whole pair works. Omit the argument to press one key, or
