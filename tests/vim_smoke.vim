@@ -20,7 +20,10 @@ var state = simpleterminal#State()
 assert_equal(1, len(state.sessions))
 assert_equal('test-shell', state.sessions[0].name)
 assert_true(state.popup > 0)
+var previous = getcwd()
+execute 'lcd ' .. fnameescape(ROOT .. '/tests')
 var saved = getcwd()
+var popups = popup_list()
 var efm = &errorformat
 &errorformat = '%f:%l:%c:%m'
 term_wait(state.sessions[0].bufnr, 150)
@@ -32,10 +35,28 @@ if !empty(qf)
   assert_equal('/tmp/sample.c', fnamemodify(bufname(qf[0].bufnr), ':p'))
   assert_equal([7, 2, 'problem'], [qf[0].lnum, qf[0].col, qf[0].text])
 endif
+var qid = getqflist({id: 0}).id
+setloclist(0, [], ' ', {title: 'prior', items: []})
+SimpleTerminalQuickfix!
+assert_equal(qf, getloclist(0))
+assert_equal(qid, getqflist({id: 0}).id)
+assert_equal(saved, getcwd())
+var lid = getloclist(0, {id: 0}).id
 &errorformat = '%f@%l@%m'
 SimpleTerminalQuickfix
+SimpleTerminalQuickfix!
 assert_equal(qf, getqflist())
+assert_equal(lid, getloclist(0, {id: 0}).id)
+&errorformat = '%f:%l:%z'
+SimpleTerminalQuickfix!
+assert_equal(saved, getcwd())
+assert_equal(lid, getloclist(0, {id: 0}).id)
+silent lolder
+assert_equal('prior', getloclist(0, {title: 0}).title)
 &errorformat = efm
+assert_equal(popups, popup_list())
+silent lcd -
+assert_equal(previous, getcwd(), 'terminal output must preserve directory history')
 simpleterminal#Hide()
 assert_equal(0, simpleterminal#State().popup)
 simpleterminal#Show()

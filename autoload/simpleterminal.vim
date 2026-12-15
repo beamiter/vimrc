@@ -858,8 +858,36 @@ export def List()
   endfor
 enddef
 
+# Parsing resolves relative filenames immediately. Use an isolated local
+# directory so this command never overwrites the caller's :cd - history.
+def ParseOutput(lines: list<string>, cwd: string): dict<any>
+  var input = {lines: lines, efm: &errorformat}
+  var saved = getcwd()
+  if empty(cwd) || fnamemodify(cwd, ':p') ==# fnamemodify(saved, ':p')
+    return getqflist(input)
+  endif
+  var parsed: dict<any> = {}
+  var parser = popup_create('', {hidden: true})
+  try
+    setwinvar(parser, 'input', input)
+    win_execute(parser, [
+      'try',
+      '  noautocmd lcd! ' .. fnameescape(cwd),
+      '  w:parsed = getqflist(w:input)',
+      'finally',
+      '  noautocmd lcd! ' .. fnameescape(saved),
+      'endtry',
+    ])
+    parsed = getwinvar(parser, 'parsed', {})
+  finally
+    popup_close(parser)
+  endtry
+  return parsed
+enddef
+
 # Do not prune first: that could silently select a different terminal.
-export def Quickfix()
+export def Quickfix(location: bool = false)
+  var owner = win_getid()
   var buf = PopupAlive() ? winbufnr(s_popup) : CurrentBuffer()
   var index = IndexOfBuffer(buf)
   if index < 0 || !bufloaded(buf)
@@ -888,29 +916,30 @@ export def Quickfix()
   else
     lines = getbufline(buf, 1, '$')
   endif
-  var saved = getcwd()
   var entries: list<dict<any>> = []
   try
-    if !empty(cwd) && cwd !=# saved
-      noautocmd call chdir(cwd)
-    endif
-    var parsed = getqflist({lines: lines, efm: &errorformat})
+    var parsed = ParseOutput(lines, cwd)
     for item in get(parsed, 'items', [])
       if item.valid && item.bufnr > 0 && item.lnum > 0
         add(entries, item)
       endif
     endfor
-  finally
-    if getcwd() !=# saved
-      noautocmd call chdir(saved)
-    endif
+  catch /^Vim/
+    Warn('could not parse terminal output: ' .. v:exception)
+    return
   endtry
   if empty(entries)
     Warn('no file locations matched errorformat')
     return
   endif
-  setqflist([], ' ', {title: 'SimpleTerminal ' .. buf, items: entries})
-  echo printf('[SimpleTerminal] %d quickfix entries', len(entries))
+  var spec = {title: 'SimpleTerminal ' .. buf, items: entries}
+  var target = location ? 'location list' : 'quickfix'
+  var result = location ? setloclist(owner, [], ' ', spec) : setqflist([], ' ', spec)
+  if result == 0
+    echo printf('[SimpleTerminal] %d %s entries', len(entries), target)
+  else
+    Warn('could not update ' .. target)
+  endif
 enddef
 
 def PickSession(row: dict<any>, _openmode: string)

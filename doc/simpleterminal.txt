@@ -82,11 +82,13 @@ Requires Vim 9.1 with |+terminal| and |+popupwin|.
                 root (or working directory), when present.
 
                                                    *:SimpleTerminalQuickfix*
-:SimpleTerminalQuickfix                      *<Plug>(simpleterminal-quickfix)*
+:SimpleTerminalQuickfix[!]                   *<Plug>(simpleterminal-quickfix)*
         Parse retained output and visible rows of the current local terminal
         with 'errorformat'. Only valid file locations go to a new quickfix
         list. No matches leave the current list intact. Relative paths use
         the launch directory. A later shell cd is not tracked.
+        With ! create a new location list for the current window, leaving
+        quickfix alone. Use |:lopen| or |:lnext|, and |:lolder| to go back.
 
 :SimpleTerminalPick [query]                     *:SimpleTerminalPick*
                 Filter existing terminals with SimpleFinder by name,

@@ -22,6 +22,8 @@ Commands: `:SimpleTerminalNew[!] [cmd]`, `:SimpleTerminalToggle`,
 Run `:SimpleTerminalQuickfix` to parse a local terminal's retained output
 with Vim's `errorformat`. Paths are relative to the launch directory.
 Use `:cnext` to visit the reported locations. No matches leave quickfix intact.
+Use `:SimpleTerminalQuickfix!` and `:lnext` for a window-local list while
+keeping project search results in quickfix.
 
 With SimpleFinder installed, `:SimpleTerminalPick @tests` searches existing
 shells by alias, name, buffer number, target or directory. The preview shows
