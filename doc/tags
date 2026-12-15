@@ -1,6 +1,7 @@
 :SimpleMarkdown	simplemarkdown.txt	/*:SimpleMarkdown*
 :SimpleMarkdownCheckTask	simplemarkdown.txt	/*:SimpleMarkdownCheckTask*
 :SimpleMarkdownClose	simplemarkdown.txt	/*:SimpleMarkdownClose*
+:SimpleMarkdownCopySection	simplemarkdown.txt	/*:SimpleMarkdownCopySection*
 :SimpleMarkdownDebug	simplemarkdown.txt	/*:SimpleMarkdownDebug*
 :SimpleMarkdownDemote	simplemarkdown.txt	/*:SimpleMarkdownDemote*
 :SimpleMarkdownExternal	simplemarkdown.txt	/*:SimpleMarkdownExternal*
@@ -13,15 +14,19 @@
 :SimpleMarkdownHealth	simplemarkdown.txt	/*:SimpleMarkdownHealth*
 :SimpleMarkdownLint	simplemarkdown.txt	/*:SimpleMarkdownLint*
 :SimpleMarkdownLog	simplemarkdown.txt	/*:SimpleMarkdownLog*
+:SimpleMarkdownNextSection	simplemarkdown.txt	/*:SimpleMarkdownNextSection*
 :SimpleMarkdownNextTask	simplemarkdown.txt	/*:SimpleMarkdownNextTask*
 :SimpleMarkdownOpen	simplemarkdown.txt	/*:SimpleMarkdownOpen*
 :SimpleMarkdownPickTask	simplemarkdown.txt	/*:SimpleMarkdownPickTask*
+:SimpleMarkdownPrevSection	simplemarkdown.txt	/*:SimpleMarkdownPrevSection*
 :SimpleMarkdownPrevTask	simplemarkdown.txt	/*:SimpleMarkdownPrevTask*
 :SimpleMarkdownPromote	simplemarkdown.txt	/*:SimpleMarkdownPromote*
 :SimpleMarkdownRefresh	simplemarkdown.txt	/*:SimpleMarkdownRefresh*
 :SimpleMarkdownRenumber	simplemarkdown.txt	/*:SimpleMarkdownRenumber*
 :SimpleMarkdownResize	simplemarkdown.txt	/*:SimpleMarkdownResize*
 :SimpleMarkdownRestart	simplemarkdown.txt	/*:SimpleMarkdownRestart*
+:SimpleMarkdownSectionPath	simplemarkdown.txt	/*:SimpleMarkdownSectionPath*
+:SimpleMarkdownSelectSection	simplemarkdown.txt	/*:SimpleMarkdownSelectSection*
 :SimpleMarkdownStyle	simplemarkdown.txt	/*:SimpleMarkdownStyle*
 :SimpleMarkdownTaskList	simplemarkdown.txt	/*:SimpleMarkdownTaskList*
 :SimpleMarkdownToc	simplemarkdown.txt	/*:SimpleMarkdownToc*

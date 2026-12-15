@@ -237,6 +237,12 @@ test-outline: build
 	vim -Nu NONE -n -i NONE -es -S tests/vim_outline.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_preview_toc.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_tasks.vim
+	$(MAKE) vim-sections
+
+.PHONY: vim-sections
+# Ex mode hides the active Visual mode from mode(1).
+vim-sections:
+	vim -Nu NONE -n -i NONE --not-a-term -S tests/vim_sections.vim -c cquit </dev/null >/dev/null
 
 .PHONY: vim-finder
 vim-finder: build

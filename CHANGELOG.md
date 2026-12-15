@@ -6,6 +6,12 @@ All notable changes to this project are documented here.  The format follows
 
 ## [Unreleased]
 
+### Section actions
+
+- Select or copy a parsed section and its descendants, display or copy the
+  heading path, and jump among siblings. Counts select enclosing sections or
+  move by multiple siblings.
+
 ### Task navigation
 
 - Export parsed tasks to a location list with `:SimpleMarkdownTaskList[!]`.

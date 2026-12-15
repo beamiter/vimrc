@@ -37,6 +37,11 @@ command! -bang SimpleMarkdownClose simplemarkdown#Close(<bang>0 ? true : false)
 command! -bang SimpleMarkdownRefresh simplemarkdown#Refresh(<bang>0 ? true : false)
 command! SimpleMarkdownFocus simplemarkdown#Focus()
 command! SimpleMarkdownToc simplemarkdown#Toc()
+command! -count=1 SimpleMarkdownSelectSection simplemarkdown#Section('select', <count>)
+command! -count=1 SimpleMarkdownCopySection simplemarkdown#Section('copy', <count>)
+command! -count=1 SimpleMarkdownNextSection simplemarkdown#Section('next', <count>)
+command! -count=1 SimpleMarkdownPrevSection simplemarkdown#Section('prev', <count>)
+command! -bang SimpleMarkdownSectionPath simplemarkdown#Section(<bang>0 ? 'copy-path' : 'path')
 command! -bang -nargs=* SimpleMarkdownPickTask simplemarkdown#PickTask(<q-args>, <bang>0 ? true : false)
 command! -bang SimpleMarkdownTaskList simplemarkdown#TaskList(<bang>0 ? true : false)
 command! -count=1 -bang SimpleMarkdownNextTask simplemarkdown#MoveTask(1, <count>, <bang>0 ? true : false)
@@ -72,6 +77,11 @@ command! SimpleMarkdownExternalStatic simplemarkdown#external#Static()
 nnoremap <silent> <Plug>(simplemarkdown-toggle) <Cmd>SimpleMarkdown<CR>
 nnoremap <silent> <Plug>(simplemarkdown-focus) <Cmd>SimpleMarkdownFocus<CR>
 nnoremap <silent> <Plug>(simplemarkdown-toc) <Cmd>SimpleMarkdownToc<CR>
+nnoremap <silent> <Plug>(simplemarkdown-select-section) <Cmd>call simplemarkdown#Section('select', v:count1)<CR>
+nnoremap <silent> <Plug>(simplemarkdown-copy-section) <Cmd>call simplemarkdown#Section('copy', v:count1)<CR>
+nnoremap <silent> <Plug>(simplemarkdown-next-section) <Cmd>call simplemarkdown#Section('next', v:count1)<CR>
+nnoremap <silent> <Plug>(simplemarkdown-prev-section) <Cmd>call simplemarkdown#Section('prev', v:count1)<CR>
+nnoremap <silent> <Plug>(simplemarkdown-section-path) <Cmd>SimpleMarkdownSectionPath<CR>
 nnoremap <silent> <Plug>(simplemarkdown-pick-task) <Cmd>SimpleMarkdownPickTask<CR>
 nnoremap <silent> <Plug>(simplemarkdown-task-list) <Cmd>SimpleMarkdownTaskList<CR>
 nnoremap <silent> <Plug>(simplemarkdown-next-task) <Cmd>call simplemarkdown#MoveTask(1, v:count1)<CR>

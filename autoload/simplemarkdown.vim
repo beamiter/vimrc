@@ -138,7 +138,8 @@ var last_patch_rows = -1
 # `:edit remote://…` whose text arrives asynchronously, so the jump waits for
 # the User SimpleRemoteBufferRead that says it has (see FollowHref).
 var pending_anchors: dict<string> = {}
-var pending_tasks = 0
+var pending_action = 0
+var pending_position: list<number> = []
 
 # ─────────────────────────── configuration ───────────────────────────
 #
@@ -2049,6 +2050,9 @@ enddef
 
 
 export def OnCursorMoved(winid: number)
+  if pending_action > 0 && pending_position != getcurpos()[1 : 3]
+    CancelOutlineAction()
+  endif
   simplemarkdown#external#OnCursorMoved(winid)
   PruneSessions()
   var preview = SessionForPreviewWindow(winid)
@@ -2071,7 +2075,7 @@ enddef
 
 
 export def OnContextChanged()
-  CancelTasks()
+  CancelOutlineAction()
   PruneSessions()
   var key = CurrentSessionKey()
   if key ==# ''
@@ -2172,6 +2176,7 @@ enddef
 
 
 export def Stop()
+  CancelOutlineAction()
   for key in keys(sessions)
     DropSession(key)
   endfor
@@ -2480,10 +2485,10 @@ def SourceMapCurrent(session: dict<any>): bool
 enddef
 
 
-def CancelTasks()
-  if pending_tasks > 0
-    var id = pending_tasks
-    pending_tasks = 0
+def CancelOutlineAction()
+  if pending_action > 0
+    var id = pending_action
+    pending_action = 0
     simplemarkdown#core#Cancel(id)
     simplemarkdown#core#Send({type: 'cancel', id: id})
   endif
@@ -2493,7 +2498,7 @@ enddef
 # Only an explicit task command pays for collecting tasks. Keep the index for
 # the current revision so jumping to a row and toggling it takes one parse.
 def WithTasks(Done: func(dict<any>))
-  CancelTasks()
+  CancelOutlineAction()
   var buf = bufnr()
   if !IsMarkdownBuffer(buf)
     Warn('run this command in a Markdown source buffer.')
@@ -2517,14 +2522,15 @@ def WithTasks(Done: func(dict<any>))
   var winid = win_getid()
   var pos = getcurpos()[1 : 3]
   var id = NextId()
-  pending_tasks = id
+  pending_action = id
+  pending_position = pos
   var sent = simplemarkdown#core#Request({
     type: 'outline', tasks: true, id: id, lines: getbufline(buf, 1, '$'),
   }, (reply) => {
-    if pending_tasks != id
+    if pending_action != id
       return
     endif
-    pending_tasks = 0
+    pending_action = 0
     if win_getid() != winid || bufnr() != buf || b:changedtick != tick
         || pos != getcurpos()[1 : 3] || !IsMarkdownBuffer(buf)
         || index(['n', 'c', 'ce', 'cv'], mode(1)) < 0 || getcmdtype() !=# ''
@@ -2542,7 +2548,7 @@ def WithTasks(Done: func(dict<any>))
     Done(b:simplemarkdown_tasks)
   }, RENDER_TIMEOUT_MS)
   if sent == 0
-    pending_tasks = 0
+    pending_action = 0
     Warn('the backend is not running.')
   endif
 enddef
@@ -3862,11 +3868,9 @@ enddef
 #   b:simplemarkdown_outline_id    the background request in flight, to withdraw
 #   b:simplemarkdown_folds         one foldexpr answer per line, from the above
 
-# `background` is a refresh nobody asked for by name — the folding path.  It is
-# the one that may be withdrawn when a newer one supersedes it: a `:...Toc` is
-# waiting on its own reply and cancelling that would leave the popup that never
-# opens.
-def RequestOutline(buf: number, Done: func(list<any>), background: bool = false): bool
+# Folding refreshes can supersede one another. Interactive section and task
+# actions share a separate cancellation slot. Neither cancels a TOC popup.
+def RequestOutline(buf: number, Done: func(list<any>), purpose: string = 'toc'): bool
   if !IsMarkdownBuffer(buf) || !EnsureBackend() || ProtocolMismatch() != 0
     return false
   endif
@@ -3874,7 +3878,7 @@ def RequestOutline(buf: number, Done: func(list<any>), background: bool = false)
     return false
   endif
   var tick: number = getbufvar(buf, 'changedtick')
-  if background
+  if purpose ==# 'fold'
     var superseded: number = getbufvar(buf, 'simplemarkdown_outline_id', 0)
     if superseded > 0
       # The daemon is parsing a document this buffer has already moved past.
@@ -3887,17 +3891,28 @@ def RequestOutline(buf: number, Done: func(list<any>), background: bool = false)
     endif
   endif
   var id = NextId()
-  # Whichever kind it is, this tick now has a request out for it, so the
-  # foldexpr path does not arm a second one behind it.
-  setbufvar(buf, 'simplemarkdown_outline_wait', tick)
-  if background
+  # A cursor move can cancel a section action at any moment. Do not leave
+  # folding waiting indefinitely for a reply that will never be sent.
+  if purpose !=# 'section'
+    setbufvar(buf, 'simplemarkdown_outline_wait', tick)
+  endif
+  if purpose ==# 'fold'
     setbufvar(buf, 'simplemarkdown_outline_id', id)
+  elseif purpose ==# 'section'
+    pending_action = id
+    pending_position = getcurpos()[1 : 3]
   endif
   var sent = simplemarkdown#core#Request({
     type: 'outline',
     id: id,
     lines: getbufline(buf, 1, '$'),
   }, (reply) => {
+    if purpose ==# 'section'
+      if pending_action != id
+        return
+      endif
+      pending_action = 0
+    endif
     if getbufvar(buf, 'simplemarkdown_outline_id', 0) == id
       setbufvar(buf, 'simplemarkdown_outline_id', 0)
     endif
@@ -3909,8 +3924,14 @@ def RequestOutline(buf: number, Done: func(list<any>), background: bool = false)
     Done(entries)
   }, RENDER_TIMEOUT_MS)
   if sent == 0
-    setbufvar(buf, 'simplemarkdown_outline_wait', -1)
-    setbufvar(buf, 'simplemarkdown_outline_id', 0)
+    if purpose !=# 'section'
+      setbufvar(buf, 'simplemarkdown_outline_wait', -1)
+    endif
+    if purpose ==# 'fold'
+      setbufvar(buf, 'simplemarkdown_outline_id', 0)
+    elseif purpose ==# 'section'
+      pending_action = 0
+    endif
   endif
   return sent != 0
 enddef
@@ -4015,7 +4036,7 @@ def EnsureOutline(buf: number)
   var wait = Setting('simplemarkdown_debounce')
   if wait <= 0
     RequestOutline(buf, (_) => {
-    }, true)
+    }, 'fold')
     return
   endif
   setbufvar(buf, 'simplemarkdown_outline_timer', timer_start(wait, (_) => {
@@ -4024,8 +4045,126 @@ def EnsureOutline(buf: number)
     endif
     setbufvar(buf, 'simplemarkdown_outline_timer', 0)
     RequestOutline(buf, (_) => {
-    }, true)
+    }, 'fold')
   }))
+enddef
+
+
+def CopySectionText(text: string)
+  if !exists('*simpleclipboard#CopyToSystemClipboard') && exists(':SimpleCopyYank') != 2
+    Warn('copying sections requires SimpleClipboard.')
+    return
+  endif
+  try
+    if simpleclipboard#CopyToSystemClipboard(text)
+      Say('sent to SimpleClipboard.')
+      return
+    endif
+  catch
+    # Never include the clipboard payload in an error message.
+  endtry
+  Warn('copy failed. Check :SimpleCopyStatus.')
+enddef
+
+
+def JumpSibling(entries: list<any>, current: number, step: number, count: number)
+  var level = entries[current].level
+  var i = current + step
+  var remaining = count
+  while i >= 0 && i < len(entries) && entries[i].level >= level
+    if entries[i].level == level
+      remaining -= 1
+      if remaining == 0
+        normal! m'
+        cursor(entries[i].src, 1)
+        normal! zv
+        return
+      endif
+    endif
+    i += step
+  endwhile
+  Say('no matching sibling section.')
+enddef
+
+
+def ApplySection(entries: list<any>, action: string, count: number)
+  # The parser supplies inclusive ranges for both ATX and Setext headings.
+  # A containing range is a real ancestor even when heading levels skip.
+  var path: list<number> = []
+  var here = line('.')
+  for i in range(len(entries))
+    var entry = entries[i]
+    if entry.src > here
+      break
+    endif
+    if entry.end_src >= here
+      add(path, i)
+    endif
+  endfor
+  if empty(path)
+    Say('no section at the cursor.')
+  elseif action ==# 'next' || action ==# 'prev'
+    JumpSibling(entries, path[-1], action ==# 'next' ? 1 : -1, count)
+  elseif action ==# 'path' || action ==# 'copy-path'
+    var names = mapnew(path, (_, i) => empty(entries[i].text) ? '(untitled)' : entries[i].text)
+    var text = join(names, ' › ')
+    if action ==# 'path'
+      Say(strtrans(text))
+    else
+      CopySectionText(text)
+    endif
+  elseif count > len(path)
+    Say('no enclosing section at that depth.')
+  else
+    var section = entries[path[-count]]
+    if action ==# 'copy'
+      CopySectionText(join(getline(section.src, section.end_src), "\n"))
+    elseif action ==# 'select'
+      # Reveal both endpoints first, so a closed fold at either edge cannot
+      # silently extend the linewise selection.
+      cursor(section.end_src, 1)
+      normal! zv
+      cursor(section.src, 1)
+      normal! zvV
+      cursor(section.end_src, 1)
+    endif
+  endif
+enddef
+
+
+export def Section(action: string, count: number = 1)
+  CancelOutlineAction()
+  var buf = bufnr()
+  if !IsMarkdownBuffer(buf) || count < 1
+    Warn('use a positive count in a Markdown source buffer.')
+    return
+  endif
+  var tick = b:changedtick
+  if get(b:, 'simplemarkdown_outline_tick', -1) == tick
+    ApplySection(b:simplemarkdown_outline, action, count)
+    return
+  endif
+  var tasks = get(b:, 'simplemarkdown_tasks', {})
+  if get(tasks, 'tick', -1) == tick
+    ApplySection(tasks.toc, action, count)
+    return
+  endif
+  var winid = win_getid()
+  var pos = getcurpos()[1 : 3]
+  # An explicit copy or automatic yank can supersede a delayed section copy
+  # without changing the Markdown source or cursor.
+  var revision = (action ==# 'copy' || action ==# 'copy-path') && exists('*simpleclipboard#CopyRevision')
+    ? simpleclipboard#CopyRevision() : -1
+  if !RequestOutline(buf, (entries) => {
+    if win_getid() == winid && bufnr() == buf && b:changedtick == tick
+        && pos == getcurpos()[1 : 3] && IsMarkdownBuffer(buf)
+        && index(['n', 'c', 'ce', 'cv'], mode(1)) >= 0 && getcmdtype() ==# ''
+        && (revision < 0 || revision == simpleclipboard#CopyRevision())
+      ApplySection(entries, action, count)
+    endif
+  }, 'section')
+    Warn('the backend cannot list this document''s headings.')
+  endif
 enddef
 
 

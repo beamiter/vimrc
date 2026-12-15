@@ -108,6 +108,34 @@ second one.
                         what is in a document does not open a window.  Falls
                         back to the location list when +popupwin is missing.
 
+                                              *:SimpleMarkdownSelectSection*
+                                                *:SimpleMarkdownCopySection*
+:[count]SimpleMarkdownSelectSection
+:[count]SimpleMarkdownCopySection
+                        In Markdown source, select or copy the whole section
+                        from its heading through all nested sections. A count
+                        of 2 takes the parent, 3 the grandparent. The preamble
+                        belongs to no section. Selection enters linewise
+                        Visual mode. Copy requires SimpleClipboard, preserves
+                        registers and uses the same line joins as a range copy.
+
+                                                *:SimpleMarkdownSectionPath*
+:SimpleMarkdownSectionPath[!]
+                        Show the ancestor headings and current title. Add !
+                        to copy this path with SimpleClipboard. A newer copy
+                        takes priority with simpleclipboard#CopyRevision().
+
+                                               *:SimpleMarkdownNextSection*
+                                               *:SimpleMarkdownPrevSection*
+:[count]SimpleMarkdownNextSection
+:[count]SimpleMarkdownPrevSection
+                        Jump to a sibling of the same heading level without
+                        crossing a parent boundary. If there are too few
+                        siblings the cursor stays put. CTRL-O returns.
+                        All section actions use a parsed outline. Changing
+                        windows, moving the cursor or editing cancels a
+                        pending action. Fenced examples stay inside the body.
+
                                                     *:SimpleMarkdownTaskList*
 :SimpleMarkdownTaskList[!]
                         Open a location list of unfinished tasks in Markdown
@@ -402,6 +430,11 @@ Plugs, for your own bindings: >
     <Plug>(simplemarkdown-toggle)
     <Plug>(simplemarkdown-focus)
     <Plug>(simplemarkdown-toc)
+    <Plug>(simplemarkdown-select-section)
+    <Plug>(simplemarkdown-copy-section)
+    <Plug>(simplemarkdown-next-section)
+    <Plug>(simplemarkdown-prev-section)
+    <Plug>(simplemarkdown-section-path)
     <Plug>(simplemarkdown-pick-task)
     <Plug>(simplemarkdown-task-list)
     <Plug>(simplemarkdown-next-task)

@@ -164,6 +164,22 @@ pick. With no preview open it asks the daemon for just the outline instead of
 splitting the window and starting a render — asking what is in a document
 should not open one. `]]`/`[[` move between headings in the source buffer too.
 
+### Working with sections
+
+Run `:SimpleMarkdownSelectSection` to select the heading, its body and all
+subsections as complete lines. Press `d` to remove the selection and `u` to
+restore it. A count of 2 selects the parent section, even if heading levels
+skip. `:SimpleMarkdownCopySection` takes the same count and sends the source
+text to SimpleClipboard without changing Vim registers.
+
+`:SimpleMarkdownSectionPath` shows a path such as `Guide › Setup › Linux`.
+Add `!` to copy the path. `:SimpleMarkdownNextSection` and
+`:SimpleMarkdownPrevSection` jump by count among siblings of the same level.
+The parser recognizes Setext headings and ignores examples inside fences.
+Moving away or editing while parsing cancels the action. No preview is needed.
+
+### Working with tasks
+
 Use `:SimpleMarkdownTaskList` to review unfinished tasks in a location list.
 Each entry points to the source checkbox and includes its heading. Add `!`
 for all tasks. This works without SimpleFinder and preserves list history.
