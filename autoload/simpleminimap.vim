@@ -2103,22 +2103,6 @@ def QuickfixCategory(entry: dict<any>): string
 enddef
 
 
-def QuickfixEntries(items: list<any>, bufnr: number): list<dict<any>>
-  var entries: list<dict<any>> = []
-  for item in items
-    if get(item, 'bufnr', 0) != bufnr || get(item, 'valid', 0) == 0
-      continue
-    endif
-    var lnum = get(item, 'lnum', 0)
-    if lnum > 0
-      entries->add({lnum: lnum, end_lnum: get(item, 'end_lnum', 0),
-        category: QuickfixCategory(item)})
-    endif
-  endfor
-  return entries
-enddef
-
-
 # An overlay pass can run for every selection burst. Re-read a result
 # list only when it or the tracked source changed. Vim adjusts quickfix
 # line numbers on edits without incrementing the list's own changedtick.
@@ -2136,7 +2120,9 @@ def ResultEntries(context: dict<any>, location: bool): list<dict<any>>
   if key[0] > 0
     var results = location ? getloclist(context.winid) : getqflist()
     var targets: dict<number> = {}
-    var projected = ProjectEntries(context.rows, QuickfixEntries(results, context.bufnr), targets)
+    # Project directly from Vim's result list. A second full-sized list of
+    # dictionaries is unnecessary even when every entry belongs to this file.
+    var projected = ProjectEntries(context.rows, results, targets, context.bufnr)
     for [row, category] in items(projected)
       add(rows, {lnum: targets[row], category: category})
     endfor
@@ -2294,16 +2280,32 @@ def CollectOverlayEntries(session: dict<any>, only: string = ''): list<any>
 enddef
 
 
-def ProjectEntries(rows: list<any>, entries: list<any>, targets: dict<number> = {}): dict<string>
+def ProjectEntries(rows: list<any>, entries: list<any>, targets: dict<number> = {},
+    result_buf: number = 0): dict<string>
   var row_category: dict<string> = {}
   # A file can carry thousands of signs or quickfix entries projected onto a
   # few dozen rows, so stop as soon as every row has reached the category
   # nothing can outrank.
   var settled = 0
   var row_count = len(rows)
+  var prev_line = 0
+  var prev_end = 0
+  var prev_type = ''
   for entry in entries
     if type(entry) != v:t_dict
       continue
+    endif
+    if result_buf > 0
+      # Only the built-in quickfix and location lists take this branch.
+      # A grep can return thousands of hits at different columns of one
+      # line. Their projection depends on the range and severity alone.
+      if entry.bufnr != result_buf || !entry.valid
+          || (entry.lnum == prev_line && entry.end_lnum == prev_end && entry.type ==# prev_type)
+        continue
+      endif
+      prev_line = entry.lnum
+      prev_end = entry.end_lnum
+      prev_type = entry.type
     endif
     var source_line = get(entry, 'lnum', 0)
     # A stale position must not be clamped onto the last row by the
@@ -2316,7 +2318,7 @@ def ProjectEntries(rows: list<any>, entries: list<any>, targets: dict<number> = 
     var last = get(entry, 'end_lnum', 0)
     var end_row = type(last) == v:t_number && last > source_line
       ? RowForSourceLine(rows, last) : minimap_row
-    var category = get(entry, 'category', 'other')
+    var category = result_buf > 0 ? QuickfixCategory(entry) : get(entry, 'category', 'other')
     if type(category) != v:t_string || !has_key(OVERLAY_PRIORITY, category)
       category = 'other'
     endif
@@ -2347,14 +2349,32 @@ def UpdateOverlays(key: string)
     return
   endif
   var session = sessions[key]
-  ClearSignMatches(key)
   if !WindowExists(session.winid)
       || empty(session.rows)
       || !bufexists(session.source_bufnr)
+    ClearSignMatches(key)
     return
   endif
 
-  var row_category = ProjectEntries(session.rows, CollectOverlayEntries(session))
+  var bands = session.rows
+  var entries = CollectOverlayEntries(session)
+  if get(sessions, key, {}) isnot session || session.rows isnot bands || !WindowExists(session.winid)
+    return
+  endif
+  var row_category = ProjectEntries(bands, entries)
+  # Frequent diagnostic or selection updates often paint exactly the same
+  # bands. Keep their IDs while the matches exist, but recover if a caller
+  # has cleared the window's matches.
+  if row_category ==# session.sign_categories
+    if empty(row_category)
+      return
+    endif
+    var live = mapnew(getmatches(session.winid), (_, m) => m.id)
+    if empty(filter(copy(session.sign_matches), (_, id) => index(live, id) < 0))
+      return
+    endif
+  endif
+  ClearSignMatches(key)
   if empty(row_category)
     return
   endif
