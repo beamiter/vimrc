@@ -1482,7 +1482,11 @@ enddef
 def OnBackendExit(code: number, restarting: bool)
   ClearBackendCallbacks()
   ResetBackendSessionState()
-  BackendCrashed(restarting)
+  # During VimLeavePre the open tree gets no Close() event. The job's
+  # final callback must not render the sidebar or report a shutdown as a crash.
+  if type(v:exiting) == v:t_none
+    BackendCrashed(restarting)
+  endif
 enddef
 
 def HasCap(name: string): bool
@@ -7093,6 +7097,11 @@ export def ExternalMarkedPaths(): list<string>
   return MarkedPaths()
 enddef
 
+# For menus and status displays: count marks without copying or sorting paths.
+export def MarkedCount(): number
+  return len(s_marked)
+enddef
+
 # Optional suite integration: switch the visible tree root without toggling
 # the tree window. Providers must pass a real local directory; SetRoot keeps
 # the normal cache, watcher, persistence, render, and RootChanged event path.
@@ -7177,6 +7186,11 @@ export def Search(query: string, mode: string = 'substring')
   var results: list<dict<any>> = []
   var q = query
   var id = BNextId()
+  # Mark exports, other plugins and :colder also compete for this list.
+  # Compare only metadata: copying a large result set here would block Vim.
+  var prior = getqflist({id: 0, changedtick: 0})
+  var owner = win_getid()
+  var source = bufnr()
   # 只保留最新一次搜索。此前两次搜索的回调各自活着，谁先完成谁写 quickfix,
   # 先发的那次晚几秒完成时会把用户正在读的结果整个换掉并重新 copen;被放弃的
   # 那次遍历还一直占着 8 个并发扫描许可中的一个。
@@ -7206,8 +7220,17 @@ export def Search(query: string, mode: string = 'substring')
         echo '[SimpleTree] no matches for: ' .. q
         return
       endif
-      call setqflist([], ' ', {title: 'SimpleTree search: ' .. q, items: results})
-      execute 'copen'
+      if prior !=# getqflist({id: 0, changedtick: 0})
+        echo '[SimpleTree] quickfix changed during search; keeping newer results'
+        return
+      endif
+      if setqflist([], ' ', {title: 'SimpleTree search: ' .. q, items: results}) != 0
+        echo '[SimpleTree] cannot update quickfix'
+      elseif win_getid() == owner && bufnr() == source
+        copen
+      else
+        echo printf('[SimpleTree] %d matches in quickfix', len(results))
+      endif
     },
     OnError: (msg) => {
       if id != s_search_id

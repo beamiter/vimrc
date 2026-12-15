@@ -109,7 +109,7 @@ git clone https://github.com/beamiter/simpletree.git \
 | `:SimpleTreeVersion` | 输出当前发现的 Rust 后台版本 |
 | `:SimpleTreeToggleAutoRefresh` | 会话内切换自动刷新 |
 | `:SimpleTreeToggleAutoFollow` | 会话内切换活动文件跟随 |
-| `:SimpleTreeSearch <query>` | 后台递归搜索文件名，结果写入 quickfix（需要 v2 后台）；只有最新一次能写结果 |
+| `:SimpleTreeSearch <query>` | 后台递归搜索文件名（需要 v2 后台）。只有最新一次能写结果，保留搜索期间切换或修改的 quickfix，切换窗口后不抢焦点 |
 | `:SimpleTreeMarkClear` | 清除全部批量操作标记（同树内 `gM`） |
 | `:SimpleTreeStateClear` | 删除已保存的会话状态（每个根的展开集合与上次的根） |
 | `:SimpleTreeSort [mode]` | 设置或循环 `name` / `extension` / `mtime` / `size` 排序 |

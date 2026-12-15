@@ -84,6 +84,7 @@ simpletree#ExternalMarkedPaths()	simpletree.txt	/*simpletree#ExternalMarkedPaths
 simpletree#ExternalSelectedNode()	simpletree.txt	/*simpletree#ExternalSelectedNode()*
 simpletree#ExternalSelectedPath()	simpletree.txt	/*simpletree#ExternalSelectedPath()*
 simpletree#ExternalSetRoot()	simpletree.txt	/*simpletree#ExternalSetRoot()*
+simpletree#MarkedCount()	simpletree.txt	/*simpletree#MarkedCount()*
 simpletree-backend	simpletree.txt	/*simpletree-backend*
 simpletree-commands	simpletree.txt	/*simpletree-commands*
 simpletree-contents	simpletree.txt	/*simpletree-contents*

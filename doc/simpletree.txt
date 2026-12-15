@@ -173,7 +173,10 @@ under lib/ first, then target/release/ and target/debug/ for development use.
         default; call simpletree#Search({query}, 'fuzzy') for ordered
         subsequence matching.  Only the newest search may write the quickfix
         list: starting another one cancels the previous walk, so a slow earlier
-        search can no longer replace the results being read.
+        search can no longer replace the results being read. Changing or
+        switching quickfix lists during a search also discards its reply.
+        If you move to another window or buffer, the search can still
+        populate the list, but leaves the window layout and focus alone.
 
                                                  *:SimpleTreeMarkedQuickfix*
 :SimpleTreeMarkedQuickfix                 *<Plug>(simpletree-marked-quickfix)*
@@ -989,6 +992,11 @@ simpletree#ExternalMarkedPaths()
         The marked set (<Space>, gm) as a fresh list sorted by path; [] when
         nothing is marked.  Marks belong to the tree session, not to a tab
         page.
+
+                                        *simpletree#MarkedCount()*
+simpletree#MarkedCount()
+        Return the number of marked paths, including directories. This reads
+        the current count without copying, sorting or checking any paths.
 
                                         *simpletree#ExternalSetRoot()*
 simpletree#ExternalSetRoot({path} [, {source} [, {opts}]])

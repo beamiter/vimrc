@@ -5,6 +5,7 @@
 ## Unreleased
 
 - 新增 `:SimpleTreeMarkedQuickfix`，可把已标记文件交给 quickfix 或 SimpleFinder。
+- 后台搜索保留期间切换或修改的 quickfix，避免覆盖刚导出的标记文件。
 - 新增 SimpleTreePickBookmark，可用 SimpleFinder 搜索书签并预览文件。
   选择目录时遵守已有的根锁定，选择文件时复用编辑窗口或按指定方式分屏。
 

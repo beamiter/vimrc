@@ -161,11 +161,13 @@ let s:first = s:SelectPath(s:root .. '/one.txt')
 call s:MarkRange(s:first, s:first + 2)
 sleep 100m
 call assert_equal(3, len(s:Marked()), 'visual-range marking did not mark the selection')
+call assert_equal(3, simpletree#MarkedCount())
 
 " Re-marking a fully marked range toggles it off again.
 call s:MarkRange(s:first, s:first + 2)
 sleep 100m
 call assert_equal(0, len(s:Marked()), 'a fully marked range did not toggle off')
+call assert_equal(0, simpletree#MarkedCount())
 
 " A range that starts on the workspace root skips it and marks the rest.
 call s:MarkRange(1, s:first)
