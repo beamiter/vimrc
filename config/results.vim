@@ -106,6 +106,15 @@ def Publish(location: bool, source: dict<any>, rows: list<dict<any>>, idx: numbe
   endfor
   var next = {nr: '$', items: rows, idx: max([1, idx]), context: context,
     title: label .. ' · ' .. strcharpart(source.title, 0, 160)}
+  return g:VimrcPublishResults(target, next, owner)
+enddef
+
+# Use the same history and redraw rules for explicitly imported task output.
+def g:VimrcPublishResults(target: bool, spec: dict<any>, owner: number = 0): bool
+  if empty(get(spec, 'items', []))
+    return false
+  endif
+  var next = extend(copy(spec), {nr: '$'})
   if (target ? setloclist(owner, [], ' ', next) : setqflist([], ' ', next)) != 0
     g:VimrcWarn('无法创建结果列表')
     return false

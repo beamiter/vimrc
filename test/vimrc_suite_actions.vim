@@ -39,6 +39,17 @@ command! SimpleMotionLoclist echo 'diagnostics'
 assert_false(Has('motion_loclist'))
 command! SimpleGitHunkList echo 'hunks'
 command! SimpleCCProjectDiagnostics echo 'project'
+command! SimpleCCPickDiagnostics echo 'pick'
+command! SimpleMarkdownCopySection echo 'copy'
+command! SimpleMarkdownSectionPath echo 'headings'
+command! SimpleWhichKeyOverrides echo 'overrides'
+command! PlugFailures echo 'failures'
+assert_false(Has('plugin_failures'))
+assert_false(Has('markdown_copy_section'))
+assert_true(Has('markdown_section_path'))
+assert_true(Has('key_overrides'))
+command! SimpleCopyYank echo 'clipboard'
+assert_true(Has('markdown_copy_section'))
 command! SimpleMultiLoclist echo 'export'
 command! -nargs=1 SimpleMultiTransform g:transform = <q-args>
 command! SimpleMultiFromLoclist echo 'restore'
@@ -58,6 +69,9 @@ for name in ['start_sessions', 'git_pick_status', 'markdown_tasks', 'edit_unicod
   assert_false(Has(name), name)
 endfor
 command! SimpleFinderFiles echo 'files'
+assert_false(Has('pick_diagnostics'))
+g:simplefinder_pick_validate = 1
+assert_true(Has('pick_diagnostics'))
 for name in ['start_sessions', 'git_pick_status', 'markdown_tasks', 'edit_unicode',
     'pairs_change', 'markdown_toggle_task', 'copy_paste', 'finder_buffers_grep']
   assert_true(Has(name), name)
@@ -96,6 +110,8 @@ writefile(['vim9script', 'export def WorkbenchSupports(feature: string): bool',
   'export def DiagnosticEntries()', 'enddef'], TMP .. '/autoload/simplecc.vim')
 writefile(['vim9script', 'export def SelectRanges(ranges: list<any>)', 'enddef',
   'export def Summary(): dict<any>', "  return get(b:, 'selections', {})", 'enddef',
+  'export def CompleteTransform(lead: string, cmd: string, pos: number): list<string>',
+  "  return get(g:, 'transforms', [])", 'enddef',
   'export def Filter(query: string): bool', '  g:filter_pattern = query',
   '  return true', 'enddef'], TMP .. '/autoload/simplemulti.vim')
 writefile(['vim9script', 'export def MarkedCount(): number',
@@ -116,6 +132,12 @@ for name in ['multi_filter', 'multi_unique', 'multi_loclist', 'multi_upper', 'mu
   assert_false(Has(name), name)
 endfor
 b:selections = {count: 3}
+assert_false(Has('multi_sort'))
+g:transforms = ['sort']
+assert_true(Has('multi_sort'))
+assert_true(Has('multi_reverse'))
+VimrcAction simple_multi_reverse
+assert_equal('reverse', g:transform)
 assert_true(Has('multi_loclist'))
 VimrcAction simple_multi_swapcase
 assert_equal('swapcase', g:transform)

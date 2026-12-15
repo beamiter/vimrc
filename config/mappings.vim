@@ -55,6 +55,9 @@ const LOCAL_KEYS = [
   ['gB', 'VimrcRestore head', 'restore-from-head'],
   ['tr', 'VimrcTask', 'run-project-task'],
   ['tR', 'VimrcTaskRerun', 'rerun-task'],
+  ['tH', 'VimrcTaskHistory', 'task-history'],
+  ['tQ', 'VimrcTaskQuickfix', 'task-quickfix'],
+  ['tD', 'VimrcTaskLocations', 'task-locations'],
   ['tL', 'VimrcTaskLog', 'task-log'],
   ['tX', 'VimrcTaskStop', 'stop-task'],
   ['sr', 'VimrcReplace', 'replace-in-project'],
@@ -608,6 +611,18 @@ if get(C, 'plugins_ready', false)
     ['fB', 'simple_tree_bookmarks', 'find-tree-bookmarks'],
     ['gF', 'simple_git_pick_status', 'find-changed-files'],
     ['gP', 'simple_git_pick_hunk', 'find-git-hunks'],
+    ['c+', 'simple_comment_add', 'comment-add'],
+    ['c-', 'simple_comment_remove', 'comment-remove'],
+    ['cI', 'simple_edit_character', 'edit-character'],
+    ['sM', 'simple_tree_grep_marked', 'tree-grep-marked'],
+    ['qS', 'simple_pick_diagnostics', 'pick-diagnostics'],
+    ['pJ', 'simple_markdown_next_section', 'markdown-next-section'],
+    ['pK', 'simple_markdown_prev_section', 'markdown-prev-section'],
+    ['pS', 'simple_markdown_select_section', 'markdown-select-section'],
+    ['pY', 'simple_markdown_copy_section', 'markdown-copy-section'],
+    ['pH', 'simple_markdown_section_path', 'markdown-section-path'],
+    ['PF', 'simple_plugin_failures', 'plugin-failures'],
+    ['vK', 'simple_key_overrides', 'key-overrides'],
     ['qy', 'simple_copy_quickfix', 'copy-quickfix'],
     ['qY', 'simple_copy_loclist', 'copy-loclist'],
     ['qM', 'simple_tree_mark_quickfix', 'tree-mark-quickfix'],
@@ -681,11 +696,19 @@ if get(C, 'plugins_ready', false)
   # Plugin entries may load after the vimrc. Keep Visual selections intact
   # until the provider consumes them and leave personal mappings alone.
   for [key, target] in items({vA: 'simplewhichkey-search', pt: 'simplemarkdown-toggle-task',
+      'c+': 'simplecomment-add', 'c-': 'simplecomment-remove',
+      cW: 'simplepairs-surround-lines',
       xa: 'simplemulti-all', xs: 'simplemulti-search', cS: 'simplepairs-surround'})
     if empty(maparg(g:mapleader .. key, 'x'))
       execute 'xmap <silent> <leader>' .. key .. ' <Plug>(' .. target .. ')'
     endif
   endfor
+  if empty(maparg(g:mapleader .. 'cW', 'n'))
+    nmap <silent> <leader>cW <Plug>(simplepairs-surround-lines)
+  endif
+  if maparg(g:mapleader .. 'cW', 'n') ==# '<Plug>(simplepairs-surround-lines)'
+    g:simplewhichkey_map.c.W = 'surround-each-line'
+  endif
   if empty(maparg('gc', 'o'))
     omap <silent> gc <Plug>(simplecomment-block)
   endif

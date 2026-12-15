@@ -114,6 +114,38 @@ def CheckSuiteActions()
   assert_equal([], ErrorMessages())
 enddef
 
+def CheckTaskHistory()
+  var root = tempname()
+  mkdir(root .. '/.git', 'p')
+  try
+    writefile(['one', 'two'], root .. '/source.txt')
+    execute 'silent hide edit ' .. fnameescape(root .. '/source.txt')
+    var source = win_getid()
+    g:vimrc_tasks = {}
+    g:vimrc_tasks[root] = {check: ['printf', '%s\n', 'source.txt:2:1: warning: fixture']}
+    VimrcTask check
+    for i in range(300)
+      if !g:VimrcTaskState().running
+        break
+      endif
+      sleep 10m
+    endfor
+    assert_equal('done', g:VimrcTaskState().phase)
+    feedkeys(g:mapleader .. "tHcheck\<CR>", 'xt')
+    assert_equal('vimrctask', &filetype)
+    assert_match('check', getline(1))
+    normal Q
+    assert_equal('warning: fixture', getqflist()[0].text)
+    cclose
+    normal q
+    assert_equal(source, win_getid())
+    setqflist([], 'f')
+  finally
+    unlet! g:vimrc_tasks
+    delete(root, 'rf')
+  endtry
+enddef
+
 def Run()
   assert_equal(1, v:vim_did_enter)
   assert_equal(1, get(g:, 'vimrc_plugins_ready', 0))
@@ -160,6 +192,21 @@ def Run()
   assert_equal([], ErrorMessages())
 
   CheckSuiteActions()
+  if exists(':SimpleCommentAdd') == 2 && exists(':SimpleEditUnicodeInfo') == 2
+    cursor(1, 1)
+    feedkeys('Vj' .. g:mapleader .. 'c+', 'xt')
+    assert_match('^#', getline(2))
+    feedkeys(g:mapleader .. 'c+', 'xt')
+    assert_notmatch('#.*#', getline(1))
+    cursor(1, 1)
+    feedkeys('Vj' .. g:mapleader .. 'c-', 'xt')
+    assert_equal(['one', 'two'], getline(1, 2))
+  endif
+  if !empty(maparg('<Plug>(simplepairs-surround-lines)', 'x'))
+    cursor(1, 1)
+    feedkeys('Vj' .. g:mapleader .. 'cW[', 'xt')
+    assert_equal(['[one]', '[two]'], getline(1, 2))
+  endif
 
   # 标签栏里只有标签：点击区域的标记不能被当成文本画出来。
   badd live_smoke_other.txt
@@ -167,6 +214,7 @@ def Run()
     ->substitute('%#[^#]*#', '', 'g')
     ->substitute('%\d*\[[^\]]*\]', '', 'g')
   assert_notmatch('TablineClick', drawn)
+  CheckTaskHistory()
   CheckReviewKeys()
 enddef
 

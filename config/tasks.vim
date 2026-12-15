@@ -1,8 +1,12 @@
 vim9script
 
+import './task_results.vim' as Results
+
 # Only the user's explicit per-root argv lists are executable. Listing actions
 # uses the workbench's cached root, but execution always resolves it again.
 const MAX_LINES = 1000
+const MAX_HISTORY = 8
+var history: list<dict<any>> = []
 var sequence = 0
 var current: dict<any> = {phase: 'idle', root: '', name: '', argv: [], exit_code: -1}
 var logbuf = -1
@@ -29,10 +33,13 @@ def CanRepeat(root: string, tasks: dict<any>): bool
 enddef
 
 def g:VimrcTaskState(): dict<any>
-  var root = exists('g:vimrc_tasks') && g:VimrcLocalSource(false) ? g:VimrcCachedRoot() : ''
+  var root = (exists('g:vimrc_tasks') || !empty(history)) && g:VimrcLocalSource(false)
+    ? g:VimrcCachedRoot() : ''
   var tasks = Tasks(root)
   return {
-    configured: !empty(tasks), running: current.phase ==# 'running',
+    has_history: !empty(root) && indexof(history, (_, item) => item.root ==# root) >= 0,
+    can_export: !empty(root) && current.root ==# root && get(current, 'has_positions', false),
+    id: get(current, 'id', 0), configured: !empty(tasks), running: current.phase ==# 'running',
     has_log: current.phase !=# 'idle', can_rerun: CanRepeat(root, tasks),
     phase: current.phase, root: current.root, name: current.name, exit_code: current.exit_code,
   }
@@ -50,32 +57,69 @@ enddef
 # Jump only on explicit Enter. Output is never an Ex command, and the task
 # cannot direct Vim to arbitrary files outside its original project.
 def Jump()
-  var text = substitute(trim(getline('.')), '^-->\s*', '', '')
-  var parts = matchlist(text, '^\(.\{-}\):\(\d\+\)\%(:\(\d\+\)\)\?\%(:\|\s-\s\|$\)')
-  # Pyright's "path:line:col - error" and tsc's "path(line,col):" both
-  # count UTF-16 code units. Other compiler output uses Vim byte columns.
-  var utf16 = empty(parts) || parts[0] =~# '\s-\s$'
-  if empty(parts)
-    parts = matchlist(text, '^\(.\{-}\)(\(\d\+\),\(\d\+\)):')
-  endif
-  if empty(parts) || line('.') == 1 || str2nr(parts[2]) < 1
+  var item = Results.Parse(getline('.'))
+  if empty(item) || line('.') == 1
     g:VimrcWarn('当前行没有文件位置')
     return
   endif
-  var path = resolve(parts[1] =~# '^/' ? parts[1] : current.root .. '/' .. parts[1])
-  var prefix = current.root ==# '/' ? '/' : current.root .. '/'
-  if stridx(path, prefix) != 0 || getftype(path) !=# 'file' || !filereadable(path)
+  var path = Results.File(b:vimrc_task_root, item.path)
+  if empty(path)
     g:VimrcWarn('仅支持跳转到项目内已有文件')
     return
   endif
+  var origin = win_getid()
   execute 'edit ' .. fnameescape(path)
-  var lnum = str2nr(parts[2])
-  var column = max([1, str2nr(parts[3])])
-  if utf16
-    column = max([1, byteidxcomp(getline(lnum), column - 1, true) + 1])
+  if win_getid() != origin || resolve(expand('%:p')) !=# path
+    return
   endif
-  cursor(lnum, column)
+  cursor(item.lnum, Results.ByteColumn(item, getline(item.lnum)))
   normal! zvzz
+enddef
+
+def RecordFor(id: number, root: string): dict<any>
+  for item in history
+    if item.id == id && item.root ==# root
+      return item
+    endif
+  endfor
+  return {}
+enddef
+
+def SourceRoot(): string
+  return g:VimrcLocalSource(false) ? g:VimrcProjectRoot() : ''
+enddef
+
+def OutputRecord(number: string, from_log: bool): dict<any>
+  var log = from_log && &filetype ==# 'vimrctask' && &buftype ==# 'nofile'
+  var root = log ? get(b:, 'vimrc_task_root', '') : SourceRoot()
+  if empty(root) || (!empty(number) && number !~# '\m^[1-9][0-9]*$')
+    return {}
+  endif
+  var id = empty(number) ? (log ? get(b:, 'vimrc_task_id', 0) : get(current, 'id', 0)) : str2nr(number)
+  return RecordFor(id, root)
+enddef
+
+def CompleteRun(prefix: string, _: string, _: number): list<string>
+  var root = SourceRoot()
+  return mapnew(filter(copy(history), (_, item) => item.root ==# root
+    && stridx(string(item.id), prefix) == 0), (_, item) => string(item.id))
+enddef
+
+def g:VimrcTaskResults(location: bool, number: string = ''): bool
+  var record = OutputRecord(number, !location)
+  if empty(record)
+    g:VimrcWarn('请从原项目选择已结束的任务')
+    return false
+  endif
+  var rows = Results.Collect(record)
+  if empty(rows)
+    g:VimrcWarn('日志中没有可用的项目文件位置，原列表未变')
+    return false
+  endif
+  var spec = {items: rows, title: printf('Task #%d %s [%s]', record.id, record.name, record.phase),
+    context: {vimrc: 'task', task_id: record.id, name: record.name, root: record.root,
+      clipped: record.clipped, phase: record.phase}}
+  return g:VimrcPublishResults(location, spec)
 enddef
 
 def OwnLog(): bool
@@ -91,46 +135,125 @@ def Render()
   if !OwnLog()
     return
   endif
-  var header = printf('Task %s  [%s%s]%s  Enter 定位  q 关闭', current.name,
-    current.phase, current.exit_code >= 0 ? ' ' .. current.exit_code : '',
-    current.clipped ? '  …已截断' : '')
-  var count = getbufinfo(logbuf)[0].linecount
-  var follow = filter(win_findbuf(logbuf), (_, win) => line('.', win) == count)
-  setbufvar(logbuf, '&modifiable', 1)
+  RenderLog(logbuf, current)
+enddef
+
+def RenderLog(buf: number, task: dict<any>)
+  setbufvar(buf, 'vimrc_task_root', task.root)
+  setbufvar(buf, 'vimrc_task_id', task.id)
+  var header = printf('Task #%d %s  [%s%s]%s  Enter 定位  Q 导出  q 关闭', task.id, task.name,
+    task.phase, task.exit_code >= 0 ? ' ' .. task.exit_code : '',
+    task.clipped ? '  …已截断' : '')
+  var count = getbufinfo(buf)[0].linecount
+  var follow = filter(win_findbuf(buf), (_, win) => line('.', win) == count)
+  setbufvar(buf, '&modifiable', 1)
   try
-    setbufline(logbuf, 1, [header] + current.lines)
-    if count > len(current.lines) + 1
-      deletebufline(logbuf, len(current.lines) + 2, '$')
+    setbufline(buf, 1, [header] + task.lines)
+    if count > len(task.lines) + 1
+      deletebufline(buf, len(task.lines) + 2, '$')
     endif
   finally
-    setbufvar(logbuf, '&modifiable', 0)
-    setbufvar(logbuf, '&modified', 0)
+    setbufvar(buf, '&modifiable', 0)
+    setbufvar(buf, '&modified', 0)
   endtry
   for win in follow
     win_execute(win, "call cursor(line('$'), 1)")
   endfor
 enddef
 
-def ShowLog()
+def NewLog(task: dict<any>, live: bool): bool
+  # Establish ownership before user hooks can switch windows. Otherwise
+  # BufEnter or FileType can redirect the first render into a source file.
+  try
+    noautocmd botright :10new
+  catch /^Vim\%((\a\+)\)\=:E36:/
+    g:VimrcWarn('窗口空间不足，请稍后打开任务日志')
+    return false
+  endtry
+  var buf = bufnr()
+  noautocmd setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted undolevels=-1
+  noautocmd setlocal nonumber norelativenumber nowrap nolist signcolumn=no nofoldenable
+  if live
+    logbuf = buf
+    b:vimrc_task_log = true
+  endif
+  nnoremap <buffer> <silent> q <Cmd>close<CR>
+  nnoremap <buffer> <silent> Q <Cmd>VimrcTaskQuickfix<CR>
+  nnoremap <buffer> <silent> <CR> <Cmd>call <SID>Jump()<CR>
+  noautocmd call RenderLog(buf, task)
+  cursor(live ? line('$') : 1, 1)
+  # FileType remains available to plugins. Nothing below writes to the
+  # current buffer, even if a hook closes the scratch window.
+  setlocal filetype=vimrctask
+  return bufloaded(buf) && getbufvar(buf, '&buftype') ==# 'nofile'
+enddef
+
+# Resolve a stable run ID after the prompt. Another run may have completed
+# and shifted or evicted history while a picker was open.
+def Archive(number: string): bool
+  var record = OutputRecord(number, false)
+  if empty(record)
+    g:VimrcWarn('任务记录已过期或当前项目已变化')
+    return false
+  endif
+  return NewLog(record, false)
+enddef
+
+def ChooseHistory(row: dict<any>, _mode: string)
+  Archive(string(row.task_id))
+enddef
+
+def g:VimrcTaskHistory(): bool
+  var root = SourceRoot()
+  var rows: list<dict<any>> = []
+  for item in history
+    if item.root ==# root
+      var label = printf('#%d  %s  [%s %d]  %.2fs  %d 行%s', item.id, item.name,
+        item.phase, item.exit_code, item.elapsed, len(item.lines), item.clipped ? ' …' : '')
+      add(rows, {display: label, task_id: item.id})
+    endif
+  endfor
+  if empty(rows)
+    g:VimrcWarn('本项目暂无已结束的任务')
+    return false
+  endif
+  if exists(':SimpleFinderFiles') == 2 || exists('*simplefinder#Pick')
+    simplefinder#Pick({title: '项目任务历史', items: rows, Accept: ChooseHistory,
+      hint: 'Enter 查看日志  Esc 取消'})
+    return true
+  endif
+  var choice = inputlist(['选择任务日志（0 取消）']
+    + mapnew(rows, (i, row) => printf('%d. %s', i + 1, row.display)))
+  return choice >= 1 && choice <= len(rows) && Archive(string(rows[choice - 1].task_id))
+enddef
+
+def ShowLog(number: string = '')
+  if !empty(number)
+    Archive(number)
+    return
+  endif
   if current.phase ==# 'idle'
     g:VimrcWarn('尚未运行项目任务')
     return
   endif
-  if OwnLog() && bufwinid(logbuf) > 0
+  if !OwnLog()
+    NewLog(current, true)
+    return
+  endif
+  if bufwinid(logbuf) > 0
     win_gotoid(bufwinid(logbuf))
   else
-    botright :10new
-    if OwnLog()
-      execute 'buffer ' .. logbuf
-    else
-      logbuf = bufnr()
-      b:vimrc_task_log = true
-      setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted undolevels=-1
-      setlocal filetype=vimrctask
-      nnoremap <buffer> <silent> q <Cmd>close<CR>
-      nnoremap <buffer> <silent> <CR> <Cmd>call <SID>Jump()<CR>
-    endif
-    setlocal nonumber norelativenumber nowrap nolist signcolumn=no nofoldenable
+    try
+      execute 'noautocmd botright sbuffer ' .. logbuf
+      noautocmd resize 10
+    catch /^Vim\%((\a\+)\)\=:E36:/
+      g:VimrcWarn('窗口空间不足，请稍后打开任务日志')
+      return
+    endtry
+    noautocmd setlocal nonumber norelativenumber nowrap nolist signcolumn=no nofoldenable
+  endif
+  if !OwnLog() || bufnr() != logbuf
+    return
   endif
   Render()
   cursor(line('$'), 1)
@@ -189,6 +312,15 @@ def Finish(phase: string)
   endif
   sequence += 1
   current.phase = phase
+  current.has_positions = indexof(current.lines, (_, raw) => !empty(Results.Parse(raw))) >= 0
+  # Retain only output and display metadata. Never keep a job, argv or
+  # callback in the history. Each finished log is immutable after EOF.
+  insert(history, {id: current.id, root: current.root, name: current.name, phase: phase,
+    lines: current.lines, clipped: current.clipped, exit_code: current.exit_code,
+    elapsed: reltimefloat(reltime(current.started))})
+  if len(history) > MAX_HISTORY
+    remove(history, -1)
+  endif
   if current.timer >= 0
     timer_stop(current.timer)
   endif
@@ -270,7 +402,7 @@ def Start(requested: string, repeat: bool = false): bool
   endif
   const token = sequence
   current = {
-    phase: 'running', name: name, root: root, argv: copy(tasks[name]),
+    id: token + 1, phase: 'running', name: name, root: root, argv: copy(tasks[name]),
     lines: [], pending: '', clipped: false, timer: -1, started: reltime(),
     closed: false, exited: false, exit_code: -1,
   }
@@ -311,7 +443,10 @@ enddef
 command! -nargs=? -complete=customlist,Complete VimrcTask call Start(<q-args>)
 command! VimrcTaskRerun call g:VimrcStartTask(true)
 command! VimrcTaskStop call Stop()
-command! VimrcTaskLog call ShowLog()
+command! -nargs=? -complete=customlist,CompleteRun VimrcTaskLog call ShowLog(<q-args>)
+command! VimrcTaskHistory call g:VimrcTaskHistory()
+command! -nargs=? -complete=customlist,CompleteRun VimrcTaskQuickfix call g:VimrcTaskResults(false, <q-args>)
+command! -nargs=? -complete=customlist,CompleteRun VimrcTaskLocations call g:VimrcTaskResults(true, <q-args>)
 
 def g:VimrcConfigureTasks()
   Stop()

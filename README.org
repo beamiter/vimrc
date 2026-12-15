@@ -43,7 +43,8 @@
     ├── replace_edit.vim  批量编辑的冲突检查、应用和整批撤回
     ├── remote.vim     SimpleRemote 控制器的热重载入口
     ├── workbench.vim  simple* 原生动作、只读上下文与集成诊断
-    ├── tasks.vim      异步项目任务、输出与编译位置跳转
+    ├── tasks.vim      异步项目任务、输出与运行历史
+    ├── task_results.vim  解析日志中的文件位置，校验路径并换算列号
     ├── source_preview.vim  问题面板、符号与修复预览共用的源码摘录与位置高亮
     ├── problems.vim   SimpleCC 跨文件诊断与源码预览
     ├── peek.vim       光标处的定义、引用、实现与类型定义预览
@@ -197,6 +198,10 @@ ${XDG_CONFIG_HOME:-$HOME/.config}/simplecc/simplecc.json
 如果部分插件安装或更新失败，可在进度窗口按 =R=，也可在窗口关闭后运行
 =:PlugRetry=（=Space PR=）。只重试上次失败的插件。补齐依赖后，SimplePlug
 会按顺序激活之前等待依赖的插件。若插件声明或安装目录已变更，请重新运行原命令。
+
+按 =Space PF=（=:PlugFailures=）或在进度窗口按 =F= 查看失败插件、错误类别和
+处理建议。报告省略仓库地址、原始错误与构建输出。需要先留出屏幕空间时，可用
+=:PlugFailures!= 生成列表，稍后用 =:lopen= 打开。
 
 SimplePlug 自身跟踪的 =doc/tags= 可能落后于帮助正文，更新后自动生成索引会让
 下一次 =:PlugUpdate= 报 dirty。配置在启动和 =SimplePlugComplete= 后，仅当
@@ -384,6 +389,33 @@ IDE 默认关闭 SimpleCC 的自动 inlay hints 与签名弹窗，保留补全�
 | =Space gL= | 把当前文件未暂存的 Git 改动块列入位置列表 |
 | =Space pL= | 将未完成的 Markdown 任务列入位置列表 |
 | =Space mn= / =mp= | 在已打开的缩略图上跳到下一行或上一行标记 |
+| =Space sM= | 只搜索当前文件树标记的文件，优先读取尚未保存的内容 |
+| =Space qS= | 按来源、错误码、相对路径或消息搜索项目诊断 |
+| =Space pJ= / =pK= | 在同一父章节内跳到下一节或上一节 |
+| =Space pS= / =pY= | 选中或复制当前 Markdown 章节，包含标题和所有子章节 |
+| =Space pH= | 查看当前标题的层级路径 |
+| =Space cI= | 查看光标处的 Unicode 码位和可输入名称 |
+| =Space vK= | 查看当前缓冲区中遮蔽全局快捷键的局部映射 |
+
+想限定查找范围时，先在文件树中标记文件，再按 =Space sM= 输入 Vim 正则。
+用 =:SimpleTreeGrepMarked! a.b= 可以按原文搜索。结果写入 quickfix，超过搜索
+上限时保留原列表。需要在诊断中继续排查时，运行 =:SimpleCCPickDiagnostics=
+并输入关键字。已失效的诊断不能从旧面板跳转或重新导出。
+
+在 Markdown 中运行 =:2SimpleMarkdownSelectSection= 可以连同父章节一起选中。
+=:SimpleMarkdownSectionPath!= 复制当前标题路径。需要查重设过的键时，
+=:SimpleWhichKeyOverrides x= 检查可视模式，省略参数则检查普通模式。
+
+*** 批量整理文本
+
+选择多行后，按 =Space c+= 只补齐缺失的注释。按 =Space c-= 去除全部可识别的
+嵌套注释层。两者保留缩进并跳过空行，普通模式下处理光标行。若已有多选，
+用 =:SimpleCommentAdd!= 或 =:SimpleCommentRemove!= 处理选区所在行。
+
+按 =Space cW= 再输入引号或括号，可以逐行包围正文，保留行首尾空白。
+例如在可视模式选中三行后按 =Space cW"=，三行会分别加上双引号。
+也可以用 =:SimpleEditUnicode U+1F680= 直接输入 🚀，或用
+=:SimpleEditUnicode U+0065 U+0301= 输入带组合重音的字符。
 
 多选可以从一次搜索开始。例如输入 =/item[0-9]= 后按回车，再按 =Space xs=
 选中当前文件的匹配项。在可视模式下，=Space xs= 只搜索选区所在的行，=Space xa= 按所选
@@ -419,6 +451,10 @@ IDE 默认关闭 SimpleCC 的自动 inlay hints 与签名弹窗，保留补全�
 多选，再执行 =:SimpleMultiTransform upper=。恢复只接受原窗口、原缓冲区中仍然有效的
 选区，期间改过正文请重新选择。=upper=、=lower=、=swapcase= 分别转换成大写、
 小写或反转大小写，整批改动按一次 =u= 即可撤销。
+
+如果只需调整选中文本的顺序，运行 =:SimpleMultiTransform sort= 按区分大小写的
+字节序排列，或用 =:SimpleMultiTransform reverse= 反转顺序。未选中的分隔符
+与其他文字保留在原位。
 
 *** 找回上一次搜索或编译的结果
 
@@ -1586,18 +1622,18 @@ SimpleRemote 联合测试已通过；默认检查和已有 =--full= 用法不变
 分别默认指向调用者的 =~/.cargo= 和 =~/.rustup=。
 这个入口不安装其他插件后端，不替代 =simpleremote= 的真正联合测试或原生验收。
 
-回归用固定组合见 [[file:test/snapshots/vim9-local-v5.json][Vim9 本地烟测快照 v5]]，涵盖多选恢复、结果对比与互转、
-诊断导出、插件重试和远程连接管理。它列出 21 个精确提交，供在隔离
+回归用固定组合见 [[file:test/snapshots/vim9-local-v6.json][Vim9 本地烟测快照 v6]]，涵盖任务历史、诊断筛选与导出、
+章节选择、批量编辑、插件失败报告和远程会话恢复。它列出 21 个精确提交，供在隔离
 HOME 重跑上述烟测，不会改变日常安装或自动更新的版本。仍可通过
-[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]] 重现之前的组合。
+[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]]、[[file:test/snapshots/vim9-local-v5.json][v5]] 重现之前的组合。
 可以从快照的 =plugins= 字段逐个克隆 =url=，并以 detached HEAD 检出 =commit=；
 不要用已有的日常 HOME。
 
 #+begin_src sh
-./utils/check.sh --pinned-full test/snapshots/vim9-local-v5.json /path/to/private-test-home
+./utils/check.sh --pinned-full test/snapshots/vim9-local-v6.json /path/to/private-test-home
 #+end_src
 
-v5 已在 Vim 9.1.2141 下通过本地固定版本集成测试。默认 CI 只校验快照格式和
+v6 已在 Vim 9.1.2141 下通过本地固定版本集成测试。默认 CI 只校验快照格式和
 插件清单，不下载该组合。快照测试未覆盖
 SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
 
@@ -1630,7 +1666,7 @@ SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
 - 全文和反向选区格式化、整理导入、末尾换行、BOM、CRLF、快照失效与插件清理时的错误提示；
 - Ruff 与 ShellCheck 的参数、标准输入、Unicode 列转换、按规则勾选、冲突拒绝和从问题面板定位；
 - 独立 Vim 进程通过标准输入接收按键，验证异步弹窗关闭后的首键、确认应用、勾选与撤回；
-- 项目任务的参数传递、停止与超时、日志上限、项目路径检查和编译错误跳转；
+- 项目任务的参数传递、停止与超时、历史回看、日志上限、项目路径检查、诊断导出和编译错误跳转；
 - 配置连续 source 两次；
 - simpleremote/2 agent 字节协议、错误码、权限、符号链接和长文件名；
   （传输与端到端集成测试由 beamiter/simpleremote 仓库自带）
@@ -1706,6 +1742,9 @@ let g:vimrc_tasks[resolve(expand('~/src/my-app'))] = {
 | =Space tr= | =:VimrcTask= | 列出本项目任务，输入 0 取消 |
 | =Space tR= | =:VimrcTaskRerun= | 上次任务的根目录、名称和参数均相同时重跑 |
 | =Space tL= | =:VimrcTaskLog= | 查看最近一次输出，停在末行时自动跟随，=q= 关闭 |
+| =Space tH= | =:VimrcTaskHistory= | 从当前项目已结束的任务中选择一次，查看独立的历史日志 |
+| =Space tQ= | =:VimrcTaskQuickfix= | 将最近一次任务中可定位的消息导入 quickfix |
+| =Space tD= | =:VimrcTaskLocations= | 将同一批消息导入当前窗口的位置列表 |
 | =Space tX= | =:VimrcTaskStop= | 终止当前任务，保留已经收到的日志 |
 
 在日志中按 =Enter= 可以打开项目目录内的现有文件。支持 =file:line[:col]=、
@@ -1713,6 +1752,20 @@ Rust 的 =--> file:line:col=、Pyright 的 =file:line:col - error= 和 TypeScrip
 的 =file(line,col):=。后两种格式按 UTF-16 换算列，其他格式按字节列处理。
 日志在内存中保留最后 1000 行，每行最多 1024 个字符，截断时标题会提示。
 查看任务输出或从中跳转会保留已有的 quickfix 和位置列表。
+
+会话内按结束顺序保留最近 8 次任务的输出，历史面板只展示当前项目的记录。
+任务编号在本次会话内递增，其他任务不会改写已打开的历史日志。命令参数不写入历史，
+日志正文可能包含程序打印的敏感信息。退出 Vim 后清空任务记录。
+
+例如先执行 =:VimrcTaskLog 3= 回看编号 3 的任务，按 =Q= 将这份日志导出到
+quickfix。也可以在项目文件中运行 =:VimrcTaskQuickfix 3= 或
+=:VimrcTaskLocations 3=，编号支持 Tab 补全。导出只处理已结束的任务，在列表
+历史末尾新建记录，不自动跳转。若没有项目内的有效文件位置，旧列表保持不变。
+连续导出两次构建后，=:QFNew= 可用来找出本次新增的诊断。
+
+换算 UTF-16 列号时优先使用缓冲区里尚未保存的内容。为避免超长生成文件阻塞
+界面，列号超过 65536、超出读取预算或无法精确换算时，导出结果仍保留行号，
+列号回退到 1。
 
 每次只运行一个任务，默认超时 10 分钟，可在个人配置设置
 =g:vimrc_task_timeout= 为正整数毫秒数。重载或退出时会停止任务。执行前会按

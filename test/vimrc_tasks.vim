@@ -67,7 +67,7 @@ VimrcTask check
 WaitForTask('done')
 assert_equal(0, g:VimrcTaskState().exit_code)
 assert_equal(PROJECT, g:VimrcTaskState().root)
-assert_equal(['simple_task_log', 'simple_task_rerun', 'simple_task_run'], sort(Actions()))
+assert_equal(['simple_task_history', 'simple_task_log', 'simple_task_rerun', 'simple_task_run'], sort(Actions()))
 assert_false(filereadable(PROJECT .. '/INJECTION'))
 assert_equal(CWD, getcwd())
 assert_equal(ORIGIN, win_getid())
@@ -103,7 +103,7 @@ execute 'edit ' .. fnameescape(SOURCE)
 # The log follows live output without stealing focus. Cancellation and a
 # replacement task must not be corrupted by late output/exit callbacks.
 VimrcTask slow
-assert_equal(['simple_task_log', 'simple_task_stop'], sort(Actions()))
+assert_equal(['simple_task_history', 'simple_task_log', 'simple_task_stop'], sort(Actions()))
 assert_match('Task slow', g:VimrcTaskStatusline())
 assert_match('任务运行中', execute('VimrcTask check'))
 VimrcTaskLog

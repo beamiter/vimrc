@@ -78,6 +78,9 @@ const ACTIONS = [
   {id: 'simple_task_rerun', command: 'VimrcTaskRerun', label: '重跑上次任务', title: 'Rerun last project task', scope: 'task-rerun'},
   {id: 'simple_task_stop', command: 'VimrcTaskStop', label: '停止项目任务', title: 'Stop running project task', scope: 'task-stop'},
   {id: 'simple_task_log', command: 'VimrcTaskLog', label: '查看任务输出', title: 'Show project task output', scope: 'task-log'},
+  {id: 'simple_task_history', command: 'VimrcTaskHistory', label: '查看本项目的任务历史', title: 'Browse recent task runs in this project', scope: 'task-history'},
+  {id: 'simple_task_quickfix', command: 'VimrcTaskQuickfix', label: '把任务诊断导入快速修复列表', title: 'Send task diagnostics to quickfix', scope: 'task-results'},
+  {id: 'simple_task_locations', command: 'VimrcTaskLocations', label: '把任务诊断导入位置列表', title: 'Send task diagnostics to this window', scope: 'task-results'},
   {id: 'simple_next_diagnostic', command: 'SimpleCCNextDiag', label: '下一条诊断', title: 'Go to next diagnostic', scope: 'code'},
   {id: 'simple_previous_diagnostic', command: 'SimpleCCPrevDiag', label: '上一条诊断', title: 'Go to previous diagnostic', scope: 'code'},
   {id: 'simple_implementation', command: 'SimpleCCImplementation', label: '跳转到实现', title: 'Go to implementation', scope: 'code'},
@@ -170,6 +173,18 @@ const ACTIONS = [
   {id: 'simple_treesitter_pick', command: 'TsHlPickSymbol', label: '搜索当前文件的语法符号', title: 'Find syntax symbols', scope: 'treesitter', requires: 'finder'},
   {id: 'simple_treesitter_start', command: 'TsHlScopeStart', label: '跳到作用域开头', title: 'Jump to scope start', scope: 'treesitter'},
   {id: 'simple_treesitter_end', command: 'TsHlScopeEnd', label: '跳到作用域末尾', title: 'Jump to scope end', scope: 'treesitter'},
+  {id: 'simple_comment_add', command: 'SimpleCommentAdd', label: '只添加缺失的注释', title: 'Add missing comments', scope: 'comment'},
+  {id: 'simple_comment_remove', command: 'SimpleCommentRemove', label: '只去掉已有的注释', title: 'Remove existing comments', scope: 'comment'},
+  {id: 'simple_edit_character', command: 'SimpleEditUnicodeInfo', label: '查看光标字符的码位与名称', title: 'Inspect Unicode code point and symbol name', scope: 'text'},
+  {id: 'simple_tree_grep_marked', command: 'SimpleTreeGrepMarked', label: '搜索文件树中标记的文件', title: 'Search text in marked project files', scope: 'marked'},
+  {id: 'simple_pick_diagnostics', command: 'SimpleCCPickDiagnostics', label: '按来源和错误码搜索项目诊断', title: 'Find project diagnostics by source, code and message', scope: 'project-diagnostics', requires: 'diagnostic-picker'},
+  {id: 'simple_markdown_next_section', command: 'SimpleMarkdownNextSection', label: '跳到下一同级章节', title: 'Jump to next sibling section', scope: 'markdown'},
+  {id: 'simple_markdown_prev_section', command: 'SimpleMarkdownPrevSection', label: '跳到上一同级章节', title: 'Jump to previous sibling section', scope: 'markdown'},
+  {id: 'simple_markdown_select_section', command: 'SimpleMarkdownSelectSection', label: '选中整个 Markdown 章节', title: 'Select current Markdown section', scope: 'markdown'},
+  {id: 'simple_markdown_copy_section', command: 'SimpleMarkdownCopySection', label: '复制整个 Markdown 章节', title: 'Copy current Markdown section', scope: 'markdown', requires: 'clipboard'},
+  {id: 'simple_markdown_section_path', command: 'SimpleMarkdownSectionPath', label: '显示当前 Markdown 标题路径', title: 'Show heading path of current section', scope: 'markdown'},
+  {id: 'simple_plugin_failures', command: 'PlugFailures', label: '列出失败插件与处理建议', title: 'List plugin failures and recovery hints', scope: 'plugin-failures'},
+  {id: 'simple_key_overrides', command: 'SimpleWhichKeyOverrides', label: '查看当前文件覆盖的全局快捷键', title: 'Show global mappings shadowed in this buffer', scope: 'keys'},
   {id: 'simple_copy_quickfix', command: 'SimpleCopyQuickfix', label: '复制快速修复列表到剪贴板', title: 'Copy quickfix results to clipboard', scope: 'quickfix'},
   {id: 'simple_copy_loclist', command: 'SimpleCopyLoclist', label: '复制位置列表到剪贴板', title: 'Copy location list to clipboard', scope: 'loclist'},
   {id: 'simple_tree_mark_quickfix', command: 'SimpleTreeMarkQuickfix', label: '在文件树标记快速修复列表的文件', title: 'Mark quickfix files in tree', scope: 'tree-quickfix'},
@@ -178,6 +193,8 @@ const ACTIONS = [
   {id: 'simple_multi_upper', command: 'SimpleMultiTransform', label: '多选文本转大写', title: 'Uppercase selected text', scope: 'selection-edit-text', argument: 'upper'},
   {id: 'simple_multi_lower', command: 'SimpleMultiTransform', label: '多选文本转小写', title: 'Lowercase selected text', scope: 'selection-edit-text', argument: 'lower'},
   {id: 'simple_multi_swapcase', command: 'SimpleMultiTransform', label: '多选文本反转大小写', title: 'Swap case of selected text', scope: 'selection-edit-text', argument: 'swapcase'},
+  {id: 'simple_multi_sort', command: 'SimpleMultiTransform', label: '多选文本按字节排序', title: 'Sort selected texts in place', scope: 'selection-order', argument: 'sort'},
+  {id: 'simple_multi_reverse', command: 'SimpleMultiTransform', label: '多选文本逆序排列', title: 'Reverse the order of selected texts', scope: 'selection-order', argument: 'reverse'},
   {id: 'simple_motion_quickfix', command: 'SimpleMotionQuickfix', label: '跳到可见的快速修复结果', title: 'Jump to visible quickfix entries', scope: 'motion-quickfix'},
   {id: 'simple_motion_locations', command: 'SimpleMotionLocations', label: '跳到可见的位置列表结果', title: 'Jump to visible locations', scope: 'motion-locations'},
   {id: 'simple_project_diagnostics', command: 'SimpleCCProjectDiagnostics', label: '汇总本地项目缓存的诊断', title: 'Collect diagnostics for the local project', scope: 'project-diagnostics'},
@@ -446,6 +463,10 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     endif
     if scope ==# 'task-log'
       return cache.task.has_log
+    elseif scope ==# 'task-history'
+      return cache.task.has_history
+    elseif scope ==# 'task-results'
+      return cache.task.can_export
     elseif scope ==# 'task-stop'
       return cache.task.running
     endif
@@ -484,6 +505,8 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     return get(getqflist({size: 0}), 'size', 0) > 0 && TreeVisible()
   elseif scope ==# 'plugin-retry'
     return Boolean(Cached('simpleplug#CanRetry'))
+  elseif scope ==# 'plugin-failures'
+    return Count(Cached('simpleplug#FailureCount')) > 0
   elseif scope ==# 'clipboard'
     return exists(':SimpleCopyYank') == 2 || exists('*simpleclipboard#CopyText')
   elseif scope ==# 'minimap-nav'
@@ -571,6 +594,14 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     if empty(cache.selections)
       return false
     endif
+    if scope ==# 'selection-order'
+      if !writable || get(cache.selections, 'kind', '') ==# 'vertical'
+          || Count(get(cache.selections, 'count', 0)) < 2
+        return false
+      endif
+      var choices = Cached('simplemulti#CompleteTransform', ['sort', '', 0])
+      return type(choices) == v:t_list && index(choices, 'sort') >= 0
+    endif
     if scope ==# 'selection-text' || scope ==# 'selection-edit-text'
       return (scope ==# 'selection-text' || writable)
         && get(cache.selections, 'kind', '') !=# 'vertical'
@@ -635,7 +666,11 @@ def AvailableActions(entries: list<dict<string>> = ACTIONS, cache: dict<any> = {
     if filter_ids && index(disabled, entry.id) >= 0
       continue
     endif
-    if !finder && get(entry, 'requires', '') ==# 'finder'
+    var requires = get(entry, 'requires', '')
+    if (!finder && requires ==# 'finder')
+        || (requires ==# 'diagnostic-picker' && (!finder || !Flag('simplefinder_pick_validate', false)))
+        || (requires ==# 'clipboard' && !exists('*simpleclipboard#CopyToSystemClipboard')
+          && exists(':SimpleCopyYank') != 2)
       continue
     endif
     var command = ActionCommand(entry)
@@ -822,6 +857,14 @@ def g:VimrcWorkbenchAction(action: string): bool
           [g:VimrcCachedRoot(), g:VimrcSourceWorkspace(), getline('.')])
       elseif action ==# 'simple_task_run' || action ==# 'simple_task_rerun'
         if !g:VimrcStartTask(action ==# 'simple_task_rerun')
+          return false
+        endif
+      elseif entry.scope ==# 'task-history'
+        if !g:VimrcTaskHistory()
+          return false
+        endif
+      elseif entry.scope ==# 'task-results'
+        if !g:VimrcTaskResults(action ==# 'simple_task_locations')
           return false
         endif
       elseif action ==# 'simple_replace'
