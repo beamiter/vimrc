@@ -158,16 +158,37 @@ sleep 150m
 " all known buffers.  An exact severity argument must filter both scopes.
 call assert_equal({'error': 1, 'warning': 3, 'info': 0, 'hint': 2},
       \ simplecc#DiagCounts())
+call setloclist(0, [], ' ', {'title': 'local first'})
+call setloclist(0, [], ' ', {'title': 'local second'})
+let s:newer_loc = getloclist(0, {'id': 0, 'nr': 0})
+silent lolder
+call setqflist([], ' ', {'title': 'global first'})
+call setqflist([], ' ', {'title': 'global second'})
+let s:newer_qf = getqflist({'id': 0, 'nr': 0})
+silent colder
+let s:before_diag = getqflist({'id': 0, 'changedtick': 0})
+let g:results_events = []
+augroup SimpleCCResultsTest
+  autocmd!
+  autocmd User SimpleResultsChanged call add(g:results_events, win_getid())
+augroup END
 SimpleCCDiagnostics error
 let s:source_loclist = getloclist(win_id2win(s:source_winid))
 call assert_equal(1, len(s:source_loclist))
 call assert_equal('E', s:source_loclist[0].type)
 lclose
 call win_gotoid(s:source_winid)
+call assert_equal(s:newer_loc.id, getloclist(0, {'nr': s:newer_loc.nr, 'id': 0}).id)
 SimpleCCDiagnostics info
 call assert_equal([], getloclist(win_id2win(s:source_winid)),
       \ 'an empty severity filter left stale diagnostics in the location list')
+call assert_equal(s:before_diag, getqflist({'id': 0, 'changedtick': 0}))
 SimpleCCDiagnostics! error
+call assert_equal(s:newer_qf.id, getqflist({'nr': s:newer_qf.nr, 'id': 0}).id)
+call assert_equal(repeat([s:source_winid], 3), g:results_events)
+augroup SimpleCCResultsTest
+  autocmd!
+augroup END
 call assert_equal(2, len(getqflist()))
 call assert_equal(['E', 'E'], map(getqflist(), {_, item -> item.type}))
 cclose

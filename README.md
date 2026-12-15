@@ -353,14 +353,17 @@ available with older daemons.
 With SimpleMotion installed, `:SimpleMotionDiagnostics error` labels visible
 errors across the tab. `simplecc#DiagnosticLocations()` filters by visible
 lines before converting UTF-16 positions, including matches beyond the first
-256 diagnostics in a report.
+256 diagnostics in a report. Use `:SimpleMotionLoclist error` to collect
+all visible error messages in the invoking split.
 
 `:SimpleCCDiagnostics` opens a location list owned by the current split.
 `:SimpleCCDiagnostics!` gathers every diagnostic snapshot currently known to
 SimpleCC into the global quickfix list. The optional severity is one of
 `all`, `error`, `warning`, `info`, or `hint` and is an exact filter, for
 example `:SimpleCCDiagnostics! error`. Both lists are sorted deterministically
-by path and position. `[d` and `]d` follow
+by path and position. Both commands append to history, even if the filter
+finds no matches. Use `:lolder` or `:colder` to revisit earlier results.
+`[d` and `]d` follow
 `g:simplecc_diag_min_severity`, including same-line diagnostics, and wrap in
 position order. A diagnostic jump opens its destination fold and records the
 previous position for `Ctrl-O` / `Ctrl-I`, without changing the tag stack.

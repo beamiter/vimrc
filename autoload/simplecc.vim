@@ -3622,6 +3622,19 @@ enddef
 # Motions need positions on the visible lines, including those below the
 # bounded report snapshot. Filter before converting columns or copying text.
 export def DiagnosticLocations(buffer: number, lines: list<number>, severity: string = ''): list<dict<number>>
+  return DiagnosticRows(buffer, lines, severity)
+enddef
+
+# Keep every message for a location list, including different diagnostics at
+# the same position. Supplying bufnr directly also preserves remote buffers.
+export def DiagnosticEntries(buffer: number, lines: list<number>, severity: string = ''): list<dict<any>>
+  var items: list<dict<any>> = []
+  DiagnosticRows(buffer, lines, severity, items)
+  return items
+enddef
+
+def DiagnosticRows(buffer: number, lines: list<number>, severity: string,
+    entries: list<dict<any>> = null_list): list<dict<number>>
   var bnr = buffer == 0 ? bufnr() : buffer
   var wanted = DiagnosticSeverity(severity)
   if bnr <= 0 || !bufloaded(bnr) || empty(lines) || wanted < 0
@@ -3638,7 +3651,7 @@ export def DiagnosticLocations(buffer: number, lines: list<number>, severity: st
     return []
   endtry
   var locations: list<dict<number>> = []
-  var seen: dict<bool> = {}
+  var columns: dict<number> = {}
   for item in items
     var row = get(item, 'line', 0)
     var character = get(item, 'character', 0)
@@ -3649,18 +3662,28 @@ export def DiagnosticLocations(buffer: number, lines: list<number>, severity: st
       continue
     endif
     var key = $'{row}:{character}'
-    if has_key(seen, key)
+    if !has_key(columns, key)
+      var text = getbufline(bnr, row + 1)
+      columns[key] = 0
+      if !empty(text)
+        var start = Utf16ToByteOffset(text[0], character)
+        # Reject stale offsets beyond the line and positions inside a surrogate.
+        if ByteOffsetToUtf16(text[0], start) == character
+          columns[key] = start + 1
+        endif
+      endif
+    elseif entries is null_list
       continue
     endif
-    seen[key] = true
-    var text = getbufline(bnr, row + 1)
-    if empty(text)
+    if columns[key] == 0
       continue
     endif
-    var start = Utf16ToByteOffset(text[0], character)
-    # Reject stale offsets beyond the line and positions inside a surrogate.
-    if ByteOffsetToUtf16(text[0], start) == character
-      add(locations, {line: row + 1, column: start + 1})
+    if entries isnot null_list
+      add(entries, {bufnr: bnr, lnum: row + 1, col: columns[key],
+        type: DiagnosticType(level), text: DiagnosticText(item),
+        user_data: {character: character}})
+    else
+      add(locations, {line: row + 1, column: columns[key]})
     endif
   endfor
   return locations
@@ -3739,27 +3762,33 @@ export def DiagList(workspace: bool = false, severity_name: string = '')
   var scope = workspace ? 'workspace' : fnamemodify(expand('%:p'), ':~:.')
   var filter_name = severity == 0 ? 'all' : tolower(severity_name)
   var title = printf('SimpleCC diagnostics (%s, %s)', scope, filter_name)
+  sort(qf_items, CompareDiagnosticQf)
+  # Append past the newest list even if the user is viewing an older one.
+  # An empty filtered result also gets its own list, never stale entries.
+  var report = {nr: '$', title: title, items: qf_items}
+  var status = workspace ? setqflist([], ' ', report) : setloclist(0, [], ' ', report)
+  if status != 0
+    echo '[SimpleCC] Could not create diagnostic list'
+    return
+  endif
+  var source_winid = win_getid()
+  try
+    silent doautocmd <nomodeline> User SimpleResultsChanged
+  catch
+    # A statusline observer cannot undo a successfully published list.
+  endtry
+  if win_getid() != source_winid
+    return
+  endif
   if empty(qf_items)
-    # Replace the addressed list even when the filter has no matches. Leaving
-    # a previous populated list behind makes the new command appear to show
-    # diagnostics that do not satisfy its scope/severity.
-    if workspace
-      setqflist([], 'r', {title: title, items: []})
-    else
-      setloclist(0, [], 'r', {title: title, items: []})
-    endif
     echo printf('No %sdiagnostics%s', severity_name ==# '' || severity_name ==# 'all'
         ? '' : tolower(severity_name) .. ' ', workspace ? ' in workspace' : '')
     return
   endif
 
-  sort(qf_items, CompareDiagnosticQf)
-  var source_winid = win_getid()
   if workspace
-    setqflist([], 'r', {title: title, items: qf_items})
     copen
   else
-    setloclist(0, [], 'r', {title: title, items: qf_items})
     lopen
   endif
   w:simplecc_source_winid = source_winid

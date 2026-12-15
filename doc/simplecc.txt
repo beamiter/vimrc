@@ -259,6 +259,10 @@ Diagnostics and Julia ~
                                 Gather every diagnostic snapshot currently
                                 known to SimpleCC in the global quickfix list.
                                 Results are sorted by file and position.
+                                Both commands append a new list to history
+                                even for empty results. Use :lolder or :colder
+                                for previous lists. A successful publication
+                                triggers User SimpleResultsChanged.
 *:SimpleCCDiag*                 Show every visible diagnostic on the current
                                 line, including its source and string/integer
                                 code. Multiple entries are ordered by severity
@@ -676,6 +680,13 @@ simplecc#DiagnosticLocations({bufnr}, {lines} [, {severity}])
         applies. This read-only query includes locations beyond the first 256
         messages in the report, skips invalid UTF-16 offsets and never loads
         a buffer. Use :SimpleMotionDiagnostics to label matching positions.
+
+                                           *simplecc#DiagnosticEntries()*
+simplecc#DiagnosticEntries({bufnr}, {lines} [, {severity}])
+        Read the same visible rows as simplecc#DiagnosticLocations() and
+        return detached location-list items with buffer, line, byte column,
+        message, severity type and original UTF-16 offset in user_data.
+        Retains all messages that share a position. No list is modified.
 
                                        *SimpleCCDiagnosticsChanged*
 User SimpleCCDiagnosticsChanged

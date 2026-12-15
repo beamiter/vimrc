@@ -216,6 +216,13 @@ let s:many += [s:late, extend(copy(s:late), {'severity': 1}),
 call s:Publish({'uri': s:file, 'server': 'snapshot', 'items': s:many})
 let s:visible = [{'line': 2, 'column': 8}]
 call assert_equal(s:visible, simplecc#DiagnosticLocations(0, [2]))
+let s:entries = simplecc#DiagnosticEntries(0, [2])
+call assert_equal(2, len(s:entries), 'list export keeps both messages at one location')
+call assert_equal({'bufnr': bufnr(), 'lnum': 2, 'col': 8, 'type': 'W', 'text': 'below cutoff',
+      \ 'user_data': {'character': 3}}, s:entries[0])
+call assert_equal('E', simplecc#DiagnosticEntries(0, [2], 'error')[0].type)
+let s:entries[0].text = 'detached'
+call assert_equal('below cutoff', simplecc#DiagnosticEntries(0, [2])[0].text)
 call assert_equal(s:visible, simplecc#DiagnosticLocations(bufnr(), [2], 'error'))
 call assert_equal(s:visible, simplecc#DiagnosticLocations(0, [1, 2], 'warning'))
 call assert_equal([], simplecc#DiagnosticLocations(0, [1], 'warning'))
@@ -223,6 +230,7 @@ call assert_equal([], simplecc#DiagnosticLocations(-1, [2]))
 call assert_equal([], simplecc#DiagnosticLocations(0, [2], 'unknown'))
 let g:simplecc_diag_sources = ['other']
 call assert_equal([], simplecc#DiagnosticLocations(0, [2]))
+call assert_equal([], simplecc#DiagnosticEntries(0, [2]))
 let g:simplecc_diag_sources = []
 call assert_equal(s:before_qf, getqflist({'id': 0, 'changedtick': 0}))
 call assert_equal(s:before_loc, getloclist(0, {'id': 0, 'changedtick': 0}))
