@@ -937,7 +937,11 @@ export def Quickfix(location: bool = false)
   var result = location ? setloclist(owner, [], ' ', spec) : setqflist([], ' ', spec)
   if result == 0
     if exists('#User#SimpleResultsChanged')
-      silent! doautocmd <nomodeline> User SimpleResultsChanged
+      try
+        silent doautocmd <nomodeline> User SimpleResultsChanged
+      catch
+        # The list is already published. A failing listener must not abort the export.
+      endtry
     endif
     echo printf('[SimpleTerminal] %d %s entries', len(entries), target)
   else

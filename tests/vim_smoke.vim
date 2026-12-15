@@ -29,10 +29,15 @@ var efm = &errorformat
 term_wait(state.sessions[0].bufnr, 150)
 g:result_events = 0
 autocmd User SimpleResultsChanged g:result_events += 1
+autocmd User SimpleResultsChanged throw 'broken result observer'
 setqflist([], ' ', {title: 'past', items: []})
 setqflist([], ' ', {title: 'newest', items: []})
 silent colder
-SimpleTerminalQuickfix
+try
+  SimpleTerminalQuickfix
+catch
+  assert_report('observer escaped quickfix export: ' .. v:exception)
+endtry
 assert_equal(1, g:result_events)
 assert_equal('newest', getqflist({nr: 2, title: 0}).title)
 assert_equal(saved, getcwd())
