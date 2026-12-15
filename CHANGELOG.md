@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `:SimpleFinderQuickfix [query]` 与 `:SimpleFinderLoclist [query]` 支持按级别、编号和模块检索诊断。
+- `simplefinder#Pick()` 新增可选的 `Validate(item)` 回调，跳转和导出前复核结果是否有效。自定义条目可携带诊断字段与 `user_data`。
+
 - 在 quickfix 与位置列表间导出时保留上下文及仍被选中的条目。列表版本或所属窗口变化后停止旧面板的跳转和导出。
 
 - 缓冲区搜索支持 Ctrl-B 多选同一缓冲区的匹配。原文修订变化、空匹配或单行超过 64 处时拒绝整次选择。

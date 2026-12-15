@@ -135,6 +135,46 @@ call assert_equal(s:before, getqflist(), 'stale exports never replace quickfix')
 call feedkeys("\<Esc>", 'xt')
 setlocal nomodified
 
+" Stale provider data and callback exceptions must not allow partial exports.
+call assert_equal(1, g:simplefinder_pick_validate)
+function! ValidateProvider(row) abort
+  if g:provider_state ==# 'error'
+    throw 'provider disconnected'
+  endif
+  return g:provider_state ==# 'ready' || a:row.lnum == 1
+endfunction
+let g:provider_state = 'ready'
+let s:meta = {'diagnostic': {'code': 'W32'}}
+call simplefinder#Pick({'title': 'Diagnostics', 'Validate': function('ValidateProvider'),
+      \ 'items': [{'display': 'first', 'bufnr': s:bufnr, 'lnum': 1, 'col': 1},
+      \ {'display': 'second', 'bufnr': s:bufnr, 'lnum': 2, 'col': 1, 'end_lnum': 2,
+      \ 'end_col': 4, 'type': 'W', 'module': 'comptest', 'nr': 32, 'user_data': s:meta}]})
+let s:prior = getqflist({'id': 0, 'changedtick': 0})
+let g:provider_state = 'stale'
+call feedkeys("\<C-q>\<C-j>\<Tab>\<C-l>\<C-v>", 'xt')
+call assert_true(s:Visible())
+call assert_match('Result expired', s:Panel())
+call assert_equal(s:prior, getqflist({'id': 0, 'changedtick': 0}))
+call feedkeys("\<Esc>", 'xt')
+SimpleFinderResume
+let g:provider_state = 'error'
+call feedkeys("\<CR>", 'xt')
+call assert_true(s:Visible(), 'resume reuses provider validation')
+let g:provider_state = 'ready'
+call feedkeys("\<C-q>", 'xt')
+cclose
+call assert_equal(s:meta, getqflist()[1].user_data)
+let s:meta.diagnostic.code = 'changed'
+call assert_equal('W32', getqflist()[1].user_data.diagnostic.code)
+SimpleFinderQuickfix comptest
+call assert_match('warning 32 comptest', getline(4))
+call feedkeys("\<C-l>", 'xt')
+lclose
+call assert_equal([getqflist()[1]], getloclist(0))
+SimpleFinderLoclist warning
+call assert_match('comptest', getline(4))
+call feedkeys("\<Esc>", 'xt')
+
 " Rows with neither display nor location still render: `text` and `path` are
 " the obvious fallbacks, and nothing throws when <CR> has nowhere to go.
 call simplefinder#Pick({'items': [{'text': 'from text'}, {'path': '/tmp/from-path'}]})

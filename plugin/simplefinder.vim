@@ -4,6 +4,7 @@ if exists('g:loaded_simplefinder')
   finish
 endif
 g:loaded_simplefinder = 1
+g:simplefinder_pick_validate = 1
 
 # =============================================================
 # Configuration
@@ -78,8 +79,8 @@ command! SimpleFinderGitFiles       simplefinder#GitFiles()
 command! -nargs=? SimpleFinderSymbols simplefinder#Symbols(<q-args>)
 command! SimpleFinderMarks          simplefinder#Marks()
 command! SimpleFinderJumps          simplefinder#Jumps()
-command! SimpleFinderQuickfix       simplefinder#QuickfixList()
-command! SimpleFinderLoclist        simplefinder#QuickfixList(true)
+command! -nargs=* SimpleFinderQuickfix simplefinder#QuickfixList(false, <q-args>)
+command! -nargs=* SimpleFinderLoclist simplefinder#QuickfixList(true, <q-args>)
 command! SimpleFinderRemoteWorkspaces simplefinder#RemoteWorkspaces()
 command! SimpleFinderHealth         simplefinder#Health()
 command! SimpleFinderRestart        simplefinder#Restart()

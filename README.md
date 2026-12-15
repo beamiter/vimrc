@@ -62,7 +62,7 @@ Plug 'your-name/simplefinder', { 'do': './install.sh' }
 | `:SimpleFinderResume` | 恢复上次搜索（模式、查询、选项） |
 | `:SimpleFinderMarks` | 模糊搜索标记(当前 buffer 的 a-z,以及 A-Z / 0-9) |
 | `:SimpleFinderJumps` | 模糊搜索跳转表 |
-| `:SimpleFinderQuickfix` / `:SimpleFinderLoclist` | 筛选后用 Ctrl-Q 导出 quickfix 或 Ctrl-L 导出源窗口位置列表，保留诊断字段和列表上下文。源列表变化后需重新打开 |
+| `:SimpleFinderQuickfix [query]` / `:SimpleFinderLoclist [query]` | 可按路径、内容、级别（如 `warning`）、编号和模块筛选。Ctrl-Q 导出 quickfix，Ctrl-L 导出源窗口位置列表。保留诊断字段和列表上下文，源列表变化后需重新打开 |
 | `:SimpleFinderRoot [dir]` | 查看或设置固定搜索根目录 |
 | `:SimpleFinderRemoteWorkspaces` | 模糊选择 SimpleRemote 最近 workspace / profile 并连接 |
 

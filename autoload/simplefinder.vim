@@ -580,7 +580,7 @@ enddef
 # refuses to open is a worse answer to a typo than one that opens on defaults.
 export def ValidateConfig(): list<string>
   var problems: list<string> = []
-  var known: dict<bool> = {}
+  var known: dict<bool> = {simplefinder_pick_validate: true}
   for spec in CONFIG_SPEC
     var key = 'simplefinder_' .. spec.name
     known[key] = true
@@ -4114,7 +4114,24 @@ enddef
 # attaching the originating buffer's tick. This applies to saved marks and
 # resumed pickers too, even if a different split edited the source meanwhile.
 def PickLocationValid(item: dict<any>): bool
-  if s_mode !=# 'list' || !has_key(item, 'changedtick')
+  if s_mode !=# 'list'
+    return true
+  endif
+  if has_key(s_list_hooks, 'Validate')
+    var Validate = s_list_hooks.Validate
+    var ok = false
+    try
+      ok = !!Validate(item)
+    catch
+      # A provider may have unloaded since the last picker session.
+    endtry
+    if !ok
+      s_notice = 'Result expired. Reopen the picker to refresh.'
+      PanelRender()
+      return false
+    endif
+  endif
+  if !has_key(item, 'changedtick')
     return true
   endif
   var buf = get(item, 'bufnr', 0)
@@ -4208,6 +4225,13 @@ def SendToList(location: bool)
       entry.lnum = item.lnum
       entry.col = max([1, get(item, 'col', 1)])
       entry.text = get(item, 'text', '')
+      if s_mode ==# 'list'
+        for field in ['type', 'nr', 'module', 'end_lnum', 'end_col', 'user_data']
+          if has_key(item, field)
+            entry[field] = field ==# 'user_data' ? deepcopy(item[field]) : item[field]
+          endif
+        endfor
+      endif
     endif
     add(qf, entry)
   endfor
@@ -5259,6 +5283,10 @@ export def Pick(spec: dict<any>)
   if hint !=# ''
     s_list_hooks.hint = strtrans(hint)
   endif
+  var Validate = get(spec, 'Validate', null_function)
+  if type(Validate) == v:t_func && Validate != null_function
+    s_list_hooks.Validate = Validate
+  endif
   var Accept = get(spec, 'Accept', null_function)
   if type(Accept) == v:t_func && Accept != null_function
     s_list_hooks.Accept = Accept
@@ -5487,7 +5515,7 @@ enddef
 
 # Fuzzy-find inside a list you already have.  A 400-entry quickfix list from a
 # project-wide grep is exactly the thing :cnext is bad at.
-export def QuickfixList(location: bool = false)
+export def QuickfixList(location: bool = false, query: string = '')
   var win = win_getid() == s_panel_winid ? s_source_winid : win_getid()
   var fields = {items: 0, title: 0, id: 0, changedtick: 0, idx: 0, context: 0}
   # Nested metadata may change in place without advancing changedtick.
@@ -5497,6 +5525,11 @@ export def QuickfixList(location: bool = false)
     var buf = get(entry, 'bufnr', 0)
     var lnum = get(entry, 'lnum', 0)
     var text = trim(AsString(get(entry, 'text', '')))
+    var kind = toupper(entry.type)
+    var labels = [get({E: 'error', W: 'warning', I: 'info', N: 'note', H: 'hint'}, kind, kind),
+      entry.nr > 0 ? string(entry.nr) : '', entry.module]
+    var tags = join(filter(labels, (_, field) => field !=# ''), ' ')
+    var summary = strtrans((tags ==# '' ? '' : '[' .. tags .. '] ') .. text)
     var name = buf > 0 && bufexists(buf) ? bufname(buf) : ''
     var item: dict<any> = {
       lnum: lnum,
@@ -5505,8 +5538,8 @@ export def QuickfixList(location: bool = false)
       _simplefinder_qf: entry,
       _simplefinder_current: len(items) + 1 == what.idx,
       display: lnum > 0
-        ? printf('%s:%d  %s', LocationLabel(buf, ''), lnum, text)
-        : text,
+        ? printf('%s:%d  %s', strtrans(LocationLabel(buf, '')), lnum, summary)
+        : summary,
     }
     if buf > 0 && bufexists(buf)
       item.bufnr = buf
@@ -5519,7 +5552,7 @@ export def QuickfixList(location: bool = false)
   var title = AsString(get(what, 'title', ''))
   Pick({
     title: (location ? 'Location list' : 'Quickfix') .. (title ==# '' ? '' : ': ' .. title),
-    items: items,
+    items: items, query: query,
     _result_source: {owner: location ? win : 0, buf: winbufnr(win),
       context: get(what, 'context', ''),
       state: {id: get(what, 'id', 0), changedtick: get(what, 'changedtick', 0)}},

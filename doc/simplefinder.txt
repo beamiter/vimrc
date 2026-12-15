@@ -179,12 +179,14 @@ marked in the same file.
 :SimpleFinderJumps           Fuzzy-find the jump list, most recent first.
 
                                                        *:SimpleFinderQuickfix*
-:SimpleFinderQuickfix        Fuzzy-find inside the current quickfix list. A
-                             400-entry list from a project-wide grep is what
-                             |:cnext| is worst at.
+:SimpleFinderQuickfix [query]
+        Fuzzy-find inside the current quickfix list. Search by path, message,
+        severity, diagnostic number or module. For example, start with
+        :SimpleFinderQuickfix warning to find warning entries.
 
                                                         *:SimpleFinderLoclist*
-:SimpleFinderLoclist         The same for the current window's location list.
+:SimpleFinderLoclist [query]
+        The same for the current window's location list.
 
         CTRL-Q and CTRL-L export filtered or marked entries with their original
         severity, range, module, text and user_data. Exports append after the
@@ -767,6 +769,13 @@ simplefinder#Pick({spec})
           query   initial filter text (default "")
           hint    optional single-line key hints, shown below the results.
                   Notices and errors take priority. Resume keeps this text.
+          Validate
+                  Optional predicate Validate({item}). Return true if the
+                  row is still current. A false result or exception keeps
+                  the panel open and cancels the jump or entire list export,
+                  including marked rows and resumed sessions. This callback
+                  runs before Accept. Keep it free of side effects.
+                  Check get(g:, 'simplefinder_pick_validate', 0) for support.
           Accept  Funcref called as Accept({item}, {openmode}) when a row is
                   chosen, where {openmode} is "edit", "split", "vsplit" or
                   "tabedit". It runs after the panel has closed and focus is
@@ -779,6 +788,8 @@ simplefinder#Pick({spec})
         with them and no Accept, <CR> opens it, the preview popup shows it,
         and <C-q>/<C-l> export it to the quickfix or location list -- all
         without a line of source-specific code.
+        Exports also accept the |setqflist()| fields `type`, `nr`, `module`,
+        `end_lnum`, `end_col` and `user_data`. Each export copies user_data.
 
         For snapshot positions, add `changedtick` to the row alongside
         `bufnr`. If that buffer is unloaded or changed, opening and list
