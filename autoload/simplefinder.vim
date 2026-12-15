@@ -1886,7 +1886,8 @@ enddef
 # Older daemons only report the first match. That is enough to navigate and
 # highlight, but not enough to promise an entire line for a batch edit.
 def DisplaySpans(item: dict<any>): list<any>
-  var spans = index(['grep', 'igrep', 'symbols'], s_mode) >= 0 ? get(item, 'spans', []) : []
+  var spans = index(['grep', 'igrep', 'symbols'], s_mode) >= 0
+        || has_key(item, '_simplefinder_live_bytes') ? get(item, 'spans', []) : []
   if type(spans) == v:t_list && !empty(spans)
     return spans
   endif
@@ -2688,7 +2689,8 @@ def PanelHandleKey(winid: number, key: string): bool
   var open = k ==# "\<CR>" ? 'edit' : k ==# "\<C-v>" ? 'vsplit'
     : k ==# "\<C-x>" || k ==# "\<C-s>" ? 'split' : k ==# "\<C-t>" ? 'tabedit' : ''
   var export_all = empty(s_mark_order) && (k ==# "\<C-q>" || k ==# "\<C-l>")
-  var batch = k ==# "\<C-b>" && (s_mode ==# 'grep' || s_mode ==# 'igrep')
+  var batch = k ==# "\<C-b>" && (s_mode ==# 'grep' || s_mode ==# 'igrep'
+      || (s_mode ==# 'list' && !empty(s_list_all) && has_key(s_list_all[0], '_simplefinder_live_bytes')))
   if open !=# '' || export_all || batch || k ==# "\<Tab>" || k ==# "\<S-Tab>"
       || (k ==# "\<C-d>" && s_mode ==# 'buffers')
     # A fast Enter can arrive before debounce, or while the old rows are
@@ -2761,7 +2763,7 @@ def PanelHandleKey(winid: number, key: string): bool
     return true
   endif
   if k ==# "\<C-b>"
-    if s_mode ==# 'grep' || s_mode ==# 'igrep'
+    if batch
       SelectGrepMatches()
     endif
     return true
@@ -4149,6 +4151,17 @@ def SendToList(location: bool)
       PanelRender()
       return
     endif
+    # Re-export diagnostic fields such as severity, end positions, module
+    # and user_data verbatim. The display string is deliberately trimmed.
+    if s_mode ==# 'list' && has_key(item, '_simplefinder_qf')
+      if item._simplefinder_qf.bufnr > 0 && !bufexists(item._simplefinder_qf.bufnr)
+        s_notice = 'Source buffer no longer exists. List not updated.'
+        PanelRender()
+        return
+      endif
+      add(qf, item._simplefinder_qf)
+      continue
+    endif
     if s_mode ==# 'list' && get(item, 'bufnr', 0) <= 0 && get(item, 'path', '') ==# ''
       s_notice = 'The selection contains actions without file locations.'
       PanelRender()
@@ -4191,16 +4204,25 @@ def SendToList(location: bool)
     endif
     # setloclist() accepts a stable window ID, so no temporary win_gotoid()
     # can leak events or edit the wrong split.
-    if setloclist(s_source_winid, [], ' ', {title: title, items: qf}) != 0
+    if setloclist(s_source_winid, [], ' ', {nr: '$', title: title, items: qf}) != 0
       s_notice = 'could not update source location list'
       PanelRender()
       return
     endif
-    PanelClose()
+  else
+    if setqflist([], ' ', {nr: '$', title: title, items: qf}) != 0
+      s_notice = 'could not update quickfix'
+      PanelRender()
+      return
+    endif
+  endif
+  PanelClose()
+  if exists('#User#SimpleResultsChanged')
+    silent! doautocmd <nomodeline> User SimpleResultsChanged
+  endif
+  if location
     lopen
   else
-    setqflist([], ' ', {title: title, items: qf})
-    PanelClose()
     copen
   endif
 enddef
@@ -4217,6 +4239,12 @@ def MatchesCurrent(rows: list<dict<any>>, buf: number): bool
   if !bufloaded(buf) || getbufvar(buf, '&readonly') || !getbufvar(buf, '&modifiable')
     return false
   endif
+  # Live rows store excerpts. Recheck the buffer and revision, including
+  # changes from BufEnter while opening the selection in its source split.
+  if has_key(rows[0], '_simplefinder_live_bytes')
+    return rows[0].bufnr == buf && getbufvar(buf, '&buftype') ==# ''
+      && getbufvar(buf, 'changedtick') == rows[0].changedtick
+  endif
   for row in rows
     if getbufline(buf, row.lnum) !=# [row.text]
       return false
@@ -4226,7 +4254,8 @@ def MatchesCurrent(rows: list<dict<any>>, buf: number): bool
 enddef
 
 def ApplyGrepSelection(rows: list<dict<any>>, path: string)
-  if LoadedBufferFor(path) != bufnr() || RemoteBufferConflict(bufnr(), path)
+  if (!has_key(rows[0], '_simplefinder_live_bytes') && LoadedBufferFor(path) != bufnr())
+      || RemoteBufferConflict(bufnr(), path)
       || !MatchesCurrent(rows, bufnr())
     BatchNotice('Buffer changed or unavailable. Search again before selecting.')
     return
@@ -4268,29 +4297,32 @@ def SelectGrepMatches()
     return
   endif
   var target = marked ? rows[0] : s_items[s_cursor_idx]
+  var live = has_key(target, '_simplefinder_live_bytes')
+  var identity = live ? 'bufnr' : 'path'
   if !marked
-    rows = filter(copy(rows), (_, row) => row.path ==# target.path)
+    rows = filter(copy(rows), (_, row) => row[identity] ==# target[identity])
   endif
   for row in rows
-    if row.path !=# target.path
+    if row[identity] !=# target[identity]
       BatchNotice('Mark rows in one file at a time.')
       return
     endif
     if empty(get(row, 'spans', [])) || row.lnum < 1
-      BatchNotice('No complete ranges. Check long or empty matches, daemon version and remote rg.')
+      BatchNotice(live ? 'Cannot select empty matches or more than 64 matches per line.'
+        : 'No complete ranges. Check long or empty matches, daemon version and remote rg.')
       return
     endif
+    var line_bytes = get(row, '_simplefinder_live_bytes', strlen(row.text))
     for span in row.spans
       if type(span) != v:t_list || len(span) != 2 || type(span[0]) != v:t_number
           || type(span[1]) != v:t_number || span[0] < 1 || span[1] <= span[0]
-          || span[1] > strlen(row.text) + 1
+          || span[1] > line_bytes + 1
         BatchNotice('Cannot select a missing or empty match.')
         return
       endif
     endfor
   endfor
-  var path = ResolvePath(target)
-  var buf = LoadedBufferFor(path)
+  var buf = live ? target.bufnr : LoadedBufferFor(ResolvePath(target))
   if buf > 0 && !MatchesCurrent(rows, buf)
     BatchNotice('Buffer changed or unavailable. Search again before selecting.')
     return
@@ -5319,6 +5351,36 @@ def BufferMatchExcerpt(text: string, at: number): string
   return (start > 0 ? '…' : '') .. strtrans(strcharpart(text, start, 512, true))
 enddef
 
+# Capture byte ranges while the original regex options and source window
+# are active. A zero-width or overly dense row remains navigable, but cannot
+# silently contribute an incomplete set of edits.
+def BufferSpans(text: string, pattern: string, literal: bool): list<list<number>>
+  var spans: list<list<number>> = []
+  var offset = 0
+  while offset <= strlen(text)
+    var start: number
+    var stop: number
+    if literal
+      start = stridx(text, pattern, offset)
+      stop = start + strlen(pattern)
+    else
+      # Explicit count keeps ^ anchored to the original line on later hits.
+      var hit = matchstrpos(text, pattern, offset, 1)
+      start = hit[1]
+      stop = hit[2]
+    endif
+    if start < 0
+      break
+    endif
+    if start < offset || stop <= start || len(spans) >= 64
+      return []
+    endif
+    add(spans, [start + 1, stop + 1])
+    offset = stop
+  endwhile
+  return spans
+enddef
+
 # Read bounded batches of live text, including unnamed and unsaved buffers.
 # No file I/O, daemon request or search-history mutation.
 export def GrepBuffers(pattern: string, literal: bool = false)
@@ -5351,6 +5413,7 @@ export def GrepBuffers(pattern: string, literal: bool = false)
             endif
             var excerpt = BufferMatchExcerpt(text, at)
             add(rows, {bufnr: buf, changedtick: info.changedtick, lnum: first, col: at + 1,
+              _simplefinder_live_bytes: strlen(text), spans: BufferSpans(text, pattern, literal),
               text: excerpt, display: printf('%s:%d  %s', label, first, excerpt)})
           endif
           first += 1
@@ -5365,7 +5428,8 @@ export def GrepBuffers(pattern: string, literal: bool = false)
     echo '[SimpleFinder] No matching lines in loaded buffers'
     return
   endif
-  Pick({title: 'Buffer matches', items: rows})
+  Pick({title: 'Buffer matches', items: rows,
+    hint: 'Tab mark · Ctrl-B select matches · Ctrl-Q quickfix · Ctrl-L locations'})
 enddef
 
 # ─────────────────── Quickfix and location lists ───────────────────
@@ -5388,6 +5452,7 @@ export def QuickfixList(location: bool = false)
       lnum: lnum,
       col: max([1, get(entry, 'col', 0)]),
       text: text,
+      _simplefinder_qf: entry,
       display: lnum > 0
         ? printf('%s:%d  %s', LocationLabel(buf, ''), lnum, text)
         : text,

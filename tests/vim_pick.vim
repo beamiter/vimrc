@@ -218,6 +218,32 @@ sleep 100m
 call feedkeys("\<CR>", 'xt')
 call assert_equal(4, line('.'), 'choosing a quickfix row jumps to it')
 
+let g:result_events = 0
+autocmd User SimpleResultsChanged let g:result_events += 1
+call setqflist([], ' ', {'title': 'diagnostics', 'items': [
+      \ {'bufnr': s:bufnr, 'lnum': 2, 'col': 1, 'end_lnum': 2, 'end_col': 4,
+      \ 'text': '  test warning  ', 'type': 'W', 'nr': 37, 'module': 'tests',
+      \ 'user_data': {'origin': 'diagnostic'}},
+      \ {'bufnr': s:bufnr, 'lnum': 3, 'text': 'unrelated'}]})
+let s:diagnosis = getqflist()[0]
+call setqflist([], ' ', {'title': 'later list', 'items': []})
+silent colder
+SimpleFinderQuickfix
+call feedkeys("warning\<C-q>", 'xt')
+call assert_equal([s:diagnosis], getqflist(), 'round-trip metadata and whitespace')
+call assert_equal(1, g:result_events)
+cclose
+silent colder
+call assert_equal('later list', getqflist({'title': 0}).title)
+silent cnewer
+call setqflist([], ' ', {'items': [{'text': 'compilation summary', 'valid': 0}]})
+let s:summary = getqflist()
+SimpleFinderQuickfix
+call feedkeys("\<C-l>", 'xt')
+lclose
+call assert_equal(s:summary, getloclist(0))
+call assert_equal(2, g:result_events)
+
 " A location list is the same source pointed at the window's own list.
 call setloclist(win_getid(), [], ' ', {'title': 'locs', 'items': [
       \ {'bufnr': s:bufnr, 'lnum': 2, 'col': 1, 'text': 'bravo loc'}]})

@@ -93,6 +93,11 @@ marked in the same file.
         With ! search for literal, case-sensitive text, including backslashes.
         Long lines are excerpted around the match. Use CTRL-Q for quickfix
         or CTRL-L for the source window's location list.
+        With SimpleMulti, CTRL-B selects all non-overlapping hits in the
+        filtered lines of the focused buffer. Tab-mark lines to select only
+        those lines. Marks must be in one buffer. A stale revision, empty
+        match or more than 64 hits per line blocks the entire selection.
+        No text changes until you run an edit such as :SimpleMultiReplace.
         Searches over 16 MiB, 500000 lines per buffer or 2000 matching lines
         stop without opening a partial list. The search register is preserved.
 
@@ -180,6 +185,11 @@ marked in the same file.
 
                                                         *:SimpleFinderLoclist*
 :SimpleFinderLoclist         The same for the current window's location list.
+
+        CTRL-Q and CTRL-L export filtered or marked entries with their original
+        severity, range, module, text and user_data. Exports append after the
+        newest list, even from |:colder| or |:lolder|. A successful export
+        fires User SimpleResultsChanged for status and minimap updates.
 
                                                            *:SimpleFinderRoot*
 :SimpleFinderRoot [dir]      Show, or pin, the search root directory.

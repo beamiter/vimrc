@@ -112,6 +112,60 @@ try
   call assert_equal('SimpleFinder', bufname(), 'a capped result needs explicit marks')
   call feedkeys("\<Tab>\<C-b>", 'xt')
   call assert_equal([[1, 8, 3], [1, 12, 3]], s:Positions())
+  if s:real
+    SimpleMultiClear
+  endif
+  let g:received = []
+  enew
+  let s:live = bufnr()
+  let s:wide = repeat('漢', 600)
+  call setline(1, ['中😀tmp tmp', s:wide .. 'tmp', 'other'])
+  enew
+  call setline(1, 'tmp')
+  SimpleFinderGrepBuffers tmp
+  call feedkeys("\<Tab>\<C-j>\<Tab>\<C-b>", 'xt')
+  call assert_equal('SimpleFinder', bufname(), 'marks across unnamed buffers must not mix')
+  call feedkeys("\<Esc>", 'xt')
+  SimpleFinderGrepBuffers tmp
+  call feedkeys("\<C-b>", 'xt')
+  call assert_equal(s:live, bufnr())
+  call assert_equal([[1, 8, 3], [1, 12, 3], [2, strlen(s:wide) + 1, 3]], s:Positions())
+  if s:real
+    SimpleMultiReplace ok
+    call assert_equal(['中😀ok ok', s:wide .. 'ok', 'other'], getline(1, '$'))
+    silent undo
+    call assert_equal('中😀tmp tmp', getline(1))
+  endif
+  let g:received = []
+  SimpleFinderGrepBuffers! tmp
+  call feedkeys("\<Tab>\<C-b>", 'xt')
+  call assert_equal([[1, 8, 3], [1, 12, 3]], s:Positions())
+  if s:real
+    SimpleMultiClear
+  endif
+  let g:received = []
+  SimpleFinderGrepBuffers ^中\ze😀tmp
+  call feedkeys("\<C-b>", 'xt')
+  call assert_equal([[1, 1, 3]], s:Positions(), 'anchor applies only at byte zero')
+  if s:real
+    SimpleMultiClear
+  endif
+  let g:received = []
+  SimpleFinderGrepBuffers ^中\ze😀tmp
+  call setbufline(s:live, 3, 'unrelated edit')
+  call feedkeys("\<C-b>", 'xt')
+  call assert_equal('SimpleFinder', bufname(), 'revision changed')
+  call feedkeys("\<Esc>", 'xt')
+  SimpleFinderGrepBuffers ^\ze中😀tmp
+  call feedkeys("\<C-b>", 'xt')
+  call assert_equal('SimpleFinder', bufname(), 'empty range')
+  call feedkeys("\<Esc>", 'xt')
+  SimpleFinderGrepBuffers 漢
+  call feedkeys("\<C-b>", 'xt')
+  call assert_equal('SimpleFinder', bufname(), 'truncated ranges')
+  call feedkeys("\<Esc>", 'xt')
+  call assert_equal([], s:Positions())
+  call assert_equal(s:prior, getqflist())
 catch
   call assert_report(v:throwpoint .. ' ' .. v:exception)
 finally

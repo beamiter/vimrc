@@ -48,7 +48,7 @@ Plug 'your-name/simplefinder', { 'do': './install.sh' }
 | 命令 | 作用 |
 | --- | --- |
 | `:SimpleFinderFiles [query]` | 查找项目文件 |
-| `:SimpleFinderGrepBuffers[!] {pattern}` | 用 Vim 正则搜索已加载的普通缓冲区，包含未保存内容，每行定位到首个匹配。加 `!` 按原文精确搜索，区分大小写 |
+| `:SimpleFinderGrepBuffers[!] {pattern}` | 搜索已加载缓冲区（含未保存内容），默认 Vim 正则，加 `!` 按原文精确搜索。按 `Ctrl-B` 交给 SimpleMulti 多选，支持用 Tab 先标记同一缓冲区的行 |
 | `:SimpleFinderGrep [text]` | 搜索项目文本 |
 | `:SimpleFinderIGrep [text]` | 打开实时全文搜索 |
 | `:SimpleFinderGrepWord` | 搜索光标下单词 |
