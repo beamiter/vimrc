@@ -108,6 +108,16 @@ second one.
                         what is in a document does not open a window.  Falls
                         back to the location list when +popupwin is missing.
 
+                                                    *:SimpleMarkdownTaskList*
+:SimpleMarkdownTaskList[!]
+                        Open a location list of unfinished tasks in Markdown
+                        source. Add ! for completed tasks too. Rows include
+                        the nearest heading and jump to the source checkbox.
+                        A new list preserves forward history. An empty result
+                        leaves the current list alone. Changing the source,
+                        cursor, window or list cancels an outstanding result.
+                        Requires the parser but no picker.
+
                                                     *:SimpleMarkdownNextTask*
                                                     *:SimpleMarkdownPrevTask*
 :[count]SimpleMarkdownNextTask[!]
@@ -393,6 +403,7 @@ Plugs, for your own bindings: >
     <Plug>(simplemarkdown-focus)
     <Plug>(simplemarkdown-toc)
     <Plug>(simplemarkdown-pick-task)
+    <Plug>(simplemarkdown-task-list)
     <Plug>(simplemarkdown-next-task)
     <Plug>(simplemarkdown-prev-task)
     <Plug>(simplemarkdown-toggle-task)

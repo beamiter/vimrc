@@ -23,6 +23,7 @@
 :SimpleMarkdownResize	simplemarkdown.txt	/*:SimpleMarkdownResize*
 :SimpleMarkdownRestart	simplemarkdown.txt	/*:SimpleMarkdownRestart*
 :SimpleMarkdownStyle	simplemarkdown.txt	/*:SimpleMarkdownStyle*
+:SimpleMarkdownTaskList	simplemarkdown.txt	/*:SimpleMarkdownTaskList*
 :SimpleMarkdownToc	simplemarkdown.txt	/*:SimpleMarkdownToc*
 :SimpleMarkdownToggleTask	simplemarkdown.txt	/*:SimpleMarkdownToggleTask*
 SimpleMarkdownFocusBlock	simplemarkdown.txt	/*SimpleMarkdownFocusBlock*

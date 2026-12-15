@@ -90,6 +90,8 @@ own documentation never replaces a working one.
 :SimpleMarkdownToc       " headings, in a popup
 :SimpleMarkdownPickTask  " search open tasks in the source with SimpleFinder
 :SimpleMarkdownPickTask! release  " include completed tasks, filter for release
+:SimpleMarkdownTaskList   " open the source window's list of unfinished tasks
+:SimpleMarkdownTaskList!  " include completed tasks
 :2SimpleMarkdownNextTask  " jump to the second open task below the cursor
 :SimpleMarkdownPrevTask!  " go back one task, including completed items
 :3,20SimpleMarkdownToggleTask " invert parsed tasks on source lines 3 to 20
@@ -161,6 +163,11 @@ every save, silently.
 pick. With no preview open it asks the daemon for just the outline instead of
 splitting the window and starting a render — asking what is in a document
 should not open one. `]]`/`[[` move between headings in the source buffer too.
+
+Use `:SimpleMarkdownTaskList` to review unfinished tasks in a location list.
+Each entry points to the source checkbox and includes its heading. Add `!`
+for all tasks. This works without SimpleFinder and preserves list history.
+With SimpleClipboard installed, use `:SimpleCopyLoclist` to share the list.
 
 In a Markdown source buffer, `:SimpleMarkdownNextTask` and
 `:SimpleMarkdownPrevTask` jump to open checkboxes. A count skips ahead or

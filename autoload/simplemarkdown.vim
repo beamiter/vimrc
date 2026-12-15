@@ -2548,7 +2548,23 @@ def WithTasks(Done: func(dict<any>))
 enddef
 
 
-def ShowTasks(index: dict<any>, query: string, include_done: bool)
+def PublishLocations(winid: number, title: string, entries: list<dict<any>>): bool
+  if setloclist(winid, [], ' ', {nr: '$', title: title, items: entries}) != 0
+    Warn('could not create the location list.')
+    return false
+  endif
+  if exists('#User#SimpleResultsChanged')
+    try
+      silent doautocmd <nomodeline> User SimpleResultsChanged
+    catch
+      # A broken optional listener cannot invalidate a published list.
+    endtry
+  endif
+  return true
+enddef
+
+
+def ShowTasks(index: dict<any>, query: string, include_done: bool, location: bool = false)
   var items: list<dict<any>> = []
   var current_heading = ''
   var heading = 0
@@ -2564,17 +2580,42 @@ def ShowTasks(index: dict<any>, query: string, include_done: bool)
       heading += 1
     endwhile
     var text = trim(strpart(getline(task.src), task.col + 2))
-    var label = printf('%s %s  %s  L%d', task.checked ? '[x]' : '[ ]',
-      strtrans(text), strtrans(current_heading), task.src)
-    add(items, {display: label, text: text, bufnr: bufnr(), changedtick: index.tick,
-      lnum: task.src, col: task.col})
+    var label = (task.checked ? '[x] ' : '[ ] ') .. strtrans(text)
+    if current_heading !=# ''
+      label ..= '  ' .. strtrans(current_heading)
+    endif
+    if location
+      add(items, {text: label, bufnr: bufnr(), lnum: task.src, col: task.col})
+    else
+      add(items, {display: label .. $'  L{task.src}', text: text, bufnr: bufnr(),
+        changedtick: index.tick, lnum: task.src, col: task.col})
+    endif
   endfor
   if empty(items)
     Say(empty(index.entries) ? 'no tasks in this document.' : 'all tasks complete.')
     return
   endif
-  simplefinder#Pick({title: printf('Tasks · %d/%d open', open, len(index.entries)),
-    query: query, items: items})
+  var title = printf('Tasks · %d/%d open', open, len(index.entries))
+  if location
+    var winid = win_getid()
+    if PublishLocations(winid, 'SimpleMarkdown ' .. title, items) && win_getid() == winid
+      lopen
+    endif
+  else
+    simplefinder#Pick({title: title, query: query, items: items})
+  endif
+enddef
+
+
+export def TaskList(include_done: bool = false)
+  # An unrelated command can replace or edit the list without moving the
+  # cursor or changing the source while the parser is still running.
+  var snapshot = getloclist(0, {id: 0, changedtick: 0})
+  WithTasks((index) => {
+    if snapshot == getloclist(0, {id: 0, changedtick: 0})
+      ShowTasks(index, '', include_done, true)
+    endif
+  })
 enddef
 
 
@@ -3631,30 +3672,28 @@ export def Lint(reveal: bool = true)
     return
   endif
   var winid = win_getid()
+  var tick = b:changedtick
   var sent = simplemarkdown#core#Request({
     type: 'lint',
     id: NextId(),
     lines: getbufline(buf, 1, '$'),
-  }, (reply) => OnLintReply(buf, winid, reveal, reply), RENDER_TIMEOUT_MS)
+  }, (reply) => OnLintReply(buf, winid, tick, reveal, reply), RENDER_TIMEOUT_MS)
   if sent == 0 && reveal
     Warn('the backend is not running.')
   endif
 enddef
 
 
-def OnLintReply(buf: number, winid: number, reveal: bool, reply: dict<any>)
+def OnLintReply(buf: number, winid: number, tick: number, reveal: bool, reply: dict<any>)
+  if get(WindowInfo(winid), 'bufnr', 0) != buf || getbufvar(buf, 'changedtick', -1) != tick
+    return
+  endif
   if get(reply, '_failed', false) || get(reply, 'type', '') ==# 'error'
     if reveal
       Warn(get(reply, 'message', 'the backend could not check this document.'))
     endif
     return
   endif
-  # The window may have been closed while the answer was in flight; its
-  # location list went with it.
-  if !bufexists(buf) || !WindowExists(winid)
-    return
-  endif
-
   var entries: list<dict<any>> = []
   for item in get(reply, 'items', [])
     entries->add({
@@ -3668,7 +3707,9 @@ def OnLintReply(buf: number, winid: number, reveal: bool, reply: dict<any>)
       text: printf('%s: %s', get(item, 'code', ''), get(item, 'text', '')),
     })
   endfor
-  setloclist(winid, [], ' ', {items: entries, title: 'SimpleMarkdown diagnostics'})
+  if !PublishLocations(winid, 'SimpleMarkdown diagnostics', entries)
+    return
+  endif
 
   if empty(entries)
     if reveal
@@ -3762,8 +3803,9 @@ export def Toc()
     for entry in session.toc
       entries->add({bufnr: session.src_bufnr, lnum: get(entry, 'src', 1), text: get(entry, 'text', '')})
     endfor
-    setloclist(win_id2win(session.src_winid), entries, ' ')
-    lopen
+    if PublishLocations(session.src_winid, 'SimpleMarkdown contents', entries)
+      InWindow(session.src_winid, 'lopen')
+    endif
     return
   endif
 
@@ -4028,8 +4070,9 @@ def ShowSourceToc(buf: number, winid: number, tick: number, entries: list<any>)
     for entry in entries
       add(loc, {bufnr: buf, lnum: get(entry, 'src', 1), text: get(entry, 'text', '')})
     endfor
-    setloclist(winid, [], ' ', {items: loc, title: 'SimpleMarkdown contents'})
-    InWindow(winid, 'lopen')
+    if PublishLocations(winid, 'SimpleMarkdown contents', loc)
+      InWindow(winid, 'lopen')
+    endif
     return
   endif
 

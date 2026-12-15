@@ -43,6 +43,33 @@ try
   call setline(1, ['# 明天', '', '- [ ] 计划 🐱', '  - [X] child', '',
         \ '```md', '- [ ] sample', '```', '', '## quote', '', '> 1. [ ] 交付', '', '[ ] prose'])
   let s:tick = b:changedtick
+  let s:origin = win_getid()
+  call setloclist(0, [], ' ', {'items': [{'bufnr': s:buf, 'lnum': 2}], 'title': 'older'})
+  call setloclist(0, [], ' ', {'items': [{'bufnr': s:buf, 'lnum': 3}], 'title': 'newer'})
+  silent lolder
+  let g:result_updates = 0
+  augroup TaskListTest
+    autocmd!
+    autocmd User SimpleResultsChanged let g:result_updates += 1 | throw 'optional listener'
+  augroup END
+  SimpleMarkdownTaskList
+  call assert_true(s:Wait('&buftype ==# "quickfix"'))
+  let s:list = getloclist(s:origin, {'items': 1, 'title': 1, 'nr': 0})
+  call assert_equal(3, s:list.nr, 'forward history preserved')
+  call assert_equal('newer', getloclist(s:origin, {'nr': 2, 'title': 1}).title)
+  call assert_match('SimpleMarkdown.*2/3 open', s:list.title)
+  call assert_equal([[3, 3], [12, 6]], map(copy(s:list.items), {_, v -> [v.lnum, v.col]}))
+  call assert_match('计划 🐱.*明天', s:list.items[0].text)
+  call assert_match('交付.*quote', s:list.items[1].text)
+  call assert_equal(1, g:result_updates)
+  lclose
+  SimpleMarkdownTaskList!
+  call assert_equal([3, 4, 12], map(getloclist(0), {_, v -> v.lnum}))
+  call assert_match('^\[x\] child', getloclist(0)[1].text)
+  call assert_equal(2, g:result_updates)
+  lclose
+  autocmd! TaskListTest
+  call assert_equal(s:origin, win_getid())
   setlocal foldmethod=manual
   10,12fold
   call assert_equal(10, foldclosed(12))
@@ -120,6 +147,9 @@ try
   :%SimpleMarkdownCheckTask
   call assert_true(s:Wait('simplemarkdown#core#PendingCount() == 0'))
   call assert_equal(s:done_tick, b:changedtick, 'checking twice makes no extra edit')
+  let s:before_empty = getloclist(0, {'id': 0})
+  call assert_match('all tasks complete', execute('SimpleMarkdownTaskList'))
+  call assert_equal(s:before_empty, getloclist(0, {'id': 0}))
   undo
   call assert_equal('- [ ] 计划 🐱', getline(3))
   call assert_equal('> 1. [ ] 交付', getline(12), 'single undo for all tasks')
@@ -153,6 +183,12 @@ try
   call setline(3, '- [ ] new')
   sleep 120m
   call assert_equal('- [ ] new', getline(3), 'late toggle after edit')
+  SimpleMarkdownTaskList
+  call setloclist(0, [], ' ', {'title': 'new command', 'items': []})
+  call assert_true(s:Wait('simplemarkdown#core#PendingCount() == 0'))
+  call assert_equal('new command', getloclist(0, {'title': 1}).title)
+  call assert_equal(s:origin, win_getid(), 'late reply cannot replace a newer list')
+  call setline(3, '- [ ] newer')
   SimpleMarkdownNextTask
   call cursor(4, 1)
   call assert_true(s:Wait('simplemarkdown#core#PendingCount() == 0'))

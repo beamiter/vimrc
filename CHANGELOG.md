@@ -8,6 +8,9 @@ All notable changes to this project are documented here.  The format follows
 
 ### Task navigation
 
+- Export parsed tasks to a location list with `:SimpleMarkdownTaskList[!]`.
+  Task, contents and diagnostic lists retain history and notify listeners
+  with `User SimpleResultsChanged`.
 - Navigate open tasks in source with counted `:SimpleMarkdownNextTask`
   and `:SimpleMarkdownPrevTask`. Add `!` to include completed items.
 - Mark a source range done with `:SimpleMarkdownCheckTask` or reopen it with

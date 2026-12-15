@@ -38,6 +38,7 @@ command! -bang SimpleMarkdownRefresh simplemarkdown#Refresh(<bang>0 ? true : fal
 command! SimpleMarkdownFocus simplemarkdown#Focus()
 command! SimpleMarkdownToc simplemarkdown#Toc()
 command! -bang -nargs=* SimpleMarkdownPickTask simplemarkdown#PickTask(<q-args>, <bang>0 ? true : false)
+command! -bang SimpleMarkdownTaskList simplemarkdown#TaskList(<bang>0 ? true : false)
 command! -count=1 -bang SimpleMarkdownNextTask simplemarkdown#MoveTask(1, <count>, <bang>0 ? true : false)
 command! -count=1 -bang SimpleMarkdownPrevTask simplemarkdown#MoveTask(-1, <count>, <bang>0 ? true : false)
 command! -range SimpleMarkdownToggleTask simplemarkdown#ToggleTask(<range> == 0 ? 0 : <line1>, <line2>)
@@ -72,6 +73,7 @@ nnoremap <silent> <Plug>(simplemarkdown-toggle) <Cmd>SimpleMarkdown<CR>
 nnoremap <silent> <Plug>(simplemarkdown-focus) <Cmd>SimpleMarkdownFocus<CR>
 nnoremap <silent> <Plug>(simplemarkdown-toc) <Cmd>SimpleMarkdownToc<CR>
 nnoremap <silent> <Plug>(simplemarkdown-pick-task) <Cmd>SimpleMarkdownPickTask<CR>
+nnoremap <silent> <Plug>(simplemarkdown-task-list) <Cmd>SimpleMarkdownTaskList<CR>
 nnoremap <silent> <Plug>(simplemarkdown-next-task) <Cmd>call simplemarkdown#MoveTask(1, v:count1)<CR>
 nnoremap <silent> <Plug>(simplemarkdown-prev-task) <Cmd>call simplemarkdown#MoveTask(-1, v:count1)<CR>
 nnoremap <silent> <Plug>(simplemarkdown-toggle-task) <Cmd>SimpleMarkdownToggleTask<CR>
