@@ -139,10 +139,25 @@ try
     call assert_equal('<Plug>(simplecc-definition)', s:rows[0].binding.lhs)
   endif
 
-  xnoremap <Plug>(simple-visual-only) <Cmd>let g:visual_hit = [mode(), line('v'), line('.')] <CR><Esc>
+  " Vim 9.1 may report Ex mode even while running an x-mode binding.
+  xnoremap <Plug>(simple-visual-only) <Cmd>let g:visual_hit = [line('v'), line('.')] <CR><Esc><Cmd>call insert(g:visual_hit, visualmode())<CR>
+  xnoremap <Plug>(simplecomment-toggle) <Esc><Cmd>let g:comment_hit = 1<CR>
+  xmap gc <Plug>(simplecomment-toggle)
   call setline(1, ['abc', 'def', 'ghi'])
   call cursor(1, 1)
   execute "normal! Vj\<Esc>"
+  SimpleWhichKeySearchVisual 切换选区注释
+  if s:real
+    call assert_match('gc', getline(4))
+    call feedkeys("\<Esc>", 'xt')
+  else
+    call assert_notmatch('simplewhichkey-search', string(g:received.items))
+    let s:matches = filter(copy(g:received.items), {_, v -> v.search =~# '切换选区注释'})
+    call assert_equal(['gc'], map(s:matches, {_, v -> v.raw}))
+  endif
+  call assert_false(exists('g:comment_hit'))
+  call assert_match('所有变更块', simplewhichkey#actions#Terms('simplegit-hunk-stage', 'x'))
+  call assert_equal('暂存当前改动', simplewhichkey#actions#Terms('simplegit-hunk-stage'))
   SimpleWhichKeySearchVisual simple-visual-only
   if s:real
     call assert_match('simple-visual-only', getline(4))

@@ -14,6 +14,11 @@ SimpleFinder，批量编辑使用 SimpleMulti。用 CTRL-] 跳转到帮助标签
 Markdown 任务取反，按 u 一次撤销。也可在选中后输入 >
     :SimpleWhichKeySearchVisual 切换任务完成状态
 <
+也可搜索“切换选区注释”“预览选中行差异”或“扩大语法选区”。
+启用 SimpleTreeSitter 后，可用“选择函数内部”或“选择整个循环”等操作调整选区。
+注意，“暂存选区涉及的所有变更块”和“丢弃选区涉及的所有变更块并重载文件”
+会作用于与选区相交的整个变更块，可能包含选区外的行。
+
 先试试在普通模式下执行 >
     :SimpleWhichKeySearch 变更块
 <

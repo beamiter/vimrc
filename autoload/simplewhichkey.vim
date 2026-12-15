@@ -1673,7 +1673,9 @@ def RunMapping(row: dict<any>, openmode: string)
   endif
   if row.layer ==# 'x'
     normal! gv
-    if mode() !=# row.visual[0]
+    # Vim 9.1 reports Ex mode throughout a headless script, even with
+    # Visual active. The saved marks and visualmode() were verified above.
+    if mode() !=# row.visual[0] && mode(1) !~# '^c[ev]$'
       execute "normal! \<Esc>"
       return
     endif
@@ -1751,7 +1753,8 @@ def SearchMappings(query: string, layer: string)
     var keys = simplewhichkey#keys#Label(raw)
     var plug = keys =~? '^<Plug>'
     if entry.rhs ==# '' || entry.rhs =~# HOOK_MARKER || entry.rhs =~? '^<Nop>$'
-        || entry.rhs =~? 'SimpleWhichKeySearch\|<Plug>(simplewhichkey-search)'
+        || keys ==? '<Plug>(simplewhichkey-search)'
+        || entry.rhs =~? 'SimpleWhichKey#\=Search\|<Plug>(simplewhichkey-search)'
         || keys =~? '^<SNR>' || (!plug && simplewhichkey#keys#IsMouse(raw))
         || (plug && (keys !~? '^<Plug>(simple' || has_key(bound, raw))) || Ignored(raw, rules)
       continue
@@ -1777,7 +1780,7 @@ def SearchMappings(query: string, layer: string)
     var terms = ''
     if plug || !empty(target)
       var name = plug ? action : substitute(target.lhs, '\c^<Plug>(\(.*\))$', '\1', '')
-      terms = simplewhichkey#actions#Terms(name)
+      terms = simplewhichkey#actions#Terms(name, layer)
       if chinese && terms !=# '' && (label ==# '' || label ==# name)
         label = matchstr(terms, '^\S\+')
       endif

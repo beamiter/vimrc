@@ -10,6 +10,7 @@ const TERMS: dict<string> = {
   'simplemotion-diagnostics': '跳转可见诊断',
   'simpleplug-inspect': '查看插件注册信息',
   'simpleremote-reload': '重新加载远程文件',
+  'simpleremote-cancel-reload': '取消重新加载远程文件',
   'simplestartify-sessions': '搜索保存的会话',
   'simpleterminal-quickfix': '导入终端错误',
   'simpletree-marked-quickfix': '导出标记文件',
@@ -50,6 +51,7 @@ const TERMS: dict<string> = {
   'simplecc-implementation': '跳转实现',
   'simplecc-outline': '文档大纲',
   'simplecopyselections': '复制选区到剪贴板 剪贴板',
+  'simplecopyvisual': '复制所选文本到剪贴板 复制选区',
   'simplecopyyank': '复制无名寄存器',
   'simplecopyclear': '清空系统剪贴板',
   'simplecopyformat': '按模板复制路径',
@@ -57,7 +59,9 @@ const TERMS: dict<string> = {
   'simplecopypath': '复制文件路径',
   'simplecopylocation': '复制文件位置',
   'simplecomment-toggle-line': '切换行注释',
+  'simplecomment-toggle': '切换选区注释 注释选中行',
   'simplecomment-operator': '按动作注释',
+  'simplecomment-block': '选中连续注释块',
   'simplecomment-selections': '注释选区 选区注释 批量注释',
   'simpleedit-move-up': '上移行 向上移动',
   'simpleedit-move-down': '下移行 向下移动',
@@ -69,6 +73,7 @@ const TERMS: dict<string> = {
   'simplefinder-grep': '按文本搜索项目',
   'simplefinder-igrep': '全文搜索 项目搜索 搜索 查找',
   'simplefinder-grep-word': '搜索当前单词',
+  'simplefinder-grep-visual': '在项目中搜索所选文本 搜索选区',
   'simplefinder-buffers': '缓冲区列表',
   'simplefinder-recent': '最近文件',
   'simplefinder-lines': '文件内搜索行',
@@ -84,6 +89,9 @@ const TERMS: dict<string> = {
   'simplegit-hunk-next': '下一处改动',
   'simplegit-hunk-prev': '上一处改动',
   'simplegit-hunk-preview': '预览当前改动',
+  'simplegit-selected-lines-preview': '预览选中行差异',
+  'simplegit-hunk-inner': '选择变更块内部',
+  'simplegit-hunk-around': '选择整个变更块',
   'simplegit-hunk-stage': '暂存当前改动',
   'simplegit-hunk-undo': '丢弃当前改动并重载文件',
   'simplegit-stage-all': '暂存仓库全部改动',
@@ -175,13 +183,41 @@ const TERMS: dict<string> = {
   'simpletreesitter-outline-toggle': '语法树大纲',
   'simpletreesitter-toggle': '切换语法树高亮',
   'simpletreesitter-select-init': '选择语法节点',
+  'simpletreesitter-select-expand': '扩大语法选区',
+  'simpletreesitter-select-shrink': '缩小语法选区',
   'simpletreesitter-next-symbol': '下一个符号',
   'simpletreesitter-prev-symbol': '上一个符号',
   'simplewhichkey-toggle': '切换按键提示',
 }
 
-export def Terms(target: string): string
+# These mappings share names with Normal actions, but a range applies to
+# every touched hunk, including lines outside the selected text.
+const VISUAL_TERMS: dict<string> = {
+  'simplegit-hunk-stage': '暂存选区涉及的所有变更块',
+  'simplegit-hunk-undo': '丢弃选区涉及的所有变更块并重载文件',
+  'simplegit-hunk-preview': '预览选区涉及的所有变更块',
+}
+
+const OBJECTS = {
+  function: '函数', class: '类', parameter: '参数', block: '代码块',
+  call: '调用', comment: '注释', conditional: '条件语句', loop: '循环',
+}
+
+export def Terms(target: string, layer: string = 'n'): string
   var name = tolower(target)
+  if layer ==# 'x' && has_key(VISUAL_TERMS, name)
+    return VISUAL_TERMS[name]
+  endif
+  if stridx(name, 'simpletreesitter-textobj-') == 0
+    var parts = split(name, '-')
+    if len(parts) == 4 && has_key(OBJECTS, parts[2])
+      if parts[3] ==# 'inner'
+        return '选择' .. OBJECTS[parts[2]] .. '内部'
+      elseif parts[3] ==# 'outer'
+        return '选择整个' .. OBJECTS[parts[2]]
+      endif
+    endif
+  endif
   if name =~# '^simpleline-buffer-jump-\d$'
     return '跳转缓冲区' .. name[-1]
   endif

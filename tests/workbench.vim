@@ -83,6 +83,27 @@ try
     call feedkeys("\<Esc>", 'xt')
     call assert_equal(s:source, [win_getid(), bufnr(), b:changedtick], s:query)
   endfor
+  " Visual-only actions must be discoverable in Chinese too. Cancelling
+  " the picker must keep the selection available for the next search.
+  call cursor(1, 1)
+  execute "normal! Vj\<Esc>"
+  for s:binding in maplist()
+    if index(['x', 'v', ' '], s:binding.mode) < 0 || s:binding.lhs !~? '^<Plug>(simple'
+          \ || s:binding.lhs ==? '<Plug>(simplewhichkey-search)'
+      continue
+    endif
+    let s:name = substitute(s:binding.lhs, '\c^<Plug>(\(.*\))$', '\1', '')
+    let s:term = get(split(simplewhichkey#actions#Terms(s:name, 'x')), 0, '')
+    call assert_match('[一-龥]', s:term, s:name)
+    if s:term !=# ''
+      execute 'SimpleWhichKeySearchVisual ' .. s:term
+      call assert_equal('SimpleFinder', bufname(), s:name)
+      let s:preview = join(getbufline(winbufnr(popup_list()[0]), 1, '$'), "\n")
+      call assert_match('\V' .. s:binding.lhs, s:preview, s:term)
+      call feedkeys("\<Esc>", 'xt')
+      call assert_equal(s:source, [win_getid(), bufnr(), b:changedtick], s:term)
+    endif
+  endfor
   " Follow the help example through the unbound actions themselves.
   let @/ = 'id=\zs\d\+'
   SimpleWhichKeySearch 正则多选
