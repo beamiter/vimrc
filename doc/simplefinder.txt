@@ -190,6 +190,14 @@ marked in the same file.
         severity, range, module, text and user_data. Exports append after the
         newest list, even from |:colder| or |:lolder|. A successful export
         fires User SimpleResultsChanged for status and minimap updates.
+        Filtered lists retain their context and the previously selected
+        entry when it survives the filter. Nested user_data and context
+        are copied independently for the picker and each export, so edits
+        cannot propagate to earlier lists. A changed or replaced list
+        invalidates the picker, including after |:SimpleFinderResume|.
+        Reopen the list source to refresh. Location list snapshots belong
+        to their source window and buffer, even when another split shows
+        the same file.
 
                                                            *:SimpleFinderRoot*
 :SimpleFinderRoot [dir]      Show, or pin, the search root directory.

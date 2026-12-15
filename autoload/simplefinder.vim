@@ -4127,10 +4127,33 @@ def PickLocationValid(item: dict<any>): bool
   return false
 enddef
 
+# A resumed result picker can outlive the source list or its owning split.
+# Compare only list metadata once per action, never once per selected item.
+def CurrentResultSource(): bool
+  if s_mode !=# 'list' || !has_key(s_list_hooks, '_result_source')
+    return true
+  endif
+  var source = s_list_hooks._result_source
+  var fields = {id: 0, changedtick: 0}
+  var active = source.owner > 0 ? getloclist(source.owner, fields) : getqflist(fields)
+  if (source.owner == 0 || (source.owner == s_source_winid
+      && win_id2win(source.owner) > 0 && winbufnr(source.owner) == source.buf))
+      && source.state ==# active
+    return true
+  endif
+  s_notice = 'Source list or window changed. Reopen the picker to refresh.'
+  PanelRender()
+  return false
+enddef
+
 # Send marked items (or all items when none are marked) to quickfix, or to the
 # location list owned by the exact window+buffer that launched the panel.
 def SendToList(location: bool)
+  if !CurrentResultSource()
+    return
+  endif
   var selected = SelectedRows()
+  var selected_index = 1
   var qf: list<dict<any>> = []
   # Resolve conflicting names once, even for thousands of grep results.
   var conflicts: dict<bool> = {}
@@ -4158,6 +4181,9 @@ def SendToList(location: bool)
         s_notice = 'Source buffer no longer exists. List not updated.'
         PanelRender()
         return
+      endif
+      if get(item, '_simplefinder_current', false)
+        selected_index = len(qf) + 1
       endif
       add(qf, item._simplefinder_qf)
       continue
@@ -4189,7 +4215,19 @@ def SendToList(location: bool)
     return
   endif
 
-  var title = 'SimpleFinder ' .. s_mode .. (s_query ==# '' ? '' : ': ' .. s_query)
+  var source = s_mode ==# 'list' ? get(s_list_hooks, '_result_source', {}) : {}
+  var title = 'SimpleFinder ' .. (empty(source) ? s_mode : strtrans(strcharpart(s_list_title, 0, 160)))
+    .. (s_query ==# '' ? '' : ': ' .. s_query)
+  var spec: dict<any> = {nr: '$', title: title, items: qf}
+  if !empty(source)
+    spec.context = source.context
+    spec.idx = selected_index
+    # Vim keeps references to user_data and context. Copy the selected
+    # graph together so later edits cannot mutate a resumed picker.
+    spec = deepcopy(spec)
+  endif
+  var owner = s_source_winid
+  var owner_buf = s_source_bufnr
   if location
     var source_info = getwininfo(s_source_winid)
     if len(source_info) != 1 || get(source_info[0], 'bufnr', -1) != s_source_bufnr
@@ -4204,18 +4242,20 @@ def SendToList(location: bool)
     endif
     # setloclist() accepts a stable window ID, so no temporary win_gotoid()
     # can leak events or edit the wrong split.
-    if setloclist(s_source_winid, [], ' ', {nr: '$', title: title, items: qf}) != 0
+    if setloclist(owner, [], ' ', spec) != 0
       s_notice = 'could not update source location list'
       PanelRender()
       return
     endif
   else
-    if setqflist([], ' ', {nr: '$', title: title, items: qf}) != 0
+    if setqflist([], ' ', spec) != 0
       s_notice = 'could not update quickfix'
       PanelRender()
       return
     endif
   endif
+  var fields = {id: 0, changedtick: 0}
+  var published = location ? getloclist(owner, fields) : getqflist(fields)
   PanelClose()
   if exists('#User#SimpleResultsChanged')
     try
@@ -4224,9 +4264,13 @@ def SendToList(location: bool)
       # The list is already published. A failing listener must not abort the export.
     endtry
   endif
+  # A close hook or listener can change focus or publish a newer list.
+  # Do not open an unrelated list in whichever window it left current.
   if location
-    lopen
-  else
+    if win_getid() == owner && bufnr() == owner_buf && getloclist(owner, fields) ==# published
+      lopen
+    endif
+  elseif getqflist(fields) ==# published
     copen
   endif
 enddef
@@ -5205,6 +5249,9 @@ export def Pick(spec: dict<any>)
   var key = AsString(get(spec, 'key', ''))
   s_list_key = key ==# '' ? 'display' : key
   s_list_hooks = {}
+  if has_key(spec, '_result_source')
+    s_list_hooks._result_source = spec._result_source
+  endif
   if exact_key !=# ''
     s_list_hooks.exact_key = exact_key
   endif
@@ -5441,13 +5488,12 @@ enddef
 # Fuzzy-find inside a list you already have.  A 400-entry quickfix list from a
 # project-wide grep is exactly the thing :cnext is bad at.
 export def QuickfixList(location: bool = false)
-  var win = win_getid()
-  var raw = location ? getloclist(win) : getqflist()
-  var what = location
-    ? getloclist(win, {title: 1})
-    : getqflist({title: 1})
+  var win = win_getid() == s_panel_winid ? s_source_winid : win_getid()
+  var fields = {items: 0, title: 0, id: 0, changedtick: 0, idx: 0, context: 0}
+  # Nested metadata may change in place without advancing changedtick.
+  var what = deepcopy(location ? getloclist(win, fields) : getqflist(fields))
   var items: list<dict<any>> = []
-  for entry in raw
+  for entry in get(what, 'items', [])
     var buf = get(entry, 'bufnr', 0)
     var lnum = get(entry, 'lnum', 0)
     var text = trim(AsString(get(entry, 'text', '')))
@@ -5457,6 +5503,7 @@ export def QuickfixList(location: bool = false)
       col: max([1, get(entry, 'col', 0)]),
       text: text,
       _simplefinder_qf: entry,
+      _simplefinder_current: len(items) + 1 == what.idx,
       display: lnum > 0
         ? printf('%s:%d  %s', LocationLabel(buf, ''), lnum, text)
         : text,
@@ -5473,6 +5520,10 @@ export def QuickfixList(location: bool = false)
   Pick({
     title: (location ? 'Location list' : 'Quickfix') .. (title ==# '' ? '' : ': ' .. title),
     items: items,
+    _result_source: {owner: location ? win : 0, buf: winbufnr(win),
+      context: get(what, 'context', ''),
+      state: {id: get(what, 'id', 0), changedtick: get(what, 'changedtick', 0)}},
+    hint: 'Tab mark · Ctrl-Q quickfix · Ctrl-L source location list',
   })
 enddef
 
@@ -5582,7 +5633,7 @@ def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = 
     return
   endif
   var item = empty(chosen) ? Located(s_items[s_cursor_idx]) : chosen
-  if !PickLocationValid(item)
+  if !CurrentResultSource() || !PickLocationValid(item)
     return
   endif
 

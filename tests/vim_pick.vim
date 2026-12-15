@@ -258,6 +258,87 @@ call assert_match('Location list: locs', s:Panel(), 'the location list opens')
 call assert_match('bravo loc', s:Panel(), 'its entries are rows')
 call feedkeys("\<Esc>", 'xt')
 
+" A filtered round trip keeps the original selection, list context and
+" diagnostic metadata, even when moving between the two list types.
+let s:context = {'source': 'build', 'nested': {'revision': 23}}
+call setqflist([], ' ', {'title': 'compiler', 'context': s:context, 'idx': 2, 'items': [
+      \ {'bufnr': s:bufnr, 'lnum': 2, 'text': 'warning A', 'user_data': {'id': 'alpha', 'tags': [{'level': 7}]}},
+      \ {'bufnr': s:bufnr, 'lnum': 3, 'text': 'warning B', 'user_data': {'id': 'bravo'}},
+      \ {'bufnr': s:bufnr, 'lnum': 1, 'text': 'noise'}]})
+let s:expected = deepcopy(getqflist()[0:1])
+let s:original_id = getqflist({'id': 0}).id
+SimpleFinderQuickfix
+let s:live = getqflist({'items': 0, 'context': 0})
+let s:live.items[0].user_data.tags[0].level = 88
+let s:live.context.nested.revision = 17
+call feedkeys("warning\<C-l>", 'xt')
+call assert_equal('quickfix', &buftype)
+lclose
+let s:live.items[0].user_data.tags[0].level = 7
+let s:live.context.nested.revision = 23
+call assert_equal(s:expected, getloclist(0))
+call assert_equal(2, getloclist(0, {'idx': 0}).idx)
+call assert_equal(s:context, getloclist(0, {'context': 0}).context)
+" Vim shares reference-valued fields across get/set list calls. An edit to
+" an exported row must not change the source stack or a resumed snapshot.
+let s:loc = getloclist(0, {'items': 0, 'context': 0})
+let s:loc.items[0].user_data.tags[0].level = 99
+let s:loc.context.nested.revision = 42
+call assert_equal(7, getqflist()[0].user_data.tags[0].level)
+call assert_equal(23, getqflist({'context': 0}).context.nested.revision)
+SimpleFinderResume
+call feedkeys("\<C-l>", 'xt')
+lclose
+call assert_equal(s:expected, getloclist(0))
+call assert_equal(23, getloclist(0, {'context': 0}).context.nested.revision)
+SimpleFinderLoclist
+call feedkeys("\<C-q>", 'xt')
+cclose
+call assert_equal(s:expected, getqflist())
+call assert_equal(s:context, getqflist({'context': 0}).context)
+let s:exported = getqflist({'items': 0, 'context': 0})
+let s:exported.items[0].user_data.tags[0].level = 31
+let s:exported.context.nested.revision = 50
+call assert_equal(7, getloclist(0)[0].user_data.tags[0].level)
+call assert_equal(23, getloclist(0, {'context': 0}).context.nested.revision)
+let s:original = getqflist({'id': s:original_id, 'items': 0, 'context': 0})
+call assert_equal(7, s:original.items[0].user_data.tags[0].level)
+call assert_equal(23, s:original.context.nested.revision)
+
+" In-place edits change only the tick. Neither a delayed export nor a
+" resumed Enter may jump through an obsolete snapshot.
+SimpleFinderQuickfix
+call setqflist([{'bufnr': s:bufnr, 'lnum': 4, 'text': 'replacement'}], 'r')
+let s:events = g:result_events
+call feedkeys("\<C-l>\<CR>", 'xt')
+call assert_equal('SimpleFinder', bufname())
+call assert_match('Source list or window changed', s:Panel())
+call assert_equal(s:events, g:result_events)
+call feedkeys("\<Esc>", 'xt')
+
+let s:owner = win_getid()
+" A resumed location picker cannot export another split's snapshot.
+SimpleFinderLoclist
+call feedkeys("\<Esc>", 'xt')
+split
+SimpleFinderResume
+call feedkeys("\<C-q>", 'xt')
+call assert_equal('SimpleFinder', bufname())
+call assert_equal(s:events, g:result_events)
+call feedkeys("\<Esc>", 'xt')
+let s:other = win_getid()
+call assert_notequal(s:other, s:owner)
+call win_gotoid(s:owner)
+autocmd! User SimpleResultsChanged
+autocmd User SimpleResultsChanged call win_gotoid(s:other)
+SimpleFinderQuickfix
+call feedkeys("\<C-l>", 'xt')
+call assert_equal(s:other, win_getid(), 'listener changed focus, do not open an unrelated list')
+call assert_equal('replacement', getloclist(s:owner)[0].text)
+call assert_equal(s:expected, getloclist(s:other))
+autocmd! User SimpleResultsChanged
+close
+
 " ----------------------------------------------------------------- resume ---
 
 SimpleFinderMarks
