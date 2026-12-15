@@ -35,6 +35,7 @@ nnoremap <silent> <Plug>(simplecomment-operator) <ScriptCmd>simplecomment#Operat
 # after the toggle, like a regular Visual operator.
 xnoremap <silent> <Plug>(simplecomment-toggle) <Esc><ScriptCmd>simplecomment#Visual()<CR>
 
+nnoremap <silent> <Plug>(simplecomment-block) <ScriptCmd>simplecomment#Block()<CR>
 onoremap <silent> <Plug>(simplecomment-block) <ScriptCmd>simplecomment#Block()<CR>
 
 # Defaults never replace a mapping owned by the user.  plugin/ files load after

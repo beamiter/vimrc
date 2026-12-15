@@ -615,7 +615,12 @@ export def Block()
   while last < line('$') && IsCommented(getline(last + 1), region)
     last += 1
   endwhile
+  # Visual line operators expand a closed fold to its entire contents.
+  # Reveal boundaries first so neighbouring code cannot be cut with dgc.
+  cursor(last, 1)
+  normal! zv
   cursor(first, 1)
+  normal! zv
   normal! V
   cursor(last, 1)
 enddef

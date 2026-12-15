@@ -31,7 +31,7 @@ def Load()
   execute 'source ' .. fnameescape(PLUGIN)
 enddef
 
-const DEFAULT_KEYS = [['gc', 'n'], ['gcc', 'n'], ['gc', 'x']]
+const DEFAULT_KEYS = [['gc', 'n'], ['gcc', 'n'], ['gc', 'x'], ['gc', 'o']]
 
 def ClearMaps()
   for [lhs, mode] in DEFAULT_KEYS
@@ -161,6 +161,8 @@ g:simplecomment_default_mappings = 1
 assert_match('simplecomment', maparg('<Plug>(simplecomment-operator)', 'n'))
 assert_match('simplecomment', maparg('<Plug>(simplecomment-toggle-line)', 'n'))
 assert_match('simplecomment', maparg('<Plug>(simplecomment-toggle)', 'x'))
+assert_match('simplecomment', maparg('<Plug>(simplecomment-block)', 'o'))
+assert_match('simplecomment', maparg('<Plug>(simplecomment-block)', 'n'))
 
 # --- the mappings execute the range the user typed --------------------------
 #

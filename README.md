@@ -11,6 +11,8 @@ A small Vim9 comment operator driven by the buffer-local `commentstring`.
   is `<Plug>(simplecomment-selections)`.
 - `ygc` copies a block of comment lines and `dgc` deletes it. The operator
   uses the cursor line's markers and stops at blank or non-comment lines.
+  It opens folds at the boundaries so adjacent code stays outside the block.
+  To review the selection first, bind `nmap <leader>c <Plug>(simplecomment-block)`.
 - `gcc` toggles the current line.
 - `gc{motion}` and visual `gc` toggle a region.
 - `<Plug>(simplecomment-toggle-line)`, `<Plug>(simplecomment-operator)` and

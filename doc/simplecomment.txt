@@ -26,7 +26,9 @@ gc{motion}               Toggle the operated lines.
 gc      In Operator-pending mode, select the contiguous block of complete
         comment lines at the cursor. For example, ygc copies the block and
         dgc removes it. Uses the current line's region markers and stops at
-        blank lines. The default respects existing operator mappings.
+        blank lines. Boundary folds open to exclude nearby code.
+        In Normal mode <Plug>(simplecomment-block) selects the same lines
+        in Visual mode. It has no default Normal key.
 
 While gc waits for a motion, a changed window, buffer or buffer text cancels
 the pending comment. Start the operator again to use the new context. Normal
