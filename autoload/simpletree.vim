@@ -2542,7 +2542,11 @@ def PushResults(title: string, rows: list<dict<any>>): bool
     return false
   endif
   if exists('#User#SimpleResultsChanged')
-    silent! doautocmd <nomodeline> User SimpleResultsChanged
+    try
+      silent doautocmd <nomodeline> User SimpleResultsChanged
+    catch
+      # The list is already published. A failing listener must not abort the export.
+    endtry
   endif
   return true
 enddef

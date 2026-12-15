@@ -49,6 +49,7 @@ call simpletree#TestSetCaps(['search'])
 
 let g:result_events = 0
 autocmd User SimpleResultsChanged let g:result_events += 1
+autocmd User SimpleResultsChanged throw 'broken result observer'
 call setqflist([], 'r', {'title': 'untouched', 'items': []})
 call setqflist([], ' ', {'title': 'later', 'items': []})
 silent colder
@@ -72,6 +73,7 @@ call assert_equal(0, len(getqflist()))
 
 " The newest one still lands, and clears the serialisation slot behind it.
 call simpletree#DispatchLine(s:Chunk(s:second, 'fresh.txt'))
+call assert_equal('quickfix', &buftype, 'observer exception suppressed copen')
 call assert_equal('SimpleTree search: beta', getqflist({'title': 1}).title)
 call assert_equal('later', getqflist({'nr': 2, 'title': 0}).title)
 call assert_equal(1, g:result_events)
