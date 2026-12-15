@@ -18,6 +18,8 @@ fall back to `1`, `220` milliseconds and `['julia']` respectively.
 ## Insert a Unicode symbol
 
 Run `:SimpleEditUnicode alpha` to insert α before the cursor in any filetype.
+Press Tab after a prefix such as `alph` or `\alph` for case-sensitive name
+completion, even without plugins for search.
 With SimpleFinder, `:SimpleEditUnicode` opens the bundled table for fuzzy
 search. Use `make vim-finder` to exercise the picker with a sibling checkout.
 

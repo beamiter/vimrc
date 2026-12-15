@@ -5,6 +5,19 @@ const ROOT = fnamemodify(resolve(expand('<sfile>:p')), ':h:h')
 execute 'set runtimepath^=' .. fnameescape(ROOT)
 runtime plugin/simpleedit.vim
 
+# Ex completion is available even without SimpleFinder. A token must
+# remain usable as an exact argument, including its optional backslash.
+set ignorecase
+assert_equal(['alpha'], getcompletion('SimpleEditUnicode alph', 'cmdline'))
+assert_equal(['\beta', '\beth', '\between'], getcompletion('SimpleEditUnicode \bet', 'cmdline'))
+assert_equal([], getcompletion('SimpleEditUnicode ALPH', 'cmdline'))
+assert_equal(100, len(getcompletion('SimpleEditUnicode ', 'cmdline')))
+set noignorecase
+feedkeys(":SimpleEditUnicode alph\<Tab>\<CR>", 'xt')
+assert_equal('α', getline(1))
+feedkeys(":SimpleEditUnicode \\bet\<Tab>\<CR>", 'xt')
+assert_equal('βα', getline(1))
+
 setline(1, '中a')
 cursor(1, 4)
 setreg('"', 'keep')

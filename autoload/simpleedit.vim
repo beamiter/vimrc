@@ -365,33 +365,15 @@ export def Unicode(query: string = '')
   endif
 enddef
 
-# Nothing in the Simple suite calls this: simplecc drives Unicode expansion
-# through UnicodeTab() from an <expr> mapping.  It stays because it is a public
-# autoload function that a vimrc can point 'completefunc' at, and deleting it on
-# a user we cannot see costs more than keeping twenty lines.
-#
-# It used to walk every entry of the table on each keystroke, 0.6 ms per call
-# even for a base with no matches at all, because the 100-item cap only stops
-# the scan for bases with a hundred matches.  The keys are sorted, so the
-# matches for a base are one contiguous run: a binary search finds where that
-# run starts and the walk ends at the first key that leaves it -- 0.004 ms for
-# a specific token, 0.034 ms for a bare backslash.  The result is unchanged for
-# every base with fewer than 100 matches (sorting "key value" strings orders
-# them the same way as sorting the keys, since no key contains a space); for the
-# short bases that overflow the cap it is now the first hundred in byte order
-# rather than a hundred picked out of the dictionary's hash order.
-export def UnicodeComplete(findstart: number, base: string): any
-  if findstart
-    var before = strpart(getline('.'), 0, col('.') - 1)
-    return max([0, match(before, '\m\\[^[:space:]\\]*$')])
-  endif
-  var table = UnicodeTable()
+# Command-line completion and completefunc share the same case-sensitive
+# binary search. Cap broad prefixes without copying the entire table.
+def MatchingKeys(base: string): list<string>
   var sorted_keys = UnicodeKeys()
   var lo = 0
   var hi = len(sorted_keys)
   while lo < hi
     var mid = (lo + hi) / 2
-    if sorted_keys[mid] < base
+    if sorted_keys[mid] <# base
       lo = mid + 1
     else
       hi = mid
@@ -403,10 +385,28 @@ export def UnicodeComplete(findstart: number, base: string): any
     if stridx(key, base) != 0
       break
     endif
-    add(matches, key .. ' ' .. table[key])
+    add(matches, key)
     lo += 1
   endwhile
   return matches
+enddef
+
+# Preserve the spelling the user started with. The Ex command needs just
+# the token, while completefunc callers expect the annotated symbol too.
+export def CompleteUnicodeName(lead: string, _line: string, _pos: number): list<string>
+  if strpart(lead, 0, 1) ==# '\'
+    return MatchingKeys(lead)
+  endif
+  return map(MatchingKeys('\' .. lead), (_, key) => strpart(key, 1))
+enddef
+
+export def UnicodeComplete(findstart: number, base: string): any
+  if findstart
+    var before = strpart(getline('.'), 0, col('.') - 1)
+    return max([0, match(before, '\m\\[^[:space:]\\]*$')])
+  endif
+  var table = UnicodeTable()
+  return map(MatchingKeys(base), (_, key) => key .. ' ' .. table[key])
 enddef
 
 export def Health()

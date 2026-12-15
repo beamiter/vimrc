@@ -2,8 +2,9 @@
 
 check: defcompile test regressions visual unicode lines symbols
 
+# Run these Visual-mode mappings under the same conditions as visual_yank.
 lines:
-	vim -N -u NONE -n -i NONE -es -S tests/lines.vim
+	vim -N -u NONE -n -i NONE --not-a-term -S tests/lines.vim -c cquit </dev/null >/dev/null 2>&1
 
 defcompile:
 	vim -N -u NONE -n -i NONE -es -S tests/defcompile.vim
