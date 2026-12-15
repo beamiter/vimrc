@@ -17,6 +17,7 @@ g:simpleedit_yank_duration = get(g:, 'simpleedit_yank_duration', 220)
 g:simpleedit_unicode_filetypes = get(g:, 'simpleedit_unicode_filetypes', ['julia'])
 
 command! -bang -nargs=* -complete=customlist,simpleedit#CompleteUnicodeName SimpleEditUnicode simpleedit#Unicode(<q-args>, '<bang>' ==# '!')
+command! SimpleEditUnicodeInfo echomsg simpleedit#UnicodeInfo()
 nnoremap <silent> <Plug>(simpleedit-unicode) <Cmd>SimpleEditUnicode<CR>
 command! SimpleEditHealth simpleedit#Health()
 command! SimpleEditClearYank simpleedit#ClearYank(bufnr())

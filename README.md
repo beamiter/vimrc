@@ -23,6 +23,13 @@ completion, even without plugins for search.
 With SimpleFinder, `:SimpleEditUnicode` opens the bundled table for fuzzy
 search. Use `make vim-finder` to exercise the picker with a sibling checkout.
 
+Run `:SimpleEditUnicodeInfo` on a character to see its Unicode code points
+and any matching names from the table. Enter code points directly with
+`:SimpleEditUnicode U+1F680` for 🚀 or `:SimpleEditUnicode U+0065 U+0301`
+for an e with a combining acute accent. Use four to six hexadecimal digits
+per code point. A control character or invalid code point cancels the
+entire insertion. These commands also work without SimpleFinder.
+
 To replace several occurrences at once, select them with SimpleMulti and
 add `!` to the Unicode command. For example, to turn arrows into →, run
 

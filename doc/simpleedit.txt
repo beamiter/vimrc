@@ -20,6 +20,19 @@ SimpleEdit highlights yanked text and exposes Julia-compatible Unicode input.
             :SimpleEditUnicode! rightarrow
 <
 
+:SimpleEditUnicode[!] U+{hex} [U+{hex} ...]
+        Insert one or more code points, e.g. U+1F680 for 🚀 or
+        U+0065 U+0301 for e with a combining acute accent. Use four to
+        six hex digits per code point. Invalid input, C0/C1 controls, DEL
+        and surrogates cancel the whole edit. The ! form applies the same
+        sequence to each active SimpleMulti selection.
+
+                                                *:SimpleEditUnicodeInfo*
+:SimpleEditUnicodeInfo
+        Show the cursor character with its composing marks, code points
+        and any matching names from the symbol table. Use |:messages| to
+        review the results. The cursor and registers stay unchanged.
+
 :SimpleEditHealth       Show feature health.
 :SimpleEditClearYank    Remove the active yank highlight.
 

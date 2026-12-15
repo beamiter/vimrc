@@ -44,6 +44,32 @@ setlocal readonly
 SimpleEditUnicode alpha
 assert_equal('中βαa', getline(1))
 
+enew!
+set nomagic
+assert_match('No character', simpleedit#UnicodeInfo())
+setline(1, '甲乙')
+cursor(1, 4)
+&l:undolevels = &l:undolevels
+SimpleEditUnicode U+1F680
+assert_equal('甲🚀乙', getline(1))
+assert_match('U+1F680', execute('SimpleEditUnicodeInfo'))
+silent undo
+assert_equal('甲乙', getline(1))
+cursor(1, 4)
+SimpleEditUnicode u+0065 U+0301
+assert_equal("甲e\u0301乙", getline(1))
+assert_match('U+0065 U+0301', simpleedit#UnicodeInfo())
+SimpleEditUnicode U+03B1
+assert_true(stridx(simpleedit#UnicodeInfo(), '\alpha') >= 0)
+var tick = b:changedtick
+var original = bufnr()
+for bad in ['U+D800', 'U+0000', 'U+000A', 'U+007F', 'U+009F', 'U+110000',
+    'U+0041 U+BAD', 'U+0041 trailing', 'U+ABCD123', 'U+xyz0']
+  simpleedit#Unicode(bad)
+  assert_equal(original, bufnr())
+  assert_equal(tick, b:changedtick)
+endfor
+
 if !empty(v:errors)
   writefile(v:errors, '/dev/stderr')
   cquit

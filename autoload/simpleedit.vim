@@ -341,14 +341,45 @@ def SelectionRevision(): number
   return get(simplemulti#SelectionSnapshot(), 'revision', -1)
 enddef
 
-def InsertSymbol(origin: list<number>, revision: number, token: string)
+# Accept a whole sequence atomically, including combining marks and joined
+# emoji. Control characters cannot safely become part of a Vim buffer line.
+def Codepoints(query: string): string
+  var chars: list<string> = []
+  for token in split(query)
+    if token !~? '\m^U+\x\{4,6}$'
+      return ''
+    endif
+    var point = str2nr(strpart(token, 2), 16)
+    if point < 0x20 || (point >= 0x7f && point <= 0x9f)
+        || (point >= 0xd800 && point <= 0xdfff) || point > 0x10ffff
+      return ''
+    endif
+    add(chars, nr2char(point, true))
+  endfor
+  return join(chars, '')
+enddef
+
+# Show exactly the character and composing marks that Vim sees at the
+# cursor. The code point sequence can go straight back into the command.
+export def UnicodeInfo(): string
+  var symbol = matchstr(getline('.'), '\m.', col('.') - 1)
+  if empty(symbol)
+    return '[SimpleEdit] No character under the cursor'
+  endif
+  var points = mapnew(str2list(symbol, true), (_, point) => printf('U+%04X', point))
+  var table = UnicodeTable()
+  var names = filter(copy(UnicodeKeys()), (_, key) => table[key] ==# symbol)
+  return strtrans(symbol) .. '  ' .. join(points, ' ')
+    .. (empty(names) ? '' : '  ' .. join(names, ' '))
+enddef
+
+def InsertSymbol(origin: list<number>, revision: number, symbol: string)
   if !&l:modifiable || &l:readonly
       || origin != [win_getid(), bufnr(), b:changedtick, line('.'), col('.')]
       || (revision >= 0 && SelectionRevision() != revision)
     echo '[SimpleEdit] Unicode insertion cancelled, editing context changed'
     return
   endif
-  var symbol = get(UnicodeTable(), token, '')
   if !empty(symbol)
     if revision >= 0
       simplemulti#Edit('replace', symbol)
@@ -368,10 +399,19 @@ export def Unicode(query: string = '', multi: bool = false)
     return
   endif
   var origin = [win_getid(), bufnr(), b:changedtick, line('.'), col('.')]
+  if strpart(query, 0, 2) ==? 'U+'
+    var symbol = Codepoints(query)
+    if empty(symbol)
+      echo '[SimpleEdit] Use U+ followed by 4 to 6 hexadecimal digits per non-control code point'
+      return
+    endif
+    InsertSymbol(origin, revision, symbol)
+    return
+  endif
   var token = strpart(query, 0, 1) ==# '\' ? query : '\' .. query
   var table = UnicodeTable()
   if has_key(table, token)
-    InsertSymbol(origin, revision, token)
+    InsertSymbol(origin, revision, table[token])
   elseif exists(':SimpleFinderFiles') == 2 || exists('*simplefinder#Pick')
     var rows: list<dict<any>> = []
     for key in UnicodeKeys()
@@ -379,7 +419,7 @@ export def Unicode(query: string = '', multi: bool = false)
     endfor
     var title = multi ? 'Unicode for selections' : 'Unicode'
     simplefinder#Pick({title: title, items: rows, query: query, exact_key: 'aliases',
-      Accept: (row, _mode) => InsertSymbol(origin, revision, row.token)})
+      Accept: (row, _mode) => InsertSymbol(origin, revision, get(table, row.token, ''))})
   else
     echo '[SimpleEdit] Supply an exact Unicode name or install SimpleFinder'
   endif

@@ -28,6 +28,17 @@ silent undo
 doautocmd <nomodeline> TextChanged
 assert_equal(source, getline(1, '$'))
 
+:SimpleMultiSearch ->
+SimpleEditUnicode! U+0041 U+D800
+assert_equal(source, getline(1, '$'))
+assert_equal(3, simplemulti#Summary().count)
+SimpleEditUnicode! U+2192
+assert_equal(['中 → 😀 →', '  a → b'], getline(1, '$'))
+assert_equal({}, simplemulti#Summary())
+silent undo
+doautocmd <nomodeline> TextChanged
+assert_equal(source, getline(1, '$'))
+
 cursor(1, 1)
 SimpleMultiBelow
 SimpleEditUnicode! \beta
