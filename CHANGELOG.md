@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- 新增 `:SimpleTreeMarkQuickfix[!]`，把搜索或编译结果中的工作区文件加入已有标记。
+
 - 搜索、书签和标记导出时追加到最新 quickfix 列表之后，保留后续历史并发送 User SimpleResultsChanged。
 
 - 新增 `:SimpleTreeMarkedQuickfix`，可把已标记文件交给 quickfix 或 SimpleFinder。

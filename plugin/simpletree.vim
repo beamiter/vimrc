@@ -402,6 +402,8 @@ command! SimpleTreeBookmarks     call simpletree#OnBookmarkJump()
 command! -nargs=* SimpleTreePickBookmark simpletree#PickBookmark(<q-args>)
 command! SimpleTreeBookmarkClear call simpletree#BookmarkClear()
 command! SimpleTreeMarkedQuickfix call simpletree#MarkedQuickfix()
+command! -bang SimpleTreeMarkQuickfix call simpletree#MarkQuickfix(<bang>0)
+nnoremap <silent> <Plug>(simpletree-mark-quickfix) <Cmd>SimpleTreeMarkQuickfix<CR>
 nnoremap <silent> <Plug>(simpletree-marked-quickfix) <Cmd>SimpleTreeMarkedQuickfix<CR>
 command! SimpleTreeMarkClear     call simpletree#OnMarkClear()
 command! SimpleTreeStateClear    call simpletree#StateClear()

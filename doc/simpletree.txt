@@ -178,6 +178,14 @@ under lib/ first, then target/release/ and target/debug/ for development use.
         If you move to another window or buffer, the search can still
         populate the list, but leaves the window layout and focus alone.
 
+                                                 *:SimpleTreeMarkQuickfix*
+:SimpleTreeMarkQuickfix[!]                  *<Plug>(simpletree-mark-quickfix)*
+        With a tree open in this tab, add files from the current quickfix
+        list to its marks. Use ! for the current window's location list.
+        Duplicate and invalid entries, directories, unreadable files,
+        symlinks and paths outside the root are skipped. Existing marks
+        survive. Importing does not open files, move focus or edit the list.
+
                                                  *:SimpleTreeMarkedQuickfix*
 :SimpleTreeMarkedQuickfix                 *<Plug>(simpletree-marked-quickfix)*
         Send marked readable files to a new quickfix list in path order.

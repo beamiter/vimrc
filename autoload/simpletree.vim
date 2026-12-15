@@ -6985,6 +6985,45 @@ def CopyText(text: string): bool
   return CopyToSystemClipboard(text)
 enddef
 
+# Import paths only. Never jump, load a buffer or change the workspace to
+# satisfy an entry. A file may have thousands of matching lines in the list.
+export def MarkQuickfix(location: bool = false)
+  if s_root ==# '' || !WinValid()
+    echo '[SimpleTree] open the tree in this tab first'
+    return
+  endif
+  var seen: dict<bool> = {}
+  var parents: dict<bool> = {}
+  var added = 0
+  for row in (location ? getloclist(0) : getqflist())
+    var buf = row.bufnr
+    if !row.valid || buf <= 0 || has_key(seen, buf)
+      continue
+    endif
+    seen[buf] = true
+    var path = get(get(getbufinfo(buf), 0, {}), 'name', '')
+    if path ==# '' || getbufvar(buf, '&buftype') !=# '' || path =~# '^\a\+://'
+      continue
+    endif
+    path = NormPath(path)
+    # Resolve each parent chain once. Exclude symlink leaves explicitly:
+    # subsequent mark operations apply to the filesystem node itself.
+    var parent = fnamemodify(path, ':h')
+    if !has_key(parents, parent)
+      parents[parent] = RevealPathIsContained(parent)
+    endif
+    if parents[parent] && !IsMarked(path) && getftype(path) ==# 'file'
+        && filereadable(path) && MarkPath(path)
+      added += 1
+    endif
+  endfor
+  if added > 0
+    BumpRenderEpoch()
+    Render()
+  endif
+  echo printf('[SimpleTree] %d new marks, %d total', added, len(s_marked))
+enddef
+
 export def MarkedQuickfix()
   var rows: list<dict<any>> = []
   for path in MarkedPaths()

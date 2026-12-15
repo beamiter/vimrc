@@ -144,6 +144,37 @@ call assert_false(join(s:Lines(), "\n") =~# '✓', 'clearing marks left a glyph 
 SimpleTreeMarkedQuickfix
 call assert_equal(s:exported, getqflist(), 'empty marks must keep quickfix intact')
 
+" Marks accumulate from both lists. Duplicates, unavailable and foreign
+" paths cannot become targets of a later file operation.
+let s:owner = win_getid()
+let s:escape = s:root .. '/dest/escape'
+if has('unix') && executable('ln')
+  call system('ln -s ' .. shellescape(s:other) .. ' ' .. shellescape(s:escape))
+  call assert_equal(0, v:shell_error)
+endif
+call setqflist([], ' ', {'items': [
+      \ {'filename': s:root .. '/one.txt', 'lnum': 1},
+      \ {'filename': s:root .. '/one.txt', 'lnum': 2},
+      \ {'filename': s:root .. '/three.txt', 'lnum': 1, 'valid': 0},
+      \ {'filename': s:root .. '/missing.txt', 'lnum': 1},
+      \ {'filename': s:root .. '/dest', 'lnum': 1},
+      \ {'filename': s:escape .. '/bee.txt', 'lnum': 1},
+      \ {'filename': s:other .. '/bee.txt', 'lnum': 1}]})
+let s:prior = getqflist()
+SimpleTreeMarkQuickfix
+call assert_equal([s:root .. '/one.txt'], s:Marked())
+call setloclist(0, [{'filename': s:root .. '/two.txt', 'lnum': 1}])
+SimpleTreeMarkQuickfix!
+SimpleTreeMarkQuickfix!
+call assert_equal([s:root .. '/one.txt', s:root .. '/two.txt'], s:Marked())
+call assert_equal(s:prior, getqflist())
+call assert_equal(s:owner, win_getid())
+call assert_true(simpletree#StatusLine() =~# 'marked:2')
+call simpletree#OnMarkClear()
+if getftype(s:escape) ==# 'link'
+  call delete(s:escape)
+endif
+
 " The workspace root is never a batch target: it cannot be marked at all.
 call win_gotoid(s:TreeWin())
 call cursor(1, 1)
