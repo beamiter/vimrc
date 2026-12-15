@@ -27,12 +27,16 @@ command! SimpleEditUnicode echo 'symbol'
 command! SimpleCopyPaste echo 'paste'
 command! SimpleFinderGrepBuffers echo 'grep'
 command! SimpleMultiFilter echo 'filter'
+command! SimpleMultiUnique echo 'unique'
+command! SimpleMultiLines echo 'lines'
 command! SimpleCommentSelections echo 'comment'
 command! SimpleCCLinkedEdit echo 'linked'
 command! SimpleCCHighlight echo 'highlight'
 command! -nargs=? SimpleCCSelectReferences g:reference_kind = <q-args>
 command! -nargs=1 SimpleMinimapOverlay g:overlay_name = <q-args>
 command! SimpleTreeMarkedQuickfix echo 'quickfix'
+command! SimpleMotionLoclist echo 'diagnostics'
+assert_false(Has('motion_loclist'))
 
 writefile(['vim9script', 'g:finder_loaded = true', 'export def GrepBuffers(pattern: string)',
   '  g:finder_pattern = pattern', 'enddef'], TMP .. '/autoload/simplefinder.vim')
@@ -75,7 +79,8 @@ VimrcAction simple_minimap_selections
 assert_equal('selections', g:overlay_name)
 
 writefile(['vim9script', 'export def WorkbenchSupports(feature: string): bool',
-  "  return feature ==# 'document_highlight'", 'enddef'], TMP .. '/autoload/simplecc.vim')
+  "  return feature ==# 'document_highlight'", 'enddef',
+  'export def DiagnosticEntries()', 'enddef'], TMP .. '/autoload/simplecc.vim')
 writefile(['vim9script', 'export def SelectRanges(ranges: list<any>)', 'enddef',
   'export def Summary(): dict<any>', "  return get(b:, 'selections', {})", 'enddef',
   'export def Filter(query: string): bool', '  g:filter_pattern = query',
@@ -86,6 +91,7 @@ for provider in ['simplecc', 'simplemulti', 'simpletree']
   execute 'source ' .. fnameescape(TMP .. '/autoload/' .. provider .. '.vim')
 endfor
 assert_true(Has('tree_marked'))
+assert_true(Has('motion_loclist'))
 assert_false(Has('multi_linked'))
 assert_true(Has('multi_references'))
 VimrcAction simple_multi_writes
@@ -93,13 +99,29 @@ assert_equal('write', g:reference_kind)
 assert_false(Has('multi_filter'))
 b:selections = {count: 3}
 assert_true(Has('multi_filter'))
+assert_true(Has('multi_lines'))
+assert_true(Has('multi_unique'))
 assert_true(Has('multi_comment'))
 feedkeys(":VimrcAction simple_multi_filter\<CR>needle\<CR>", 'xt')
 assert_equal('needle', get(g:, 'filter_pattern', ''))
+# An input mapping can replace the active set without editing the buffer.
+def ChangeSelections(): string
+  b:simplemulti_revision = 1
+  return 'stale'
+enddef
+cnoremap <expr> <F6> <SID>ChangeSelections()
+feedkeys("\<F6>\<CR>", 't')
+try
+  g:VimrcWorkbenchAction('simple_multi_filter')
+  assert_report('a selection change during input must cancel the action')
+catch /输入期间源文件或选区已变化/
+endtry
+cunmap <F6>
+assert_equal('needle', g:filter_pattern)
 setlocal readonly
 assert_true(Has('highlight_symbol'))
 assert_true(Has('markdown_tasks'))
-for name in ['multi_references', 'multi_comment', 'edit_unicode', 'pairs_change',
+for name in ['multi_references', 'multi_comment', 'multi_filter', 'multi_lines', 'multi_unique', 'edit_unicode', 'pairs_change',
     'markdown_toggle_task', 'copy_paste']
   assert_false(Has(name), name)
 endfor

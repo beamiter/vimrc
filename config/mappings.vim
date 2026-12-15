@@ -23,6 +23,10 @@ if empty(maparg(g:mapleader .. 'vA', 'n'))
   nnoremap <silent> <leader>vA <Cmd>VimrcActions<CR>
 endif
 const LOCAL_KEYS = [
+  ['qf', 'QFFilter', 'filter-quickfix-by-pattern'],
+  ['qF', 'LLFilter', 'filter-locations-by-pattern'],
+  ['qu', 'QFFiles', 'quickfix-first-per-file'],
+  ['qU', 'LLFiles', 'locations-first-per-file'],
   ['qh', 'QFHistory', 'quickfix-history'],
   ['qH', 'LLHistory', 'location-list-history'],
   ['fc', 'VimrcChanges', 'review-unsaved-files'],
@@ -598,6 +602,12 @@ if get(C, 'plugins_ready', false)
     ['fB', 'simple_tree_bookmarks', 'find-tree-bookmarks'],
     ['gF', 'simple_git_pick_status', 'find-changed-files'],
     ['gP', 'simple_git_pick_hunk', 'find-git-hunks'],
+    ['qD', 'simple_motion_loclist', 'visible-diagnostics-to-locations'],
+    ['xL', 'simple_multi_lines', 'expand-to-lines'],
+    ['xu', 'simple_multi_unique', 'unique-selections'],
+    ['cV', 'simple_copy_paste_after', 'paste-after-cursor'],
+    ['pj', 'simple_markdown_next_task', 'next-open-task'],
+    ['pk', 'simple_markdown_prev_task', 'previous-open-task'],
     ['jd', 'simple_motion_diagnostics', 'jump-to-diagnostic'],
     ['js', 'simple_motion_selections', 'jump-to-selection'],
     ['tf', 'simple_terminal_pick', 'find-terminal'],

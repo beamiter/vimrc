@@ -72,6 +72,14 @@ def CheckSuiteActions()
     feedkeys(g:mapleader .. "xftwo\<CR>", 'xt')
     assert_equal([2], simplemulti#SelectionLines())
     SimpleMultiClear
+    if exists(':SimpleMultiUnique') == 2 && exists(':SimpleMultiLines') == 2
+      setline(1, ['  item 1', 'item 1', 'item 2'])
+      SimpleMultiSearch item
+      feedkeys(g:mapleader .. 'xL' .. g:mapleader .. 'xu', 'xt')
+      assert_equal(['item 1', 'item 2'], simplemulti#SelectionTexts())
+      SimpleMultiClear
+      setline(1, ['one', 'two', 'three'])
+    endif
   endif
   if exists(':SimplePairsChange') == 2
     setline(1, '中(one)')

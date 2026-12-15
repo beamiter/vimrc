@@ -67,7 +67,18 @@ assert_true(executable('rg'), 'the search regression suite requires real ripgrep
 # columns. ripgrep configuration outside the repository must not alter results.
 writefile(['--glob', '!**'], FIXTURE .. '/ripgreprc')
 $RIPGREP_CONFIG_PATH = FIXTURE .. '/ripgreprc'
+setqflist([], ' ', {title: 'previous', items: []})
+setqflist([], ' ', {title: 'newer build', items: []})
+silent colder
+g:result_events = 0
+autocmd User SimpleResultsChanged g:result_events += 1
+g:search_completed = 0
+autocmd User SimpleResultsChanged ++once throw 'broken display hook'
+autocmd User VimrcGrepComplete ++once g:search_completed += 1
 var state = Search('needle')
+assert_equal(1, g:result_events)
+assert_equal(1, g:search_completed)
+assert_equal('newer build', getqflist({nr: 2, title: 0}).title)
 assert_equal('done', state.phase)
 assert_equal(PROJECT, state.root)
 assert_equal(1, state.count)

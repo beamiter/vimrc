@@ -14,6 +14,10 @@ const ACTIONS = [
   {id: 'simple_finder_jumps', command: 'SimpleFinderJumps', label: '搜索跳转历史', title: 'Search jump history', scope: 'any'},
   {id: 'simple_quickfix_history', command: 'QFHistory', label: '切换快速修复列表历史', title: 'Browse quickfix history', scope: 'qf-history'},
   {id: 'simple_loclist_history', command: 'LLHistory', label: '切换窗口位置列表历史', title: 'Browse location list history', scope: 'll-history'},
+  {id: 'simple_quickfix_filter', command: 'QFFilter', label: '用正则筛选快速修复列表', title: 'Narrow quickfix by pattern', scope: 'quickfix', refine: 'pattern'},
+  {id: 'simple_loclist_filter', command: 'LLFilter', label: '用正则筛选窗口位置列表', title: 'Narrow locations by pattern', scope: 'loclist', refine: 'pattern'},
+  {id: 'simple_quickfix_files', command: 'QFFiles', label: '快速修复列表每文件保留一项', title: 'First quickfix result per file', scope: 'quickfix', refine: 'files'},
+  {id: 'simple_loclist_files', command: 'LLFiles', label: '位置列表每文件保留一项', title: 'First location per file', scope: 'loclist', refine: 'files'},
   {id: 'simple_finder_quickfix', command: 'SimpleFinderQuickfix', label: '筛选快速修复列表', title: 'Filter quickfix results', scope: 'quickfix'},
   {id: 'simple_finder_loclist', command: 'SimpleFinderLoclist', label: '筛选当前窗口的位置列表', title: 'Filter this window’s location list', scope: 'loclist'},
   {id: 'simple_finder_help', command: 'SimpleFinderHelp', label: '搜索 Vim 帮助', title: 'Search Vim help tags', scope: 'any'},
@@ -160,6 +164,12 @@ const ACTIONS = [
   {id: 'simple_treesitter_pick', command: 'TsHlPickSymbol', label: '搜索当前文件的语法符号', title: 'Find syntax symbols', scope: 'treesitter', requires: 'finder'},
   {id: 'simple_treesitter_start', command: 'TsHlScopeStart', label: '跳到作用域开头', title: 'Jump to scope start', scope: 'treesitter'},
   {id: 'simple_treesitter_end', command: 'TsHlScopeEnd', label: '跳到作用域末尾', title: 'Jump to scope end', scope: 'treesitter'},
+  {id: 'simple_motion_loclist', command: 'SimpleMotionLoclist', label: '将可见诊断导入窗口位置列表', title: 'Send visible diagnostics to location list', scope: 'visible-diagnostics'},
+  {id: 'simple_markdown_next_task', command: 'SimpleMarkdownNextTask', label: '下一项未完成任务', title: 'Next open Markdown task', scope: 'markdown'},
+  {id: 'simple_markdown_prev_task', command: 'SimpleMarkdownPrevTask', label: '上一项未完成任务', title: 'Previous open Markdown task', scope: 'markdown'},
+  {id: 'simple_copy_paste_after', command: 'SimpleCopyPasteAfter', label: '在光标后粘贴剪贴板原文', title: 'Paste literal clipboard text after cursor', scope: 'edit'},
+  {id: 'simple_multi_lines', command: 'SimpleMultiLines', label: '多选扩展到所在行的正文', title: 'Expand selections to trimmed lines', scope: 'selection-write'},
+  {id: 'simple_multi_unique', command: 'SimpleMultiUnique', label: '按文本去重多选内容', title: 'Keep unique selections by text', scope: 'selection-write'},
   {id: 'simple_motion_diagnostics', command: 'SimpleMotionDiagnostics', label: '跳转到可见诊断', title: 'Jump to visible diagnostics', scope: 'text'},
   {id: 'simple_motion_selections', command: 'SimpleMotionSelections', label: '跳转到可见多选位置', title: 'Jump to visible selections', scope: 'text'},
   {id: 'simple_edit_unicode', command: 'SimpleEditUnicode', label: '搜索并插入', title: 'Unicode 符号 Find and insert Unicode symbol', scope: 'edit', requires: 'finder'},
@@ -168,7 +178,7 @@ const ACTIONS = [
   {id: 'simple_pairs_change', command: 'SimplePairsChange', label: '更换外层括号或引号', title: 'Change enclosing pair', scope: 'pairs', prompt: '旧符号 新符号（如 ( [）', handler: 'simplepairs#Change'},
   {id: 'simple_pairs_unwrap', command: 'SimplePairsUnwrap', label: '移除外层括号或引号', title: 'Remove enclosing pair', scope: 'pairs', prompt: '要移除的符号', handler: 'simplepairs#Rewrap'},
   {id: 'simple_multi_search', command: 'SimpleMultiSearch', label: '多选上次搜索的匹配', title: 'Select last search matches', scope: 'last-search'},
-  {id: 'simple_multi_filter', command: 'SimpleMultiFilter', label: '按模式筛选多选内容', title: 'Filter selections by pattern', scope: 'selections', prompt: '保留匹配项（Vim 正则）', handler: 'simplemulti#Filter'},
+  {id: 'simple_multi_filter', command: 'SimpleMultiFilter', label: '按模式筛选多选内容', title: 'Filter selections by pattern', scope: 'selection-write', prompt: '保留匹配项（Vim 正则）', handler: 'simplemulti#Filter'},
   {id: 'simple_multi_copy', command: 'SimpleCopySelections', label: '复制多选内容到剪贴板', title: 'Copy selections to clipboard', scope: 'selections'},
   {id: 'simple_multi_comment', command: 'SimpleCommentSelections', label: '切换多选行的注释', title: 'Toggle comments on selected lines', scope: 'selection-comment'},
   {id: 'simple_multi_next_focus', command: 'SimpleMultiFocusNext', label: '聚焦下一处多选', title: 'Focus next selection', scope: 'selections'},
@@ -477,6 +487,8 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
   var writable = &modifiable && !&readonly
   if scope ==# 'text'
     return true
+  elseif scope ==# 'visible-diagnostics'
+    return exists('*simplecc#DiagnosticEntries') == 1
   elseif scope ==# 'edit'
     return writable
   elseif scope ==# 'local-text'
@@ -489,11 +501,12 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
       && (type(disabled) != v:t_list || index(disabled, &filetype) < 0)
   elseif scope ==# 'last-search'
     return writable && !empty(@/)
-  elseif scope ==# 'selections' || scope ==# 'selection-comment'
+  elseif scope ==# 'selections' || scope ==# 'selection-comment' || scope ==# 'selection-write'
     if !has_key(cache, 'selections')
       cache.selections = !empty(Dictionary(Cached('simplemulti#Summary')))
     endif
-    return cache.selections && (scope ==# 'selections' || (writable && stridx(&commentstring, '%s') >= 0))
+    return cache.selections && (scope ==# 'selections'
+      || (writable && (scope ==# 'selection-write' || stridx(&commentstring, '%s') >= 0)))
   elseif scope ==# 'select-code'
     return writable && !empty(&filetype) && !empty(bufname())
       && exists('*simplemulti#SelectRanges') && LiveCode(entry, cache)
@@ -703,17 +716,23 @@ def g:VimrcWorkbenchAction(action: string): bool
           throw '[vimrc] The source changed during confirmation; reopen the action menu'
         endif
       endif
-      if has_key(entry, 'prompt')
+      if has_key(entry, 'refine')
+        if !g:VimrcRefineResults(entry.scope ==# 'loclist', entry.refine ==# 'files')
+          return false
+        endif
+      elseif has_key(entry, 'prompt')
         # Prompt values are data. In particular a Vim pattern can contain
         # quotes, command separators and backslashes. Never :execute it.
         var origin = [win_getid(), bufnr(), bufname(), b:changedtick, line('.'), col('.')]
-        var selections = action ==# 'simple_multi_filter' ? deepcopy(get(b:, 'simplemulti_state', {})) : {}
+        # A selection can change without changing text. SimpleMulti increments
+        # the revision even if the user restores the same spans before Enter.
+        var revision = get(b:, 'simplemulti_revision', 0)
         var value = input(entry.prompt .. ' ')
         if empty(value)
           return false
         endif
         if origin !=# [win_getid(), bufnr(), bufname(), b:changedtick, line('.'), col('.')]
-            || (action ==# 'simple_multi_filter' && selections !=# get(b:, 'simplemulti_state', {}))
+            || (action ==# 'simple_multi_filter' && revision != get(b:, 'simplemulti_revision', 0))
             || empty(AvailableActions([entry]))
           throw '[vimrc] 输入期间源文件或选区已变化，请重新执行'
         endif

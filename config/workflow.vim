@@ -468,6 +468,24 @@ def ListInfo(location: bool, what: dict<any>): dict<any>
   return location ? getloclist(0, what) : getqflist(what)
 enddef
 
+def g:VimrcResultsChanged()
+  if exists('#User#SimpleResultsChanged')
+    try
+      silent doautocmd <nomodeline> User SimpleResultsChanged
+    catch
+      # A display hook cannot roll back the list or block search completion.
+      g:VimrcWarn('结果列表已更新，刷新界面时出错 ' .. v:exception)
+    endtry
+  endif
+enddef
+
+def ShowResults(location: bool)
+  if ListInfo(location, {winid: 0}).winid == 0
+    ToggleList(location, false)
+  endif
+  g:VimrcResultsChanged()
+enddef
+
 def ChooseList(row: dict<any>, _mode: string)
   if row.location && row.window != win_getid()
     g:VimrcWarn('位置列表所属窗口已变化，请重新选择')
@@ -481,9 +499,7 @@ def ChooseList(row: dict<any>, _mode: string)
     return
   endif
   execute 'silent :' .. info.nr .. (row.location ? 'lhistory' : 'chistory')
-  if ListInfo(row.location, {winid: 0}).winid == 0
-    ToggleList(row.location, false)
-  endif
+  ShowResults(row.location)
 enddef
 
 def ListHistory(location: bool)
@@ -513,6 +529,83 @@ def ListHistory(location: bool)
     ChooseList(rows[choice - 1], '')
   endif
 enddef
+
+# Change the current view, keeping the original list and any newer history.
+# A prompt can run timers, so snapshot the identity before reading input and
+# collect entries only after confirming the user is still on the same list.
+def g:VimrcRefineResults(location: bool, files: bool, pattern: string = '', invert: bool = false): bool
+  var origin = win_getid()
+  var what = {id: 0, size: 0, changedtick: 0}
+  var before = ListInfo(location, what)
+  if get(before, 'size', 0) == 0
+    g:VimrcWarn('当前结果列表为空')
+    return false
+  endif
+  var query = pattern
+  if !files && empty(query)
+    query = input(invert ? '排除匹配项（Vim 正则） ' : '保留匹配项（Vim 正则） ')
+    if empty(query)
+      return false
+    endif
+    if win_getid() != origin || before !=# ListInfo(location, what)
+      g:VimrcWarn('输入期间窗口或列表已变化，请重新筛选')
+      return false
+    endif
+  endif
+
+  var source = ListInfo(location, {items: 0, idx: 0, title: 0})
+  var kept: list<dict<any>> = []
+  var paths: dict<bool> = {}
+  var selected = 1
+  var i = 0
+  try
+    for row in source.items
+      i += 1
+      var buf = row.bufnr
+      if files
+        if !row.valid || buf == 0 || has_key(paths, buf)
+          continue
+        endif
+        paths[buf] = true
+      else
+        # A path is shared across potentially thousands of hits. Test it
+        # once. Never read a file, open a buffer or run the query as Ex.
+        if !has_key(paths, buf)
+          paths[buf] = buf > 0 && bufname(buf) =~ query
+        endif
+        if (paths[buf] || row.text =~ query || (!empty(row.module) && row.module =~ query)) == invert
+          continue
+        endif
+      endif
+      add(kept, row)
+      if i == source.idx
+        selected = len(kept)
+      endif
+    endfor
+  catch /^Vim/
+    g:VimrcWarn('筛选失败，原列表未变 ' .. v:exception)
+    return false
+  endtry
+  if empty(kept)
+    g:VimrcWarn('筛选后无结果，原列表未变')
+    return false
+  endif
+  var label = files ? '每文件一项' : (invert ? '排除 ' : '匹配 ') .. strtrans(strcharpart(query, 0, 80))
+  var next = {nr: '$', items: kept, idx: selected,
+    title: label .. ' · ' .. strcharpart(source.title, 0, 160),
+    context: {vimrc: 'refine', source_id: before.id, source_tick: before.changedtick}}
+  if (location ? setloclist(0, [], ' ', next) : setqflist([], ' ', next)) != 0
+    g:VimrcWarn('无法创建结果列表')
+    return false
+  endif
+  ShowResults(location)
+  return true
+enddef
+
+command! -bang -nargs=* QFFilter call g:VimrcRefineResults(false, false, <q-args>, <bang>0 ? true : false)
+command! -bang -nargs=* LLFilter call g:VimrcRefineResults(true, false, <q-args>, <bang>0 ? true : false)
+command! QFFiles call g:VimrcRefineResults(false, true)
+command! LLFiles call g:VimrcRefineResults(true, true)
 
 command! QFHistory call ListHistory(false)
 command! LLHistory call ListHistory(true)

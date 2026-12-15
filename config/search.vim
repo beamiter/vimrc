@@ -74,6 +74,9 @@ def Publish(phase: string)
       empty(current.reason) ? '' : ' (' .. current.reason .. ')',
       current.skipped > 0 ? printf('，跳过 %d 个非 UTF-8 结果', current.skipped) : ''))
   endif
+  if getqflist({id: 0}).id == current.qfid
+    g:VimrcResultsChanged()
+  endif
   silent! doautocmd <nomodeline> User VimrcGrepComplete
 enddef
 
@@ -216,7 +219,10 @@ def g:VimrcGrep(pattern: string, literal: bool = false)
   g:VimrcGrepStop()
   sequence += 1
   const token = sequence
-  setqflist([], ' ', {title: 'grep: ' .. pattern, items: []})
+  if setqflist([], ' ', {nr: '$', title: 'grep: ' .. pattern, items: []}) != 0
+    g:VimrcWarn('无法为搜索创建快速修复列表')
+    return
+  endif
   current = {
     phase: 'running', root: root, pattern: pattern, count: 0,
     limit: min([100000, Setting('vimrc_grep_max_results', 2000)]),
