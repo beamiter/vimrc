@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add `:SimpleGitHunkList` to review unstaged hunks through a window-local
+  list without disturbing quickfix, focus or the Git index.
+
 - Keep Git status labels and rename paths when exporting matches from the
   status picker to quickfix or a location list.
 

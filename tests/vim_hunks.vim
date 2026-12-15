@@ -152,6 +152,35 @@ WaitFor(() => line('.') == 3, 'the last press decides what happens')
 sleep 150m
 assert_true(empty(popup_list()), 'the superseded preview does not also open')
 
+# Export without SimpleFinder. A late response must not overwrite a newer list.
+g:results_changed = 0
+autocmd User SimpleResultsChanged g:results_changed += 1
+autocmd User SimpleResultsChanged throw 'broken listener'
+setloclist(0, [], ' ', {title: 'first', items: []})
+setloclist(0, [], ' ', {title: 'second', items: []})
+silent lolder
+var owner = win_getid()
+var before = getqflist({id: 0, changedtick: 0})
+SimpleGitHunkList
+cursor(8, 1)
+WaitFor(() => g:results_changed == 1, 'hunks published')
+assert_equal(owner, win_getid())
+assert_equal(8, line('.'))
+assert_equal('second', getloclist(0, {nr: 2, title: 0}).title)
+assert_equal([3, 6], mapnew(getloclist(0), (_, row) => row.lnum))
+assert_match('change.*changed', getloclist(0)[1].text)
+assert_equal(6, getloclist(0)[1].user_data.new_start)
+assert_equal(before, getqflist({id: 0, changedtick: 0}))
+SimpleGitHunkList
+setloclist(0, [], ' ', {title: 'intervening', items: []})
+sleep 500m
+assert_equal('intervening', getloclist(0, {title: 0}).title)
+SimpleGitHunkList
+split
+sleep 500m
+close
+assert_equal(1, g:results_changed, 'abandon replies after changing split or list')
+
 # --- typing in a.rs then jumping away still refreshes a.rs -----------------
 # ScheduleHunks used to read bufnr('%') when the timer fired, so the live
 # diff of the file you edited was dropped if you left it inside the debounce.

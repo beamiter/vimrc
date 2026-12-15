@@ -2582,20 +2582,42 @@ def HunkLabel(hunk: dict<any>, lines: list<string>): string
     hunk.new_count, hunk.old_count, substitute(summary, '[[:cntrl:]]', ' ', 'g'))
 enddef
 
+# The picker and location list use the same in-flight diff. Whichever
+# interactive request came last owns the reply, including a live-diff retry.
+def QueueHunkView(buf: number, request: dict<any>)
+  var key = string(buf)
+  s_hunk_picker[key] = request
+  if !RequestHunks(buf, 'picker', true)
+    if has_key(s_hunk_picker, key)
+      remove(s_hunk_picker, key)
+    endif
+    Warn('daemon unavailable; run ./install.sh')
+  endif
+enddef
+
 def FinishHunkPicker(buf: number, ctx: dict<any>, request: dict<any>)
+  var listing = has_key(request, 'list_state')
   if buf != bufnr() || request.winid != win_getid() || request.tick != b:changedtick
-      || request.pos != getcurpos()[1 : 2] || request.path !=# BufFilePath(buf)
-      || index(['n', 'c', 'ce', 'cv'], mode(1)) < 0 || getcmdtype() !=# ''
+      || request.path !=# BufFilePath(buf)
+    return
+  endif
+  if listing
+    if request.list_state !=# getloclist(request.winid, {id: 0, changedtick: 0})
+      Warn('location list changed while waiting for Git; keeping the newer results')
+      return
+    endif
+  elseif request.pos != getcurpos()[1 : 2] || index(['n', 'c', 'ce', 'cv'], mode(1)) < 0
+      || getcmdtype() !=# ''
     return
   endif
   if get(ctx, 'hunk_tick', -1) != request.tick
     # A sign refresh that started before the last edit cannot supply the
-    # requested snapshot. Reuse its now-free slot for the current text.
-    PickHunk(request.query)
+    # requested snapshot. Preserve the original target through the retry.
+    QueueHunkView(buf, request)
     return
   endif
   if &l:modified && !get(ctx, 'hunk_live', false)
-    Warn('unsaved buffer exceeds the live diff limit. Save it before picking a hunk')
+    Warn('unsaved buffer exceeds the live diff limit. Save it before listing hunks')
     return
   endif
   var items: list<dict<any>> = []
@@ -2607,6 +2629,19 @@ def FinishHunkPicker(buf: number, ctx: dict<any>, request: dict<any>)
       endif
     endfor
     var label = HunkLabel(hunk, lines)
+    if listing
+      var start = HunkLine(hunk)
+      var finish = start + max([1, hunk.new_count]) - 1
+      if start > line('$') || finish > line('$') || hunk.new_count < 0 || hunk.old_count < 0
+        Warn('hunk positions no longer match this buffer')
+        return
+      endif
+      add(items, {bufnr: buf, lnum: start, end_lnum: finish, col: 1,
+        text: trim(label),
+        user_data: {old_start: hunk.old_start, old_count: hunk.old_count,
+          new_start: hunk.new_start, new_count: hunk.new_count}})
+      continue
+    endif
     add(items, {display: label, text: trim(label), bufnr: buf, changedtick: request.tick,
       lnum: HunkLine(hunk), col: 1, preview_lines: lines, preview_syntax: 'diff',
       preview_title: expand('%:t') .. ' · index → buffer'})
@@ -2615,7 +2650,32 @@ def FinishHunkPicker(buf: number, ctx: dict<any>, request: dict<any>)
     echo '[SimpleGit] No unstaged hunks'
     return
   endif
-  simplefinder#Pick({title: 'Git hunks', query: request.query, items: items})
+  if !listing
+    simplefinder#Pick({title: 'Git hunks', query: request.query, items: items})
+    return
+  endif
+  var spec = {nr: '$', title: 'SimpleGit unstaged hunks: ' .. expand('%:t'),
+    items: items, context: {simplegit: 'hunks', bufnr: buf, changedtick: request.tick}}
+  if setloclist(request.winid, [], ' ', spec) != 0
+    Warn('could not update location list')
+    return
+  endif
+  if exists('#User#SimpleResultsChanged')
+    try
+      silent doautocmd <nomodeline> User SimpleResultsChanged
+    catch
+      DebugLog('result observer failed: ' .. v:exception)
+    endtry
+  endif
+  echo printf('[SimpleGit] %d unstaged hunks in the location list', len(items))
+enddef
+
+export def HunkList()
+  var buf = HunkTarget(false)
+  if buf >= 0
+    QueueHunkView(buf, {winid: win_getid(), tick: b:changedtick, path: BufFilePath(buf),
+      list_state: getloclist(0, {id: 0, changedtick: 0})})
+  endif
 enddef
 
 export def PickHunk(query: string = '')
@@ -2624,17 +2684,9 @@ export def PickHunk(query: string = '')
     return
   endif
   var buf = HunkTarget(false)
-  if buf < 0
-    return
-  endif
-  var key = string(buf)
-  s_hunk_picker[key] = {winid: win_getid(), tick: b:changedtick, pos: getcurpos()[1 : 2],
-    path: BufFilePath(buf), query: query}
-  if !RequestHunks(buf, 'picker', true)
-    if has_key(s_hunk_picker, key)
-      remove(s_hunk_picker, key)
-    endif
-    Warn('daemon unavailable; run ./install.sh')
+  if buf >= 0
+    QueueHunkView(buf, {winid: win_getid(), tick: b:changedtick, path: BufFilePath(buf),
+      pos: getcurpos()[1 : 2], query: query})
   endif
 enddef
 

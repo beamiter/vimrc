@@ -59,6 +59,7 @@ The installer performs a locked release build, atomically installs `lib/simplegi
 | `:SimpleGitToggleLineBlame` | Toggle the inline annotation |
 | `:SimpleGitHunkNext` / `:SimpleGitHunkPrev` | Jump to the next/previous hunk |
 | `:SimpleGitPickHunk [query]` | Filter the current file's unstaged hunks in SimpleFinder and preview each diff |
+| `:SimpleGitHunkList` | Send unstaged hunks to the current window's location list. Use `:lnext` or `:lopen` to review them. Unsaved edits are supported within the live diff limit. |
 | `:[range]SimpleGitSelectedLinesPreview` | Read-only diff of selected saved lines (Linux x86-64) |
 | `:[range]SimpleGitHunkPreview` | Popup diff of the hunk under the cursor, or of every hunk in the range |
 | `:[range]SimpleGitHunkStage` | Stage the hunk under the cursor, or every hunk the range touches |

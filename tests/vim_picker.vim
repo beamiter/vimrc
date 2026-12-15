@@ -131,6 +131,14 @@ try
     call assert_match('-gone here', join(getbufline(winbufnr(popup_list()[0]), 1, '$')))
     call feedkeys("\<CR>", 'xt')
     call assert_equal([s:buf, 5], [bufnr(), line('.')])
+    SimpleGitHunkList
+    for s:i in range(300)
+      if getloclist(0, {'title': 0}).title =~# 'SimpleGit unstaged' | break | endif
+      sleep 10m
+    endfor
+    call assert_equal([2, 5], map(getloclist(0), 'v:val.lnum'))
+    call assert_match('unsaved 中文', getloclist(0)[0].text)
+    call assert_equal(0, getloclist(0)[1].user_data.new_count)
     call assert_equal(s:index, system(s:git .. 'write-tree'))
   else
     call assert_equal('unsaved', g:received.query)
@@ -149,10 +157,20 @@ try
     call setline(1, 'modified again')
     sleep 350m
     call assert_false(s:Visible(), 'editing invalidates the pending picker')
+    call setloclist(0, [], ' ', {'title': 'retain', 'items': []})
+    let s:current = getloclist(0, {'id': 0, 'changedtick': 0})
+    SimpleGitHunkList
+    call setline(1, 'edited during request')
+    sleep 350m
+    call assert_equal(s:current, getloclist(0, {'id': 0, 'changedtick': 0}))
     let g:simplegit_live_max_bytes = 0
     SimpleGitPickHunk
     sleep 350m
     call assert_false(s:Visible(), 'no disk fallback for unsaved text')
+    SimpleGitHunkList
+    sleep 350m
+    call assert_equal(s:current, getloclist(0, {'id': 0, 'changedtick': 0}),
+          \ 'an oversized unsaved buffer cannot publish an on-disk hunk list')
   endif
   call assert_equal(s:disk, readfile(s:repo .. '/sample.txt'))
   call assert_equal(s:qf, getqflist())

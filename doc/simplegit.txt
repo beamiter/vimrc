@@ -144,6 +144,17 @@ COMMANDS                                                   *simplegit-commands*
         Each entry includes the status label and any original rename path.
         Use :SimpleGitStatus for remote repositories.
 
+                                                         *:SimpleGitHunkList*
+:SimpleGitHunkList                            *<Plug>(simplegit-hunk-list)*
+  Compare the current file against the Git index and append a new location
+  list in the requesting window. Use |:lopen| or |:lnext| to visit the hunks.
+  Each entry carries its range and the original Git line numbers and counts
+  in user_data. Pure deletions use the same anchor as the sign column.
+  This works without SimpleFinder. Unsaved text uses the live diff limit.
+  An empty result, oversized unsaved buffer, edit, window switch or change
+  to the target list leaves existing lists intact. Success fires User
+  SimpleResultsChanged without opening a window or modifying the index.
+
 :SimpleGitPickHunk [query]                               *:SimpleGitPickHunk*
   Browse this file's unstaged changes with SimpleFinder. Search by hunk
   type (add, change, delete), counts or first nonblank added/removed text.
