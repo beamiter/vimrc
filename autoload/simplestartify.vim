@@ -1468,14 +1468,14 @@ export def Sessions(query: string = '')
         continue
       endtry
     endif
-    add(rows, {display: label, name: name, session_path: path, time: stamp,
+    add(rows, {display: label, search: join(preview, ' '), name: name, session_path: path, time: stamp,
       size: size, preview_title: 'Session files', preview_lines: preview})
   endfor
   if empty(rows)
     Notify('no saved sessions')
     return
   endif
-  simplefinder#Pick({title: 'Sessions', query: query, items: rows,
+  simplefinder#Pick({title: 'Sessions', key: 'search', query: query, items: rows,
     hint: '⏎ load  ^f edit  ^e preview  esc', Accept: OpenSession})
 enddef
 

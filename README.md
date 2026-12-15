@@ -345,7 +345,7 @@ first.
 | `:SimpleStartify [style]` | open the dashboard; an explicit style overrides the configured draw |
 | `:vertical` / `:tab` / `:botright SimpleStartify` | open it in its own window or tab instead of taking over the current one |
 | `:SimpleStartifyRefresh` | rebuild the current style without rerolling it |
-| `:SimpleStartifySessions [query]` | browse saved sessions and preview file commands without sourcing them. Enter runs `:SLoad`, so choose trusted sessions only |
+| `:SimpleStartifySessions [query]` | search sessions by name, timestamp or previewed file path without sourcing them. Enter runs `:SLoad`, so choose trusted sessions only |
 | `:SimpleStartifyProjects [query]` | search recent local Git projects with SimpleFinder, preview their recent files and open the latest one |
 | `:SimpleStartifyNextStyle` | make a new eligible random draw while on the dashboard |
 | `:SimpleStartifyHealth` | open a report of environment, styles, sections, SimpleRemote, recent-file sources and session state, one `[OK]`/`[WARN]`/`[ERROR]` line per fact |

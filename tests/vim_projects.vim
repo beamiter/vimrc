@@ -9,7 +9,7 @@ let s:one = s:repo .. '/one.txt'
 let s:two = s:repo .. '/lib/two.txt'
 let s:three = s:sub .. '/three.txt'
 let g:simplestartify_auto_open = 0
-let g:simplestartify_session_dir = s:tmp .. '/sessions'
+let g:simplestartify_session_dir = s:tmp .. '/sessions,项目[1]'
 let g:simplestartify_mru_file = s:tmp .. '/state/mru'
 let g:simplestartify_change_to_vcs_root = 1
 let g:simplestartify_session_autoload = 0
@@ -49,11 +49,12 @@ try
   call mkdir(g:simplestartify_session_dir, 'p')
   let s:session = g:simplestartify_session_dir .. '/sample'
   call writefile(['let g:session_loaded = 1', 'badd +7 example.txt'], s:session)
-  SimpleStartifySessions sample
+  SimpleStartifySessions example.txt
   if s:real
     call assert_match('sample', getline(4))
     call feedkeys("\<Esc>", 'xt')
   else
+    call assert_match('sample.*example.txt', g:received.items[0][g:received.key])
     call assert_match('example.txt', join(g:received.items[0].preview_lines))
     call assert_notmatch('session_loaded', string(g:received))
     call delete(s:session)

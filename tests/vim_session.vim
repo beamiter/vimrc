@@ -19,6 +19,21 @@ assert_equal('', simplestartify#session#Path('/absolute'))
 assert_equal('', simplestartify#session#Path('bad/name'))
 assert_equal('', simplestartify#session#Path('.simplestartify-private'))
 
+# The configured directory is a literal name, even for cleanup. A sibling
+# matching one of its comma-separated pieces must never be visited.
+var original_dir = g:simplestartify_session_dir
+g:simplestartify_session_dir = TEMP .. '/saved,中文[2]'
+mkdir(g:simplestartify_session_dir, 'p')
+mkdir(TEMP .. '/saved', 'p')
+var stray = TEMP .. '/saved/.simplestartify-tmp-other'
+writefile(['keep'], stray)
+writefile(['remove'], g:simplestartify_session_dir .. '/.simplestartify-tmp-test')
+writefile(['session'], g:simplestartify_session_dir .. '/local.vim')
+assert_equal(['local.vim'], simplestartify#session#List())
+assert_equal(1, simplestartify#session#CleanTemporaries())
+assert_true(filereadable(stray))
+g:simplestartify_session_dir = original_dir
+
 var file = TEMP .. '/note.txt'
 writefile(['hello'], file)
 execute 'edit ' .. fnameescape(file)

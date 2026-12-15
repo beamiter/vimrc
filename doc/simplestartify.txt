@@ -719,10 +719,11 @@ path if a change of working directory should keep the same cache.
 
                                                    *:SimpleStartifySessions*
 :SimpleStartifySessions [query]              *<Plug>(simplestartify-sessions)*
-        Search saved session names and timestamps with SimpleFinder. Preview
-        up to 40 directory or file commands from the first 300 lines of files
-        up to 1 MiB. Preview never sources a session. Enter runs the usual
-        non-forced :SLoad, which executes Vim script. Load trusted files only.
+        Search saved session names, timestamps and previewed file paths with
+        SimpleFinder. Preview up to 40 directory or file commands from the
+        first 300 lines of files up to 1 MiB. Preview never sources a
+        session. Enter runs the usual non-forced :SLoad, which executes
+        Vim script. Load trusted files only.
 
                                                  *:SimpleStartifyProjects*
                                            *<Plug>(simplestartify-projects)*

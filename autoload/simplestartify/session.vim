@@ -68,15 +68,27 @@ var listed: list<string> = []
 var listed_dir = ''
 var listed_stamp = -1
 
+def DirectoryEntries(directory: string): list<string>
+  # globpath() treats commas as path separators and square brackets as
+  # patterns. Listing the literal directory also avoids 'wildignore'.
+  var names: list<string>
+  try
+    names = readdir(directory)
+  catch /^Vim\%((\a\+)\)\=:E\%(484\|485\)\>/
+    return []
+  endtry
+  return names
+enddef
+
 def Scan(directory: string): list<string>
   var stamped: list<dict<any>> = []
-  for path in globpath(directory, '*', false, true)
-    var name = fnamemodify(path, ':t')
+  for name in DirectoryEntries(directory)
     # Name first, because it costs nothing: a hidden temporary or the legacy
     # __LAST__ pointer is out before any syscall is spent on it.
-    if name ==# '__LAST__' || name =~# '^\.simplestartify-'
+    if name ==# '__LAST__' || name =~# '^\.' || !SafeName(name)
       continue
     endif
+    var path = directory .. '/' .. name
     # All three answers come from one pass now, and none of them can be
     # dropped: a directory has a perfectly good mtime, a fifo is "readable"
     # and would block :SLoad forever, and a file with its permissions removed
@@ -127,9 +139,9 @@ export def TempLeftovers(): list<string>
     return []
   endif
   var prefix = simplestartify#atomic#PREFIX .. 'tmp-'
-  return filter(globpath(directory, '.*', false, true),
-    (_, path) => stridx(fnamemodify(path, ':t'), prefix) == 0
-          \ && getftype(path) ==# 'file')
+  var names = filter(DirectoryEntries(directory),
+    (_, name) => stridx(name, prefix) == 0 && getftype(directory .. '/' .. name) ==# 'file')
+  return mapnew(names, (_, name) => directory .. '/' .. name)
 enddef
 
 export def CleanTemporaries(): number
