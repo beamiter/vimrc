@@ -90,6 +90,8 @@ g:simpleplug_profile_threshold_ms = NonNegative(
 command! -bang -nargs=* -complete=customlist,simpleplug#CompletePluginNames PlugInstall simpleplug#Install([<f-args>], <bang>0)
 command! -bang -nargs=* -complete=customlist,simpleplug#CompletePluginNames PlugUpdate simpleplug#Update([<f-args>], <bang>0)
 command! -bang PlugRetry simpleplug#Retry(<bang>0)
+command! -bang PlugFailures simpleplug#Failures(<bang>0)
+nnoremap <silent> <Plug>(simpleplug-failures) <Cmd>PlugFailures<CR>
 command! -bang PlugClean simpleplug#Clean(<bang>0)
 command! PlugStatus    simpleplug#Status()
 command! -bang -nargs=? -complete=customlist,simpleplug#CompletePluginNames PlugInspect simpleplug#Inspect(<q-args>, <bang>0)

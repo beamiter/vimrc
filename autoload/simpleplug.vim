@@ -95,6 +95,11 @@ var s_active_id: number = 0
 # Private ownership of the last normal install/update failures. Never trust
 # mutable report dictionaries, the current UI filter or a reused alias.
 var s_retry: dict<any> = {}
+# Location lists can outlive both the progress UI and the result dictionary.
+# Keep only locally vetted names and fixed diagnostic text for export.
+var s_request_names: dict<bool> = {}
+var s_failures: list<dict<any>> = []
+var s_failure_lists: dict<dict<number>> = {}
 # Set by Stop(): job_stop() only sends SIGTERM, so the process is still alive
 # when Stop() returns.  See EnsureBackend().
 var s_stop_pending: bool = false
@@ -1388,7 +1393,7 @@ enddef
 
 export def Stop()
   SetupCore()
-  var active = s_active_id > 0
+  var active = s_active_id > 0 && !IsDone()
   s_active_id = 0
   simpleplug#core#Stop()
   s_stop_pending = true
@@ -1401,7 +1406,7 @@ enddef
 
 export def Restart()
   SetupCore()
-  var active = s_active_id > 0
+  var active = s_active_id > 0 && !IsDone()
   s_cbs = {}
   s_active_id = 0
   if active
@@ -1439,6 +1444,12 @@ export def Health()
 enddef
 
 def Send(req: dict<any>)
+  # Opening the split runs FileType/WinEnter handlers. If one of them
+  # cancelled or replaced the request, never start (or retry) its Git work.
+  UIOpen()
+  if req.id != s_active_id
+    return
+  endif
   if simpleplug#core#Send(req)
     NotifyWorkbench()
     return
@@ -1449,11 +1460,16 @@ def Send(req: dict<any>)
   # :PlugStop or :PlugRestart followed promptly by :PlugInstall then loses the
   # request and reports "daemon is not running". Start a fresh one and send
   # again before giving up on it.
-  if EnsureBackend() && simpleplug#core#Send(req)
+  var ready = EnsureBackend()
+  if req.id != s_active_id
+    return
+  endif
+  if ready && simpleplug#core#Send(req)
     NotifyWorkbench()
     return
   endif
   s_active_id = 0
+  s_cbs = {}
   OnError({message: 'daemon is not running'})
   NotifyWorkbench()
 enddef
@@ -1464,8 +1480,9 @@ def OnDaemonEvent(ev: dict<any>)
   endif
 
   var id = get(ev, 'id', 0)
+  var owner = s_active_id
 
-  if id != 0 && id != s_active_id
+  if id != 0 && id != owner
     Log('Ignoring stale event for request ' .. id)
     return
   endif
@@ -1475,51 +1492,36 @@ def OnDaemonEvent(ev: dict<any>)
   elseif ev.type ==# 'update_detail'
     OnUpdateDetail(ev)
   elseif ev.type ==# 'done'
-    OnDone(ev)
     if has_key(s_cbs, id)
+      # Completion handlers may synchronously stop or replace this batch.
+      var callbacks = remove(s_cbs, id)
       try
-        s_cbs[id].OnDone(ev)
+        callbacks.OnDone(ev)
       catch
         # 一个静默的 catch 曾经把整条完成路径的失败藏了起来；至少留个痕迹。
         Log('done callback for request ' .. id .. ' threw: ' .. v:exception, 'WarningMsg')
       endtry
-      remove(s_cbs, id)
     endif
   elseif ev.type ==# 'error'
     OnError(ev)
-    if has_key(s_cbs, id)
-      try
-        s_cbs[id].OnError(ev)
-      catch
-        Log('error callback for request ' .. id .. ' threw: ' .. v:exception, 'WarningMsg')
-      endtry
-      remove(s_cbs, id)
-    endif
   elseif ev.type ==# 'status_result'
     OnStatusResult(ev)
-    if has_key(s_cbs, id)
-      remove(s_cbs, id)
-    endif
   elseif ev.type ==# 'check_result'
     OnCheckResult(ev)
-    if has_key(s_cbs, id)
-      remove(s_cbs, id)
-    endif
   elseif ev.type ==# 'hook_done'
     OnHookDone(ev)
-    if has_key(s_cbs, id)
-      remove(s_cbs, id)
-    endif
   elseif ev.type ==# 'clean_done'
     OnCleanDone(ev)
-    if has_key(s_cbs, id)
-      remove(s_cbs, id)
-    endif
   endif
 
   if ev.type ==# 'done' || ev.type ==# 'error' || ev.type ==# 'status_result'
       || ev.type ==# 'check_result' || ev.type ==# 'hook_done' || ev.type ==# 'clean_done'
-    s_active_id = 0
+    if has_key(s_cbs, owner)
+      remove(s_cbs, owner)
+    endif
+    if owner == s_active_id
+      s_active_id = 0
+    endif
     NotifyWorkbench()
   endif
 enddef
@@ -1603,6 +1605,12 @@ def StartRequest(mode: string): number
   endif
   var id = NextId()
   s_retry = {}
+  s_failures = []
+  s_failure_lists = {}
+  s_request_names = {}
+  for plug in s_plugins
+    s_request_names[plug.name] = true
+  endfor
   s_active_id = id
   s_ui_mode = mode
   return id
@@ -1632,7 +1640,6 @@ def RunBatch(mode: string, plugs: list<dict<any>>, specs: list<dict<any>>,
   var registry = copy(s_plugins)
   var home = PlugDir()
   InitPlugStates(plugs, 'waiting', '·')
-  UIOpen()
   s_cbs[id] = {
     OnDone: (ev) => {
       StopSpinner()
@@ -1669,10 +1676,6 @@ def RunBatch(mode: string, plugs: list<dict<any>>, specs: list<dict<any>>,
         PublishResult()
         UIBuildAndRender()
       endtry
-    },
-    OnError: (ev) => {
-      StopSpinner()
-      UIBuildAndRender()
     },
   }
   Send({type: mode, id: id, plugins: specs, jobs: JobCount()})
@@ -1809,17 +1812,77 @@ enddef
 
 # ─────────────────── 完成事件与同步等待 ───────────────────
 
+# Git and hooks may print credentials, entire URLs, arbitrary filenames and
+# multi-line output. Classify locally and never interpolate these strings.
+def FailureHint(action: string, message: string): string
+  if action ==# 'dirty'
+    return 'local changes protected. Review git status before updating'
+  elseif action ==# 'missing'
+    return 'not installed. Check the declaration and run :PlugInstall'
+  elseif message =~# '^operation cancelled'
+    return 'cancelled. Check the checkout before restarting'
+  elseif message =~# '^daemon '
+    return 'backend unavailable. Check :PlugHealth and :PlugRestart'
+  elseif s_ui_mode ==# 'hook_done' || message =~# '^hook failed:'
+    return 'hook failed. Check build dependencies and rerun :PlugHook'
+  elseif message =~? 'timed out\|timeout'
+    return 'timeout. Check connectivity and g:simpleplug_git_timeout'
+  elseif message =~? 'authentication failed\|permission denied\|could not read username'
+    return 'access denied. Check repository access and permissions'
+  elseif message =~? 'could not resolve\|failed to connect\|connection refused'
+    return 'network error. Check DNS and repository connectivity'
+  elseif message =~? 'clone failed\|repository not found'
+    return 'clone failed. Check the repository and its access settings'
+  elseif message =~# '^cannot inspect checkout\|^cannot check for local changes'
+    return 'cannot inspect checkout. Check Git and directory ownership'
+  endif
+  return 'operation failed. Review the plugin declaration and :PlugHealth'
+enddef
+
+export def FailureCount(): number
+  return len(s_failures)
+enddef
+
+export def Failures(quiet: bool = false)
+  if empty(s_failures)
+    echom s_active_id > 0 ? '[SimplePlug] operation still running' : '[SimplePlug] no failures'
+    return
+  endif
+  var target = win_getid()
+  if bufnr() == s_ui_bufnr && win_id2win(s_ui_origin_winid) > 0
+    target = s_ui_origin_winid
+  endif
+  var current = getloclist(target, {id: 0, changedtick: 0})
+  # Preserve both sides of :lolder/:lnewer. Reopen a report we still own
+  # without adding duplicates. A list modified by anyone else is independent.
+  if empty(current) || current != get(s_failure_lists, target, {})
+    var title = 'SimplePlug failures (' .. substitute(s_ui_mode, '_done$', '', '') .. ')'
+    if setloclist(target, [], ' ', {nr: '$', title: title, items: s_failures}) != 0
+      echom '[SimplePlug] cannot create a location list in this window'
+      return
+    endif
+    s_failure_lists[target] = getloclist(target, {id: 0, changedtick: 0})
+  endif
+  if !quiet
+    win_execute(target, 'lopen ' .. min([10, len(s_failures)]))
+  endif
+enddef
+
 # The machine-readable record of what an operation did.  Without it the only
 # way to learn the outcome is to look at the window — or, as scripts actually
 # did, poll on a timer and regex-scrape line 2 of the progress buffer.
 def PublishResult()
   var counts = SummaryCounts()
   var failed: list<dict<string>> = []
+  s_failures = []
   for name in sort(keys(s_ui_plug_state))
     var st = s_ui_plug_state[name]
     var action = UiAction(st)
     if action ==# 'error' || action ==# 'missing' || action ==# 'dirty'
       add(failed, {name: name, message: get(st, 'msg', '')})
+      var label = has_key(s_request_names, name) ? name : 'SimplePlug'
+      add(s_failures, {text: label .. ': ' .. FailureHint(action, get(st, 'msg', '')),
+        type: action ==# 'dirty' ? 'W' : 'E', valid: 0})
     endif
   endfor
   g:simpleplug_last_result = {
@@ -1837,7 +1900,11 @@ def PublishResult()
   }
   RefreshWorkbench()
   if exists('#User#SimplePlugComplete')
-    silent doautocmd <nomodeline> User SimplePlugComplete
+    try
+      silent doautocmd <nomodeline> User SimplePlugComplete
+    catch
+      Log('completion observer threw: ' .. v:exception, 'WarningMsg')
+    endtry
   endif
 enddef
 
@@ -2778,7 +2845,6 @@ export def Clean(force: bool = false)
   s_ui_start_time = reltime()
   s_ui_plug_state = {}
   s_ui_targets = []
-  UIOpen()
   Send({type: 'clean', id: id, plugdir: PlugDir(), keep: keep})
 enddef
 
@@ -2794,7 +2860,6 @@ export def Status()
   s_ui_finished = 0
   s_ui_start_time = reltime()
   InitPlugStates(s_plugins, 'waiting', '·')
-  UIOpen()
   Send({type: 'status', id: id, plugins: PluginSpecs(s_plugins), jobs: JobCount()})
 enddef
 
@@ -2829,7 +2894,6 @@ export def Check(names: list<string> = [])
   s_ui_finished = 0
   s_ui_start_time = reltime()
   InitPlugStates(plugs, 'waiting', '·')
-  UIOpen()
   Send({type: 'check', id: id, plugins: PluginSpecs(plugs), jobs: JobCount()})
 enddef
 
@@ -2870,7 +2934,6 @@ export def RunHook(name: string)
   s_ui_plug_state = {}
   s_ui_plug_state[name] = {status: 'waiting', msg: '', icon: '·', branch: '', commit: '', dirty: false}
   s_ui_targets = [name]
-  UIOpen()
   Send({type: 'post_hook', id: id, name: name, dir: plug.dir, cmd: do_cmd})
 enddef
 
@@ -3143,10 +3206,6 @@ def OnProgress(ev: dict<any>)
   UIBuildAndRender()
 enddef
 
-def OnDone(ev: dict<any>)
-  # 由回调处理
-enddef
-
 def OnError(ev: dict<any>)
   var msg = get(ev, 'message', '')
   Log('Error: ' .. msg, 'ErrorMsg')
@@ -3326,6 +3385,9 @@ enddef
 
 def StartSpinner()
   StopSpinner()
+  if s_active_id == 0 || IsDone()
+    return
+  endif
   var interval = ConfigAtLeast('simpleplug_spinner_interval', 200, 16)
   s_ui_spinner_timer = timer_start(interval, function('SpinnerTick'), {repeat: -1})
 enddef
@@ -3737,7 +3799,7 @@ def UIBuildAndRender(move_cursor: bool = false)
 
   add(lines, DividerLine(W))
   AddUiLine(lines, '  ' .. SummaryLine(), W)
-  AddUiLine(lines, '  q close  j/k move  <CR> open  d log  D diff  u update  / filter  z expand  R retry  S status', W)
+  AddUiLine(lines, '  q close  j/k move  <CR> open  F failures  R retry  S status  / filter  ? help', W)
 
   s_ui_lines = lines
   UIRender(move_cursor)
@@ -3813,6 +3875,7 @@ def UIOpen()
   nnoremap <buffer><silent> j <Cmd>call simpleplug#UIMove(1)<CR>
   nnoremap <buffer><silent> k <Cmd>call simpleplug#UIMove(-1)<CR>
   nnoremap <buffer><silent> R <Cmd>call simpleplug#UIRetry()<CR>
+  nnoremap <buffer><silent> F <Cmd>PlugFailures<CR>
   nnoremap <buffer><silent> S <Cmd>call simpleplug#Status()<CR>
   nnoremap <buffer><silent> <CR> <Cmd>call simpleplug#OpenPluginDir()<CR>
   nnoremap <buffer><silent> d <Cmd>call simpleplug#ViewPluginDiff()<CR>
@@ -3991,6 +4054,7 @@ def DoToggleHelp()
     '    /           搜索过滤插件',
     '    z           展开/折叠 already up-to-date 的插件',
     '    R           重试失败的插件',
+    '    F           将失败项和修复建议放到来源窗口的位置列表',
     '    S           查看状态',
     '    q / Esc     关闭窗口',
     '    ? / h       切换帮助',

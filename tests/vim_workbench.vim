@@ -108,9 +108,46 @@ call(Dispatch, [{type: 'done', id: update.id}])
 assert_equal(cancelled, simpleplug#WorkbenchState(), 'stale response mutated a cancelled result')
 simpleplug#UIClose()
 
+# A handler can stop the operation just as its progress split opens. The UI
+# must not restart the spinner or retry sending the cancelled request.
+$FAKE_PLUG_DUMP = TMP .. '/early-stop.jsonl'
+$FAKE_PLUG_DELAY_MS = ''
+autocmd FileType simpleplug ++once PlugStop
+PlugInstall!
+for _ in range(200)
+  if !simpleplug#core#IsRunning()
+    break
+  endif
+  sleep 10m
+endfor
+assert_false(simpleplug#core#IsRunning(), 'cancelled operation restarted its daemon')
+assert_equal(3, simpleplug#FailureCount())
+assert_match('cancelled', simpleplug#LastResult().failed[0].message)
+assert_equal([], filter(timer_info(), (_, timer) => string(timer.callback) =~# 'SpinnerTick'))
+if filereadable($FAKE_PLUG_DUMP)
+  assert_equal([], filter(readfile($FAKE_PLUG_DUMP), (_, line) => line =~# '"install"'),
+    'installation reached the daemon after FileType cancelled it')
+endif
+simpleplug#UIClose()
+
+# Stop from a completion handler should not publish a second, cancelled
+# result or try to remove the completed callback a second time.
+g:completed = 0
+autocmd User SimplePlugComplete g:completed += 1
+autocmd User SimplePlugComplete ++once PlugStop
+PlugInstall!
+assert_equal(1, g:completed)
+assert_equal(3, simpleplug#LastResult().installed)
+assert_false(simpleplug#WorkbenchState().running)
+simpleplug#UIClose()
+
 # Consumer errors cannot abort the operation or suppress its completion.
 autocmd User SimplePlugStateChanged throw 'broken workbench observer fixture'
-$FAKE_PLUG_DELAY_MS = ''
+autocmd User SimplePlugComplete throw 'broken completion observer fixture'
+PlugCheck
+simpleplug#Await(3)
+assert_false(simpleplug#WorkbenchState().running)
+assert_equal('check', simpleplug#LastResult().mode)
 simpleplug#Install([], true)
 assert_false(simpleplug#WorkbenchState().running)
 assert_equal(3, simpleplug#WorkbenchState().installed)

@@ -2,6 +2,7 @@
 :PlugCheck	simpleplug.txt	/*:PlugCheck*
 :PlugClean	simpleplug.txt	/*:PlugClean*
 :PlugDiff	simpleplug.txt	/*:PlugDiff*
+:PlugFailures	simpleplug.txt	/*:PlugFailures*
 :PlugHealth	simpleplug.txt	/*:PlugHealth*
 :PlugHook	simpleplug.txt	/*:PlugHook*
 :PlugInspect	simpleplug.txt	/*:PlugInspect*
@@ -17,6 +18,7 @@
 :PlugStatus	simpleplug.txt	/*:PlugStatus*
 :PlugStop	simpleplug.txt	/*:PlugStop*
 :PlugUpdate	simpleplug.txt	/*:PlugUpdate*
+<Plug>(simpleplug-failures)	simpleplug.txt	/*<Plug>(simpleplug-failures)*
 <Plug>(simpleplug-inspect)	simpleplug.txt	/*<Plug>(simpleplug-inspect)*
 SimplePlugComplete	simpleplug.txt	/*SimplePlugComplete*
 SimplePlugStateChanged	simpleplug.txt	/*SimplePlugStateChanged*
@@ -37,6 +39,7 @@ g:simpleplug_sync_timeout	simpleplug.txt	/*g:simpleplug_sync_timeout*
 g:simpleplug_window_width	simpleplug.txt	/*g:simpleplug_window_width*
 simpleplug#Await()	simpleplug.txt	/*simpleplug#Await()*
 simpleplug#CanRetry()	simpleplug.txt	/*simpleplug#CanRetry()*
+simpleplug#FailureCount()	simpleplug.txt	/*simpleplug#FailureCount()*
 simpleplug#LastResult()	simpleplug.txt	/*simpleplug#LastResult()*
 simpleplug#WorkbenchState()	simpleplug.txt	/*simpleplug#WorkbenchState()*
 simpleplug-commands	simpleplug.txt	/*simpleplug-commands*

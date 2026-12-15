@@ -17,6 +17,7 @@ pins.  The OIDs are derived from the plugin name so a test can predict them.
 
 Environment
   FAKE_PLUG_FAIL      comma-separated plugin names to report as errors
+  FAKE_PLUG_ERRORS    optional JSON map of custom messages for those failures
   FAKE_PLUG_FROZEN    comma-separated plugin names to report as skipped/frozen
   FAKE_PLUG_BEHIND    comma-separated plugin names a check reports as behind
   FAKE_PLUG_DROP_CAPS comma-separated capability names to withhold from the
@@ -84,6 +85,7 @@ def handle_batch(req):
     kind = req["type"]
     rid = req.get("id", 0)
     failing = names_from_env("FAKE_PLUG_FAIL")
+    messages = json.loads(os.environ.get("FAKE_PLUG_ERRORS") or "{}")
     frozen = names_from_env("FAKE_PLUG_FROZEN")
     delay = ms_from_env("FAKE_PLUG_DELAY_MS")
     if delay:
@@ -108,7 +110,7 @@ def handle_batch(req):
                     "id": rid,
                     "name": name,
                     "status": "error",
-                    "message": "clone failed: fixture",
+                    "message": messages.get(name, "clone failed: fixture"),
                 }
             )
             summary["errors"] += 1

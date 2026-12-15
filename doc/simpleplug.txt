@@ -242,6 +242,24 @@ repeat the trigger to retry the load.
                                                       *simpleplug#CanRetry()*
         simpleplug#CanRetry() checks eligibility without starting a daemon.
 
+                                                               *:PlugFailures*
+:PlugFailures[!]                              *<Plug>(simpleplug-failures)*
+        Open a |location-list| with failed plugins and troubleshooting hints
+        from the last completed operation. [!] creates the list without
+        opening a window. From the progress window, use the originating
+        window's list. Otherwise use the current window's list. The report
+        is text only. No file names, URLs, Git messages or hook output are
+        exported. Raw messages in |g:simpleplug_last_result| can still
+        contain sensitive information.
+
+        Reopening an unchanged report reuses the current list. A new report
+        goes at the end of the history. Use |:lolder| to revisit earlier
+        lists. With no failures the list remains untouched. This command
+        never starts a daemon or changes the global quickfix list.
+                                                  *simpleplug#FailureCount()*
+        simpleplug#FailureCount() reads the cached count. Starting a new
+        operation clears it until completion.
+
                                                                   *:PlugClean*
 :PlugClean[!]
         Remove unregistered plugin directories. Only direct children of
@@ -453,6 +471,7 @@ Inside the progress window:
               brought in, with X to roll it back
   u           update only the plugin under the cursor
   R           retry failed installs or updates with |:PlugRetry|
+  F           open the failure report with |:PlugFailures|
   S           show status
   /           filter the list
   h, ?        toggle the key help
