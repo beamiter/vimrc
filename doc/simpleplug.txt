@@ -228,6 +228,20 @@ repeat the trigger to retry the load.
         and has some now, the update adopts them. [!] waits for completion, as
         with |:PlugInstall|.
 
+                                                                  *:PlugRetry*
+:PlugRetry[!]
+        Retry failed entries from the last completed |:PlugInstall| or
+        |:PlugUpdate|, even after closing the window. [!] waits as above.
+        Dirty checkouts still require you to resolve their local changes.
+        A successful retry can activate previously installed dependants
+        locally without running a second install on them.
+
+        Starting another operation clears the retry list. Retry is disabled
+        while busy or if declarations or the plugin home differ. Canceled
+        batches, snapshot restores and rollbacks cannot be replayed here.
+                                                      *simpleplug#CanRetry()*
+        simpleplug#CanRetry() checks eligibility without starting a daemon.
+
                                                                   *:PlugClean*
 :PlugClean[!]
         Remove unregistered plugin directories. Only direct children of
@@ -438,7 +452,7 @@ Inside the progress window:
   D           open |:PlugDiff| for that plugin: the commits its last update
               brought in, with X to roll it back
   u           update only the plugin under the cursor
-  R           retry only the plugins that failed
+  R           retry failed installs or updates with |:PlugRetry|
   S           show status
   /           filter the list
   h, ?        toggle the key help
@@ -575,7 +589,7 @@ until one of them fires, as usual, unless something eager depends on it (see
 |simpleplug-lazy-deps|). A plugin whose directory did not actually appear is
 reported and left unloaded. New eager plugins are sourced in dependency
 order. If a dependency failed to install, its dependants stay inactive.
-Install the missing dependency and source your vimrc again.
+Use |:PlugRetry| to install failed dependencies and activate their dependants.
 
 Changing the plugin declarations or plugin home while a batch is running
 invalidates automatic activation and rollback recording for that batch.

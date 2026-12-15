@@ -22,6 +22,7 @@ vim-config:
 # freshly installed plugin in the running session.
 vim-batch:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_batch.vim
+	vim -Nu NONE -n -i NONE -es -S tests/vim_retry.vim
 
 # Lazy loading past `for`/`on`: autocommand events and the re-fire that lets the
 # plugin's own handler see the occurrence that woke it, triggers bound to insert

@@ -92,6 +92,9 @@ enddef
 var s_next_id: number = 0
 var s_cbs: dict<any> = {}   # id -> callback dict
 var s_active_id: number = 0
+# Private ownership of the last normal install/update failures. Never trust
+# mutable report dictionaries, the current UI filter or a reused alias.
+var s_retry: dict<any> = {}
 # Set by Stop(): job_stop() only sends SIGTERM, so the process is still alive
 # when Stop() returns.  See EnsureBackend().
 var s_stop_pending: bool = false
@@ -1599,6 +1602,7 @@ def StartRequest(mode: string): number
     return 0
   endif
   var id = NextId()
+  s_retry = {}
   s_active_id = id
   s_ui_mode = mode
   return id
@@ -1613,7 +1617,8 @@ def NormalDir(path: string): string
 enddef
 
 # install/update 共用的批处理入口。specs 允许与 plugs 不同（如 Restore 注入 commit）。
-def RunBatch(mode: string, plugs: list<dict<any>>, specs: list<dict<any>>)
+def RunBatch(mode: string, plugs: list<dict<any>>, specs: list<dict<any>>,
+    retryable: bool = false, deferred: list<string> = [])
   var id = StartRequest(mode)
   if id == 0
     return
@@ -1638,11 +1643,20 @@ def RunBatch(mode: string, plugs: list<dict<any>>, specs: list<dict<any>>)
       # User SimplePlugComplete”，这个承诺不能被第三方插件或用户配置里的一个
       # 异常作废，否则 :PlugInstall! 会悄悄返回一份上一次的结果字典。
       try
+        var waiting: list<string> = []
         if registry ==# s_plugins && home ==# PlugDir()
-          ActivateInstalled()
+          waiting = ActivateInstalled(deferred)
         endif
         # Activation itself runs third-party scripts that can source a vimrc.
         if registry ==# s_plugins && home ==# PlugDir()
+          if retryable
+            var failed = filter(mapnew(plugs, (_, plug) => plug.name),
+              (_, name) => index(['error', 'dirty', 'missing'],
+                UiAction(get(s_ui_plug_state, name, {}))) >= 0)
+            if !empty(failed)
+              s_retry = {mode: mode, registry: registry, home: home, names: failed, waiting: waiting}
+            endif
+          endif
           GenerateHelptags()
           SaveUpdateDetail()
         else
@@ -1669,10 +1683,11 @@ enddef
 # End() 只对目录已存在的插件动 'runtimepath'，所以首次启动自动安装完之后，
 # 21 个插件全都躺在磁盘上却一个都没生效——作者自己的配置为此在 timer 里整个
 # 重新 source .vimrc，那会把每个 mapping、autocmd、option 都重跑一遍。
-def ActivateInstalled()
+def ActivateInstalled(deferred: list<string>): list<string>
   if !ConfigFlag('simpleplug_activate_on_install', true)
-    return
+    return []
   endif
+  var waiting: list<string> = []
   var activated = 0
   # Match End(): plan in source order, prepend in reverse order so the
   # runtimepath and source order agree. Daemon progress can arrive in any order.
@@ -1681,7 +1696,7 @@ def ActivateInstalled()
   var unavailable: dict<bool> = {}
   for plug in reverse(LoadOrder(false))
     if registry isnot s_plugins
-      return
+      return []
     endif
     var name = plug.name
     if get(s_loaded_plugins, name, false)
@@ -1689,7 +1704,7 @@ def ActivateInstalled()
     endif
     var st = get(s_ui_plug_state, name, {})
     unavailable[name] = true
-    if get(st, 'action', '') !=# 'installed'
+    if get(st, 'action', '') !=# 'installed' && index(deferred, name) < 0
       continue
     endif
     # 第三方代码在一个不寻常的时刻运行：单个插件失败只记在它自己那一行上，
@@ -1704,7 +1719,6 @@ def ActivateInstalled()
       var dir = CheckedRuntimeDir(plug, true)
       if empty(dir)
         st.msg = get(st, 'msg', '') .. ' | not activated'
-        s_ui_plug_state[name] = st
         continue
       endif
       if IsLazy(plug) && !get(s_forced_eager, plug.name, false)
@@ -1715,6 +1729,7 @@ def ActivateInstalled()
       else
         var blocked = filter(DependencyNames(plug), (_, dep) => get(unavailable, dep, false))
         if !empty(blocked)
+          add(waiting, name)
           st.msg = get(st, 'msg', '') .. ' | waiting for: ' .. join(blocked, ', ')
           RuntimeIssue(plug, 'not activated; unavailable dependencies: ' .. join(blocked, ', '), true)
           continue
@@ -1724,27 +1739,30 @@ def ActivateInstalled()
       endif
     catch
       st.msg = get(st, 'msg', '') .. ' | activate: ' .. v:exception
-      s_ui_plug_state[name] = st
       Log('activation of ' .. name .. ' failed: ' .. v:exception, 'WarningMsg')
     endtry
   endfor
   for plug in reverse(copy(eager))
     if registry isnot s_plugins
-      return
+      return []
     endif
     try
       AddRuntimePath(RuntimeDir(plug))
     catch
       unavailable[plug.name] = true
-      s_ui_plug_state[plug.name].msg ..= ' | activate: ' .. v:exception
+      if has_key(s_ui_plug_state, plug.name)
+        s_ui_plug_state[plug.name].msg ..= ' | activate: ' .. v:exception
+      endif
     endtry
   endfor
   for plug in eager
     if registry isnot s_plugins
-      return
+      return []
     endif
     var name = plug.name
-    var st = s_ui_plug_state[name]
+    # A previously blocked dependant is local-only. It must never count as
+    # a second daemon operation or add a row to the retry's result.
+    var st = get(s_ui_plug_state, name, {})
     try
       # A preceding script may have loaded this dependency or retargeted rtp.
       if unavailable[name] || get(s_loaded_plugins, name, false)
@@ -1764,7 +1782,6 @@ def ActivateInstalled()
       activated += 1
     catch
       st.msg = get(st, 'msg', '') .. ' | activate: ' .. v:exception
-      s_ui_plug_state[name] = st
       Log('activation of ' .. name .. ' failed: ' .. v:exception, 'WarningMsg')
     endtry
   endfor
@@ -1772,6 +1789,7 @@ def ActivateInstalled()
     # 已经打开的 buffer 也该认出新插件带来的 filetype。
     silent! doautoall filetypedetect BufRead
   endif
+  return waiting
 enddef
 
 def GenerateHelptags()
@@ -1913,7 +1931,7 @@ export def Install(names: list<string> = [], sync: bool = false)
   if empty(plugs)
     return
   endif
-  RunBatch('install', plugs, PluginSpecs(plugs))
+  RunBatch('install', plugs, PluginSpecs(plugs), true)
   if sync
     Await()
   endif
@@ -1944,7 +1962,7 @@ export def Update(names: list<string> = [], sync: bool = false)
   if empty(plugs)
     return
   endif
-  RunBatch('update', plugs, PluginSpecs(plugs))
+  RunBatch('update', plugs, PluginSpecs(plugs), true)
   if sync
     Await()
   endif
@@ -3844,23 +3862,44 @@ export def UIClose()
   endif
 enddef
 
-export def UIRetry()
-  var failed: list<string> = []
-  for name in s_ui_targets
-    var action = UiAction(get(s_ui_plug_state, name, {}))
-    if action ==# 'error' || action ==# 'missing' || action ==# 'dirty'
-      add(failed, name)
-    endif
-  endfor
-  if empty(failed)
+export def CanRetry(): bool
+  return s_active_id == 0 && !empty(s_retry) && s_retry.home ==# PlugDir()
+    && s_retry.registry ==# s_plugins
+enddef
+
+export def Retry(sync: bool = false)
+  if s_active_id > 0
+    echom '[SimplePlug] another operation is still running'
+    return
+  endif
+  if empty(s_retry)
     echom '[SimplePlug] nothing to retry'
     return
   endif
-  if s_ui_mode =~# 'install'
-    Install(failed)
-  elseif s_ui_mode =~# 'update'
-    Update(failed)
+  var request = s_retry
+  if !CanRetry()
+    echom '[SimplePlug] plugin registration changed; start a new install or update'
+    return
   endif
+  if !EnsureBackend()
+    return
+  endif
+  # Starting a daemon can service timers. Never replay an obsolete request.
+  if request isnot s_retry || !CanRetry()
+    return
+  endif
+  var plugs = filter(reverse(LoadOrder(false)), (_, plug) => index(request.names, plug.name) >= 0)
+  if empty(plugs)
+    return
+  endif
+  RunBatch(request.mode, plugs, PluginSpecs(plugs), true, request.waiting)
+  if sync
+    Await()
+  endif
+enddef
+
+export def UIRetry()
+  Retry()
 enddef
 
 def UIRender(move_cursor: bool = false)

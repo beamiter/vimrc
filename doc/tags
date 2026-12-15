@@ -10,6 +10,7 @@
 :PlugProfile	simpleplug.txt	/*:PlugProfile*
 :PlugRestart	simpleplug.txt	/*:PlugRestart*
 :PlugRestore	simpleplug.txt	/*:PlugRestore*
+:PlugRetry	simpleplug.txt	/*:PlugRetry*
 :PlugRollback	simpleplug.txt	/*:PlugRollback*
 :PlugSnapshot	simpleplug.txt	/*:PlugSnapshot*
 :PlugSnapshotDiff	simpleplug.txt	/*:PlugSnapshotDiff*
@@ -35,6 +36,7 @@ g:simpleplug_spinner_interval	simpleplug.txt	/*g:simpleplug_spinner_interval*
 g:simpleplug_sync_timeout	simpleplug.txt	/*g:simpleplug_sync_timeout*
 g:simpleplug_window_width	simpleplug.txt	/*g:simpleplug_window_width*
 simpleplug#Await()	simpleplug.txt	/*simpleplug#Await()*
+simpleplug#CanRetry()	simpleplug.txt	/*simpleplug#CanRetry()*
 simpleplug#LastResult()	simpleplug.txt	/*simpleplug#LastResult()*
 simpleplug#WorkbenchState()	simpleplug.txt	/*simpleplug#WorkbenchState()*
 simpleplug-commands	simpleplug.txt	/*simpleplug-commands*
