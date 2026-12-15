@@ -27,7 +27,14 @@ var popups = popup_list()
 var efm = &errorformat
 &errorformat = '%f:%l:%c:%m'
 term_wait(state.sessions[0].bufnr, 150)
+g:result_events = 0
+autocmd User SimpleResultsChanged g:result_events += 1
+setqflist([], ' ', {title: 'past', items: []})
+setqflist([], ' ', {title: 'newest', items: []})
+silent colder
 SimpleTerminalQuickfix
+assert_equal(1, g:result_events)
+assert_equal('newest', getqflist({nr: 2, title: 0}).title)
 assert_equal(saved, getcwd())
 var qf = getqflist()
 assert_equal(1, len(qf))
@@ -37,6 +44,8 @@ if !empty(qf)
 endif
 var qid = getqflist({id: 0}).id
 setloclist(0, [], ' ', {title: 'prior', items: []})
+setloclist(0, [], ' ', {title: 'latest', items: []})
+silent lolder
 SimpleTerminalQuickfix!
 assert_equal(qf, getloclist(0))
 assert_equal(qid, getqflist({id: 0}).id)
@@ -52,7 +61,10 @@ SimpleTerminalQuickfix!
 assert_equal(saved, getcwd())
 assert_equal(lid, getloclist(0, {id: 0}).id)
 silent lolder
+assert_equal('latest', getloclist(0, {title: 0}).title)
+silent lolder
 assert_equal('prior', getloclist(0, {title: 0}).title)
+assert_equal(2, g:result_events, 'only successful exports notify listeners')
 &errorformat = efm
 assert_equal(popups, popup_list())
 silent lcd -

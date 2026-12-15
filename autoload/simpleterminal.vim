@@ -932,10 +932,13 @@ export def Quickfix(location: bool = false)
     Warn('no file locations matched errorformat')
     return
   endif
-  var spec = {title: 'SimpleTerminal ' .. buf, items: entries}
+  var spec = {nr: '$', title: 'SimpleTerminal ' .. buf, items: entries}
   var target = location ? 'location list' : 'quickfix'
   var result = location ? setloclist(owner, [], ' ', spec) : setqflist([], ' ', spec)
   if result == 0
+    if exists('#User#SimpleResultsChanged')
+      silent! doautocmd <nomodeline> User SimpleResultsChanged
+    endif
     echo printf('[SimpleTerminal] %d %s entries', len(entries), target)
   else
     Warn('could not update ' .. target)

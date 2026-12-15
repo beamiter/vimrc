@@ -89,6 +89,8 @@ Requires Vim 9.1 with |+terminal| and |+popupwin|.
         the launch directory. A later shell cd is not tracked.
         With ! create a new location list for the current window, leaving
         quickfix alone. Use |:lopen| or |:lnext|, and |:lolder| to go back.
+        Exports append after the newest list, even when viewing older
+        results. A successful export fires User SimpleResultsChanged.
 
 :SimpleTerminalPick [query]                     *:SimpleTerminalPick*
                 Filter existing terminals with SimpleFinder by name,
