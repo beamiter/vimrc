@@ -186,6 +186,19 @@ under lib/ first, then target/release/ and target/debug/ for development use.
         symlinks and paths outside the root are skipped. Existing marks
         survive. Importing does not open files, move focus or edit the list.
 
+                                                 *:SimpleTreeGrepMarked*
+:SimpleTreeGrepMarked[!] [pattern]          *<Plug>(simpletree-grep-marked)*
+        Search the marked files of this tab's tree for a Vim pattern.
+        Use ! for literal text. Omit the argument to enter it at a prompt.
+        Hidden buffers contribute their live text, including unsaved edits.
+        Other files are read directly. Directories, symlinks, files outside
+        the root and files containing NUL bytes are skipped.
+        The first match on each line goes to a new quickfix list. Focus,
+        marks and the search register stay put. An empty result, invalid
+        pattern or exceeded limit leaves the current list intact.
+        Limits are 128 marked paths, 8 MiB, 200000 lines and 2000 matching
+        lines in total. Use :copen to inspect matches.
+
                                                  *:SimpleTreeMarkedQuickfix*
 :SimpleTreeMarkedQuickfix                 *<Plug>(simpletree-marked-quickfix)*
         Send marked readable files to a new quickfix list in path order.

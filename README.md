@@ -101,6 +101,7 @@ git clone https://github.com/beamiter/simpletree.git \
 | `:SimpleTreeReveal [path]` | 定位活动文件，或显式定位工作区根内的文件/目录 |
 | `:SimpleTreeMarkedQuickfix` | 将已标记的可读文件按路径排序放入新的 quickfix 列表，保留标记 |
 | `:SimpleTreeMarkQuickfix[!]` | 将 quickfix 中的可读文件追加到当前标签页的树标记。加 `!` 使用当前窗口的位置列表。自动去重，跳过目录、符号链接和工作区外的路径 |
+| `:SimpleTreeGrepMarked[!] [pattern]` | 仅搜索已标记文件，优先读取未保存的缓冲区。默认用 Vim 正则，加 `!` 按原文搜索。每行首个匹配进入 quickfix，无结果或超限时保留原列表和标记 |
 | `:SimpleTreePickBookmark [关键词]` | 用 SimpleFinder 按名称和父目录筛选书签，预览文件，保留现有 quickfix 和失效书签 |
 | `:SimpleTreeBookmarks` | 清理已失效的书签，把可用书签送入 quickfix |
 | `:SimpleTreeClose` | 保存当前宽度并关闭当前 tabpage 的树窗口（本 tab 没有则全部关闭） |

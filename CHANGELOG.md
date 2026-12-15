@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- 新增 `:SimpleTreeGrepMarked[!] [pattern]`，在标记文件中搜索正则或原文，包含已加载缓冲区的未保存内容。结果可通过 quickfix 继续筛选。
+
 - 新增 `:SimpleTreeMarkQuickfix[!]`，把搜索或编译结果中的工作区文件加入已有标记。
 
 - 搜索、书签和标记导出时追加到最新 quickfix 列表之后，保留后续历史并发送 User SimpleResultsChanged。

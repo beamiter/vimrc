@@ -54,6 +54,7 @@ test-daemon:
 .PHONY: vim-finder
 vim-finder:
 	SIMPLETREE_TEST_FINDER=1 vim -Nu NONE -n -i NONE -es -S tests/vim_picker.vim
+	SIMPLETREE_TEST_FINDER=1 vim -Nu NONE -n -i NONE -es -S tests/vim_marked_grep.vim
 
 vim-test:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_smoke.vim
@@ -67,6 +68,7 @@ vim-test:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_reveal.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_tabpages.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_marks.vim
+	vim -Nu NONE -n -i NONE -es -S tests/vim_marked_grep.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_health.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_search.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_fsops.vim

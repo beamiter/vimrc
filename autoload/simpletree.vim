@@ -7024,6 +7024,125 @@ export def MarkQuickfix(location: bool = false)
   echo printf('[SimpleTree] %d new marks, %d total', added, len(s_marked))
 enddef
 
+# Only finite, ordinary local files. Take text from the exact loaded buffer
+# (including hidden unsaved edits) without switching windows or loading files.
+const GREP_BYTES = 8 * 1024 * 1024
+const GREP_LINES = 200000
+const GREP_HITS = 2000
+
+def MarkedExcerpt(text: string, at: number): string
+  var pos = at == strlen(text) ? strchars(text, true) : charidx(text, at)
+  var start = max([0, pos - 24])
+  return (start > 0 ? '…' : '') .. strtrans(strcharpart(text, start, 256, true))
+enddef
+
+export def GrepMarked(pattern: string = '', literal: bool = false)
+  if empty(s_marked) || s_root ==# '' || !WinValid()
+    echo '[SimpleTree] mark files in this tab first'
+    return
+  endif
+  var root = s_root
+  var generation = s_session_generation
+  var prior = getqflist({id: 0, changedtick: 0})
+  var query = pattern ==# '' ? input(literal ? 'Find literal: ' : 'Find pattern: ') : pattern
+  if query ==# '' || root !=# s_root || generation != s_session_generation || !WinValid()
+    return
+  endif
+  if len(s_marked) > 128
+    echo '[SimpleTree] select at most 128 paths for marked search'
+    return
+  endif
+  var loaded: dict<number> = {}
+  for info in getbufinfo({bufloaded: 1})
+    if info.name !=# '' && info.name !~# '^\a\+://' && getbufvar(info.bufnr, '&buftype') ==# ''
+      loaded[ResolvedNormPath(info.name)] = info.bufnr
+    endif
+  endfor
+  var rows: list<dict<any>> = []
+  var remaining = GREP_BYTES
+  var left = GREP_LINES
+  var skipped = 0
+  try
+    for path in MarkedPaths()
+      if !RevealPathIsContained(path) || getftype(path) !=# 'file' || !filereadable(path)
+        skipped += 1
+        continue
+      endif
+      var buf = get(loaded, ResolvedNormPath(path), 0)
+      var lines: list<string>
+      if buf > 0
+        var count = getbufinfo(buf)[0].linecount
+        if count > left
+          echo '[SimpleTree] marked search exceeds 200000 lines'
+          return
+        endif
+        # Avoid copying an entire oversized buffer before testing its size.
+        for start in range(1, count, 256)
+          var batch = getbufline(buf, start, start + 255)
+          for text in batch
+            remaining -= strlen(text) + 1
+            if remaining < 0
+              echo '[SimpleTree] marked search exceeds 8 MiB'
+              return
+            endif
+          endfor
+          extend(lines, batch)
+        endfor
+      else
+        var size = getfsize(path)
+        if size < 0 || size > remaining
+          echo '[SimpleTree] marked search exceeds 8 MiB'
+          return
+        endif
+        remaining -= size
+        lines = readfile(path, '', left + 1)
+      endif
+      if len(lines) > left
+        echo '[SimpleTree] marked search exceeds 200000 lines'
+        return
+      endif
+      left -= len(lines)
+      # Vim stores a NUL as an embedded newline in a line string. Reject
+      # the entire binary file before publishing any of its apparent hits.
+      if match(lines, '\n') >= 0
+        skipped += 1
+        continue
+      endif
+      var lnum = 0
+      for text in lines
+        lnum += 1
+        var at = literal ? stridx(text, query) : match(text, query)
+        if at < 0
+          continue
+        endif
+        if len(rows) >= GREP_HITS
+          echo '[SimpleTree] more than 2000 matching lines; narrow the search'
+          return
+        endif
+        var stop = literal ? at + strlen(query) : matchend(text, query)
+        var row: dict<any> = {lnum: lnum, col: at + 1, end_lnum: lnum,
+          end_col: stop + 1, text: MarkedExcerpt(text, at)}
+        if buf > 0
+          row.bufnr = buf
+        else
+          row.filename = path
+        endif
+        add(rows, row)
+      endfor
+    endfor
+  catch /^Vim/
+    echo '[SimpleTree] search failed: ' .. v:exception
+    return
+  endtry
+  if empty(rows)
+    echo printf('[SimpleTree] no matching lines (%d skipped paths)', skipped)
+  elseif prior !=# getqflist({id: 0, changedtick: 0})
+    echo '[SimpleTree] quickfix changed during search; keeping newer results'
+  elseif PushResults('SimpleTree marked: ' .. strtrans(strcharpart(query, 0, 120)), rows)
+    echo printf('[SimpleTree] %d matches in quickfix (%d skipped paths)', len(rows), skipped)
+  endif
+enddef
+
 export def MarkedQuickfix()
   var rows: list<dict<any>> = []
   for path in MarkedPaths()

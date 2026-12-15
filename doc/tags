@@ -2,6 +2,7 @@
 :SimpleTreeClose	simpletree.txt	/*:SimpleTreeClose*
 :SimpleTreeColumns	simpletree.txt	/*:SimpleTreeColumns*
 :SimpleTreeDebug	simpletree.txt	/*:SimpleTreeDebug*
+:SimpleTreeGrepMarked	simpletree.txt	/*:SimpleTreeGrepMarked*
 :SimpleTreeHealth	simpletree.txt	/*:SimpleTreeHealth*
 :SimpleTreeLog	simpletree.txt	/*:SimpleTreeLog*
 :SimpleTreeMarkClear	simpletree.txt	/*:SimpleTreeMarkClear*
@@ -19,6 +20,7 @@
 :SimpleTreeToggleAutoFollow	simpletree.txt	/*:SimpleTreeToggleAutoFollow*
 :SimpleTreeToggleAutoRefresh	simpletree.txt	/*:SimpleTreeToggleAutoRefresh*
 :SimpleTreeVersion	simpletree.txt	/*:SimpleTreeVersion*
+<Plug>(simpletree-grep-marked)	simpletree.txt	/*<Plug>(simpletree-grep-marked)*
 <Plug>(simpletree-mark-quickfix)	simpletree.txt	/*<Plug>(simpletree-mark-quickfix)*
 <Plug>(simpletree-marked-quickfix)	simpletree.txt	/*<Plug>(simpletree-marked-quickfix)*
 <Plug>(simpletree-pick-bookmark)	simpletree.txt	/*<Plug>(simpletree-pick-bookmark)*
