@@ -48,6 +48,9 @@ if !empty(qf)
   assert_equal([7, 2, 'problem'], [qf[0].lnum, qf[0].col, qf[0].text])
 endif
 var qid = getqflist({id: 0}).id
+assert_equal(state.sessions[0].bufnr, getqflist({context: 0}).context.simpleterminal)
+SimpleTerminalQuickfix
+assert_equal(qid, getqflist({id: 0}).id)
 setloclist(0, [], ' ', {title: 'prior', items: []})
 setloclist(0, [], ' ', {title: 'latest', items: []})
 silent lolder
@@ -56,6 +59,9 @@ assert_equal(qf, getloclist(0))
 assert_equal(qid, getqflist({id: 0}).id)
 assert_equal(saved, getcwd())
 var lid = getloclist(0, {id: 0}).id
+SimpleTerminalQuickfix!
+assert_equal(lid, getloclist(0, {id: 0}).id)
+assert_equal(2, g:result_events, 'unchanged output does not consume history or redraw')
 &errorformat = '%f@%l@%m'
 SimpleTerminalQuickfix
 SimpleTerminalQuickfix!

@@ -932,8 +932,20 @@ export def Quickfix(location: bool = false)
     Warn('no file locations matched errorformat')
     return
   endif
-  var spec = {nr: '$', title: 'SimpleTerminal ' .. buf, items: entries}
+  var title = 'SimpleTerminal ' .. buf
+  var context = {simpleterminal: buf, cwd: cwd}
   var target = location ? 'location list' : 'quickfix'
+  # Re-running the import on a quiet terminal must not evict useful history.
+  # Avoid copying an unrelated project-wide list just to compare it.
+  var fields = {size: 0, context: 0, title: 0}
+  var current = location ? getloclist(owner, fields) : getqflist(fields)
+  if get(current, 'size', 0) == len(entries) && current.title ==# title
+      && type(current.context) == v:t_dict && current.context ==# context
+      && (location ? getloclist(owner) : getqflist()) ==# entries
+    echo '[SimpleTerminal] ' .. target .. ' already up to date'
+    return
+  endif
+  var spec = {nr: '$', title: title, context: context, items: entries}
   var result = location ? setloclist(owner, [], ' ', spec) : setqflist([], ' ', spec)
   if result == 0
     if exists('#User#SimpleResultsChanged')
