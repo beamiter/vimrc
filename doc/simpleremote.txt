@@ -380,7 +380,9 @@ actions, agent_protocols, agent_bootstrap, recursive_transfer, tty.
 
 SimpleRemoteSessionLines() returns the Vim script lines a session file needs
 to bring the connected workspace back (see |simpleremote-suite| for
-SimpleStartify).
+SimpleStartify). Clean buffers are refreshed after the session event, even if
+the workspace is already connected. Canceling the connection also cancels the
+restore. A later connection to another host cannot inherit it.
 
 g:SimpleRemoteShellCommand() returns an argv list suitable for job_start().
 This is the integration boundary for simple* daemons that need to execute on

@@ -373,6 +373,35 @@ def Run()
     'session restore did not re-read the remote buffer')
   assert_false(exists('g:simpleremote_session_workspace'))
 
+  # An existing workspace still needs to leave SessionLoadPost before :edit
+  # can fire BufReadCmd. No second connection should be needed.
+  setbufline(reopened, 1, 'same workspace')
+  setbufvar(reopened, '&modified', 0)
+  execute 'legacy ' .. lines[0]
+  doautocmd <nomodeline> SessionLoadPost
+  assert_true(WaitFor(() => getbufline(reopened, 1) ==# ['alpha'], 2.0),
+    'restoring the active workspace skipped BufReadCmd')
+
+  # Aborting the session handshake must not leave a one-shot listener behind.
+  # A later unrelated connection can also contain this path, even on another
+  # host. It must never reload the abandoned session's buffers.
+  SimpleRemoteDisconnect
+  setbufline(reopened, 1, 'abandoned session')
+  setbufvar(reopened, '&modified', 0)
+  autocmd User SimpleRemoteConnecting ++once SimpleRemoteDisconnect
+  execute 'legacy ' .. lines[0]
+  doautocmd <nomodeline> SessionLoadPost
+  assert_equal('disconnected', g:simpleremote_status)
+  g:SimpleRemoteConnect('ssh', TARGET, BASE)
+  assert_true(WaitFor(Ready))
+  var completed = false
+  g:SimpleRemoteReadFile('src/renamed.txt', (ok, body) => {
+    completed = true
+  })
+  assert_true(WaitFor(() => completed))
+  assert_equal(['abandoned session'], getbufline(reopened, 1),
+    'unrelated workspace reused the cancelled session restore')
+
   # RuntimeReady is synchronous whether the probe wins or loses the handshake
   # race.  A listener may disconnect immediately; FinishConnection must not
   # continue into the old open queue afterwards.

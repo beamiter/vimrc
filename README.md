@@ -134,6 +134,10 @@ while waiting also invalidates the reply.
 Use `:SimpleRemoteCancelReload` to keep the current buffer and ignore the
 pending reply. You can immediately start another reload.
 
+Restoring a session on the current workspace refreshes clean virtual buffers
+after the session event finishes. A canceled or failed session connection
+cannot trigger a refresh on your next connection.
+
 ## Large files
 
 A remote read arrives as one reply holding the whole file, so a large one

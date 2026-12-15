@@ -8,7 +8,6 @@ var s_exec: dict<any> = {}
 var s_write_serial = 0
 var s_generation = 0
 var s_base64_decode_flag = ''
-var s_connect_spec: dict<any> = {}
 var s_last_spec: dict<any> = {}
 var s_tree: dict<any> = {}
 var s_previous_cwd = ''
@@ -819,6 +818,12 @@ def FinishConnection(generation: number)
   if !IsCurrent(generation) || !IsReady()
     return
   endif
+  if s_remote.restore_session
+    # This belongs only to the handshake that started the restore. A global
+    # ++once listener could survive a cancelled handshake and reload files
+    # from another host with a matching root.
+    g:SimpleRemoteReloadSessionBuffers()
+  endif
   RecordRecent()
   echomsg printf('[SimpleRemote] connected %s %s:%s',
     s_remote.kind, s_remote.target, s_remote.root)
@@ -898,7 +903,7 @@ def FetchRemoteConfig(generation: number, Completion: func)
 enddef
 
 def Connect(kind: string, target: string, root: string,
-    options: dict<any> = {})
+    options: dict<any> = {}, restore_session: bool = false)
   if kind !=# 'ssh' && kind !=# 'docker'
     Error('[VimrcRemote] transport must be ssh or docker')
     return
@@ -914,7 +919,6 @@ def Connect(kind: string, target: string, root: string,
   if !Disconnect(false, empty(s_remote) ? 'disconnect' : 'reconnect')
     return
   endif
-  s_connect_spec = copy(options)
   var generation = s_generation
   var job = job_start(TargetCommand(kind, target, AgentPath()), {
     in_io: 'pipe', out_io: 'pipe', err_io: 'pipe', out_mode: 'nl',
@@ -946,6 +950,7 @@ def Connect(kind: string, target: string, root: string,
     state: 'connecting',
     handshake_ready: false,
     connection_announced: false,
+    restore_session: restore_session,
     open_queue: [],
     config_epoch: 0,
     options: copy(options),
@@ -5207,14 +5212,14 @@ def g:SimpleRemoteSessionLines(): list<string>
   return ['let g:simpleremote_session_workspace = ' .. string(spec)]
 enddef
 
-def ReloadRemoteBuffersAfterConnect(generation: number = -1)
-  var owner = generation >= 0
-    ? generation : empty(s_remote) ? -1 : s_remote.generation
+def ReloadRemoteBuffersAfterConnect(owner: number)
   for info in getbufinfo({bufloaded: 1})
     if !IsCurrent(owner) || !IsReady()
       return
     endif
-    if info.name !~# '^remote://' || get(info, 'changed', 0)
+    # A previous :edit can run handlers which modify another listed buffer.
+    if info.name !~# '^remote://' || !bufloaded(info.bufnr)
+        || bufname(info.bufnr) !=# info.name || getbufvar(info.bufnr, '&modified')
       continue
     endif
     var path = substitute(info.name, '^remote://', '', '')
@@ -5248,19 +5253,15 @@ def g:SimpleRemoteRestoreSessionWorkspace()
   if IsReady() && s_remote.kind ==# normalized.kind
         && s_remote.target ==# normalized.target
         && s_remote.root ==# normalized.root
-    ReloadRemoteBuffersAfterConnect()
+    g:SimpleRemoteReloadSessionBuffers()
     return
   endif
-  augroup SimpleRemoteSessionRestore
-    autocmd!
-    autocmd User SimpleRemoteConnected ++once call g:SimpleRemoteReloadSessionBuffers()
-  augroup END
   normalized.open_tree = false
-  ConnectSpec(normalized)
+  Connect(normalized.kind, normalized.target, normalized.root, normalized, true)
 enddef
 
 def g:SimpleRemoteReloadSessionBuffers()
-  # Called from the Connected autocmd: `:edit` from inside an autocmd would not
+  # Also called from SessionLoadPost: `:edit` from inside an autocmd would not
   # trigger the BufReadCmd that actually fetches the file, so leave the
   # autocmd context first.
   var generation = empty(s_remote) ? -1 : s_remote.generation
