@@ -232,26 +232,83 @@ def WrapRegion(pair: list<string>, first: number, last: number, live: bool)
   cursor(a[1], start + strlen(pair[0]) + 1)
 enddef
 
-export def Surround(argument: string = '', first: number = 0, last: number = 0)
+# Wrap each line's content independently. Keep tabs, trailing spaces and
+# empty lines unchanged. Validate sparse provider rows before writing.
+def WrapLines(pair: list<string>, rows: list<number>)
+  var previous = 0
+  for lnum in rows
+    if lnum <= previous || lnum > line('$')
+      return
+    endif
+    previous = lnum
+  endfor
+  var joined = false
+  for lnum in rows
+    var text = getline(lnum)
+    var content = trim(text, " \t")
+    if empty(content)
+      continue
+    endif
+    var start = stridx(text, content)
+    if joined
+      undojoin
+    endif
+    setline(lnum, strpart(text, 0, start) .. pair[0] .. content
+      .. pair[1] .. strpart(text, start + strlen(content)))
+    joined = true
+  endfor
+enddef
+
+def SelectionState(): dict<any>
+  if !exists('*simplemulti#Surround') || empty(simplemulti#Summary())
+    return {}
+  endif
+  # Older SimpleMulti releases only supplied a detached item list.
+  return exists('*simplemulti#SelectionSnapshot') ? simplemulti#SelectionSnapshot()
+    : {items: simplemulti#GetState().items}
+enddef
+
+export def Surround(argument: string = '', first: number = 0, last: number = 0,
+    each: bool = false)
   if Disabled()
     return
   endif
   var live = index(['v', 'V', "\<C-v>"], mode()) >= 0
   var origin = [win_getid(), bufnr(), b:changedtick, line('.'), col('.')]
-  var multi = !live && first == 0 && exists('*simplemulti#Surround')
-    && !empty(simplemulti#Summary())
-  var before = multi ? simplemulti#GetState().items : []
+  # A cleared and recreated session can have identical ranges.
+  var check_multi = !live && first == 0
+  var before = check_multi ? SelectionState() : {}
+  var multi = !empty(before)
   var pair = ReadPair(argument)
   if empty(pair) || origin != [win_getid(), bufnr(), b:changedtick, line('.'), col('.')]
       || Disabled()
     return
   endif
-  if live || first > 0
+  if check_multi && before != SelectionState()
+    return
+  endif
+  if each
+    if multi
+      if !exists('*simplemulti#SelectionLines')
+        echo '[SimplePairs] Update SimpleMulti to wrap selected lines'
+        return
+      endif
+      WrapLines(pair, simplemulti#SelectionLines())
+      if exists('*simplemulti#Invalidate')
+        simplemulti#Invalidate()
+      endif
+    elseif live
+      var anchor = line('v')
+      var current = line('.')
+      execute "normal! \<Esc>"
+      WrapLines(pair, range(min([anchor, current]), max([anchor, current])))
+    else
+      WrapLines(pair, first > 0 ? range(first, last) : [line('.')])
+    endif
+  elseif live || first > 0
     WrapRegion(pair, first, last, live)
   elseif multi
-    if before == simplemulti#GetState().items
-      simplemulti#Surround(pair[0], pair[1])
-    endif
+    simplemulti#Surround(pair[0], pair[1])
   else
     WrapWord(pair)
   endif

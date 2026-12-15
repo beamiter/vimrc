@@ -46,8 +46,10 @@ command! SimplePairsToggle b:simplepairs_disable = !get(b:, 'simplepairs_disable
 command! SimplePairsHealth simplepairs#Health()
 command! -nargs=1 SimplePairsUnwrap simplepairs#Rewrap(<q-args>)
 command! -nargs=+ SimplePairsChange simplepairs#Change(<q-args>)
-command! -range -nargs=? SimplePairsSurround simplepairs#Surround(<q-args>, <range> == 0 ? 0 : <line1>, <line2>)
+command! -range -bang -nargs=? SimplePairsSurround simplepairs#Surround(<q-args>, <range> == 0 ? 0 : <line1>, <line2>, '<bang>' ==# '!')
 
+nnoremap <silent> <Plug>(simplepairs-surround-lines) <Cmd>SimplePairsSurround!<CR>
+xnoremap <silent> <Plug>(simplepairs-surround-lines) <ScriptCmd>simplepairs#Surround('', 0, 0, true)<CR>
 nnoremap <silent> <Plug>(simplepairs-surround) <ScriptCmd>simplepairs#Surround()<CR>
 xnoremap <silent> <Plug>(simplepairs-surround) <ScriptCmd>simplepairs#Surround()<CR>
 

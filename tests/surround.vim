@@ -67,6 +67,26 @@ call assert_equal(['a(bc)d', 'x', 'a(中)z', 'e(fg)h'], getline(1, '$'))
 undo
 call assert_equal(['abcd', 'x', 'a中z', 'efgh'], getline(1, '$'))
 
+let s:lines = ["\t中文   ", '  abc', '', "\t ", ' 😀 ', 'tail']
+call s:Start(s:lines, 1, 2)
+1,5SimplePairsSurround! 】
+call assert_equal(["\t【中文】   ", '  【abc】', '', "\t ", ' 【😀】 ', 'tail'], getline(1, '$'))
+undo
+call assert_equal(s:lines, getline(1, '$'))
+call cursor(2, 1)
+SimplePairsSurround! []
+call assert_equal(['  [abc]'], getline(2, 2))
+undo
+call cursor(5, 2)
+call feedkeys("V3k\<Plug>(simplepairs-surround-lines)“", 'xt')
+call assert_equal(["\t中文   ", '  “abc”', '', "\t ", ' “😀” ', 'tail'], getline(1, '$'))
+undo
+call assert_equal(s:lines, getline(1, '$'))
+let s:tick = b:changedtick
+3,4SimplePairsSurround! ()
+call feedkeys("\<Plug>(simplepairs-surround-lines)\<Esc>", 'xt')
+call assert_equal(s:tick, b:changedtick)
+
 if $SIMPLEPAIRS_TEST_MULTI ==# '1'
   execute 'set runtimepath^=' .. fnameescape(s:root .. '/../simplemulti')
   let g:simplemulti_default_mappings = 0
@@ -78,6 +98,14 @@ if $SIMPLEPAIRS_TEST_MULTI ==# '1'
   call assert_equal({}, simplemulti#Summary())
   undo
   call assert_equal(['alpha 中 beta', 'alpha'], getline(1, '$'))
+  let s:sparse = ['  alpha alpha', 'skip me', 'alpha 中  ']
+  call s:Start(s:sparse, 1, 3)
+  SimpleMultiAll
+  SimplePairsSurround! ()
+  call assert_equal(['  (alpha alpha)', 'skip me', '(alpha 中)  '], getline(1, '$'))
+  call assert_equal({}, simplemulti#Summary())
+  undo
+  call assert_equal(s:sparse, getline(1, '$'))
 endif
 call assert_equal('preserve', getreg('"'))
 call assert_equal('named', getreg('a'))

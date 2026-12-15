@@ -31,6 +31,13 @@ Either end or the whole pair works. Omit the argument to press one key, or
 press Escape to cancel. Brackets, quotes, backticks, angle brackets and
 Chinese punctuation such as `“”` and `【】` are supported.
 
+To quote a list of values, run `:3,12SimplePairsSurround! "`. Each nonblank
+line gets its own pair. Leading and trailing spaces and tabs stay outside
+the quotes. With no range, `!` wraps each line touched by SimpleMulti once
+or just the current line when there are no selections. Map
+`<Plug>(simplepairs-surround-lines)` to prompt for a delimiter in Normal
+or Visual mode.
+
 ```vim
 nmap <leader>sa <Plug>(simplepairs-surround)
 xmap <leader>sa <Plug>(simplepairs-surround)

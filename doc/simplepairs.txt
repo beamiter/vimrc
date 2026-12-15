@@ -38,6 +38,14 @@ without pairing, skipping, or paired deletion, preserving replaced source text.
         tabs and wide characters, without padding short lines. One undo
         restores the original text. The registers are preserved.
 
+:[range]SimplePairsSurround! [pair]       *<Plug>(simplepairs-surround-lines)*
+        Wrap each nonblank line separately. Spaces and tabs at both ends
+        stay outside the pair. For example, :3,12SimplePairsSurround! "
+        quotes the values on lines 3 through 12. Without a range, wrap
+        each SimpleMulti line once or the current line if none are active.
+        The Normal and Visual mapping prompts for a pair. One undo restores
+        all lines, including disjoint selections.
+
                                                         *simplepairs-mappings*
 By default simplepairs maps eleven insert-mode keys: ( [ { " ' ` ) ] } <BS>
 and <CR>.  Each is installed only if nothing is mapped to it already and its
