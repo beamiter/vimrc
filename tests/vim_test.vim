@@ -188,7 +188,7 @@ try
   # A readable diagnostic tail retains earlier build errors, not only last_line.
   simplepreview#Start(['python3', '-c', 'print("ERROR: missing module"); print("build failed"); exit(2)'], Temp)
   WaitFor('exited')
-  SimplePreviewLogs
+  assert_notmatch('W10:', execute('SimplePreviewLogs'))
   var logbuf = bufnr()
   assert_equal(['ERROR: missing module', 'build failed'], getline(1, '$'))
   assert_equal('nofile', &buftype)
@@ -221,11 +221,28 @@ try
   simplepreview#Start(['python3', '-c', 'import sys,time; data=("中"*4000).encode(); sys.stdout.buffer.write(data[:9001]); sys.stdout.buffer.flush(); time.sleep(.1); sys.stdout.buffer.write(data[9001:]+b"\n"); sys.stdout.buffer.flush()'], Temp)
   WaitFor('exited')
   assert_equal(repeat('中', 512), getbufline(logbuf, 1)[0])
-  simplepreview#Start(['python3', '-c', '[print("line-%d" % n) for n in range(250)]'], Temp)
+  # Publish the tail in two batches while reading the middle of the log.
+  writefile(['import os, time', 'for n in range(200): print("line-%d" % n)',
+    'print("line-200", flush=True)',
+    'while not os.path.exists("continue-log"): time.sleep(.01)',
+    'for n in range(201, 250): print("line-%d" % n)'], Temp .. '/rotate.py')
+  simplepreview#Start(['python3', 'rotate.py'], Temp)
+  for _ in range(100)
+    if simplepreview#Status().last_line ==# 'line-200'
+      break
+    endif
+    sleep 20m
+  endfor
+  cursor(100, 1)
+  assert_equal('line-100', getline('.'))
+  writefile([], Temp .. '/continue-log')
   WaitFor('exited')
   assert_equal(200, len(getbufline(logbuf, 1, '$')))
   assert_equal('line-50', getbufline(logbuf, 1)[0])
   assert_equal('line-249', getbufline(logbuf, '$')[0])
+  assert_equal('line-100', getline('.'), 'cursor follows the retained entry')
+  assert_false(&modifiable)
+  assert_false(&modified)
   close
   assert_false(bufexists(logbuf))
   SimplePreviewLogs

@@ -31,6 +31,7 @@ COMMANDS                                           *simplepreview-commands*
     removed. No project file is written. The tail survives window closure and
     is cleared by the next Start. Undo history is disabled. Closing the log window does not stop service.
     Start from this window can reuse the managed session's project directory.
+    The cursor follows retained entries when the oldest lines rotate out.
     Flood backpressure may drop output; this is not a complete build log.
 
 :SimplePreviewCopyLog [text]                        *:SimplePreviewCopyLog*

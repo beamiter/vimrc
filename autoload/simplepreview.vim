@@ -120,15 +120,33 @@ export def Status(): dict<any>
 enddef
 
 def RefreshLogs()
-  if log_buffer < 0 || !bufexists(log_buffer)
+  if log_buffer < 0 || !bufloaded(log_buffer)
     return
   endif
-  setbufvar(log_buffer, '&modifiable', 1)
-  setbufline(log_buffer, 1, empty(log_lines) ? ['No output yet.'] : log_lines)
-  var count = empty(log_lines) ? 1 : len(log_lines)
-  deletebufline(log_buffer, count + 1, '$')
-  setbufvar(log_buffer, '&modified', 0)
-  setbufvar(log_buffer, '&modifiable', 0)
+  var shown = getbufvar(log_buffer, 'simplepreview_log_total', 0)
+  var added = log_total - shown
+  try
+    setbufvar(log_buffer, '&readonly', 0)
+    setbufvar(log_buffer, '&modifiable', 1)
+    if shown > 0 && added > 0 && added < len(log_lines)
+      # Keep existing lines in place. Deleting only the expired prefix lets
+      # Vim move cursors and marks with their original log entries.
+      var expired = min([shown, LogLimit]) + added - len(log_lines)
+      if expired > 0
+        deletebufline(log_buffer, 1, expired)
+      endif
+      appendbufline(log_buffer, '$', log_lines[-added :])
+    else
+      # New log window, new process or complete rotation of the tail.
+      setbufline(log_buffer, 1, empty(log_lines) ? ['No output yet.'] : log_lines)
+      deletebufline(log_buffer, max([1, len(log_lines)]) + 1, '$')
+    endif
+    setbufvar(log_buffer, 'simplepreview_log_total', log_total)
+    setbufvar(log_buffer, '&modified', 0)
+  finally
+    setbufvar(log_buffer, '&modifiable', 0)
+    setbufvar(log_buffer, '&readonly', 1)
+  endtry
 enddef
 
 export def Logs()

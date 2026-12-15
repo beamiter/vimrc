@@ -56,7 +56,8 @@ conflict without a URL remains visible in status; no unrelated process is killed
 Use `:SimplePreviewLogs` to inspect earlier build errors in a read-only scratch
 window. It retains the latest 200 completed output lines, capped at 512 Unicode
 characters per line, strips terminal styling/hyperlink escapes, and never writes
-logs to a project file. Reopening the command reuses the existing log window;
+logs to a project file. As earlier lines rotate out, the cursor follows the
+entry being read while it remains in the log. Reopening the command reuses the existing log window;
 closing it does not stop the server. Undo history is disabled for this window. Starting a new session clears the log tail.
 From this log window, Start can reuse the previous session's project directory.
 
