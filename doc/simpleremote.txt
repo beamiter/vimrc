@@ -333,6 +333,11 @@ process termination or undo remote side effects: the remote outcome is unknown.
 Do not automatically retry a mutating command after one of these failures.
 Commands needing a hard remote deadline should explicitly use the remote OS's
 timeout/process supervisor. Use ShellCommand() for streaming output.
+
+If a command or file callback throws while a request completes, SimpleRemote
+reports the exception in |:messages|. Disconnect still finishes the other
+requests and releases their timers and transport jobs.
+
 SimpleRemoteWriteFile() writes a text file atomically and calls
 Callback(ok, path-or-error). Existing symlinks and non-regular targets (such
 as FIFOs, devices and directories) are refused without replacing them.

@@ -86,20 +86,36 @@ def Run()
 
     replies = []
     var ids: list<number> = []
-    for i in range(4)
+    # One misbehaving consumer must not interrupt teardown, leak slots or
+    # prevent pending file reads and other commands from finishing.
+    add(ids, g:SimpleRemoteExecute('sleep 2', (ok, body) => {
+      add(replies, [ok, body])
+      throw 'broken command subscriber'
+    }, 0))
+    for i in range(3)
       add(ids, g:SimpleRemoteExecute('sleep 2', (ok, body) => add(replies, [ok, body]), 0))
     endfor
     assert_equal(-1, g:SimpleRemoteExecute('echo should-not-run',
       (ok, body) => add(replies, [ok, body])))
     assert_equal(1, len(replies))
     assert_match('limit reached.*not started', replies[0][1])
+    reads = []
+    g:SimpleRemoteReadFile('read.txt', (ok, body) => {
+      add(reads, [ok, body])
+      throw 'broken file subscriber'
+    })
+    g:SimpleRemoteReadFile('read.txt', (ok, body) => add(reads, [ok, body]))
     SimpleRemoteDisconnect
     assert_equal(5, len(replies), 'disconnect must complete every command')
+    assert_equal(2, len(reads), 'disconnect must complete every file request')
+    assert_match('broken command subscriber', execute('messages'))
+    assert_match('broken file subscriber', execute('messages'))
     for pending in ids
       assert_false(g:SimpleRemoteCancel(pending))
     endfor
     sleep 150m
     assert_equal(5, len(replies), 'late completion duplicated disconnect callback')
+    assert_equal(2, len(reads), 'late file reply after disconnect')
   endfor
 enddef
 

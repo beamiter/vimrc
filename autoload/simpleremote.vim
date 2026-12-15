@@ -238,15 +238,25 @@ def StopRequestTimer(entry: dict<any>)
   endif
 enddef
 
+# A subscriber can throw while a disconnect is draining the pending table.
+# Keep reporting the error, but always finish the other callbacks and jobs.
+def DeliverReply(Callback: func, ok: bool, body: any)
+  try
+    call(Callback, [ok, body])
+  catch
+    Error('[SimpleRemote] callback failed: ' .. v:exception .. ' @ ' .. v:throwpoint)
+  endtry
+enddef
+
 # A failure has to reach the callback in the shape that callback was declared
 # for.  A wants_lines request types its payload list<string>, so handing it a
 # bare message aborts with E1013 and hides the real failure; OnLine() already
 # wraps an error reply the same way.
 def FailRequest(Callback: func, wants_lines: bool, message: string)
   if wants_lines
-    call(Callback, [false, [message]])
+    DeliverReply(Callback, false, [message])
   else
-    call(Callback, [false, message])
+    DeliverReply(Callback, false, message)
   endif
 enddef
 
@@ -464,11 +474,11 @@ def OnLine(generation: number, _channel: any, line: string)
     var lines = !reply.ok ? [reply.data]
       : encoded ? DecodeBase64ToLines(reply.data)
       : RemoteLines(reply.data, false)
-    call(entry.callback, [reply.ok, lines])
+    DeliverReply(entry.callback, reply.ok, lines)
     return
   endif
   var data = encoded ? UnB64(reply.data) : reply.data
-  call(entry.callback, [reply.ok, data])
+  DeliverReply(entry.callback, reply.ok, data)
 enddef
 
 def OnError(generation: number, _channel: any, line: string)
@@ -5327,6 +5337,12 @@ def g:SimpleRemoteReadFileLines(path: string, Callback: func): number
   return Send('read', {path: remote_path}, Callback, true)
 enddef
 
+def CloseExecChannel(channel: channel)
+  if ch_status(channel) ==# 'open'
+    ch_close(channel)
+  endif
+enddef
+
 # Interactive commands use a separate transport: a slow search/build must not
 # hold up file RPCs. Internal transactional operations still use the agent.
 # Removing the entry before stopping/callbacks makes all completion races and
@@ -5337,16 +5353,17 @@ def StopExec(key: string, message: string): bool
   endif
   var entry = remove(s_exec, key)
   StopRequestTimer(entry)
-  if has_key(entry, 'job')
-    if job_status(entry.job) ==# 'run'
-      job_stop(entry.job, 'kill')
-    endif
-    var channel = job_getchannel(entry.job)
-    if ch_status(channel) ==# 'open'
-      ch_close(channel)
-    endif
+  if has_key(entry, 'job') && job_status(entry.job) ==# 'run'
+    job_stop(entry.job, 'kill')
   endif
-  call(entry.callback, [false, message])
+  DeliverReply(entry.callback, false, message)
+  if has_key(entry, 'job')
+    # An output overflow reaches here inside the channel's own out_cb. Defer
+    # closure until after dispatch, scheduling only once the subscriber has
+    # returned since it could itself run timers. The entry is already gone.
+    var ch = job_getchannel(entry.job)
+    timer_start(0, (_) => CloseExecChannel(ch))
+  endif
   return true
 enddef
 
@@ -5371,7 +5388,7 @@ def ExecFinished(key: string)
   endif
   var entry = remove(s_exec, key)
   StopRequestTimer(entry)
-  call(entry.callback, [entry.status == 0, join(entry.chunks, '')])
+  DeliverReply(entry.callback, entry.status == 0, join(entry.chunks, ''))
 enddef
 
 def ExecClosed(key: string)
