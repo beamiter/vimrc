@@ -97,11 +97,39 @@ try
   WaitExit()
   var movie = Temp .. '/clip.MP4'
   writefile(['stub video'], movie)
+  SimplePreviewMedia
+  Throws('SimplePreviewMedia! ' .. Temp .. '/missing.jpg', 'regular file')
+  assert_equal('running', simplepreview_media#Status().state, 'invalid path keeps the current player')
+  g:node = {is_dir: false, path: movie}
+  SimplePreviewMedia!
+  assert_equal('stopping', simplepreview_media#Status().state)
+  assert_equal(movie, simplepreview_media#Status().pending_path)
+  g:node = {is_dir: false, path: file}
+  for _ in range(150)
+    if simplepreview_media#Status().state != 'stopping'
+      break
+    endif
+    sleep 20m
+  endfor
+  assert_equal('running', simplepreview_media#Status().state)
+  assert_equal(movie, simplepreview_media#Status().path, 'replacement captures tree selection')
+  assert_equal('video', simplepreview_media#Status().kind)
+  SimplePreviewImage!
+  execute 'SimplePreviewVideo! ' .. movie
+  assert_equal(movie, simplepreview_media#Status().pending_path, 'latest valid request wins')
+  SimplePreviewMediaStop
+  assert_equal('', simplepreview_media#Status().pending_path, 'explicit stop cancels the queue')
+  WaitExit()
   execute 'SimplePreviewMedia ' .. movie
   assert_equal(movie, simplepreview_media#Status().path, 'literal argument overrides the tree')
   assert_equal('video', simplepreview_media#Status().kind)
-  SimplePreviewMediaStop
+  var gone = Temp .. '/gone.jpg'
+  writefile(['stub'], gone)
+  execute 'SimplePreviewMedia! ' .. gone
+  delete(gone)
   WaitExit()
+  assert_equal('failed', simplepreview_media#Status().state)
+  assert_match('regular file', simplepreview_media#Status().last_output)
   close
   for ext in ['m3u', 'svg', 'desktop', 'txt']
     var rejected = Temp .. '/bad.' .. ext

@@ -7,9 +7,11 @@ var kind = ''
 var code = -1
 var generation = 0
 var last_output = ''
+var pending: dict<string> = {}
 
 export def Status(): dict<any>
-  return {state: phase, path: target, kind: kind, backend: 'external ffplay', exit_code: code, last_output: last_output}
+  return {state: phase, path: target, kind: kind, backend: 'external ffplay',
+    exit_code: code, last_output: last_output, pending_path: get(pending, 'path', '')}
 enddef
 
 def Exited(id: number, _job: job, result: number)
@@ -18,6 +20,21 @@ def Exited(id: number, _job: job, result: number)
   endif
   code = result
   phase = result == 0 ? 'exited' : 'failed'
+  if !empty(pending)
+    var request = pending
+    pending = {}
+    # Resolve again after supervisor cleanup. The queued file may have
+    # disappeared or become a different kind while the previous player quit.
+    try
+      Preview(request.kind, request.path)
+    catch
+      phase = 'failed'
+      target = request.path
+      kind = request.kind
+      code = -1
+      last_output = strcharpart(strtrans(v:exception), 0, 512)
+    endtry
+  endif
 enddef
 
 def Output(id: number, _channel: channel, text: string)
@@ -29,16 +46,21 @@ def Output(id: number, _channel: channel, text: string)
   endif
 enddef
 
-export def Stop()
+def StopCurrent()
   var owned = player
-  if (phase == 'running' || phase == 'stopping') && job_status(owned) == 'run'
+  if phase == 'running' && job_status(owned) == 'run'
     phase = 'stopping'
     ch_close_in(job_getchannel(owned))
   endif
 enddef
 
-export def Preview(media_kind: string, path: string = '')
-  if phase == 'running' || phase == 'stopping'
+export def Stop()
+  pending = {}
+  StopCurrent()
+enddef
+
+export def Preview(media_kind: string, path: string = '', replace: bool = false)
+  if !replace && (phase == 'running' || phase == 'stopping')
     throw 'SimplePreview: stop the current media session first'
   endif
   if !has('unix') || !executable('python3') || !executable('ffplay')
@@ -79,6 +101,13 @@ export def Preview(media_kind: string, path: string = '')
   endif
   if empty(selected) || (media_kind !=# 'auto' && media_kind !=# selected)
     throw 'SimplePreview: unsupported media extension (playlists and SVG are not supported)'
+  endif
+  if phase == 'running' || phase == 'stopping'
+    # Only an explicit bang reaches this branch. Resolve the tree selection
+    # now so later cursor movement cannot change the requested file.
+    pending = {path: name, kind: selected}
+    StopCurrent()
+    return
   endif
   # No shell, URL handler, player configuration, playlist or network protocol.
   # Demuxer allowlist also rejects a playlist renamed to a permitted extension.

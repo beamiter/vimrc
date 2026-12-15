@@ -99,12 +99,12 @@ CURSOR CANVASES                                     *simplepreview-canvas*
 
 MEDIA                                               *simplepreview-media*
 
-:SimplePreviewMedia [literal path]                   *:SimplePreviewMedia*
+:SimplePreviewMedia[!] [literal path]                *:SimplePreviewMedia*
     Choose image or video from the resolved file extension. The two commands
     below additionally require a matching media type.
 
-:SimplePreviewImage [literal path]                   *:SimplePreviewImage*
-:SimplePreviewVideo [literal path]                   *:SimplePreviewVideo*
+:SimplePreviewImage[!] [literal path]                *:SimplePreviewImage*
+:SimplePreviewVideo[!] [literal path]                *:SimplePreviewVideo*
     Explicit external ffplay window, NOT inline terminal/Vim playback. Default
     is the saved local file or the file selected in SimpleTree.
     Explicit paths take priority.                   *simplepreview-tree*
@@ -113,15 +113,18 @@ MEDIA                                               *simplepreview-media*
     Images: png/jpg/jpeg/webp/bmp. Video: mp4/m4v/mov/mkv/webm/avi.
     Requires ffplay, Python and POSIX plus a graphical display. No installation
     or automatic playback. No package.json required; unsaved edits are ignored.
+    Add ! to any of these commands to switch media. The new path is checked
+    before stopping the current player, then again after cleanup. The last
+    valid request during cleanup replaces any earlier queued file.
 
 :SimplePreviewMediaStatus                            *:SimplePreviewMediaStatus*
-    Independent media process state, path, kind, external backend, exit code,
+    Media process state, path, pending_path, kind, external backend, exit code,
     and at most 512 escaped output characters. Running or exit 0 does not
     prove display/decode success. ffplay may return 0 on invalid input.
 
 :SimplePreviewMediaStop                              *:SimplePreviewMediaStop*
-    Stop only the managed media process group. Vim exit also cleans it up.
-    Wait for stopping to finish before another preview. Web session unaffected.
+    Cancel queued media and stop the managed player. Vim exit does the same.
+    The web session is unaffected.
 
     Only readable regular local files, resolved symlinks and supported target
     extensions; no URLs, special files, playlists or SVG. Absolute argv paths,

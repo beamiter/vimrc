@@ -189,6 +189,7 @@ These are not a React/Vite end-to-end or macOS verification claim.
 
 ```vim
 :SimplePreviewMedia
+:SimplePreviewMedia! /home/me/Pictures/other.png
 :SimplePreviewImage
 :SimplePreviewVideo /home/me/Videos/clip.mp4
 :SimplePreviewMediaStatus
@@ -221,10 +222,14 @@ memory, and have their own vulnerabilities. Preview trusted media and keep
 FFmpeg updated. No hard size/memory/CPU isolation or adversarial file-race
 protection is promised.
 
-One media session is managed independently of the web/Canvas session. Stop and
-Vim exit clean up its owned process group using the same supervisor; wait until
-it is no longer stopping before opening another. No unrelated players are
-closed. MediaStatus reports the path, backend, process state, exit code and a
+One media session is managed independently of the web/Canvas session.
+Use `:SimplePreviewMedia!` to switch files, including from SimpleTree. The
+plugin validates the new path before stopping its player, waits for cleanup,
+then checks the path again before launch. While stopping, the latest valid
+request wins. `:SimplePreviewImage!` and `:SimplePreviewVideo!` also check
+the requested kind. Stop and Vim exit cancel a queued replacement and clean
+up the owned process group. MediaStatus reports the path, pending path,
+backend, process state, exit code and a
 bounded escaped output fragment. `running` only means the process is alive;
 `exited`/exit code 0 does **not** prove successful display or decoding (ffplay can
 exit 0 after input errors). Inspect `last_output` and the player window.
