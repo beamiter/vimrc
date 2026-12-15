@@ -136,6 +136,9 @@ Build or update the daemon from the plugin directory: >
                         jumps, CTRL-V opens a vertical split. Lists are left
                         untouched unless explicitly exported. Leaving the
                         split or editing cancels a pending picker.
+                        A change of 'filetype' invalidates the parse even
+                        without a text edit. SimpleFinder versions with row
+                        validation reject resumed rows from another filetype.
 
                                            *:TsHlScopeStart* *:TsHlScopeEnd*
 :[count]TsHlScopeStart [kind]           *<Plug>(simpletreesitter-scope-start)*

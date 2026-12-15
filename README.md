@@ -254,6 +254,8 @@ g:simpletreesitter_log_file = '/tmp/ts-hl.log'
 不受导航类别配置影响。回车跳转，`<C-v>` 分屏打开，只有显式按 `<C-q>` 或
 `<C-l>` 才导出列表。可以自行映射 `<Plug>(simpletreesitter-pick-symbol)`。
 两个仓库放在同一目录时可用 `make vim-finder` 运行真实联动测试。
+切换 `filetype` 后即使文字未变，符号与作用域也按新语言重新解析。
+支持行校验的 SimpleFinder 会拦截从旧语言面板恢复的跳转和导出。
 
 符号导航会记住按键发起时的 split、光标和文档 revision。daemon 响应前
 切到别的窗口不会被抢回焦点；若原光标或文本已改变，旧跳转会取消。

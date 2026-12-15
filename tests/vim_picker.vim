@@ -27,6 +27,11 @@ function! s:Wait() abort
   throw 'Missing symbol picker ' .. execute('messages')
 endfunction
 
+function! s:Cached() abort
+  let sid = getscriptinfo({'name': 'autoload/simpletreesitter.vim'})[0].sid
+  return get(getscriptinfo({'sid': sid})[0].variables.s_full_symbol_cache, s:buf, {})
+endfunction
+
 try
   call assert_equal(2, exists(':TsHlPickSymbol'))
   call assert_false(empty(maparg('<Plug>(simpletreesitter-pick-symbol)', 'n')))
@@ -83,8 +88,36 @@ try
   if s:real
     call feedkeys("\<Esc>", 'xt')
   else
+    let s:spec = g:received
+    call assert_true(s:spec.Validate(s:spec.items[0]))
     let g:received = {}
   endif
+  let s:tick = b:changedtick
+  let s:rev = s:Cached().revision
+  setlocal filetype=rust
+  call assert_equal(s:tick, b:changedtick)
+  TsHlSymbols class
+  call assert_equal(s:source, win_getid(), 'never open cached Python classes in Rust')
+  for i in range(300)
+    if get(s:Cached(), 'revision', s:rev) != s:rev
+      break
+    endif
+    sleep 10m
+  endfor
+  call assert_notequal(s:rev, s:Cached().revision)
+  call assert_equal([], filter(copy(s:Cached().symbols), {_, sym -> sym.kind ==# 'class'}))
+  call assert_equal(s:loc, getloclist(0))
+  if s:real
+    if get(g:, 'simplefinder_pick_validate', 0)
+      SimpleFinderResume
+      call feedkeys("\<CR>", 'xt')
+      call assert_true(s:Visible(), 'resumed symbols for an old parser have expired')
+      call feedkeys("\<Esc>", 'xt')
+    endif
+  else
+    call assert_false(s:spec.Validate(s:spec.items[0]))
+  endif
+  setlocal filetype=python
   call setline(1, 'class New:')
   TsHlPickSymbol New
   call setline(1, 'class Newer:')

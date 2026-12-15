@@ -53,6 +53,8 @@ var s_inflight_sync: dict<bool> = {}
 var s_inflight_revision: dict<number> = {}
 # daemon 已确认的 revision（避免重复 set_text）
 var s_sent_revisions: dict<number> = {}
+# filetype generation and the parser used for the last full snapshot
+var s_languages: dict<dict<any>> = {}
 # 因体积限制跳过的 revision；变化后会自动重新评估
 var s_skipped_revisions: dict<number> = {}
 var s_oversized_notified: dict<bool> = {}
@@ -897,6 +899,7 @@ def ResetProtocolState()
   s_inflight_sync = {}
   s_inflight_revision = {}
   s_sent_revisions = {}
+  s_languages = {}
   s_skipped_revisions = {}
   s_oversized_notified = {}
   s_inflight_hl = {}
@@ -1384,13 +1387,20 @@ def ResumeAllHighlights()
 enddef
 
 def BufferRevision(buf: number): number
-  var info = getbufinfo(buf)
-  if type(info) == v:t_list && len(info) > 0 && has_key(info[0], 'changedtick')
-    # OptionSet endofline does not advance changedtick, but changes the
-    # daemon snapshot. Include it in the opaque revision echoed by replies.
-    return info[0].changedtick * 2 + (getbufvar(buf, '&endofline') ? 1 : 0)
+  var tick = getbufvar(buf, 'changedtick', -1)
+  if tick < 0
+    return 0
   endif
-  return 0
+  # Neither 'filetype' nor 'endofline' advances changedtick. A parser change
+  # must invalidate replies and caches immediately, before the debounced sync.
+  var ft = getbufvar(buf, '&filetype')
+  if !has_key(s_languages, buf)
+    s_languages[buf] = {ft: ft, changes: 0, sent: ''}
+  elseif ft !=# s_languages[buf].ft
+    s_languages[buf].ft = ft
+    s_languages[buf].changes += 1
+  endif
+  return (tick + s_languages[buf].changes) * 2 + (getbufvar(buf, '&endofline') ? 1 : 0)
 enddef
 
 # =============== 增量同步（protocol v3） ===============
@@ -1547,6 +1557,7 @@ def SyncBufferNow(buf: number)
   if s_protocol_version >= 3
       && ConfFlag('simpletreesitter_incremental_sync', true)
       && last_ct >= 0
+      && s_languages[buf].sent ==# lang
       && has_key(s_pending_splice, buf)
     var sp = s_pending_splice[buf]
     remove(s_pending_splice, string(buf))
@@ -1589,6 +1600,7 @@ def SyncBufferNow(buf: number)
     UnwindInflightSync(buf)
     return
   endif
+  s_languages[buf].sent = lang
   Log('Sent set_text for buffer ' .. buf .. ' (revision=' .. ct .. ')')
 enddef
 
@@ -2093,6 +2105,10 @@ def PopulateSymbolLoclist(buf: number, syms: list<dict<any>>, request: dict<any>
   endif
 enddef
 
+def SymbolFiletypeCurrent(item: dict<any>): bool
+  return getbufvar(item.bufnr, '&filetype') ==# item.filetype
+enddef
+
 def OpenSymbolPicker(buf: number, syms: list<dict<any>>, request: dict<any>)
   # A parser reply may arrive while editing a different buffer, typing a
   # command, or even looking at the same buffer in a different split.
@@ -2104,6 +2120,7 @@ def OpenSymbolPicker(buf: number, syms: list<dict<any>>, request: dict<any>)
   endif
   var items: list<dict<any>> = []
   var tick = b:changedtick
+  var ft = &l:filetype
   var last = line('$')
   for symbol in syms
     var lnum = get(symbol, 'lnum', 0)
@@ -2117,13 +2134,14 @@ def OpenSymbolPicker(buf: number, syms: list<dict<any>>, request: dict<any>)
     var parent = OutlineStringField(symbol, 'container_name')
     var label = kind .. ' ' .. (parent ==# '' ? '' : parent .. ' › ') .. name
     add(items, {display: printf('%5d  %s', lnum, label), text: label,
-      bufnr: buf, changedtick: tick, lnum: lnum, col: col})
+      bufnr: buf, changedtick: tick, filetype: ft, lnum: lnum, col: col})
   endfor
   if empty(items)
     echo '[ts-hl] no symbols in this buffer'
     return
   endif
-  simplefinder#Pick({title: 'Buffer symbols', query: request.query, items: items})
+  simplefinder#Pick({title: 'Buffer symbols', query: request.query, items: items,
+    Validate: SymbolFiletypeCurrent})
 enddef
 
 def JumpKindsSnapshot(jump: dict<any>): list<string>
@@ -3032,7 +3050,7 @@ export def OnBufClose(buf: number)
       s_pending_syms, s_pending_hl, s_oversized_notified,
       s_inflight_folds, s_pending_folds, s_loclist_pending, s_picker_pending, s_symbol_request_purpose,
       s_symbol_request_kinds, s_symbol_request_ids, s_full_symbol_cache,
-      s_inflight_scope, s_scope_cache]
+      s_inflight_scope, s_scope_cache, s_languages]
     if has_key(state, buf)
       remove(state, string(buf))
     endif
