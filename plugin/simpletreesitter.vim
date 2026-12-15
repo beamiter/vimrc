@@ -139,8 +139,10 @@ command! -bang TsHlInspect  call simpletreesitter#Inspect(<bang>0)
 command! TsHlStatus         call simpletreesitter#Status()
 command! TsHlSymbols        call simpletreesitter#SymbolsToLoclist()
 command! -nargs=* TsHlPickSymbol call simpletreesitter#PickSymbol(<q-args>)
-command! -count=1 TsHlScopeStart call simpletreesitter#ScopeBoundary(0, <count>)
-command! -count=1 TsHlScopeEnd call simpletreesitter#ScopeBoundary(1, <count>)
+command! -count=1 -nargs=? -complete=customlist,simpletreesitter#ScopeComplete TsHlScopeStart
+  \ call simpletreesitter#ScopeBoundary(0, <count>, <q-args>)
+command! -count=1 -nargs=? -complete=customlist,simpletreesitter#ScopeComplete TsHlScopeEnd
+  \ call simpletreesitter#ScopeBoundary(1, <count>, <q-args>)
 nnoremap <silent> <Plug>(simpletreesitter-scope-start) <Cmd>call simpletreesitter#ScopeBoundary(0, v:count1)<CR>
 nnoremap <silent> <Plug>(simpletreesitter-scope-end) <Cmd>call simpletreesitter#ScopeBoundary(1, v:count1)<CR>
 command! -count=1 TsHlNextSymbol call simpletreesitter#NextSymbol(<count>)

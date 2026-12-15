@@ -38,6 +38,14 @@ function! s:Revision(buf) abort
   return getbufinfo(a:buf)[0].changedtick * 2 + (getbufvar(a:buf, '&endofline') ? 1 : 0)
 endfunction
 
+" First grammar loads can outlast a fixed sleep on a busy CI worker.
+function! s:WaitFor(Ready) abort
+  let started = reltime()
+  while !a:Ready() && reltimefloat(reltime(started)) < 3.0
+    sleep 20m
+  endwhile
+endfunction
+
 function! s:AssertVisual(message) abort
   " Vim reports command-line mode while executing an -es script on some
   " builds, even when gv restored the selection. Interactive/test-terminal
@@ -339,7 +347,7 @@ call setline(1, ['fn incr_one() {', '    let a = 1;', '}'])
 setfiletype rust
 let s:incr = bufnr()
 call simpletreesitter#Enable()
-sleep 300m
+call s:WaitFor({-> !empty(prop_list(1, {'bufnr': s:incr}))})
 call assert_true(len(prop_list(1, {'bufnr': s:incr})) > 0, 'no props before incremental edit')
 call setline(2, '    let renamed_variable = 2;')
 call listener_flush(s:incr)
@@ -383,7 +391,8 @@ call setline(1, ['fn alpha() {}', 'fn beta() {}', 'fn gamma() {}'])
 setfiletype rust
 let s:nav = bufnr()
 call simpletreesitter#Enable()
-sleep 300m
+call s:WaitFor({-> !empty(prop_list(1, {'bufnr': s:nav}))
+      \ && !get(s:State().s_inflight_syms, string(s:nav), 0)})
 
 " A protocol-v4 daemon omits request_id. The additive v5 guard must explicitly
 " preserve that legacy path, leaving revision/op/kind validation in charge.
@@ -531,7 +540,7 @@ call setline(1, ['interface Shape {', '  area(): number;', '}',
 setfiletype typescript
 let s:ts = bufnr()
 call simpletreesitter#Enable()
-sleep 300m
+call s:WaitFor({-> !empty(prop_list(1, {'bufnr': s:ts}))})
 call assert_true(len(prop_list(1, {'bufnr': s:ts})) > 0, 'TypeScript received no text properties')
 call simpletreesitter#OutlineOpen()
 sleep 300m
@@ -855,7 +864,7 @@ call setline(1, ['Prose above the fence.', '', '```rust', 'fn main() { let x = 1
 setfiletype markdown
 let s:inj = bufnr()
 call simpletreesitter#Enable()
-sleep 400m
+call s:WaitFor({-> !empty(prop_list(4, {'bufnr': s:inj}))})
 let s:inj_types = map(prop_list(4, {'bufnr': s:inj}), 'v:val.type')
 call assert_true(index(s:inj_types, 'SimpleTreeSitter_TSKeyword') >= 0,
       \ 'a ```rust fence was not highlighted by the rust grammar: ' . string(s:inj_types))
@@ -873,18 +882,19 @@ call setline(1, ['é', '', '```python', 's = """start', '```', '',
 setfiletype markdown
 let s:fenced = bufnr()
 call simpletreesitter#Enable()
-sleep 400m
 function! s:HasFenceFunction(buf, row) abort
   return !empty(filter(prop_list(a:row, {'bufnr': a:buf}),
         \ 'v:val.type ==# "SimpleTreeSitter_TSFunction" && v:val.col == 5 && v:val.length == 4'))
 endfunction
+call s:WaitFor({-> s:HasFenceFunction(s:fenced, 10)})
 call assert_true(s:HasFenceFunction(s:fenced, 10), 'neighbor fence lost its Python function')
 call assert_equal([], filter(prop_list(7, {'bufnr': s:fenced}),
       \ 'v:val.type ==# "SimpleTreeSitter_TSString"'), 'Python string leaked into prose')
 call append(0, ['新增 😀', ''])
 call listener_flush(s:fenced)
 call simpletreesitter#OnBufEvent(s:fenced)
-sleep 400m
+call s:WaitFor({-> get(s:State().s_sent_revisions, string(s:fenced), -1) == s:Revision(s:fenced)
+      \ && s:HasFenceFunction(s:fenced, 12)})
 call assert_equal(s:Revision(s:fenced),
       \ get(s:State().s_sent_revisions, string(s:fenced), -1), 'fence edit was not acknowledged')
 call assert_true(s:HasFenceFunction(s:fenced, 12), 'resync lost the shifted function')
@@ -943,6 +953,18 @@ call assert_equal(s:Revision(s:to), s:scope.revision,
       \ 'prefetched scope chain is not keyed by the live revision')
 call assert_true(len(s:scope.chain) >= 3, 'scope chain is implausibly short')
 let s:outer = s:scope.chain[-1]
+call assert_equal(['function'], getcompletion('TsHlScopeEnd fu', 'cmdline'))
+TsHlScopeStart function
+call assert_equal([1, 1], getpos('.')[1:2])
+call cursor(2, 9)
+TsHlScopeEnd function
+call assert_equal([4, 1], getpos('.')[1:2])
+call cursor(2, 9)
+2TsHlScopeStart function
+call assert_equal([2, 9], getpos('.')[1:2], 'no second enclosing function')
+TsHlScopeEnd class
+call assert_equal([2, 9], getpos('.')[1:2], 'unmatched scope must not move')
+call assert_equal(s:scope, s:State().s_scope_cache[s:to], 'filtering must not trim the cached chain')
 execute len(s:scope.chain) .. 'TsHlScopeStart'
 call assert_equal([s:outer.lnum, s:outer.col], getpos('.')[1:2])
 call cursor(2, 9)
@@ -1063,6 +1085,21 @@ call assert_equal(s:grow0, [getpos("'<")[1:2], getpos("'>")[1:2]],
 call assert_equal(2, exists(':TsHlSelect'))
 call assert_equal(['function.inner', 'function.outer'],
       \ sort(simpletreesitter#SelectComplete('function', '', 0)))
+
+" Count matching scopes across intervening block and expression nodes.
+call setline(1, ['fn outside() {', '    fn inside() {', '        let 中文 = 1;', '    }', '}'])
+call cursor(3, 13)
+call simpletreesitter#OnBufEvent(s:to)
+call simpletreesitter#OnScroll(s:to)
+call s:WaitFor({-> s:CallPrivate('ScopeCacheValid', [s:to, 3, 13])})
+TsHlScopeEnd
+call assert_equal([3, 16], getpos('.')[1:2], 'jump to first byte of last CJK character')
+call cursor(3, 13)
+2TsHlScopeEnd function
+call assert_equal([5, 1], getpos('.')[1:2], 'second enclosing function')
+call cursor(3, 13)
+TsHlScopeStart function
+call assert_equal([2, 5], getpos('.')[1:2], 'innermost function')
 
 " ---------------------------------------------------------------------------
 " protocol v7: compact spans and suppressed unchanged payloads

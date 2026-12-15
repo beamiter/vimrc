@@ -114,7 +114,7 @@ install -m 0755 target/release/ts-hl-daemon lib/ts-hl-daemon
 | `:TsHlStatus` | 显示 daemon 协议、cache 和解析统计；不会启动 daemon |
 | `:TsHlSymbols` | 当前 buffer 符号送入 location list 并打开 |
 | `:TsHlPickSymbol [query]` | 在 SimpleFinder 中按名称、类别或所属容器筛选和预览当前缓冲区的符号 |
-| `:[count]TsHlScopeStart` / `:[count]TsHlScopeEnd` | 跳到当前语法范围首尾，计数 2 表示外一层。首次解析后可重试 |
+| `:[count]TsHlScopeStart [kind]` / `:[count]TsHlScopeEnd [kind]` | 跳到语法范围首尾。可用 Tab 补全类别，如 `:2TsHlScopeEnd function` 跳到向外数第二个函数末尾。首次解析后可重试 |
 | `:[count]TsHlNextSymbol` / `:[count]TsHlPrevSymbol` | 在结构符号间前后跳转，到头循环 |
 | `:TsHlFoldsToggle` | 切换 Tree-sitter 折叠（`foldexpr` 驱动，可恢复原设置） |
 

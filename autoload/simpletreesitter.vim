@@ -3756,7 +3756,8 @@ def ScheduleScopePrefetch()
 enddef
 
 def ScopeLastPosition(lnum: number, col: number, end_lnum: number, end_col: number): list<number>
-  if lnum <= 0 || end_lnum <= 0 || lnum > line('$')
+  if lnum <= 0 || col <= 0 || end_col <= 0 || lnum > line('$')
+      || end_lnum > line('$') + 1 || (end_lnum > line('$') && end_col != 1)
     return []
   endif
   var last_lnum = end_lnum > line('$') ? line('$') : end_lnum
@@ -3769,10 +3770,28 @@ def ScopeLastPosition(lnum: number, col: number, end_lnum: number, end_col: numb
   if last_col < 1 || last_lnum < lnum || (last_lnum == lnum && last_col < col)
     return []
   endif
-  return [last_lnum, last_col]
+  # The last byte may be inside a multibyte character or a combining mark.
+  # Use the same first byte for cursor jumps and inclusive Visual selections.
+  var text = getline(last_lnum)
+  if last_col > strlen(text)
+    return []
+  endif
+  var first_byte = byteidx(text, charidx(text, last_col - 1)) + 1
+  return first_byte < 1 || (last_lnum == lnum && first_byte < col)
+    ? [] : [last_lnum, first_byte]
 enddef
 
-export def ScopeBoundary(at_end: number, count: number = 1)
+export def ScopeComplete(arg: string, _line: string, _pos: number): list<string>
+  return copy(TEXTOBJECT_SPECS)
+    ->filter((_, spec) => spec =~# '\.outer$' && stridx(spec, arg) == 0)
+    ->map((_, spec) => split(spec, '\.')[0])
+enddef
+
+export def ScopeBoundary(at_end: number, count: number = 1, kind: string = '')
+  if kind !=# '' && index(TEXTOBJECT_SPECS, kind .. '.outer') < 0
+    echo '[SimpleTreesitter] Unknown scope kind: ' .. kind
+    return
+  endif
   var buf = bufnr()
   if !ScopeCacheValid(buf, line('.'), col('.'))
     RequestScopeNow(buf, line('.'), col('.'))
@@ -3780,6 +3799,9 @@ export def ScopeBoundary(at_end: number, count: number = 1)
     return
   endif
   var chain = s_scope_cache[buf].chain
+  if kind !=# ''
+    chain = filter(copy(chain), (_, node) => get(node, 'kind', '') ==# kind)
+  endif
   if count < 1 || count > len(chain)
     return
   endif

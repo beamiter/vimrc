@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 语法范围跳转支持按文本对象类别筛选和 Tab 补全，末尾遇到多字节字符时定位到字符首字节。
 - 新增 `:TsHlScopeStart` 和 `:TsHlScopeEnd`，支持按嵌套层级跳转。
 - `:TsHlPickSymbol [query]` 与 SimpleFinder 联动，复用全量语法树符号缓存。
   可用类别、所属容器和名称筛选。异步等待期间切换窗口或修改源码会取消请求。

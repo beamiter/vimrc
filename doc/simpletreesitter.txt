@@ -132,10 +132,14 @@ Build or update the daemon from the plugin directory: >
                         split or editing cancels a pending picker.
 
                                            *:TsHlScopeStart* *:TsHlScopeEnd*
-:[count]TsHlScopeStart                  *<Plug>(simpletreesitter-scope-start)*
-:[count]TsHlScopeEnd                      *<Plug>(simpletreesitter-scope-end)*
+:[count]TsHlScopeStart [kind]           *<Plug>(simpletreesitter-scope-start)*
+:[count]TsHlScopeEnd [kind]               *<Plug>(simpletreesitter-scope-end)*
         Jump to the first or last character of the enclosing syntax scope.
-        Count 1 uses the innermost scope, 2 its parent, and so on. A cold
+        Count 1 uses the innermost scope, 2 its parent, and so on. Specify
+        function, class, parameter, block, call, comment, conditional or loop
+        to count only matching scopes. For example, :2TsHlScopeEnd function
+        jumps to the end of the second enclosing function. No matching
+        scope leaves the cursor in place. Use Tab to complete a kind. A cold
         cache requests parsing without moving. Repeat after it is ready.
 
                                                 *:TsHlNextSymbol*
