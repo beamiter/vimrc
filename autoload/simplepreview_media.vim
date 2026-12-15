@@ -52,7 +52,7 @@ export def Preview(media_kind: string, path: string = '')
     endif
     name = node.path
   elseif empty(name)
-    if &buftype != '' || empty(bufname())
+    if &buftype != '' || empty(bufname()) || bufname() =~# '^\a[[:alnum:]+.-]*://'
       throw 'SimplePreview: choose a saved local media file'
     endif
     name = expand('%:p')
@@ -61,30 +61,37 @@ export def Preview(media_kind: string, path: string = '')
     throw 'SimplePreview: only local media paths without newlines are accepted'
   endif
   name = resolve(fnamemodify(name, ':p'))
+  if name =~# '[\r\n]'
+    throw 'SimplePreview: only local media paths without newlines are accepted'
+  endif
   if getftype(name) != 'file' || !filereadable(name)
     throw 'SimplePreview: media must be a readable regular file'
   endif
   var ext = tolower(fnamemodify(name, ':e'))
   var formats = ''
-  if media_kind == 'image' && index(['png', 'jpg', 'jpeg', 'webp', 'bmp'], ext) >= 0
+  var selected = ''
+  if index(['png', 'jpg', 'jpeg', 'webp', 'bmp'], ext) >= 0
+    selected = 'image'
     formats = 'png_pipe,jpeg_pipe,webp_pipe,bmp_pipe'
-  elseif media_kind == 'video' && index(['mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi'], ext) >= 0
+  elseif index(['mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi'], ext) >= 0
+    selected = 'video'
     formats = 'mov,matroska,webm,avi'
-  else
+  endif
+  if empty(selected) || (media_kind !=# 'auto' && media_kind !=# selected)
     throw 'SimplePreview: unsupported media extension (playlists and SVG are not supported)'
   endif
   # No shell, URL handler, player configuration, playlist or network protocol.
   # Demuxer allowlist also rejects a playlist renamed to a permitted extension.
   var argv = ['ffplay', '-hide_banner', '-loglevel', 'error',
     '-protocol_whitelist', 'file', '-format_whitelist', formats,
-    '-window_title', 'SimplePreview ' .. media_kind]
-  if media_kind == 'video'
+    '-window_title', 'SimplePreview ' .. selected]
+  if selected == 'video'
     add(argv, '-autoexit')
   endif
   # Absolute filename is an argv value, never parsed as an option or expression.
   argv += ['-i', name]
   target = name
-  kind = media_kind
+  kind = selected
   code = -1
   last_output = ''
   generation += 1

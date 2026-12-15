@@ -48,7 +48,10 @@ class SupervisorTests(unittest.TestCase):
 pid = os.fork()
 if pid == 0:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    open({str(pidfile)!r}, 'w').write(str(os.getpid()))
+    # The parent's readiness signal depends on existence. Publish a complete PID.
+    with open({str(pidfile)!r} + '.tmp', 'w') as f:
+        f.write(str(os.getpid()))
+    os.replace({str(pidfile)!r} + '.tmp', {str(pidfile)!r})
     while True: time.sleep(.01)
 while not os.path.exists({str(pidfile)!r}): time.sleep(.01)
 print('ready', flush=True)
@@ -128,7 +131,9 @@ server.serve_forever()
             worker.write_text("""import os, signal, time
 if os.fork() == 0:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    open('child.pid', 'w').write(str(os.getpid()))
+    with open('child.pid.tmp', 'w') as f:
+        f.write(str(os.getpid()))
+    os.replace('child.pid.tmp', 'child.pid')
     while True: time.sleep(.01)
 time.sleep(60)
 """)

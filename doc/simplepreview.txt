@@ -99,6 +99,10 @@ CURSOR CANVASES                                     *simplepreview-canvas*
 
 MEDIA                                               *simplepreview-media*
 
+:SimplePreviewMedia [literal path]                   *:SimplePreviewMedia*
+    Choose image or video from the resolved file extension. The two commands
+    below additionally require a matching media type.
+
 :SimplePreviewImage [literal path]                   *:SimplePreviewImage*
 :SimplePreviewVideo [literal path]                   *:SimplePreviewVideo*
     Explicit external ffplay window, NOT inline terminal/Vim playback. Default

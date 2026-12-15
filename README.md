@@ -188,12 +188,15 @@ These are not a React/Vite end-to-end or macOS verification claim.
 ## Images and videos (external window)
 
 ```vim
+:SimplePreviewMedia
 :SimplePreviewImage
 :SimplePreviewVideo /home/me/Videos/clip.mp4
 :SimplePreviewMediaStatus
 :SimplePreviewMediaStop
 ```
 
+`:SimplePreviewMedia` chooses image or video from the resolved file extension.
+Use `:SimplePreviewImage` or `:SimplePreviewVideo` to require a particular kind.
 These explicit commands launch **ffplay in a separate graphical window**, not a
 Vim split or terminal-native image/video renderer. No media is launched on file
 open/save. Without a path they use the selected file in SimpleTree or the

@@ -62,6 +62,21 @@ try
   assert_equal(file, simplepreview_media#Status().path)
   SimplePreviewMediaStop
   WaitExit()
+  Throws('call simplepreview_media#Preview("video", ' .. string(file) .. ')', 'unsupported media')
+  var multiline = Temp .. "/two\nlines.png"
+  writefile(['stub'], multiline)
+  system('ln -s ' .. shellescape(multiline) .. ' ' .. shellescape(Temp .. '/alias.png'))
+  Throws('call simplepreview_media#Preview("auto", ' .. string(Temp .. '/alias.png') .. ')', 'without newlines')
+  new
+  file remote:///other/test.png
+  Throws('SimplePreviewMedia', 'choose a saved local')
+  close
+  var alias = Temp .. '/film.mkv'
+  system('ln -s ' .. shellescape(file) .. ' ' .. shellescape(alias))
+  execute 'SimplePreviewMedia ' .. alias
+  assert_equal('image', simplepreview_media#Status().kind, 'use the resolved file type')
+  SimplePreviewMediaStop
+  WaitExit()
   mkdir(Temp .. '/autoload')
   var stub = Temp .. '/autoload/simpletree.vim'
   writefile(['function! simpletree#ExternalSelectedNode()', '  return g:node', 'endfunction'], stub)
@@ -75,11 +90,24 @@ try
   assert_equal(file, simplepreview_media#Status().path)
   SimplePreviewMediaStop
   WaitExit()
+  SimplePreviewMedia
+  assert_equal(file, simplepreview_media#Status().path)
+  assert_equal('image', simplepreview_media#Status().kind)
+  SimplePreviewMediaStop
+  WaitExit()
+  var movie = Temp .. '/clip.MP4'
+  writefile(['stub video'], movie)
+  execute 'SimplePreviewMedia ' .. movie
+  assert_equal(movie, simplepreview_media#Status().path, 'literal argument overrides the tree')
+  assert_equal('video', simplepreview_media#Status().kind)
+  SimplePreviewMediaStop
+  WaitExit()
   close
   for ext in ['m3u', 'svg', 'desktop', 'txt']
     var rejected = Temp .. '/bad.' .. ext
     writefile(['bad'], rejected)
     Throws('call simplepreview_media#Preview("image", ' .. string(rejected) .. ')', 'unsupported media')
+    Throws('call simplepreview_media#Preview("auto", ' .. string(rejected) .. ')', 'unsupported media')
   endfor
   writefile(['stub video'], Temp .. '/clip.mp4')
   execute 'edit ' .. fnameescape(Temp .. '/clip.mp4')
