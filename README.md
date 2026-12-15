@@ -285,6 +285,7 @@ its own semantics whether it is `<silent>`, `<buffer>`, `<Cmd>` or `<Plug>`.
 | `:SimpleWhichKeyToggle` | hints on/off |
 | `:SimpleWhichKeyHealth` | which prefixes are hooked, what they hold, what they wait |
 | `:SimpleWhichKeyConflicts` | which mappings wait for a longer one, and which descriptions name nothing |
+| `:SimpleWhichKeyOverrides [mode]` | inspect buffer-local mappings that take precedence over global mappings on the same keys |
 
 Try `:SimpleWhichKeySearch git hunk`. Search by key, description or action.
 The preview shows the mapping, its target and the file where it was defined.
@@ -322,13 +323,20 @@ configuring, because a popup cannot be searched:
 <C-W>v        split-vertical    builtin
 ```
 
-`:SimpleWhichKeyConflicts` answers three questions nothing else in the
-ecosystem answers for Vim, because the plugin already walks the whole mapping
-tree: which of your mappings cannot dispatch until `'timeoutlen'` has passed
-because a longer mapping continues them (the usual reason a key feels slow),
-which descriptions you registered point at keys that do not exist, and which
-hooked prefixes list nothing. `simplewhichkey#Conflicts()` and
-`simplewhichkey#Orphans()` return the same data structurally.
+`:SimpleWhichKeyConflicts` reports ambiguous prefixes, buffer-local overrides,
+unused descriptions and empty hooked prefixes.
+
+If a shortcut changes in one filetype, run `:SimpleWhichKeyOverrides` in that
+buffer. Normal mode is the default. Pass `x`, `o`, `i` or `c` for Visual,
+operator-pending, Insert or command-line mappings. With SimpleFinder, search
+either definition by key, path or right-hand side. Enter opens the active
+definition in a split and Ctrl-V opens the hidden global definition. Without
+SimpleFinder the command prints keys and source locations. Neither path runs
+a mapping. Vim retains only the current definition in each scope, so a mapping
+replaced by another in the same scope cannot be recovered.
+
+For scripts, use `simplewhichkey#Conflicts()`, `simplewhichkey#Overrides()`
+and `simplewhichkey#Orphans()`.
 
 ## Highlight groups
 

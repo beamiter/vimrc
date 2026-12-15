@@ -527,10 +527,25 @@ keeps its own semantics whether it is <silent>, <buffer>, <Cmd> or <Plug>.
                             (|simplewhichkey#DescribePlug()|).  Ends with a
                             one line summary of |:SimpleWhichKeyConflicts|.
 
-                                                     *:SimpleWhichKeyConflicts*
-:SimpleWhichKeyConflicts    Three questions the plugin can answer because it
-                            already walks the whole mapping tree:
+                                                    *:SimpleWhichKeyOverrides*
+                                            *<Plug>(simplewhichkey-overrides)*
+:SimpleWhichKeyOverrides [mode]
+        Find current-buffer mappings that hide global mappings on the
+        same keys. The default mode is n. Other choices are x, o, i and c.
+        With SimpleFinder, search both definitions by keys, source path or
+        right-hand side. Press Enter for the local source in a split or
+        CTRL-V for the global source in a vertical split. Without Finder,
+        the command prints the keys and locations. It never replays a
+        mapping. An interactive definition may have no source file.
 
+        Only bindings still present in |maplist()| can be inspected.
+        Changing a global mapping twice does not preserve the older value.
+
+                                                     *:SimpleWhichKeyConflicts*
+:SimpleWhichKeyConflicts    Report the following for each hooked mode.
+
+                            - which buffer mappings hide global bindings
+                              (see |:SimpleWhichKeyOverrides|).
                             - which mappings cannot dispatch until
                               'timeoutlen' has passed, because a longer
                               mapping continues them.  This is the usual
@@ -603,11 +618,17 @@ simplewhichkey#Conflicts([{mode}])                *simplewhichkey#Conflicts()*
         the short one, as |keytrans()| labels.  The short one waits a full
         'timeoutlen' before Vim can dispatch it.
 
+simplewhichkey#Overrides([{mode}])                *simplewhichkey#Overrides()*
+        Return a list of {keys, mode, local, global} dictionaries for the
+        current buffer. The keys field uses |keytrans()| notation. The
+        last two fields are |maplist()| entries. Own prefix hooks and
+        abbreviations are excluded. The default mode is n.
+
 simplewhichkey#Orphans([{mode}])                    *simplewhichkey#Orphans()*
         The labels of registered descriptions that name a sequence nothing is
         mapped to and no built-in provides.
 
-        Both back |:SimpleWhichKeyConflicts| and return data, so a
+        The three functions back |:SimpleWhichKeyConflicts|, so a
         configuration can be checked from a script.
 
 ==============================================================================

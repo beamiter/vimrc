@@ -141,6 +141,12 @@ CTRL-Q 可导出位置到 quickfix，CTRL-L 可导出到当前窗口的位置列
 ==============================================================================
 快捷键与检查                                   *simplewhichkey-workbench-setup*
 
+同一个快捷键只在某种文件里变了行为，可在该文件执行
+|:SimpleWhichKeyOverrides|。默认检查普通模式，加 x 检查可视模式。
+在 SimpleFinder 中搜索按键、路径或映射内容，回车打开当前局部定义，
+Ctrl-V 打开被遮蔽的全局定义。两个操作都会分屏保留原文，不执行映射。
+同一作用域中已被改写的历史定义无法从 Vim 当前映射表还原。
+
 可选映射。先用 :verbose nmap 检查自己的按键，按需复制到 vimrc。 >
     nmap <silent> <leader>pa <Plug>(simplewhichkey-search)
     xmap <silent> <leader>pa <Plug>(simplewhichkey-search)

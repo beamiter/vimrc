@@ -209,15 +209,16 @@ def ModeMatches(entry_mode: string, mode: string): bool
   if entry_mode ==# ' '
     return mode ==# 'n' || mode ==# 'x' || mode ==# 'o' || mode ==# 'v'
   endif
-  if entry_mode ==# 'v'
-    return mode ==# 'x' || mode ==# 'v' || mode ==# 's'
-  endif
   # ':map!' covers Insert and command-line mode at once, the same way a space
   # covers the three Normal-side modes.
   if entry_mode ==# '!'
     return mode ==# 'i' || mode ==# 'c'
   endif
-  return entry_mode ==# mode
+  # Removing one mode from :map can leave "ov", "nv", "nos", etc.
+  # Those slots are still occupied. Replacing one with a hook would destroy
+  # the user's mapping when that hook is subsequently removed.
+  return !empty(mode) && (stridx(entry_mode, mode) >= 0
+    || ((mode ==# 'x' || mode ==# 's') && stridx(entry_mode, 'v') >= 0))
 enddef
 
 # The raw form of a mapping's left hand side that continues 'sequence', if any.
@@ -838,7 +839,7 @@ enddef
 # Find the exact global mapping even when a buffer-local mapping shadows it in
 # maparg(). Install/remove decisions are about the global slot and must never
 # overwrite a hidden user mapping or fail to remove a hidden plugin hook.
-def GlobalMapping(lhs: string, mode: string): dict<any>
+def IndexGlobals()
   if !globals_ready
     for entry in Mappings()
       iterations += 1
@@ -861,6 +862,10 @@ def GlobalMapping(lhs: string, mode: string): dict<any>
     endfor
     globals_ready = true
   endif
+enddef
+
+def GlobalMapping(lhs: string, mode: string): dict<any>
+  IndexGlobals()
   var wanted = mode .. simplewhichkey#keys#Termcodes(lhs)
   var entry = get(global_index, wanted, {})
   if !empty(entry)
@@ -1641,6 +1646,99 @@ def UserMappings(mode: string): list<string>
   return sort(keys(seen))
 enddef
 
+# Exact local/global collisions are different from ambiguous prefixes.
+# A single snapshot also catches globals that maparg() cannot see. Prefer
+# Vim's alternate encoding (<Tab> for <C-I>) and emit one row per binding.
+export def Overrides(mode: string = 'n'): list<dict<any>>
+  if index(['n', 'x', 'o', 'i', 'c'], mode) < 0
+    return []
+  endif
+  OpenSnapshot()
+  defer CloseSnapshot()
+  IndexGlobals()
+  var pairs: dict<dict<any>> = {}
+  for entry in Mappings()
+    iterations += 1
+    if !entry.buffer || entry.abbr || !ModeMatches(entry.mode, mode) || entry.rhs =~# HOOK_MARKER
+      continue
+    endif
+    var raw = MatchingLhs(entry, '')
+    var hidden = get(global_index, mode .. raw, {})
+    if empty(raw) || empty(hidden) || hidden.rhs =~# HOOK_MARKER
+      continue
+    endif
+    pairs[raw] = {keys: simplewhichkey#keys#Label(raw), mode: mode,
+      local: copy(entry), global: copy(hidden)}
+  endfor
+  return mapnew(sort(keys(pairs)), (_, raw) => pairs[raw])
+enddef
+
+def Definition(binding: dict<any>, scripts: dict<string>): dict<any>
+  var path = get(scripts, binding.sid, '')
+  var lnum = get(binding, 'lnum', 0)
+  return {path: path, lnum: lnum, label: path !=# '' && lnum > 0
+    ? path .. ':' .. lnum : '(source unavailable)'}
+enddef
+
+def OpenOverride(row: dict<any>, openmode: string)
+  var source = openmode ==# 'vsplit' ? row.hidden : row.active
+  if source.lnum < 1 || empty(source.path) || !filereadable(source.path)
+    Notify('this mapping has no readable source file')
+    return
+  endif
+  # Always use a new window, even with 'nohidden' and unsaved edits.
+  if index(['edit', 'split', 'vsplit', 'tabedit'], openmode) >= 0
+    execute (openmode ==# 'edit' ? 'split' : openmode) .. ' ' .. fnameescape(source.path)
+    cursor(source.lnum, 1)
+    normal! zv
+  endif
+enddef
+
+export def CompleteOverrideMode(lead: string, _: string, _2: number): list<string>
+  return filter(['n', 'x', 'o', 'i', 'c'], (_, mode) => stridx(mode, lead) == 0)
+enddef
+
+export def ShowOverrides(argument: string)
+  var mode = empty(argument) ? 'n' : argument
+  if index(['n', 'x', 'o', 'i', 'c'], mode) < 0
+    Notify('unknown mode: ' .. mode .. ' (use n, x, o, i or c)')
+    return
+  endif
+  var pairs = Overrides(mode)
+  if empty(pairs)
+    echo '[SimpleWhichKey] no buffer overrides in mode ' .. mode
+    return
+  endif
+  var scripts: dict<string> = {}
+  for script in getscriptinfo()
+    scripts[script.sid] = script.name
+  endfor
+  var finder = exists(':SimpleFinderFiles') == 2 || exists('*simplefinder#Pick')
+  var rows: list<dict<any>> = []
+  var report = ['[SimpleWhichKey] buffer overrides in mode ' .. mode]
+  for pair in pairs
+    var local_source = Definition(pair.local, scripts)
+    var hidden = Definition(pair.global, scripts)
+    var display = pair.keys .. '  ' .. local_source.label .. '  overrides  ' .. hidden.label
+    if !finder
+      add(report, display)
+      continue
+    endif
+    # Keep RHS text out of the message history. It is only preview/search
+    # data and can contain commands, control characters or expressions.
+    var preview = [pair.keys .. '  (' .. mode .. ')', '', 'Buffer  ' .. local_source.label,
+      strtrans(pair.local.rhs), '', 'Global  ' .. hidden.label, strtrans(pair.global.rhs)]
+    add(rows, {display: display, search: join(preview, ' '), preview_lines: preview,
+      preview_title: 'Mapping definitions', active: local_source, hidden: hidden})
+  endfor
+  if !finder
+    echo join(report, "\n")
+    return
+  endif
+  simplefinder#Pick({title: 'Buffer overrides (' .. mode .. ')', key: 'search', items: rows,
+    hint: '⏎ buffer source  ^v global source  ^f filter  ^e preview  esc', Accept: OpenOverride})
+enddef
+
 def SameMapping(entry: dict<any>, layer: string): bool
   var current = maparg(entry.lhs, layer, false, true)
   if empty(current)
@@ -1854,24 +1952,31 @@ export def Conflicts(mode: string = 'n'): list<dict<string>>
   return out
 enddef
 
+# The first sorted key that is at least the requested sequence is either an
+# exact match, a continuation, or already past every possible continuation.
+def Covers(known: list<string>, sequence: string): bool
+  var lo = 0
+  var hi = len(known)
+  while lo < hi
+    var mid = (lo + hi) / 2
+    if known[mid] <# sequence
+      lo = mid + 1
+    else
+      hi = mid
+    endif
+  endwhile
+  return lo < len(known) && stridx(known[lo], sequence) == 0
+enddef
+
 # Registered descriptions that name a sequence nothing provides.  A description
 # for a key that does not exist is silently ignored everywhere else, so a typo
 # in Describe() has no other symptom than the name never appearing.
 export def Orphans(mode: string = 'n'): list<string>
-  var known = UserMappings(mode) + keys(simplewhichkey#builtin#Table(mode))
+  var known = sort(UserMappings(mode) + keys(simplewhichkey#builtin#Table(mode)))
   var out: list<string> = []
   for registry in [get(descriptions, mode, {}), get(group_names, mode, {})]
     for sequence in keys(registry)
-      var covered = false
-      for raw in known
-        # A group name describes a prefix rather than a sequence of its own, so
-        # anything continuing it counts as coverage.
-        if raw ==# sequence || simplewhichkey#keys#StartsWith(raw, sequence)
-          covered = true
-          break
-        endif
-      endfor
-      if !covered
+      if !Covers(known, sequence)
         add(out, simplewhichkey#keys#Label(sequence))
       endif
     endfor
@@ -1901,6 +2006,10 @@ export def Report()
     endif
     for pair in conflicts
       add(lines, printf('    %-16s waits for %s', pair.short, pair.long))
+    endfor
+    for pair in Overrides(mode)
+      add(lines, printf('    %-16s buffer overrides global (:SimpleWhichKeyOverrides %s)',
+        pair.keys, mode))
     endfor
     for label in Orphans(mode)
       add(lines, printf('    %-16s described, but nothing is mapped there',
