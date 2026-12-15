@@ -4218,7 +4218,11 @@ def SendToList(location: bool)
   endif
   PanelClose()
   if exists('#User#SimpleResultsChanged')
-    silent! doautocmd <nomodeline> User SimpleResultsChanged
+    try
+      silent doautocmd <nomodeline> User SimpleResultsChanged
+    catch
+      # The list is already published. A failing listener must not abort the export.
+    endtry
   endif
   if location
     lopen

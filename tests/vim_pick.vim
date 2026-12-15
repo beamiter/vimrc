@@ -220,6 +220,7 @@ call assert_equal(4, line('.'), 'choosing a quickfix row jumps to it')
 
 let g:result_events = 0
 autocmd User SimpleResultsChanged let g:result_events += 1
+autocmd User SimpleResultsChanged throw 'broken result observer'
 call setqflist([], ' ', {'title': 'diagnostics', 'items': [
       \ {'bufnr': s:bufnr, 'lnum': 2, 'col': 1, 'end_lnum': 2, 'end_col': 4,
       \ 'text': '  test warning  ', 'type': 'W', 'nr': 37, 'module': 'tests',
@@ -229,7 +230,12 @@ let s:diagnosis = getqflist()[0]
 call setqflist([], ' ', {'title': 'later list', 'items': []})
 silent colder
 SimpleFinderQuickfix
-call feedkeys("warning\<C-q>", 'xt')
+try
+  call feedkeys("warning\<C-q>", 'xt')
+catch
+  call assert_report('observer escaped quickfix export: ' .. v:exception)
+endtry
+call assert_equal('quickfix', &buftype, 'observer exception suppressed copen')
 call assert_equal([s:diagnosis], getqflist(), 'round-trip metadata and whitespace')
 call assert_equal(1, g:result_events)
 cclose
