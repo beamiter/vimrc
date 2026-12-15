@@ -996,7 +996,21 @@ assert_match('<Space>ff\s\+files\s\+map', listed)
 assert_match('<Space>f\s\++file\s\+map', listed)
 bwipe!
 
+setqflist([], ' ', {title: 'older', items: [{text: 'older'}]})
+setqflist([], ' ', {title: 'newer', items: [{text: 'newer'}]})
+var preserved = getqflist({id: 0}).id
+silent colder
+g:whichkey_publications = 0
+augroup WhichKeyResultsTest
+  autocmd!
+  autocmd User SimpleResultsChanged g:whichkey_publications += 1
+augroup END
 SimpleWhichKeyList!
+augroup WhichKeyResultsTest
+  autocmd!
+augroup END
+assert_equal(1, g:whichkey_publications)
+assert_equal('newer', getqflist({id: preserved, title: 0}).title)
 assert_equal('SimpleWhichKey n', getqflist({title: 1}).title)
 assert_true(!empty(filter(getqflist(), (_, item) => item.text =~# '<Space>ff')),
   'the quickfix form must carry the same rows')

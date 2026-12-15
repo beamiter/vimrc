@@ -509,7 +509,9 @@ keeps its own semantics whether it is <silent>, <buffer>, <Cmd> or <Plug>.
                             search with "/".
 
 :SimpleWhichKeyList! [mode] The same rows in the |quickfix| list, so |:cfilter|
-                            and friends compose with it.
+                            and friends compose with it. Appends at the end
+                            of the stack even after |:colder|, then opens the
+                            list and fires User SimpleResultsChanged.
 
                             Depth is bounded by |g:simplewhichkey_list_depth|.
                             |g:simplewhichkey_ignore| applies here exactly as

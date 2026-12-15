@@ -1568,13 +1568,21 @@ export def List(mode_argument: string, to_quickfix: bool)
     return
   endif
   if to_quickfix
-    setqflist([], ' ', {
+    # Append at the end even when the user is inspecting an older list.
+    if setqflist([], ' ', {
+      nr: '$',
       title: 'SimpleWhichKey ' .. mode,
       items: mapnew(rows, (_, row) => ({
         text: printf("%s\t%s", row.keys, row.desc),
       })),
-    })
+    }) != 0
+      Notify('could not publish the key tree to quickfix')
+      return
+    endif
     copen
+    if exists('#User#SimpleResultsChanged')
+      silent! doautocmd <nomodeline> User SimpleResultsChanged
+    endif
     return
   endif
   var key_width = 0
