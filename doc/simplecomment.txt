@@ -6,6 +6,21 @@ that language's markers instead.
 
                                                 *:SimpleCommentToggle*
 :SimpleCommentToggle     Toggle the current line or supplied range.
+                                                *:SimpleCommentAdd*
+:[range]SimpleCommentAdd[!]
+        Comment only lines missing their markers. Skip blank lines and
+        preserve indentation. The default range is the current line.
+                                                *:SimpleCommentRemove*
+:[range]SimpleCommentRemove[!]
+        Remove all recognized comment layers from each line. Use
+        |:SimpleCommentToggle| on a commented block to peel off one layer.
+
+        For either command, ! targets only active SimpleMulti lines and
+        cannot be combined with a range. One undo restores all changes.
+        Repeating the same action on unchanged text creates no undo entry.
+        Map <Plug>(simplecomment-add) and <Plug>(simplecomment-remove)
+        in Normal or Visual mode for the current line or visual range.
+
                                                 *:SimpleCommentSelections*
 :SimpleCommentSelections Toggle the unique lines selected in SimpleMulti.
                          Each contiguous block has its own syntax context.

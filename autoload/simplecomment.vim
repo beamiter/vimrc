@@ -426,7 +426,46 @@ def RangeRegion(start: number, lines: list<string>, fallback: dict<string>): dic
   return RegionFor(language, fallback)
 enddef
 
-def ToggleBlocks(blocks: list<list<number>>, count: number)
+# A foreign region may also carry the buffer's markers. Commenting a
+# Markdown fence can hide the evidence that the fence was there.
+def AllCommented(plan: list<dict<any>>, fallback: dict<string>): bool
+  for block in plan
+    var region: dict<string> = block.region
+    for text in block.lines
+      if text !~# BLANK && !IsCommented(text, region)
+          && (region is fallback || !IsCommented(text, fallback))
+        return false
+      endif
+    endfor
+  endfor
+  return true
+enddef
+
+# Explicit actions decide per line. Unlike a toggle, adding twice cannot
+# double a marker and removing never comments a plain line.
+def SetComment(text: string, region: dict<string>, fallback: dict<string>, add: bool): string
+  var body = text
+  while body !~# BLANK
+    var markers = region
+    if !IsCommented(body, markers)
+      if region is fallback || !IsCommented(body, fallback)
+        return add ? CommentLine(text, region) : body
+      endif
+      markers = fallback
+    endif
+    if add
+      return text
+    endif
+    var inner = UncommentLine(body, markers)
+    if inner ==# body
+      break
+    endif
+    body = inner
+  endwhile
+  return body
+enddef
+
+def ChangeBlocks(blocks: list<list<number>>, count: number, action: string)
   if !&l:modifiable || &l:readonly
     Warn('current buffer is not writable')
     return
@@ -453,51 +492,24 @@ def ToggleBlocks(blocks: list<list<number>>, count: number)
       add(plan, {start: start, lines: lines, region: region})
     endfor
 
-    # Uncomment only when every non-blank line is already commented, and stop
-    # at the first line that is not: that is the common case when commenting,
-    # and the old code filtered the range twice from end to end before it could
-    # tell.
-    #
-    # A line wearing the buffer's own markers counts as commented too, even
-    # when the range was detected as a foreign region.  Commenting a Markdown
-    # closing fence destroys the fence, so `<!-- ``` -->` comes back detected
-    # as part of the block above it, and testing it against Rust's markers
-    # alone would have commented it a second time instead of taking the first
-    # comment off.
-    var remove = true
-    var content = false
-    for block in plan
-      var region: dict<string> = block.region
-      for text in block.lines
-        if text !~# BLANK
-          content = true
-          if !IsCommented(text, region)
-              && (region is fallback || !IsCommented(text, fallback))
-            remove = false
-            break
-          endif
-        endif
-      endfor
-      if !remove
-        break
-      endif
-    endfor
-    if !content
-      return
-    endif
-
+    var remove = action ==# 'toggle' && AllCommented(plan, fallback)
     var joined = false
     for block in plan
       var region: dict<string> = block.region
       var lines: list<string> = block.lines
       var changed: list<string>
-      if !remove
+      if action !=# 'toggle'
+        changed = mapnew(lines, (_, value) => SetComment(value, region, fallback, action ==# 'add'))
+      elseif !remove
         changed = mapnew(lines, (_, value) => CommentLine(value, region))
       elseif region is fallback
         changed = mapnew(lines, (_, value) => UncommentLine(value, fallback))
       else
         changed = mapnew(lines, (_, value) =>
           UncommentLine(value, IsCommented(value, region) ? region : fallback))
+      endif
+      if changed ==# lines
+        continue
       endif
       if joined
         undojoin
@@ -511,14 +523,33 @@ def ToggleBlocks(blocks: list<list<number>>, count: number)
 enddef
 
 export def Toggle(first: number, last: number)
-  var start = max([1, first])
+  Change(max([1, first]), last, 'toggle')
+enddef
+
+export def Change(first: number, last: number, action: string, multi: bool = false)
+  if index(['toggle', 'add', 'remove'], action) < 0
+    return
+  endif
+  if multi
+    if first != 0
+      Warn('choose either an explicit range or SimpleMulti selections')
+      return
+    endif
+    ChangeSelections(action)
+    return
+  endif
+  var start = first == 0 ? last : max([1, first])
   var finish = min([line('$'), last])
   if finish >= start
-    ToggleBlocks([[start, finish]], finish - start + 1)
+    ChangeBlocks([[start, finish]], finish - start + 1, action)
   endif
 enddef
 
 export def ToggleSelections()
+  ChangeSelections('toggle')
+enddef
+
+def ChangeSelections(action: string)
   if !exists('*simplemulti#SelectionLines')
     Warn('SimpleMulti with SelectionLines() is required')
     return
@@ -541,7 +572,7 @@ export def ToggleSelections()
       add(blocks, [lnum, lnum])
     endif
   endfor
-  ToggleBlocks(blocks, len(rows))
+  ChangeBlocks(blocks, len(rows), action)
   if exists('*simplemulti#Invalidate')
     simplemulti#Invalidate()
   endif

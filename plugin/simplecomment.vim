@@ -23,10 +23,16 @@ def DefaultMappings(): bool
 enddef
 
 command! -range SimpleCommentToggle simplecomment#Toggle(<line1>, <line2>)
+command! -range -bang SimpleCommentAdd simplecomment#Change(<range> > 0 ? <line1> : 0, <line2>, 'add', '<bang>' ==# '!')
+command! -range -bang SimpleCommentRemove simplecomment#Change(<range> > 0 ? <line1> : 0, <line2>, 'remove', '<bang>' ==# '!')
 command! SimpleCommentSelections simplecomment#ToggleSelections()
 command! SimpleCommentHealth simplecomment#Health()
 
 nnoremap <silent> <Plug>(simplecomment-toggle-line) <ScriptCmd>simplecomment#Toggle(line('.'), line('.'))<CR>
+nnoremap <silent> <Plug>(simplecomment-add) <Cmd>SimpleCommentAdd<CR>
+nnoremap <silent> <Plug>(simplecomment-remove) <Cmd>SimpleCommentRemove<CR>
+xnoremap <silent> <Plug>(simplecomment-add) <Esc><ScriptCmd>simplecomment#Change(line("'<"), line("'>"), 'add')<CR>
+xnoremap <silent> <Plug>(simplecomment-remove) <Esc><ScriptCmd>simplecomment#Change(line("'<"), line("'>"), 'remove')<CR>
 nnoremap <silent> <Plug>(simplecomment-selections) <ScriptCmd>simplecomment#ToggleSelections()<CR>
 nnoremap <silent> <Plug>(simplecomment-operator) <ScriptCmd>simplecomment#Operator()<CR>
 # <ScriptCmd> deliberately preserves Visual mode, so '< and '> still name the

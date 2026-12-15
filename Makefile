@@ -34,3 +34,4 @@ operator-context:
 .PHONY: block
 block:
 	vim -N -u NONE -n -i NONE -es -S tests/block.vim
+	vim -N -u NONE -n -i NONE -es -S tests/explicit.vim

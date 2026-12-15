@@ -5,6 +5,14 @@ A small Vim9 comment operator driven by the buffer-local `commentstring`.
 ## Commands and mappings
 
 - `:SimpleCommentToggle` toggles a line or range.
+- `:3,12SimpleCommentAdd` comments only the bare lines in a mixed range.
+  `:3,12SimpleCommentRemove` strips all recognized comment layers on those
+  lines. Both preserve indentation and skip blank lines. Repeat either
+  command without adding a second marker or creating an empty undo step.
+  Omit the range for the current line, or use `:SimpleCommentAdd!` and
+  `:SimpleCommentRemove!` for active SimpleMulti lines. The optional
+  `<Plug>(simplecomment-add)` and `<Plug>(simplecomment-remove)` mappings
+  work in Normal and Visual mode.
 - `:SimpleCommentSelections` toggles only the lines selected by SimpleMulti.
   Multiple hits on a line count once. Each contiguous group uses its own
   syntax context. All groups share one undo step. The optional mapping target

@@ -53,6 +53,25 @@ try
   SimpleCommentSelections
   call assert_equal(s:original, getline(1, '$'), 'mixed-language toggle is reversible')
   call s:Select(s:points)
+  let &l:undolevels = &l:undolevels
+  3,4SimpleCommentAdd!
+  call assert_equal(s:original, getline(1, '$'), 'ambiguous range rejected')
+  SimpleCommentAdd!
+  call assert_equal('    // let x = 1;', getline(3))
+  call assert_equal('    /* .b { color: red; } */', getline(7))
+  call s:Select(s:points)
+  let s:tick = b:changedtick
+  SimpleCommentAdd!
+  call assert_equal(s:tick, b:changedtick)
+  let &l:undolevels = &l:undolevels
+  SimpleCommentRemove!
+  call assert_equal(s:original, getline(1, '$'))
+  undo
+  call assert_equal('    // let x = 1;', getline(3))
+  call assert_equal('    /* .b { color: red; } */', getline(7))
+  undo
+  call assert_equal(s:original, getline(1, '$'), 'all disjoint blocks share one undo')
+  call s:Select(s:points)
   setlocal readonly
   SimpleCommentSelections
   setlocal noreadonly
