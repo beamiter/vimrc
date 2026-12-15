@@ -205,7 +205,7 @@ const s_foldexpr = 'simpletreesitter#FoldExpr(v:lnum)'
 # winid -> {method: string, expr: string} 应用折叠前的窗口设置
 var s_fold_windows: dict<dict<string>> = {}
 # =============== 符号 location list 请求 ===============
-var s_loclist_pending: dict<bool> = {}
+var s_loclist_pending: dict<dict<any>> = {}
 var s_picker_pending: dict<dict<any>> = {}
 # 当前 symbols 请求的用途：partial 只覆盖视口，full 服务列表、搜索和导航。
 var s_symbol_request_purpose: dict<string> = {}
@@ -1957,24 +1957,24 @@ enddef
 
 # =============== 全量符号请求 ===============
 def AllKindsPending(buf: number): bool
-  return get(s_loclist_pending, buf, false) || has_key(s_picker_pending, buf)
+  return has_key(s_loclist_pending, buf) || has_key(s_picker_pending, buf)
 enddef
 
 def FullSymbolsPending(buf: number): bool
   return AllKindsPending(buf) || has_key(s_symbol_jump_pending, buf)
 enddef
 
-def CancelPicker(buf: number)
+def CancelSymbolLists(buf: number)
   if has_key(s_picker_pending, buf)
     remove(s_picker_pending, string(buf))
+  endif
+  if has_key(s_loclist_pending, buf)
+    remove(s_loclist_pending, string(buf))
   endif
 enddef
 
 def CancelSymbolConsumers(buf: number, notice: string = '')
-  CancelPicker(buf)
-  if has_key(s_loclist_pending, buf)
-    s_loclist_pending[buf] = false
-  endif
+  CancelSymbolLists(buf)
   if has_key(s_symbol_jump_pending, buf)
     remove(s_symbol_jump_pending, string(buf))
   endif
@@ -2047,7 +2047,16 @@ def RequestFullSymbols(buf: number)
   endif
 enddef
 
-def PopulateSymbolLoclist(buf: number, syms: list<dict<any>>)
+def PopulateSymbolLoclist(buf: number, syms: list<dict<any>>, request: dict<any>)
+  # A reply must not navigate back to the first split showing this file,
+  # replace a newer list or steal focus while the user types elsewhere.
+  if win_getid() != request.origin || bufnr() != request.origin_buf
+      || winbufnr(request.winid) != buf || BufferRevision(buf) != request.revision
+      || DetectLang(buf) !=# request.lang
+      || getloclist(request.winid, {id: 0, changedtick: 0}) != request.list_state
+      || index(['n', 'c', 'ce', 'cv'], mode(1)) < 0 || getcmdtype() !=# ''
+    return
+  endif
   var entries: list<dict<any>> = []
   for s in syms
     var text = get(s, 'kind', '') .. ': ' .. get(s, 'name', '')
@@ -2057,13 +2066,26 @@ def PopulateSymbolLoclist(buf: number, syms: list<dict<any>>)
     endif
     entries->add({bufnr: buf, lnum: get(s, 'lnum', 1), col: get(s, 'col', 1), text: text})
   endfor
-  var wins = win_findbuf(buf)
-  if empty(wins)
+  if empty(entries)
+    echo '[ts-hl] No symbols in this buffer'
     return
   endif
-  setloclist(wins[0], [], ' ', {title: '[ts-hl] symbols', items: entries})
-  if win_gotoid(wins[0])
-    execute 'lopen'
+  if !win_gotoid(request.winid) || win_getid() != request.winid
+      || bufnr() != buf || BufferRevision(buf) != request.revision
+      || getloclist(request.winid, {id: 0, changedtick: 0}) != request.list_state
+    return
+  endif
+  if setloclist(request.winid, [], ' ', {nr: '$', title: '[ts-hl] symbols', items: entries}) != 0
+    echo '[ts-hl] Could not create symbol list'
+    return
+  endif
+  try
+    silent doautocmd <nomodeline> User SimpleResultsChanged
+  catch
+    # The list remains available if a redraw hook fails.
+  endtry
+  if win_getid() == request.winid
+    lopen
   endif
 enddef
 
@@ -2121,9 +2143,8 @@ def ConsumeFullSymbols(buf: number, syms: list<dict<any>>,
     var request = remove(s_picker_pending, string(buf))
     OpenSymbolPicker(buf, syms, request)
   endif
-  if empty(response_kinds) && get(s_loclist_pending, buf, false)
-    s_loclist_pending[buf] = false
-    PopulateSymbolLoclist(buf, syms)
+  if empty(response_kinds) && has_key(s_loclist_pending, buf)
+    PopulateSymbolLoclist(buf, syms, remove(s_loclist_pending, string(buf)))
   endif
   if has_key(s_symbol_jump_pending, buf)
     var jump = s_symbol_jump_pending[buf]
@@ -2301,7 +2322,7 @@ def QueueSymbolJump(direction: number, count: number)
     return
   endif
   var delta = (direction < 0 ? -1 : 1) * max([1, count])
-  CancelPicker(buf)
+  CancelSymbolLists(buf)
   var pos = getcurpos(source_win)
   var revision = BufferRevision(buf)
   var kinds = SymbolJumpKindsForBuf(buf)
@@ -2368,8 +2389,14 @@ enddef
 
 export def SymbolsToLoclist()
   var buf = bufnr()
+  var target = win_getid()
   if buf == s_outline_buf && s_outline_src_buf != 0
     buf = s_outline_src_buf
+    target = s_outline_src_win
+    if win_id2win(target) == 0 || winbufnr(target) != buf
+      echo '[ts-hl] symbol source window is no longer available'
+      return
+    endif
   endif
   if !IsSupportedLang(buf)
     echo '[ts-hl] symbols unsupported for this &filetype'
@@ -2381,8 +2408,10 @@ export def SymbolsToLoclist()
   if !s_enabled || !EnsureDaemon()
     return
   endif
-  CancelPicker(buf)
-  s_loclist_pending[buf] = true
+  CancelSymbolConsumers(buf)
+  s_loclist_pending[buf] = {winid: target, origin: win_getid(), origin_buf: bufnr(),
+    revision: BufferRevision(buf), lang: DetectLang(buf),
+    list_state: getloclist(target, {id: 0, changedtick: 0})}
   RequestFullSymbols(buf)
 enddef
 
@@ -2635,7 +2664,7 @@ export def Enable()
       autocmd WinScrolled * call simpletreesitter#OnWinScrolled(v:event)
     endif
     autocmd BufWinLeave * call simpletreesitter#OnBufWinLeave(str2nr(expand('<abuf>')))
-    autocmd WinLeave,BufLeave,InsertEnter * CancelPicker(bufnr())
+    autocmd WinLeave,BufLeave,InsertEnter * CancelSymbolLists(bufnr())
     autocmd BufUnload,BufDelete,BufWipeout * call simpletreesitter#OnBufClose(str2nr(expand('<abuf>')))
     autocmd ColorScheme * call simpletreesitter#RefreshHighlightGroups()
   augroup END

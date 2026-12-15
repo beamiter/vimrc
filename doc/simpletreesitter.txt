@@ -119,8 +119,11 @@ Build or update the daemon from the plugin directory: >
                         command does not start a stopped daemon.
 
                                                 *:TsHlSymbols*
-:TsHlSymbols            Collect the buffer's symbols into the location list
-                        and open it.
+:TsHlSymbols            Open a new symbol location list in the source split.
+                        Switching splits, editing the source or replacing its
+                        list while waiting cancels the pending result. Use
+                        :lolder for previous lists. A successful publication
+                        triggers User SimpleResultsChanged.
 
                                                 *:TsHlPickSymbol*
 :TsHlPickSymbol [query] Search the current buffer's parsed symbols with

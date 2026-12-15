@@ -375,13 +375,35 @@ call simpletreesitter#FoldsToggle()
 call assert_equal('manual', &l:foldmethod, 'fold settings were not restored')
 call assert_equal(0, g:simpletreesitter_folds)
 
-" :TsHlSymbols fills the location list.
+" A second split showing this file must not receive the result by accident.
+let s:owner = win_getid()
+split
+let s:neighbor = win_getid()
+call setloclist(0, [], ' ', {'title': 'neighbor'})
+call win_gotoid(s:owner)
+call setloclist(0, [], ' ', {'title': 'first'})
+call setloclist(0, [], ' ', {'title': 'second'})
+silent lolder
+let s:previous = getloclist(0, {'nr': '$', 'id': 0})
+let g:symbol_notifications = []
+augroup TsHlResultsTest
+  autocmd!
+  autocmd User SimpleResultsChanged call add(g:symbol_notifications, win_getid())
+augroup END
 call simpletreesitter#SymbolsToLoclist()
-sleep 300m
-let s:loc = getloclist(win_findbuf(s:incr)[0])
+call s:WaitFor({-> !empty(getloclist(s:owner))})
+let s:loc = getloclist(s:owner)
 call assert_true(len(s:loc) > 0, 'TsHlSymbols produced an empty location list')
 call assert_match('incr_one', join(map(copy(s:loc), 'v:val.text'), ' '))
+call assert_equal('neighbor', getloclist(s:neighbor, {'title': 0}).title)
+call assert_equal(s:previous.id, getloclist(s:owner, {'nr': s:previous.nr, 'id': 0}).id)
+call assert_equal([s:owner], g:symbol_notifications)
 lclose
+call win_gotoid(s:owner)
+only
+augroup TsHlResultsTest
+  autocmd!
+augroup END
 call simpletreesitter#Disable()
 
 " Full-buffer symbol navigation is asynchronous, count-aware and wraps.  Two
@@ -506,8 +528,12 @@ call s:CallPrivate('OnDaemonEvent', [{'type': 'error', 'buf': s:nav,
       \ 'op': 'highlight', 'message': 'synthetic highlight failure'}])
 call assert_equal('full', get(s:State().s_symbol_request_purpose,
       \ string(s:nav), ''), 'unrelated error destroyed symbol request purpose')
-sleep 300m
-lclose
+" Another command published a result while the parse was in flight.
+call setloclist(0, [], ' ', {'title': 'user list'})
+call s:WaitFor({-> !has_key(s:State().s_loclist_pending, s:nav)})
+call assert_false(has_key(s:State().s_loclist_pending, s:nav))
+call assert_equal('user list', getloclist(0, {'title': 0}).title)
+call assert_equal(s:nav_win, win_getid(), 'late parsing opened a list over a newer result')
 call simpletreesitter#Disable()
 
 " Oversize preflight can complete after a jump is queued. It must cancel that

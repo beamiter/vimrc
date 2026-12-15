@@ -112,7 +112,7 @@ install -m 0755 target/release/ts-hl-daemon lib/ts-hl-daemon
 | `:TsHlInspect[!]` | 报告光标处匹配到的 capture、映射到的高亮组与 link 链、以及节点链；`!` 连同未被采用的 capture 一起解析 |
 | `:TsHlSelect {object}` | 选中光标处的文本对象，如 `:TsHlSelect function.inner`（支持补全） |
 | `:TsHlStatus` | 显示 daemon 协议、cache 和解析统计；不会启动 daemon |
-| `:TsHlSymbols` | 当前 buffer 符号送入 location list 并打开 |
+| `:TsHlSymbols` | 在发起请求的分屏中打开新的符号位置列表。用 `:lolder` 回到旧列表。等待期间换窗、编辑或更新列表会取消此次打开 |
 | `:TsHlPickSymbol [query]` | 在 SimpleFinder 中按名称、类别或所属容器筛选和预览当前缓冲区的符号 |
 | `:[count]TsHlScopeStart [kind]` / `:[count]TsHlScopeEnd [kind]` | 跳到语法范围首尾。可用 Tab 补全类别，如 `:2TsHlScopeEnd function` 跳到向外数第二个函数末尾。首次解析后可重试 |
 | `:[count]TsHlNextSymbol` / `:[count]TsHlPrevSymbol` | 在结构符号间前后跳转，到头循环 |

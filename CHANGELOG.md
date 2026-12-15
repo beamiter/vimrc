@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `:TsHlSymbols` 保留位置列表历史，绑定发起请求的分屏。迟到的解析结果不会抢焦点或覆盖用户新建的列表。
+
 - 语法范围跳转支持按文本对象类别筛选和 Tab 补全，末尾遇到多字节字符时定位到字符首字节。
 - 新增 `:TsHlScopeStart` 和 `:TsHlScopeEnd`，支持按嵌套层级跳转。
 - `:TsHlPickSymbol [query]` 与 SimpleFinder 联动，复用全量语法树符号缓存。
