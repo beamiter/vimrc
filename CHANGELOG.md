@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Search repository changes by path and state with `:SimpleGitPickStatus`.
+  The picker keeps the status window's repository and runs independently of refreshes.
 
 ### Search and preview hunks
 

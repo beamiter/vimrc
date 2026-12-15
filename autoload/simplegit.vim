@@ -2911,14 +2911,16 @@ def OriginStillCurrent(ctx: dict<any>): bool
         && bufnr('%') == get(ctx, 'origin_bufnr', bufnr('%'))
 enddef
 
-def InitialStatusContext(dir: string): dict<any>
+def InitialStatusContext(dir: string, picker: bool = false): dict<any>
   var initial_line = bufname('%') ==# STATUS_BUF ? line('.') : 1
   var ctx = RequestContext('status', dir, initial_line)
   # Explicit opens and in-place refreshes share the target buffer's generation
   # clock. Reserve the explicit request before it goes on the wire, so any
   # already-in-flight refresh becomes stale; a later refresh will in turn
   # advance the same clock and supersede this initial response.
-  var existing = ScratchBufnr(STATUS_BUF)
+  # A picker is an explicit request too, but it never writes to the status
+  # window. Let background refreshes of that window complete independently.
+  var existing = picker ? 0 : ScratchBufnr(STATUS_BUF)
   if existing > 0 && bufexists(existing)
     ctx.status_generation_bufnr = existing
     ctx.status_generation = NextStatusGeneration(existing)
@@ -3123,11 +3125,42 @@ def ValidStatusEntry(entry: any): bool
         \ && type(get(entry, 'path', v:null)) == v:t_string
 enddef
 
+def ConsumeStatusRequest(ctx: dict<any>): bool
+  # :SimpleGitStatus is intentionally interactive, but its reply can arrive
+  # after the user has moved on.  In that case opening/reusing a split would
+  # yank focus back to the initiating tab, so discard the obsolete UI result.
+  var request_key = get(ctx, 'status_request_key', '')
+  var request_generation = get(ctx, 'status_request_generation', -1)
+  if request_key ==# ''
+        || get(s_status_latest, request_key, -2) != request_generation
+    DebugLog('discarded superseded status reply')
+    return false
+  endif
+  remove(s_status_latest, request_key)
+  if !OriginStillCurrent(ctx)
+    DebugLog('discarded status reply after its origin changed')
+    return false
+  endif
+  return true
+enddef
+
 def OnStatus(ctx: dict<any>, ev: dict<any>)
   var entries = get(ev, 'entries', v:null)
   var branch = get(ev, 'branch', '')
   if type(entries) != v:t_list || type(branch) != v:t_string
     DebugLog('ignored malformed status response')
+    return
+  endif
+  var root = get(ev, 'root', '')
+  if type(root) != v:t_string
+    root = ''
+  endif
+  if has_key(ctx, 'pick_query')
+    # Skip constructing a second, unused copy of every status row and keep
+    # this independent snapshot out of the live status window's branch cache.
+    if ConsumeStatusRequest(ctx)
+      ShowStatusPicker(entries, root, ctx.pick_query)
+    endif
     return
   endif
   # A status view already carries everything the statusline API needs; feed
@@ -3142,10 +3175,6 @@ def OnStatus(ctx: dict<any>, ev: dict<any>)
     PublishRepo(repo)
   endif
   var dir = get(ctx, 'dir', getcwd())
-  var root = get(ev, 'root', '')
-  if type(root) != v:t_string
-    root = ''
-  endif
   var display = ['## ' .. (branch ==# '' ? '(no branch)' : branch)
     .. UpstreamSuffix(ahead, behind)]
   var paths: list<string> = ['']
@@ -3207,19 +3236,7 @@ def OnStatus(ctx: dict<any>, ev: dict<any>)
     return
   endif
 
-  # :SimpleGitStatus is intentionally interactive, but its reply can arrive
-  # after the user has moved on.  In that case opening/reusing a split would
-  # yank focus back to the initiating tab, so discard the obsolete UI result.
-  var request_key = get(ctx, 'status_request_key', '')
-  var request_generation = get(ctx, 'status_request_generation', -1)
-  if request_key ==# ''
-        || get(s_status_latest, request_key, -2) != request_generation
-    DebugLog('discarded superseded status reply')
-    return
-  endif
-  remove(s_status_latest, request_key)
-  if !OriginStillCurrent(ctx)
-    DebugLog('discarded status reply after its origin changed')
+  if !ConsumeStatusRequest(ctx)
     return
   endif
 
@@ -3235,11 +3252,6 @@ def OnStatus(ctx: dict<any>, ev: dict<any>)
       DebugLog('discarded stale initial status response for ' .. dir)
       return
     endif
-  endif
-
-  if has_key(ctx, 'pick_query')
-    ShowStatusPicker(entries, root, ctx.pick_query)
-    return
   endif
 
   var target_bufnr = OpenScratch(STATUS_BUF, height)
@@ -3689,12 +3701,13 @@ export def PickStatus(query: string = '')
     Warn('SimpleGitPickStatus requires SimpleFinder')
     return
   endif
-  var dir = CurrentBufferDir()
+  # The scratch window may be showing a different worktree from getcwd().
+  var dir = bufname() ==# STATUS_BUF ? get(b:, 'simplegit_dir', '') : CurrentBufferDir()
   if IsRemotePath(dir)
     Warn('use :SimpleGitStatus for remote repositories')
     return
   endif
-  var context = InitialStatusContext(dir)
+  var context = InitialStatusContext(dir, true)
   context.pick_query = query
   if !Dispatch({type: 'status', path: dir}, context)
     Warn('daemon unavailable; run ./install.sh')

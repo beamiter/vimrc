@@ -44,6 +44,7 @@ try
     let g:simplegit_daemon_path = s:root .. '/tests/simplegit_fake_daemon.py'
     let $SIMPLEGIT_FAKE_LOG = s:repo .. '/requests'
     let $SIMPLEGIT_FAKE_STATUS_ROOT = s:repo
+    let $SIMPLEGIT_FAKE_STATUS_DELAYS = '0,0,150,0,150,0'
     let $SIMPLEGIT_FAKE_STATUS_ENTRIES = json_encode([[
           \ {'xy': 'M.', 'path': 'sample.txt'}, {'xy': 'uUU', 'path': 'conflict.txt'},
           \ {'xy': '??', 'path': 'untracked.txt'}]])
@@ -80,6 +81,30 @@ try
     call assert_match('conflict', g:received.items[1].display)
     call assert_match('untracked', g:received.items[2].display)
     call assert_equal(s:repo .. '/sample.txt', g:received.items[0].path)
+    let g:received = {}
+    " Opening the picker from the scratch view addresses its repository,
+    " even when the working directory points somewhere else.
+    SimpleGitStatus
+    for s:i in range(300)
+      if bufname() ==# 'simplegit://status' | break | endif
+      sleep 10m
+    endfor
+    call assert_match('fake-2', getline(1))
+    SimpleGitStatus
+    SimpleGitPickStatus staged
+    call s:Wait()
+    sleep 250m
+    call assert_match('fake-3', getline(1), 'picker invalidated a pending refresh')
+    let s:requests = map(readfile($SIMPLEGIT_FAKE_LOG), 'json_decode(v:val)')
+    let s:statuses = filter(s:requests, 'v:val.type ==# "status"')
+    call assert_equal(s:repo, s:statuses[-1].path)
+    let g:received = {}
+    SimpleGitPickStatus conflict
+    SimpleGitStatus
+    call s:Wait()
+    call assert_equal('conflict', g:received.query)
+    call assert_match('fake-6', getline(1), 'refresh invalidated a pending picker')
+    close
     let g:received = {}
   endif
   SimpleGitPickHunk unsaved

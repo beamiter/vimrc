@@ -53,7 +53,7 @@ The installer performs a locked release build, atomically installs `lib/simplegi
 | `:SimpleGitLog` | Repository commit graph |
 | `:SimpleGitDiff [rev]` | Diff file against `rev` (default `HEAD`) |
 | `:SimpleGitShow [rev]` | Show a commit |
-| `:SimpleGitPickStatus [query]` | Search local changes with SimpleFinder by path or status, e.g. `staged` or `conflict` |
+| `:SimpleGitPickStatus [query]` | Search local changes with SimpleFinder by path or status, e.g. `staged` or `conflict`. Works in a status window while it refreshes. |
 | `:SimpleGitStatus` | Repository status window |
 | `:SimpleGitStageAll` / `:SimpleGitUnstageAll` | Stage / unstage the whole repository |
 | `:SimpleGitToggleLineBlame` | Toggle the inline annotation |

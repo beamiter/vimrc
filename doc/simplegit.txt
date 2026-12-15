@@ -138,6 +138,8 @@ COMMANDS                                                   *simplegit-commands*
         Search local Git status in SimpleFinder by path, status code or
         keyword (staged, modified, conflict, untracked, renamed, deleted).
         Preview and open available files without changing the index.
+        In a status window the picker uses that window's repository.
+        A background refresh and a pending picker may finish in either order.
         Use :SimpleGitStatus for remote repositories.
 
 :SimpleGitPickHunk [query]                               *:SimpleGitPickHunk*
