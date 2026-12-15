@@ -112,7 +112,9 @@ g:simpleline_preserve_filetypes
         Leave window-local statuslines alone for these filetypes. Defaults
         to ['simpletree', 'simpleminimap', 'simpletreesitter_outline',
         'simplemarkdown']. Set to [] to manage all windows. Selection changes
-        from SimpleMulti trigger an immediate status redraw.
+        from SimpleMulti trigger an immediate status redraw. Closing a
+        managed window releases its saved option immediately, so opening
+        temporary pickers does not grow the restore list over time.
 
 CORE ~
 g:simpleline_auto_enable              1

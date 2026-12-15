@@ -897,10 +897,10 @@ def ResetRenderCaches()
   s_unknown_segments = {}
 enddef
 
-# Hit counts for the two per-redraw memos, so the win is observable rather
-# than asserted; :SimpleLineDebug renders them.
+# Redraw memo counters and the number of live window options we own.
 export def CacheStats(): dict<number>
   return {
+    saved_windows: len(s_saved_window_statuslines),
     search_hits: s_search_hits,
     search_misses: s_search_misses,
     diag_hits: s_diag_hits,
@@ -3071,11 +3071,12 @@ def SetWindowStatusline(winid: number, active: bool)
     return
   endif
   var key = string(winid)
+  var current = gettabwinvar(tabwin[0], tabwin[1], '&l:statusline')
   if !has_key(s_saved_window_statuslines, key)
     # Read the raw local value, not the effective global-local value. An empty
     # local option must remain empty so the window resumes inheriting the
     # user's global statusline after teardown.
-    var old = gettabwinvar(tabwin[0], tabwin[1], '&l:statusline')
+    var old = current
     if !s_capturing_existing_windows && type(old) == v:t_string
           \ && old =~# '^%!simpleline#\%(Active\|Inactive\)Statusline()$'
       old = ''
@@ -3084,7 +3085,16 @@ def SetWindowStatusline(winid: number, active: bool)
   endif
   var value = active ? '%!simpleline#ActiveStatusline()'
         \ : '%!simpleline#InactiveStatusline()'
-  settabwinvar(tabwin[0], tabwin[1], '&statusline', value)
+  # BufEnter, WinEnter and BufWinEnter can all fire for the same switch.
+  if current !=# value
+    settabwinvar(tabwin[0], tabwin[1], '&statusline', value)
+  endif
+enddef
+
+export def ForgetWindow(key: string)
+  if has_key(s_saved_window_statuslines, key)
+    remove(s_saved_window_statuslines, key)
+  endif
 enddef
 
 export def ActivateWindow()
@@ -3164,6 +3174,7 @@ export def Enable()
     autocmd!
     autocmd WinEnter,BufEnter,BufWinEnter * simpleline#ActivateWindow()
     autocmd WinLeave * simpleline#DeactivateWindow()
+    autocmd WinClosed * simpleline#ForgetWindow(expand('<amatch>'))
     autocmd BufEnter,BufWritePost,DirChanged,FocusGained * simpleline#RequestGitRefresh()
     autocmd ColorScheme * simpleline#ResetHighlights()
     autocmd VimResized * redrawtabline | redrawstatus
