@@ -2535,6 +2535,18 @@ export def OnBookmarkToggle()
     added ? 'added' : 'removed', fnamemodify(path, ':~'))
 enddef
 
+# Append after the newest list, even when inspecting history with :colder.
+def PushResults(title: string, rows: list<dict<any>>): bool
+  if setqflist([], ' ', {nr: '$', title: title, items: rows}) != 0
+    echo '[SimpleTree] cannot update quickfix'
+    return false
+  endif
+  if exists('#User#SimpleResultsChanged')
+    silent! doautocmd <nomodeline> User SimpleResultsChanged
+  endif
+  return true
+enddef
+
 export def OnBookmarkJump()
   LoadBookmarks()
   PruneBookmarks()
@@ -2551,8 +2563,9 @@ export def OnBookmarkJump()
       add(items, {filename: path, lnum: 1, text: 'file'})
     endif
   endfor
-  call setqflist([], ' ', {title: 'SimpleTree bookmarks', items: items})
-  copen
+  if PushResults('SimpleTree bookmarks', items)
+    copen
+  endif
 enddef
 
 # Finder keeps a picker snapshot for :SimpleFinderResume. Recheck both the
@@ -6979,7 +6992,7 @@ export def MarkedQuickfix()
     echo '[SimpleTree] No readable files marked'
     return
   endif
-  if setqflist([], ' ', {title: 'SimpleTree marked files', items: rows}) == 0
+  if PushResults('SimpleTree marked files', rows)
     echo printf('[SimpleTree] %d files in quickfix', len(rows))
   endif
 enddef
@@ -7224,8 +7237,8 @@ export def Search(query: string, mode: string = 'substring')
         echo '[SimpleTree] quickfix changed during search; keeping newer results'
         return
       endif
-      if setqflist([], ' ', {title: 'SimpleTree search: ' .. q, items: results}) != 0
-        echo '[SimpleTree] cannot update quickfix'
+      if !PushResults('SimpleTree search: ' .. q, results)
+        return
       elseif win_getid() == owner && bufnr() == source
         copen
       else

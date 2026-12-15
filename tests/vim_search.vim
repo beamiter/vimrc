@@ -47,7 +47,11 @@ execute 'SimpleTree ' .. fnameescape(s:root)
 sleep 300m
 call simpletree#TestSetCaps(['search'])
 
+let g:result_events = 0
+autocmd User SimpleResultsChanged let g:result_events += 1
 call setqflist([], 'r', {'title': 'untouched', 'items': []})
+call setqflist([], ' ', {'title': 'later', 'items': []})
+silent colder
 call simpletree#Search('alpha')
 let s:first = s:Vars().s_search_id
 call assert_true(s:first > 0, 'the first search did not register')
@@ -69,6 +73,8 @@ call assert_equal(0, len(getqflist()))
 " The newest one still lands, and clears the serialisation slot behind it.
 call simpletree#DispatchLine(s:Chunk(s:second, 'fresh.txt'))
 call assert_equal('SimpleTree search: beta', getqflist({'title': 1}).title)
+call assert_equal('later', getqflist({'nr': 2, 'title': 0}).title)
+call assert_equal(1, g:result_events)
 call assert_equal(1, len(getqflist()))
 call assert_equal(0, s:Vars().s_search_id, 'a completed search stayed registered')
 cclose
@@ -109,6 +115,7 @@ let s:owner = win_getid()
 call simpletree#DispatchLine(s:Chunk(s:id, 'found.txt'))
 call assert_equal('SimpleTree search: background', getqflist({'title': 0}).title)
 call assert_equal(s:owner, win_getid(), 'a search stole focus from another split')
+call assert_equal(3, g:result_events, 'notify on successful exports only')
 
 " Closing the tree must invalidate a search that is still in flight.
 call simpletree#Search('gamma')

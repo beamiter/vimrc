@@ -183,6 +183,9 @@ under lib/ first, then target/release/ and target/debug/ for development use.
         Send marked readable files to a new quickfix list in path order.
         Directories are skipped. Marks survive the export. An empty result
         preserves the current list. Use :copen or :SimpleFinderQuickfix.
+        Marks, bookmarks and search results append after the newest list,
+        even when viewing older results. A successful export fires User
+        SimpleResultsChanged.
 
                                               *:SimpleTreeMarkClear*
 :SimpleTreeMarkClear

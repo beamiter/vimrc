@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- 搜索、书签和标记导出时追加到最新 quickfix 列表之后，保留后续历史并发送 User SimpleResultsChanged。
+
 - 新增 `:SimpleTreeMarkedQuickfix`，可把已标记文件交给 quickfix 或 SimpleFinder。
 - 后台搜索保留期间切换或修改的 quickfix，避免覆盖刚导出的标记文件。
 - 新增 SimpleTreePickBookmark，可用 SimpleFinder 搜索书签并预览文件。
