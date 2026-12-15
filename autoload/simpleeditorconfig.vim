@@ -1176,6 +1176,10 @@ def ApplyRemote(buf: number, path: string, token: number)
 enddef
 
 export def Apply(buf: number = bufnr(), only_changed: bool = false)
+  ApplyBuffer(buf, only_changed, null_dict)
+enddef
+
+def ApplyBuffer(buf: number, only_changed: bool, directories: dict<list<dict<any>>>)
   if !bufexists(buf)
     return
   endif
@@ -1218,7 +1222,19 @@ export def Apply(buf: number = bufnr(), only_changed: bool = false)
     return
   endif
   var path = resolve(fnamemodify(name, ':p'))
-  var configs = LocalConfigs(path, ProjectionRoot(path))
+  var stop = ProjectionRoot(path)
+  var configs: list<dict<any>>
+  if directories is null_dict
+    configs = LocalConfigs(path, stop)
+  else
+    # Only the directory walk and parsing are shared. Glob matching, the
+    # property trace and option ownership still belong to each individual file.
+    var key = string([fnamemodify(path, ':h'), stop])
+    if !has_key(directories, key)
+      directories[key] = LocalConfigs(path, stop)
+    endif
+    configs = directories[key]
+  endif
   ApplyConfigs(buf, configs, path, only_changed)
 enddef
 
@@ -1280,6 +1296,9 @@ export def OnRemoteFilesChanged()
 enddef
 
 def RefreshLoaded(root: string = '')
+  # A freshly written file cannot use the cross-event mtime cache. Keep this
+  # snapshot for one synchronous pass only, even when writes share a timestamp.
+  var directories: dict<list<dict<any>>> = {}
   for info in getbufinfo({bufloaded: 1})
     if empty(info.name) || index(['', 'acwrite'], getbufvar(info.bufnr, '&buftype')) < 0
       continue
@@ -1288,7 +1307,7 @@ def RefreshLoaded(root: string = '')
         || info.name =~# '^\a[[:alnum:]+.-]*://' || !UnderRoot(resolve(info.name), root))
       continue
     endif
-    Apply(info.bufnr, !empty(root))
+    ApplyBuffer(info.bufnr, !empty(root), directories)
   endfor
 enddef
 

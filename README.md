@@ -26,6 +26,9 @@ changing `tab_width` also updates `shiftwidth` when `indent_size = tab`.
 Files under a nested `root = true` retain local overrides. Assignment line numbers in
 `:SimpleEditorConfigExplain` still update. Run `:SimpleEditorConfigReloadAll`
 to reapply local and remote settings without reloading buffer text.
+During a refresh, local files in the same directory share a single search
+for configuration files. Each file still matches its own sections. The next
+refresh starts a fresh search even when two saves have the same timestamp.
 
 ## SimpleRemote workspaces
 

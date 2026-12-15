@@ -69,6 +69,16 @@ try
   SimpleEditorConfigReloadAll
   assert_equal(3, getbufvar(src, '&shiftwidth'))
   assert_equal(8, getbufvar(nested, '&shiftwidth'), 'explicit reload overrides local settings')
+  # Siblings share the ancestry walk, never their glob matches or traces.
+  for size in [4, 7]
+    writefile(['root = true', '[*.py]', $'indent_size = {size}',
+      '[*.txt]', $'indent_size = {size + 1}'], file)
+    SimpleEditorConfigReloadAll
+    assert_equal(size, getbufvar(src, '&shiftwidth'))
+    assert_equal(size + 1, getbufvar(note, '&shiftwidth'))
+    assert_equal('*.py', getbufvar(src, 'simpleeditorconfig_trace')[0].pattern)
+    assert_equal('*.txt', getbufvar(note, 'simpleeditorconfig_trace')[0].pattern)
+  endfor
 finally
   delete(dir, 'rf')
   delete(dir .. '-other', 'rf')
