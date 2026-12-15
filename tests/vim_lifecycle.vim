@@ -127,9 +127,18 @@ call setline(1, ['tab two'])
 SimpleMinimapOpen
 call assert_equal(2, len(simpleminimap#DebugStatus().sessions))
 call assert_true(simpleminimap#DebugStatus().backend_running)
+" A live process can still be waiting for READY. Wait until both tabs
+" have populated the signature cache that Refresh! must bypass.
+let s:attempt = 0
+while s:attempt < 150 && !empty(filter(values(simpleminimap#DebugStatus().sessions),
+      \ {_, session -> session.render_count == 0}))
+  sleep 20m
+  let s:attempt += 1
+endwhile
 let s:refresh_all_origin = win_getid()
 let s:refresh_ids = {}
 for [s:key, s:tab_session] in items(simpleminimap#DebugStatus().sessions)
+  call assert_true(s:tab_session.render_count > 0, 'initial render in tab session ' .. s:key)
   let s:refresh_ids[s:key] = s:tab_session.request_id
 endfor
 SimpleMinimapRefresh!

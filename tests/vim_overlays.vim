@@ -136,6 +136,17 @@ call assert_true(len(s:session.sign_matches) > 0, 'the rows are actually highlig
 " An entry in another file, and one with no line number, are not projected.
 call assert_equal(3, len(s:session.sign_rows))
 
+" Project a multiline entry over bands without flattening it to source lines.
+" A stale start after EOF must not paint a misleading error on the last row.
+call setqflist([
+      \ {'bufnr': s:source_bufnr, 'lnum': 20, 'end_lnum': 80, 'type': 'W'},
+      \ {'bufnr': s:source_bufnr, 'lnum': 50, 'type': 'E'},
+      \ {'bufnr': s:source_bufnr, 'lnum': 300, 'type': 'E'}])
+call simpleminimap#OnOverlaysChanged()
+call assert_equal(range(s:RowFor(20), s:RowFor(80)), s:Session().sign_rows)
+call assert_equal('error', s:Session().sign_categories[string(s:RowFor(50))])
+call assert_equal('warning', s:Session().sign_categories[string(s:RowFor(80))])
+
 " ---------------------------------------------------------------------------
 " location list: per window, and distinct from the quickfix list
 " ---------------------------------------------------------------------------
@@ -167,8 +178,9 @@ delmarks a
 " ---------------------------------------------------------------------------
 function! TestOverlay(context) abort
   call add(g:test_overlay_calls, a:context.bufnr)
-  return [{'lnum': 45, 'category': 'error'},
-        \ {'lnum': 46, 'category': 'not-a-real-category'}]
+  return [v:null, {'lnum': 'bad'}, {'lnum': 45, 'category': 'error'},
+        \ {'lnum': 46, 'category': 'not-a-real-category'},
+        \ {'lnum': 190, 'category': [], 'end_lnum': 999999999}]
 endfunction
 
 let g:test_overlay_calls = []
@@ -183,6 +195,7 @@ call assert_equal('error', s:Session().sign_categories[string(s:RowFor(45))],
       \ 'an error outranks a mark on the same row')
 call assert_equal('other', s:Session().sign_categories[string(s:RowFor(46))],
       \ 'an unknown category degrades to other instead of throwing')
+call assert_equal('other', s:Session().sign_categories[string(s:RowFor(200))])
 delmarks a
 
 " A provider that throws is logged and skipped: it must not be able to break

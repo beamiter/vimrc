@@ -281,7 +281,8 @@ All options must be set before the plugin is loaded.
                     precedence over selections on the same row. This is
                     empty when SimpleMulti is unavailable.
           quickfix  |getqflist()| entries for the tracked buffer, with the
-                    entry type mapped to error / warning / info.
+                    entry type mapped to error / warning / info. Multiline
+                    entries cover all rows through end_lnum, inclusive.
           loclist   |getloclist()| entries of the tracked *window*, mapped the
                     same way.
           marks     the marks you set on purpose: 'a-'z in the tracked buffer
@@ -308,10 +309,12 @@ All options must be set before the plugin is loaded.
             # context.bufnr  the source buffer
             # context.winid  the source window
             # context.rows   the bands on screen, [{start, end}, ...]
-            return [{lnum: 42, category: 'error'}]
+            return [{lnum: 42, end_lnum: 47, category: 'error'}]
           enddef
           simpleminimap#RegisterOverlay('lsp', LspDiagnostics)
 <
+        The optional end_lnum extends a marker through that line. Entries
+        starting outside the source are skipped.
         The categories are error, warning, selection, info, delete, change,
         add, mark and other; an unknown one degrades to "other".  When several entries -- from
         one provider or from several -- land on the same minimap row, the most

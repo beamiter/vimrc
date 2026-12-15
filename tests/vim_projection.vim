@@ -112,7 +112,9 @@ if exists('*matchbufline')
   function! s:CheckSearch(lines) abort
     let options = [&ignorecase, &smartcase, &magic]
     let previous = [@/, v:searchforward, v:hlsearch, winsaveview(), getjumplist(), win_getid()]
-    call assert_equal(len(a:lines), searchcount({'recompute': 1, 'maxcount': 0}).total,
+    " This reference count must finish even on a busy CI host. The timed
+    " projection assertions above measure the plugin's cost independently.
+    call assert_equal(len(a:lines), searchcount({'recompute': 1, 'maxcount': 0, 'timeout': 0}).total,
           \ 'Vim native search for ' .. @/)
     call simpleminimap#OnCursorMoved(s:source_winid)
     call assert_equal(s:SearchRowsAt(a:lines), s:Session().search_rows, 'projection for ' .. @/)
@@ -226,7 +228,7 @@ if exists('*matchbufline')
   if !empty(s:timer_observation)
     call assert_equal([], s:timer_observation[1], 'in-flight results never appear')
   endif
-  call assert_equal(2, searchcount({'recompute': 1, 'maxcount': 0}).total,
+  call assert_equal(2, searchcount({'recompute': 1, 'maxcount': 0, 'timeout': 0}).total,
         \ 'native result after direct pattern and buffer replacement')
   call assert_equal(s:SearchRowsAt([160000, 180000]), s:Session().search_rows,
         \ 'only the replacement rows publish after the obsolete generation is canceled')

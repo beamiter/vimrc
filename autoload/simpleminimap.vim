@@ -2109,7 +2109,8 @@ def QuickfixEntries(items: list<any>, bufnr: number): list<dict<any>>
     endif
     var lnum = get(item, 'lnum', 0)
     if lnum > 0
-      entries->add({lnum: lnum, category: QuickfixCategory(item)})
+      entries->add({lnum: lnum, end_lnum: get(item, 'end_lnum', 0),
+        category: QuickfixCategory(item)})
     endif
   endfor
   return entries
@@ -2242,13 +2243,13 @@ RegisterOverlay('marks', MarksOverlay)
 RegisterOverlay('diff', DiffOverlay)
 
 
-def CollectOverlayEntries(session: dict<any>): list<dict<any>>
+def CollectOverlayEntries(session: dict<any>): list<any>
   var context = {
     bufnr: session.source_bufnr,
     winid: get(session, 'source_winid', 0),
     rows: session.rows,
   }
-  var entries: list<dict<any>> = []
+  var entries: list<any> = []
   var configured = ConfiguredOverlays()
   for name in overlay_order
     if index(configured, name) < 0
@@ -2288,28 +2289,37 @@ def UpdateOverlays(key: string)
   var settled = 0
   var row_count = len(session.rows)
   for entry in CollectOverlayEntries(session)
+    if type(entry) != v:t_dict
+      continue
+    endif
     var source_line = get(entry, 'lnum', 0)
-    if source_line < 1
+    # A stale position must not be clamped onto the last row by the
+    # viewport projection, which deliberately clamps out-of-range lines.
+    if type(source_line) != v:t_number || source_line < 1 || source_line > session.rows[-1].end
       continue
     endif
     var minimap_row = RowForSourceLine(session.rows, source_line)
-    if minimap_row <= 0
-      continue
-    endif
+    # Project only the endpoints, never expand a range into source lines.
+    var last = get(entry, 'end_lnum', 0)
+    var end_row = type(last) == v:t_number && last > source_line
+      ? RowForSourceLine(session.rows, last) : minimap_row
     var category = get(entry, 'category', 'other')
-    if !has_key(OVERLAY_PRIORITY, category)
+    if type(category) != v:t_string || !has_key(OVERLAY_PRIORITY, category)
       category = 'other'
     endif
-    var row_key = string(minimap_row)
-    var existing = get(row_category, row_key, '')
-    if existing ==# '' || OVERLAY_PRIORITY[category] > OVERLAY_PRIORITY[existing]
-      row_category[row_key] = category
-      if category ==# 'error'
-        settled += 1
-        if settled >= row_count
-          break
+    while minimap_row <= end_row
+      var row_key = string(minimap_row)
+      var existing = get(row_category, row_key, '')
+      if existing ==# '' || OVERLAY_PRIORITY[category] > OVERLAY_PRIORITY[existing]
+        row_category[row_key] = category
+        if category ==# 'error'
+          settled += 1
         endif
       endif
+      minimap_row += 1
+    endwhile
+    if settled >= row_count
+      break
     endif
   endfor
   if empty(row_category)
