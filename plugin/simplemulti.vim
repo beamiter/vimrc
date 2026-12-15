@@ -36,6 +36,8 @@ enddef
 command! -range SimpleMultiNext call <SID>Select(<range> != 0, v:false)
 command! -range SimpleMultiAll call <SID>Select(<range> != 0, v:true)
 command! -bang -nargs=+ SimpleMultiFilter simplemulti#Filter(<q-args>, '<bang>' ==# '!')
+command! -bang SimpleMultiLines simplemulti#Lines('<bang>' ==# '!')
+command! -bang SimpleMultiUnique simplemulti#Unique('<bang>' ==# '!')
 command! -range=% -nargs=* SimpleMultiSearch simplemulti#Search(<line1>, <line2>, <q-args>)
 command! SimpleMultiSkip simplemulti#Skip()
 command! -count=1 SimpleMultiFocusNext simplemulti#Cycle(<count>)
@@ -58,6 +60,8 @@ nnoremap <silent> <Plug>(simplemulti-search) <Cmd>SimpleMultiSearch<CR>
 xnoremap <silent> <Plug>(simplemulti-search) <ScriptCmd>simplemulti#SearchVisual()<CR>
 xnoremap <silent> <Plug>(simplemulti-next) <ScriptCmd>simplemulti#SelectVisual(false)<CR>
 xnoremap <silent> <Plug>(simplemulti-all) <ScriptCmd>simplemulti#SelectVisual(true)<CR>
+nnoremap <silent> <Plug>(simplemulti-lines) <Cmd>SimpleMultiLines<CR>
+nnoremap <silent> <Plug>(simplemulti-unique) <Cmd>SimpleMultiUnique<CR>
 nnoremap <silent> <Plug>(simplemulti-skip) <ScriptCmd>simplemulti#Skip()<CR>
 nnoremap <silent> <Plug>(simplemulti-focus-next) <ScriptCmd>simplemulti#Cycle(v:count1)<CR>
 nnoremap <silent> <Plug>(simplemulti-focus-prev) <ScriptCmd>simplemulti#Cycle(-v:count1)<CR>

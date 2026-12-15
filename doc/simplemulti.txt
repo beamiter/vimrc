@@ -58,6 +58,30 @@ with the first g:simplemulti_preview_lines source lines (default 4, maximum
         is limited to the surviving selections.
         Example: :SimpleMultiFilter! ^test_
 
+                                                        *:SimpleMultiLines*
+:SimpleMultiLines[!]
+        Select one span per line containing a selection or vertical cursor.
+        Leave leading and trailing spaces and tabs outside each span unless
+        ! is supplied. Omit empty spans. If all are empty, keep the previous
+        selection. Line endings are never included.
+
+                                                        *:SimpleMultiUnique*
+:SimpleMultiUnique[!]
+        Keep the first occurrence of each selected text in file order.
+        Compare exact bytes regardless of 'ignorecase'. Add ! to compare
+        with tolower() and keep the spelling of the first occurrence.
+        Insertion cursors leave the set untouched. Use :SimpleMultiLines
+        first to compare their lines.
+
+Both commands preserve the buffer, undo history and registers. Their result
+becomes the set for :SimpleMultiAll. Normal-mode targets are
+<Plug>(simplemulti-lines) and <Plug>(simplemulti-unique), with no default
+keys. Example for copying distinct matching lines to register a >
+        :SimpleMultiSearch TODO
+        :SimpleMultiLines
+        :SimpleMultiUnique
+        :SimpleMultiYank a
+<
 :[range]SimpleMultiSearch [pattern]
     Collect non-overlapping matches in the current buffer, one line at a
     time, using Vim string matching. Omit the pattern to reuse @/. Omit the

@@ -683,16 +683,67 @@ export def Filter(query: string, invert: bool = false): bool
     echo '[SimpleMulti] ' .. v:exception
     return false
   endtry
-  if empty(kept)
+  return Refine(state, kept)
+enddef
+
+# An earlier RemoveCurrent can leave candidates outside the live set.
+# Freeze even an all-matching subset before a later SelectAll or Skip.
+def Refine(state: dict<any>, ranges: list<dict<any>>): bool
+  if empty(ranges)
     echo '[SimpleMulti] No selections would remain'
     return false
   endif
-  # An earlier RemoveCurrent can leave candidates outside the live set.
-  # Freeze even an all-matching subset before a later SelectAll or Skip.
-  if state.kind ==# 'ranges' && len(kept) == len(get(state, 'ranges', []))
+  if !&l:modifiable || &l:readonly || len(ranges) > MaximumSelections()
+    return false
+  endif
+  if state.kind ==# 'ranges' && ranges == get(state, 'ranges', [])
     return true
   endif
-  return SelectRanges(kept)
+  return SelectRanges(ranges)
+enddef
+
+# Keep one span per selected row. A vertical cursor also identifies a row.
+# As with the public range API, zero-length spans cannot enter this set.
+export def Lines(whole: bool = false): bool
+  var state = LiveState(bufnr())
+  if empty(state)
+    return false
+  endif
+  var ranges: list<dict<any>> = []
+  for lnum in SelectionLines()
+    var text = getline(lnum)
+    var content = whole ? text : trim(text, " \t")
+    if !empty(content)
+      add(ranges, {lnum: lnum, col: whole ? 1 : stridx(text, content) + 1,
+        length: strlen(content)})
+    endif
+  endfor
+  return Refine(state, ranges)
+enddef
+
+# Stable, file-ordered distinct values. Keep the original spelling and
+# position of the first match even when the search wrapped from the end.
+export def Unique(foldcase: bool = false): bool
+  var state = LiveState(bufnr())
+  if empty(state)
+    return false
+  endif
+  var ordered = FileOrder(state.items)
+  var texts = SelectedText(ordered)
+  if empty(texts)
+    echo '[SimpleMulti] Deduplication requires text selections'
+    return false
+  endif
+  var seen: dict<bool> = {}
+  var kept: list<dict<any>> = []
+  for i in range(len(ordered))
+    var key = foldcase ? tolower(texts[i]) : texts[i]
+    if !has_key(seen, key)
+      seen[key] = true
+      add(kept, ordered[i])
+    endif
+  endfor
+  return Refine(state, kept)
 enddef
 
 # Collect variable-width matches from live source lines. A count-only

@@ -34,3 +34,4 @@ workbench:
 .PHONY: filter
 filter:
 	vim -N -u NONE -n -i NONE -es -S tests/filter.vim
+	vim -N -u NONE -n -i NONE -es -S tests/refine.vim

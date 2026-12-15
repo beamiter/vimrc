@@ -36,6 +36,25 @@ lines 10–40. Use Vim single-line string patterns without enclosing slashes.
 The command preserves the search register and the last substitute command.
 An empty match or too many results leaves the previous selection intact.
 
+To collect matching source lines without duplicates, run these commands.
+
+```vim
+:SimpleMultiSearch TODO
+:SimpleMultiLines
+:SimpleMultiUnique
+:SimpleMultiYank a
+```
+
+`:SimpleMultiLines` selects the content of each matching line once, including
+lines reached by vertical cursors. It leaves leading and trailing spaces and
+tabs outside the selection. Add `!` to include that whitespace. Empty spans
+are skipped. If nothing remains, the previous selections stay in place.
+
+`:SimpleMultiUnique` keeps the first occurrence of each distinct selection in
+file order. Use `:SimpleMultiUnique!` for case-insensitive comparison. Both
+commands only change the selection. You can review it before copying or
+editing, and `:SimpleMultiAll` remains limited to that set.
+
 Select a fragment such as `http://` or part of an identifier in characterwise
 Visual mode. Type `:SimpleMultiAll` with the Visual range to select literal
 matches on every line. `:SimpleMultiNext` takes the fragment and the next
@@ -60,6 +79,10 @@ window, cursor, buffer, selection or paste request has changed.
 With SimplePairs installed, `:SimplePairsSurround [` wraps each selected
 fragment in brackets. Vertical cursors receive an empty pair. The operation
 is a single undo step.
+
+With SimpleEdit installed, `:SimpleEditUnicode! rightarrow` replaces each
+selection with → or inserts it at each vertical cursor. Omit the name to
+choose a symbol through SimpleFinder.
 
 With SimpleComment installed, `:SimpleCommentSelections` toggles comments
 only on the lines with selections. Multiple hits on one line count once.
