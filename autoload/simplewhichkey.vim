@@ -1581,7 +1581,11 @@ export def List(mode_argument: string, to_quickfix: bool)
     endif
     copen
     if exists('#User#SimpleResultsChanged')
-      silent! doautocmd <nomodeline> User SimpleResultsChanged
+      try
+        silent doautocmd <nomodeline> User SimpleResultsChanged
+      catch
+        # An optional observer cannot invalidate a successful export.
+      endtry
     endif
     return
   endif

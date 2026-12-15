@@ -1004,12 +1004,18 @@ g:whichkey_publications = 0
 augroup WhichKeyResultsTest
   autocmd!
   autocmd User SimpleResultsChanged g:whichkey_publications += 1
+  autocmd User SimpleResultsChanged throw 'broken results observer'
 augroup END
-SimpleWhichKeyList!
+try
+  SimpleWhichKeyList!
+catch
+  assert_report('results observer interrupted export: ' .. v:exception)
+endtry
 augroup WhichKeyResultsTest
   autocmd!
 augroup END
 assert_equal(1, g:whichkey_publications)
+assert_equal('quickfix', &buftype)
 assert_equal('newer', getqflist({id: preserved, title: 0}).title)
 assert_equal('SimpleWhichKey n', getqflist({title: 1}).title)
 assert_true(!empty(filter(getqflist(), (_, item) => item.text =~# '<Space>ff')),
