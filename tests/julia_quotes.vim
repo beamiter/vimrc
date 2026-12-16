@@ -34,6 +34,23 @@ Type("x = '\\", "A'", "x = '\\'", 'escaped apostrophe stays single')
 Type('a + ', "A'z'", "a + 'z'", 'character literal after an operator')
 Type('f(', "A'z'", "f('z'", 'character literal after an opening parenthesis')
 Type('A', "A'\<BS>", 'A', 'plain postfix backspace removes only the typed apostrophe')
+# Julia admits ! after the first identifier character even when Vim does
+# not classify ! as a keyword. Bare logical negation is not an operand.
+setlocal iskeyword&
+var normal_keyword = &l:iskeyword
+for kws in [normal_keyword, normal_keyword .. ',33']
+  &l:iskeyword = kws
+  Type('A!', "A' * B", "A!' * B", 'postfix after bang-suffixed Julia identifier')
+  Type('α!', "A'", "α!'", 'postfix after Unicode bang-suffixed identifier')
+  Type('A!!', "A'' * B", "A!!'' * B", 'consecutive postfix operators after bangs')
+  Type('A!', "A'\<BS>", 'A!', 'postfix backspace removes exactly one apostrophe')
+  Type('x != ', "A'z' + y", "x != 'z' + y", 'character literal after comparison')
+  Type('!', "A'", "!''", 'bare unary bang allows opening a pair')
+  Type('A !', "A'", "A !''", 'space blocks the bang identifier suffix')
+  Type('!', "A'z' + y", "!'z' + y", 'character literal after bare unary bang')
+  Type('A !', "A'z' + y", "A !'z' + y", 'do not scan across whitespace for bang operand')
+endfor
+&l:iskeyword = normal_keyword
 set nomagic
 Type('A[:, 1]', "A'", "A[:, 1]'", 'Julia postfix probe does not depend on magic')
 set magic

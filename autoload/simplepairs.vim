@@ -455,7 +455,9 @@ export def Open(opening: string): string
       # by earlier adjoints. Keep this local: no syntax scan of the line.
       # An existing closer and escaped input were handled above, so a
       # character literal can still be opened, filled and closed normally.
-      if &l:filetype ==# 'julia' && tail =~# "\\m\\%(\\k\\|[])}]\\)'*$"
+      # A Julia identifier can end in bangs even when ! is not in
+      # 'iskeyword'. Do not count a bare negation as an operand when it is.
+      if &l:filetype ==# 'julia' && tail =~# "\\m\\%(\\%(!\\)\\@!\\k!*\\|[])}]\\)'*$"
         return opening
       endif
       if tail =~# '\k$' && strpart(text, byte, PREFIX_TAIL) =~# '^\k'
