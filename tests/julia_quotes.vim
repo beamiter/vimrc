@@ -40,6 +40,16 @@ setlocal iskeyword&
 var normal_keyword = &l:iskeyword
 for kws in [normal_keyword, normal_keyword .. ',33']
   &l:iskeyword = kws
+  # Julia permits these punctuation marks after the identifier's first
+  # character, even though Vim's default keyword class excludes them.
+  for codepoint in [0x2032, 0x2033, 0x2034, 0x2035, 0x2036, 0x2037, 0x2057]
+    var prime = nr2char(codepoint)
+    Type('A' .. prime, "A' * B", 'A' .. prime .. "' * B", 'postfix after Julia prime suffix')
+    Type('α!' .. prime .. '!', "A' * B", 'α!' .. prime .. "!' * B", 'postfix after mixed Julia suffix')
+    Type('A' .. prime, "A'' * B", 'A' .. prime .. "'' * B", 'consecutive postfix operators after a prime')
+    Type(prime, "A'z' + y", prime .. "'z' + y", 'bare prime is not an identifier')
+    Type('A ' .. prime, "A'", 'A ' .. prime .. "''", 'whitespace blocks the prime suffix')
+  endfor
   Type('A!', "A' * B", "A!' * B", 'postfix after bang-suffixed Julia identifier')
   Type('α!', "A'", "α!'", 'postfix after Unicode bang-suffixed identifier')
   Type('A!!', "A'' * B", "A!!'' * B", 'consecutive postfix operators after bangs')
@@ -58,6 +68,7 @@ set magic
 # Outside Julia, leave the pre-existing prose/quote policy alone.
 setlocal filetype=vim
 Type('A', "A'", "A''", 'non-Julia word ending still pairs')
+Type('A′', "A'", "A′''", 'non-Julia prime ending still pairs')
 Type('f(x)', "A'", "f(x)''", 'non-Julia closing delimiter still pairs')
 Type('cant ', "3la'", "cant'' ", 'non-Julia boundary control')
 Type('cant', "2li'", "ca'nt", 'in-word non-Julia apostrophe remains literal')
