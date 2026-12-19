@@ -191,6 +191,18 @@ repeat the trigger to retry the load.
         CTRL-C abandons the wait and stops the operation. Without [!] the
         install runs asynchronously, exactly as before.
 
+        On Unix, concurrent installs and updates of a checkout wait up to
+        |g:simpleplug_git_timeout| seconds for its advisory flock. Each Vim
+        checks the checkout again and can activate a plugin another Vim has
+        just installed. |:PlugClean|, |:PlugCheck| and |:PlugHook| report a
+        busy checkout immediately and leave it alone.
+
+        Rebuild the daemon and run |:PlugRestart| in every Vim after upgrading.
+        Other tools and older daemons do not participate. The parent directory
+        must be writable and the filesystem must support flock. Do not remove
+        the empty .simpleplug-lock.<name> file while any instance is using it.
+        Locks are released automatically when the daemon exits.
+
         A checkout left behind by an interrupted clone counts as missing. git
         creates the destination and its .git before the objects finish
         transferring, so quitting Vim or running |:PlugStop| during an install

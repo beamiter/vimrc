@@ -1,6 +1,10 @@
-.PHONY: check fmt clippy test vim-test vim-config vim-batch vim-lazy vim-order vim-profile vim-workbench vim-core defcompile core-verify
+.PHONY: check fmt clippy test vim-test vim-config vim-batch vim-parallel vim-lazy vim-order vim-profile vim-workbench vim-core defcompile core-verify
 
-check: core-verify fmt clippy test defcompile vim-core vim-test vim-config vim-batch vim-lazy vim-order vim-profile vim-workbench
+check: core-verify fmt clippy test defcompile vim-core vim-test vim-config vim-batch vim-parallel vim-lazy vim-order vim-profile vim-workbench
+
+vim-parallel:
+	cargo build --locked
+	python3 tests/parallel_install.py
 
 fmt:
 	cargo fmt --all -- --check

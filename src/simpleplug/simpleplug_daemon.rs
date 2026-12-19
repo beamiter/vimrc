@@ -121,6 +121,7 @@ fn capabilities() -> BTreeMap<&'static str, bool> {
         ("submodules", true),
         ("update_detail", true),
         ("check", true),
+        ("checkout_lock", cfg!(unix)),
     ])
 }
 
@@ -1128,6 +1129,106 @@ async fn get_lock(locks: &DirLocks, dir: &str) -> Arc<tokio::sync::Mutex<()>> {
         .clone()
 }
 
+// Different Vim instances run different daemons. The lock must survive the
+// checkout disappearing and reappearing (interrupted clone recovery), so keep
+// the inode beside it. Never unlink it: a waiter could still hold the old inode.
+#[cfg(unix)]
+const CHECKOUT_BUSY: &str =
+    "checkout busy in another SimplePlug operation; retry after it finishes";
+
+#[cfg(unix)]
+async fn checkout_lock(
+    dir: &Path,
+    batch: Option<(&EventTx, u64, &str)>,
+) -> Result<tokio::fs::File, String> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::MetadataExt;
+    let failure = |e| format!("cannot lock checkout: {e}");
+    let path = match tokio::fs::canonicalize(dir).await {
+        Ok(resolved) => resolved,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => dir.to_path_buf(),
+        Err(e) => return Err(failure(e)),
+    };
+    let name = path
+        .file_name()
+        .ok_or("cannot lock checkout: invalid path")?;
+    let parent = path
+        .parent()
+        .ok_or("cannot lock checkout: invalid parent")?;
+    if batch.is_some() {
+        tokio::fs::create_dir_all(parent).await.map_err(failure)?;
+    }
+    let mut lock = std::ffi::OsString::from(".simpleplug-lock.");
+    lock.push(name);
+    let file = tokio::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(parent.join(lock))
+        .await
+        .map_err(failure)?;
+    let metadata = file.metadata().await.map_err(failure)?;
+    if !metadata.is_file() || metadata.nlink() != 1 {
+        return Err("cannot lock checkout: unsafe lock file".into());
+    }
+    // Multiple fresh Vims can auto-install simultaneously. Wait before checking
+    // HEAD, then reuse the finished clone. Never queue a destructive clean.
+    let started = tokio::time::Instant::now();
+    let timeout = git_timeout();
+    let mut announced = false;
+    loop {
+        // SAFETY: file owns an open descriptor throughout this nonblocking call.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(file);
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::WouldBlock {
+            return Err(failure(error));
+        }
+        let Some((tx, id, name)) = batch else {
+            return Err(CHECKOUT_BUSY.into());
+        };
+        if started.elapsed() >= timeout {
+            return Err(CHECKOUT_BUSY.into());
+        }
+        if !announced {
+            send_event(
+                tx,
+                &Event::Progress {
+                    id,
+                    name: name.into(),
+                    status: "working".into(),
+                    message: "waiting for another SimplePlug operation".into(),
+                },
+            )
+            .await;
+            announced = true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+#[cfg(not(unix))]
+async fn checkout_lock(_dir: &Path, _batch: Option<(&EventTx, u64, &str)>) -> Result<(), String> {
+    Ok(())
+}
+
+async fn progress_error(tx: &EventTx, id: u64, name: String, message: String) {
+    send_event(
+        tx,
+        &Event::Progress {
+            id,
+            name,
+            status: "error".into(),
+            message,
+        },
+    )
+    .await;
+}
+
 // ─────────────────── install ───────────────────
 
 #[derive(Clone, Copy)]
@@ -1169,6 +1270,13 @@ async fn handle_install(
             let _guard = lock.lock().await;
 
             let dir_path = PathBuf::from(&p.dir);
+            let _checkout = match checkout_lock(&dir_path, Some((&tx, id, &p.name))).await {
+                Ok(lock) => lock,
+                Err(message) => {
+                    progress_error(&tx, id, p.name, message).await;
+                    return OperationResult::Error;
+                }
+            };
             match git_checkout_state(&p.dir).await {
                 CheckoutState::Missing => {}
                 CheckoutState::Valid => {
@@ -1381,6 +1489,13 @@ async fn handle_update(
             let _guard = lock.lock().await;
 
             let dir_path = PathBuf::from(&p.dir);
+            let _checkout = match checkout_lock(&dir_path, Some((&tx, id, &p.name))).await {
+                Ok(lock) => lock,
+                Err(message) => {
+                    progress_error(&tx, id, p.name, message).await;
+                    return OperationResult::Error;
+                }
+            };
             let state = git_checkout_state(&p.dir).await;
             let interrupted = matches!(state, CheckoutState::Interrupted);
             match state {
@@ -1822,6 +1937,22 @@ async fn handle_clean(id: u64, plugdir: &str, keep: &[String], tx: &EventTx) {
             .unwrap_or(false);
         // Never delete arbitrary folders or symlinks. SimplePlug owns Git clones.
         if is_real_dir && path.join(".git").is_dir() {
+            let _checkout = match checkout_lock(&path, None).await {
+                Ok(lock) => lock,
+                Err(message) => {
+                    progress_error(tx, id, name, message).await;
+                    continue;
+                }
+            };
+            // The first check only avoided creating locks for unrelated
+            // directories. Confirm ownership again under the checkout lock.
+            if !tokio::fs::symlink_metadata(&path)
+                .await
+                .is_ok_and(|m| m.is_dir())
+                || !path.join(".git").is_dir()
+            {
+                continue;
+            }
             if let Err(e) = tokio::fs::remove_dir_all(&path).await {
                 send_event(
                     tx,
@@ -1981,6 +2112,10 @@ async fn handle_check(
             let lock = get_lock(&locks, &p.dir).await;
             let _guard = lock.lock().await;
 
+            let _checkout = match checkout_lock(Path::new(&p.dir), None).await {
+                Ok(lock) => lock,
+                Err(message) => return check_error(p.name, message),
+            };
             match git_checkout_state(&p.dir).await {
                 CheckoutState::Valid => {}
                 CheckoutState::Missing => {
@@ -2082,7 +2217,10 @@ async fn handle_check(
 // ─────────────────── post-hook ───────────────────
 
 async fn handle_post_hook(id: u64, name: &str, dir: &str, cmd: &str, tx: &EventTx) {
-    let result = run_shell_cmd(dir, cmd).await;
+    let result = match checkout_lock(Path::new(dir), None).await {
+        Ok(_checkout) => run_shell_cmd(dir, cmd).await,
+        Err(message) => Err(message),
+    };
     let (ok, output) = match result {
         Ok(out) => (true, out),
         Err(e) => (false, e),
@@ -2274,6 +2412,12 @@ mod tests {
     impl Drop for TestDir {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+            // Some fixtures use the temporary root itself as a checkout.
+            let lock = format!(
+                ".simpleplug-lock.{}",
+                self.0.file_name().unwrap().to_string_lossy()
+            );
+            let _ = std::fs::remove_file(self.0.with_file_name(lock));
         }
     }
 

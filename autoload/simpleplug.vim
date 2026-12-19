@@ -1707,7 +1707,11 @@ def ActivateInstalled(deferred: list<string>): list<string>
     endif
     var st = get(s_ui_plug_state, name, {})
     unavailable[name] = true
-    if get(st, 'action', '') !=# 'installed' && index(deferred, name) < 0
+    # A sibling Vim may have finished cloning this plugin since End(). Git
+    # then reports "already" but this Vim still needs its first activation.
+    var action = get(st, 'action', '')
+    var appeared = !has_key(s_loaded_plugins, name) && index(['ok', 'updated'], action) >= 0
+    if action !=# 'installed' && !appeared && index(deferred, name) < 0
       continue
     endif
     # 第三方代码在一个不寻常的时刻运行：单个插件失败只记在它自己那一行上，
@@ -1823,6 +1827,10 @@ def FailureHint(action: string, message: string): string
     return 'cancelled. Check the checkout before restarting'
   elseif message =~# '^daemon '
     return 'backend unavailable. Check :PlugHealth and :PlugRestart'
+  elseif message =~# '^checkout busy'
+    return 'checkout busy. Wait for the other SimplePlug operation, then retry'
+  elseif message =~# '^cannot lock checkout'
+    return 'cannot lock checkout. Check the parent directory and lock permissions'
   elseif s_ui_mode ==# 'hook_done' || message =~# '^hook failed:'
     return 'hook failed. Check build dependencies and rerun :PlugHook'
   elseif message =~? 'timed out\|timeout'

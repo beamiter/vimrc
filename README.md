@@ -115,6 +115,21 @@ SimplePlug 会保留安装结果并提示重载，避免对同名的新插件执
 可映射 `<Plug>(simpleplug-failures)`，或用 `simpleplug#FailureCount()` 读取缓存的失败数。
 新操作开始时该计数归零。
 
+### 多个终端共用插件目录
+
+在 Unix 上，多个 Vim 同时安装同一插件时，先取得锁的后台进程负责克隆和构建。
+其他进程等它完成后会重新检查目录，复用现有版本，并在各自的 Vim 中激活插件。
+不同插件仍可并行处理。升级后请执行 `./install.sh` 重建 SimplePlug，并在每个 Vim
+中执行 `:PlugRestart`。旧版后台进程不会参与互斥。
+
+安装和更新等待同一目录的锁，最多等待 `g:simpleplug_git_timeout` 秒。
+`:PlugClean`、`:PlugCheck` 和 `:PlugHook` 遇到占用会直接报告该项繁忙，
+其他插件不受影响。用 `:PlugFailures` 查看原因，待占用结束后重新执行对应命令。
+
+每个插件的父目录需要可写且文件系统支持 `flock`。空文件 `.simpleplug-lock.插件目录名`
+用作锁，进程退出后由系统释放锁。文件存在不代表插件繁忙，请在使用期间保留。
+其他工具直接执行 Git 或修改文件不受该锁保护。
+
 `.git` 目录本身不算装好：clone 被中途杀掉（安装途中退出 Vim 就会）留下的半成品
 会被识别出来并重新 clone，而不是永远报告 "already installed"。
 
@@ -288,6 +303,7 @@ git clone / pull / status
 
 完整门禁是 `make check`（fmt、clippy、cargo test、`:defcompile`、simplecore supervisor
 回归、Vim smoke，以及跑在脚本化 daemon 上的 install/update 批处理端到端测试）。
+可单独运行 `make vim-parallel`，用五个 Vim 和真实后台进程验证单次克隆、构建与各会话激活。
 
 测试包含 Rust 协议/并发/安全清理/脏工作区/版本锁定/浅克隆分支切换/中断 clone 修复回归，
 Vim9 延迟加载（filetype、命令、`<Plug>` 映射、ftdetect、重新 source vimrc——包括同时
