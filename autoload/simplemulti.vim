@@ -1436,13 +1436,100 @@ export def FromQuickfix(location: bool = false): bool
   return true
 enddef
 
+const NAME_STYLES = ['snake', 'camel', 'pascal', 'kebab', 'constant']
+const TRANSFORMS = ['upper', 'lower', 'swapcase', 'sort', 'reverse'] + NAME_STYLES
+
 export def CompleteTransform(lead: string, _line: string, _pos: number): list<string>
-  return filter(['upper', 'lower', 'swapcase', 'sort', 'reverse'], (_, name) => stridx(name, lead) == 0)
+  return filter(copy(TRANSFORMS), (_, name) => stridx(name, lead) == 0)
 enddef
 
 def SwapCase(match: list<string>): string
   var upper = toupper(match[0])
   return match[0] ==# upper ? tolower(match[0]) : upper
+enddef
+
+# Keep digits on the preceding word. An upper-case run splits before its
+# last capital only when a lower-case letter follows (HTTPServer).
+def StartsWord(previous: string, current: string, following: string): bool
+  if current ==# 'digit'
+    return false
+  elseif previous ==# 'script' || current ==# 'script'
+    return previous !=# current
+  endif
+  return current ==# 'upper'
+    && (previous !=# 'upper' || following !=# toupper(following))
+enddef
+
+def NameWords(text: string): list<string>
+  # Avoid allocating a Vim list of every character for ASCII identifiers.
+  # Match the same two boundaries as StartsWord(): HTTP|Server, api2|URL.
+  if text !~# '\m[^A-Za-z0-9_ \t-]'
+    var marked = substitute(text, '\C\m\u\zs\u\ze\l', '_\0', 'g')
+    marked = substitute(marked, '\C\m[a-z0-9]\zs\u', '_\0', 'g')
+    return split(marked, '\m[_ \t-]\+')
+  endif
+  var words: list<string> = []
+  var chars = split(text, '\zs')
+  var first = 0
+  var previous = ''
+  for i in range(len(chars))
+    var c = chars[i]
+    if stridx("_- \t", c) >= 0
+      if i > first
+        add(words, join(chars[first : i - 1], ''))
+      endif
+      first = i + 1
+      previous = ''
+      continue
+    endif
+    var current: string
+    if c !=# tolower(c)
+      current = 'upper'
+    elseif c !=# toupper(c)
+      current = 'lower'
+    elseif c =~# '\d'
+      current = 'digit'
+    elseif char2nr(c) >= 128 && charclass(c) > 3
+      # Keep Chinese and similar runs together, separate from Latin words.
+      current = 'script'
+    elseif char2nr(c) >= 128 && charclass(c) == 2
+      # A word character can lack a one-to-one upper-case mapping, e.g. ß.
+      current = 'lower'
+    else
+      return []
+    endif
+
+    if i > first && StartsWord(previous, current, get(chars, i + 1, ''))
+      add(words, join(chars[first : i - 1], ''))
+      first = i
+    endif
+    previous = current
+  endfor
+  if first < len(chars)
+    add(words, join(chars[first :], ''))
+  endif
+  return words
+enddef
+
+def ConvertName(text: string, kind: string): string
+  # Leading underscores can be semantically significant, e.g. __init__.
+  var core = trim(text, "_- \t")
+  var words = NameWords(core)
+  if empty(words)
+    return ''
+  endif
+  var start = stridx(text, core)
+  var converted: string
+  if kind ==# 'constant'
+    converted = toupper(join(words, '_'))
+  elseif kind ==# 'snake' || kind ==# 'kebab'
+    converted = tolower(join(words, kind ==# 'snake' ? '_' : '-'))
+  else
+    map(words, (i, word) => i == 0 && kind ==# 'camel' ? tolower(word)
+      : toupper(strcharpart(word, 0, 1)) .. tolower(strcharpart(word, 1)))
+    converted = join(words, '')
+  endif
+  return strpart(text, 0, start) .. converted .. strpart(text, start + strlen(core))
 enddef
 
 export def Transform(kind: string): bool
@@ -1468,8 +1555,23 @@ export def Transform(kind: string): bool
     result = mapnew(values, (_, text) => tolower(text))
   elseif kind ==# 'swapcase'
     result = mapnew(values, (_, text) => substitute(text, '\m.', SwapCase, 'g'))
+  elseif index(NAME_STYLES, kind) >= 0
+    # A symbol search often selects the same identifier hundreds of times.
+    # Validate all distinct names before the first buffer change.
+    var converted: dict<string> = {}
+    for text in values
+      if !has_key(converted, text)
+        var name = ConvertName(text, kind)
+        if empty(name)
+          echo '[SimpleMulti] Select names with words separated by spaces, tabs, underscores or hyphens'
+          return false
+        endif
+        converted[text] = name
+      endif
+      add(result, converted[text])
+    endfor
   else
-    echo '[SimpleMulti] Choose upper, lower, swapcase, sort or reverse'
+    echo '[SimpleMulti] Choose ' .. join(TRANSFORMS, ', ')
     return false
   endif
   if result ==# values

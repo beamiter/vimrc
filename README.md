@@ -115,7 +115,31 @@ A stale entry, a duplicate or a missing metadata field stops the whole
 import and leaves the current selections untouched. Only text selections
 can be exported. For vertical cursors, use `:SimpleMultiLines` first.
 
-`:SimpleMultiTransform` accepts `upper`, `lower`, `swapcase`, `sort` or
+### Convert selected names
+
+Select the names with `<C-n>`, `:SimpleMultiSearch` or
+`:SimpleMultiFromQuickfix`, then run `:SimpleMultiTransform snake`. Each
+selection converts independently. Press Tab after the command to browse
+all styles.
+
+| Style | Result for `getHTTPServer2ID` |
+| --- | --- |
+| `snake` | `get_http_server2_id` |
+| `camel` | `getHttpServer2Id` |
+| `pascal` | `GetHttpServer2Id` |
+| `kebab` | `get-http-server2-id` |
+| `constant` | `GET_HTTP_SERVER2_ID` |
+
+Spaces, tabs, underscores and hyphens separate words inside a name.
+Leading and trailing separators stay intact. For example, `__用户ID2__`
+becomes `__用户_id2__` in snake case. Select only the name in an expression
+such as `obj.getHTTPServer2ID()`. A selection containing syntax such as a
+dot or parentheses, or consisting entirely of separators, cancels the
+whole batch. This edits only the selected text in this buffer.
+
+### Change case or reorder text
+
+`:SimpleMultiTransform` also accepts `upper`, `lower`, `swapcase`, `sort` and
 `reverse`. To alphabetize identifiers in a list such as `pear, fig, apple`,
 select them with `:.SimpleMultiSearch \k\+` and run
 `:SimpleMultiTransform sort`. The result is `apple, fig, pear`. Sorting uses

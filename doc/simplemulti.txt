@@ -165,7 +165,27 @@ keys. Example for copying distinct matching lines to register a >
     <Plug>(simplemulti-from-loclist) have no default key.
 
                                                   *:SimpleMultiTransform*
-:SimpleMultiTransform {upper|lower|swapcase|sort|reverse}
+:SimpleMultiTransform {style}
+    Convert each selected name separately. For getHTTPServer2ID the five
+    naming styles give these results.
+
+        snake       get_http_server2_id
+        camel       getHttpServer2Id
+        pascal      GetHttpServer2Id
+        kebab       get-http-server2-id
+        constant    GET_HTTP_SERVER2_ID
+
+    Spaces, tabs, underscores and hyphens separate words. Leading and
+    trailing separators stay in place. Digits stay with the preceding
+    word. A block of capitals splits before the last one when a lower-case
+    letter follows. Chinese text also separates from Latin text, so
+    __用户ID2__ becomes __用户_id2__ with snake. Select names only. A
+    selection of just separators or one containing punctuation such as
+    a dot or parentheses cancels the whole batch. For example >
+        :SimpleMultiSearch \C\<getHTTPServer2ID\>
+        :SimpleMultiTransform camel
+<
+    Other operations are upper, lower, swapcase, sort and reverse.
     Change case using Vim's toupper() and tolower(), or reorder whole
     selections in file order. Use sort for case-sensitive byte order.
     Use reverse to put the last value first, the first last and so on.
