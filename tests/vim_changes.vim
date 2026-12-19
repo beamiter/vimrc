@@ -6,6 +6,8 @@ execute 'set runtimepath^=' .. fnameescape(s:root)
 let g:simplefinder_preview = 1
 let g:simplefinder_panel_width = 38
 runtime plugin/simplefinder.vim
+" A second source during Vimrc reload must preserve the edit observer.
+runtime plugin/simplefinder.vim
 let s:tmp = tempname()
 let s:project = s:tmp .. '/项目 a'
 let s:other = s:project .. '-copy'
