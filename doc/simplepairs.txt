@@ -43,7 +43,9 @@ without pairing, skipping, or paired deletion, preserving replaced source text.
         stay outside the pair. For example, :3,12SimplePairsSurround! "
         quotes the values on lines 3 through 12. Without a range, wrap
         each SimpleMulti line once or the current line if none are active.
-        The Normal and Visual mapping prompts for a pair. One undo restores
+        The Normal and Visual mapping prompts for a pair. A Normal count
+        targets that many lines from the cursor and takes precedence over
+        active selections. Counts stop at end of file. One undo restores
         all lines, including disjoint selections.
 
                                                         *simplepairs-mappings*

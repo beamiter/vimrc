@@ -179,7 +179,7 @@ def WrapBlock(pair: list<string>, a: list<number>, bpos: list<number>)
     if start < 0 || stop < start
       continue
     endif
-    stop += strlen(matchstr(text, '.', stop))
+    stop += strlen(matchstr(text, '\m.', stop))
     if joined
       undojoin
     endif
@@ -213,10 +213,10 @@ def WrapRegion(pair: list<string>, first: number, last: number, live: bool)
   endif
   var head = getline(a[1])
   var tail = getline(bpos[1])
-  var start = kind ==# 'V' ? strlen(matchstr(head, '^\s*')) : min([strlen(head), a[2] - 1])
+  var start = kind ==# 'V' ? strlen(matchstr(head, '\m^\s*')) : min([strlen(head), a[2] - 1])
   var stop = kind ==# 'V' ? strlen(tail) : min([strlen(tail), bpos[2] - 1])
   if stop < strlen(tail) && (&selection !=# 'exclusive' || a[1 : 2] == bpos[1 : 2])
-    stop += strlen(matchstr(tail, '.', stop))
+    stop += strlen(matchstr(tail, '\m.', stop))
   endif
   if start < 0 || stop < 0
     return

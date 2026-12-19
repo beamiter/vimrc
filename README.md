@@ -36,7 +36,8 @@ line gets its own pair. Leading and trailing spaces and tabs stay outside
 the quotes. With no range, `!` wraps each line touched by SimpleMulti once
 or just the current line when there are no selections. Map
 `<Plug>(simplepairs-surround-lines)` to prompt for a delimiter in Normal
-or Visual mode.
+or Visual mode. Prefix that Normal mapping with a count to target that
+many lines starting at the cursor, even with active selections.
 
 ```vim
 nmap <leader>sa <Plug>(simplepairs-surround)

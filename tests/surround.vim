@@ -87,6 +87,17 @@ let s:tick = b:changedtick
 call feedkeys("\<Plug>(simplepairs-surround-lines)\<Esc>", 'xt')
 call assert_equal(s:tick, b:changedtick)
 
+call cursor(2, 1)
+call feedkeys("8\<Plug>(simplepairs-surround-lines)【", 'xt')
+call assert_equal(["\t中文   ", '  【abc】', '', "\t ", ' 【😀】 ', '【tail】'], getline(1, '$'))
+undo
+call assert_equal(s:lines, getline(1, '$'))
+set nomagic
+call s:Start(['  abc', 'def'], 1, 3)
+call feedkeys("Vj\<Plug>(simplepairs-surround)]", 'xt')
+call assert_equal(['  [abc', 'def]'], getline(1, '$'))
+set magic
+
 if $SIMPLEPAIRS_TEST_MULTI ==# '1'
   execute 'set runtimepath^=' .. fnameescape(s:root .. '/../simplemulti')
   let g:simplemulti_default_mappings = 0

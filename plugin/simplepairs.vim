@@ -48,7 +48,7 @@ command! -nargs=1 SimplePairsUnwrap simplepairs#Rewrap(<q-args>)
 command! -nargs=+ SimplePairsChange simplepairs#Change(<q-args>)
 command! -range -bang -nargs=? SimplePairsSurround simplepairs#Surround(<q-args>, <range> == 0 ? 0 : <line1>, <line2>, '<bang>' ==# '!')
 
-nnoremap <silent> <Plug>(simplepairs-surround-lines) <Cmd>SimplePairsSurround!<CR>
+nnoremap <silent> <Plug>(simplepairs-surround-lines) <ScriptCmd>simplepairs#Surround('', v:count > 0 ? line('.') : 0, min([line('$'), line('.') + v:count1 - 1]), true)<CR>
 xnoremap <silent> <Plug>(simplepairs-surround-lines) <ScriptCmd>simplepairs#Surround('', 0, 0, true)<CR>
 nnoremap <silent> <Plug>(simplepairs-surround) <ScriptCmd>simplepairs#Surround()<CR>
 xnoremap <silent> <Plug>(simplepairs-surround) <ScriptCmd>simplepairs#Surround()<CR>
