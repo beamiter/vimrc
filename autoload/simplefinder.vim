@@ -675,6 +675,19 @@ def StopProbe()
   endif
 enddef
 
+# exit_cb can run before stdout has drained. close_cb can also arrive
+# before the exit status. Only the active probe may publish the verdict.
+def FinishProbe(answer: dict<any>)
+  if s_probe.state !=# 'running' || s_probe.answer isnot answer
+      || !answer.closed || !has_key(answer, 'status')
+    return
+  endif
+  StopProbe()
+  s_probe.version = matchstr(join(answer.output, ' '), '\d\+\.\d\+\.\d\+')
+  s_probe.state = answer.status == 0 && s_probe.version !=# '' ? 'done' : 'failed'
+  RefreshHealthBuffer()
+enddef
+
 def ProbeVersion(exe: string)
   if exe ==# '' || !has('job')
     return
@@ -691,24 +704,19 @@ def ProbeVersion(exe: string)
       job_stop(s_probe.job)
     endif
   endif
-  s_probe = {key: key, state: 'running', version: '', timer: -1}
-  var output: list<string> = []
+  var answer: dict<any> = {output: [], closed: false}
+  s_probe = {key: key, state: 'running', version: '', timer: -1, answer: answer}
   var job = job_start([exe, '--version'], {
     out_cb: (_, msg: string) => {
-      add(output, msg)
+      add(answer.output, msg)
+    },
+    close_cb: (_) => {
+      answer.closed = true
+      FinishProbe(answer)
     },
     exit_cb: (_, status: number) => {
-      # A rebuild, or a different binary, may have started a newer probe while
-      # this one was still running: the newest key owns the answer.  A state
-      # that is no longer `running` is the deadline having already ruled, and
-      # the exit this very job_stop() caused must not overwrite its verdict.
-      if s_probe.key !=# key || s_probe.state !=# 'running'
-        return
-      endif
-      StopProbe()
-      s_probe.version = matchstr(join(output, ' '), '\d\+\.\d\+\.\d\+')
-      s_probe.state = status == 0 && s_probe.version !=# '' ? 'done' : 'failed'
-      RefreshHealthBuffer()
+      answer.status = status
+      FinishProbe(answer)
     },
     err_io: 'null',
   })
@@ -2385,6 +2393,11 @@ def PreviewUpdate()
     return
   endif
   var item = Located(s_items[s_cursor_idx])
+  if s_mode ==# 'list' && has_key(get(s_list_hooks, '_result_source', {}), 'change_root')
+      && !ValidChange(item)
+    PreviewClose()
+    return
+  endif
   var supplied = s_mode ==# 'list' && type(get(item, 'preview_lines', 0)) == v:t_list
     && !empty(item.preview_lines)
   # No expand() here: it is a wildcard, environment-variable and %/#-special
@@ -4252,6 +4265,14 @@ def CurrentResultSource(): bool
     return true
   endif
   var source = s_list_hooks._result_source
+  if has_key(source, 'change_root')
+    if CurrentChangeSource(source)
+      return true
+    endif
+    s_notice = 'Project or source changed. Reopen the picker to refresh.'
+    PanelRender()
+    return false
+  endif
   var fields = {id: 0, changedtick: 0}
   var active = source.owner > 0 ? getloclist(source.owner, fields) : getqflist(fields)
   if (source.owner == 0 || (source.owner == s_source_winid
@@ -4711,6 +4732,12 @@ export def Resume()
     return
   endif
   if mode ==# 'list'
+    var source = get(s_list_hooks, '_result_source', {})
+    if has_key(source, 'change_root')
+      # Never resurrect a different project's locations or old source text.
+      Changes(query, source.change_root)
+      return
+    endif
     # A picker's rows were collected once by whoever called Pick(); resuming
     # re-opens that same collection rather than guessing how to gather it again.
     Pick(extendnew({title: s_list_title, items: s_list_all, key: s_list_key, query: query},
@@ -5571,6 +5598,130 @@ def BufferMatchExcerpt(text: string, at: number): string
   return (start > 0 ? '…' : '') .. strtrans(strcharpart(text, start, 512, true))
 enddef
 
+# ─────────────────── Recent edit positions ───────────────────
+
+def LocalChanges(): bool
+  return empty(get(g:, 'simpleremote_workspace', {}))
+    && empty(get(g:, 'vimrc_remote_workspace', {}))
+    && get(g:, 'simpleremote_status', '') !~# '^connecting '
+    && !RemoteSwitchInProgress()
+enddef
+
+def ChangePath(buf: number): string
+  var name = bufname(buf)
+  if empty(name) || name =~# '^\a[[:alnum:]+.-]*://' || !bufloaded(buf) || !buflisted(buf)
+      || getbufvar(buf, '&buftype') !=# '' || getbufvar(buf, '&binary')
+      || getbufvar(buf, 'vimrc_large_file', 0)
+      || !empty(getbufvar(buf, 'simpleremote_workspace_id', 0))
+      || !empty(getbufvar(buf, 'simpleremote_path', ''))
+      || !empty(getbufvar(buf, 'vimrc_remote', {}))
+      || !empty(getbufvar(buf, 'vimrc_remote_read', {}))
+      || !empty(getbufvar(buf, 'vimrc_remote_deferred', {}))
+    return ''
+  endif
+  return resolve(fnamemodify(name, ':p'))
+enddef
+
+def CurrentChangeSource(source: dict<any>): bool
+  return LocalChanges() && win_id2win(source.owner) > 0 && winbufnr(source.owner) == source.buf
+    && getcwd(source.owner) ==# source.cwd && ConfigString('root', '') ==# source.pinned
+    && ChangePath(source.buf) ==# source.origin
+enddef
+
+def ValidChange(item: dict<any>): bool
+  return LocalChanges() && getbufvar(item.bufnr, 'changedtick', -1) == item.changedtick
+    && ChangePath(item.bufnr) ==# item.path
+enddef
+
+def OpenChange(source: dict<any>, item: dict<any>, mode: string)
+  if win_getid() != source.owner || !CurrentChangeSource(source) || !ValidChange(item)
+    echo '[SimpleFinder] Edit position expired. Reopen the picker.'
+    return
+  endif
+  if mode !=# 'edit'
+    execute mode
+  elseif source.buf != item.bufnr && !&hidden && &modified
+    # Preserve a modified origin even with :set nohidden.
+    split
+  endif
+  if bufnr() != item.bufnr
+    execute 'buffer ' .. item.bufnr
+  endif
+  # User BufEnter hooks can redirect or change the target.
+  if bufnr() == item.bufnr && ValidChange(item)
+    JumpToResult(item.lnum, item.col)
+  endif
+enddef
+
+# Vim exposes locations in file-local edit order only. Group buffers by
+# their last observed change, falling back to visit order for older entries.
+export def Changes(query: string = '', previous_root: string = '')
+  var origin = LocalChanges() ? ChangePath(bufnr()) : ''
+  if empty(origin)
+    echo '[SimpleFinder] Edit positions require a local project file'
+    return
+  endif
+  var root = fnamemodify(resolve(FindProjectRoot()), ':p')
+  if stridx(origin, root) != 0 || (!empty(previous_root) && root !=# previous_root)
+    echo '[SimpleFinder] Project changed. Open :SimpleFinderChanges in a project file.'
+    return
+  endif
+  var source = {owner: win_getid(), buf: bufnr(), origin: origin, change_root: root,
+    pinned: ConfigString('root', ''), cwd: getcwd(), context: {simplefinder: 'changes', root: root}}
+  var buffers = getbufinfo({bufloaded: 1, buflisted: 1})
+  for info in buffers
+    info.rank = get(info.variables, 'simplefinder_edit_order', 0)
+  endfor
+  sort(buffers, (a, b) => a.rank == b.rank ? b.lastused - a.lastused : b.rank - a.rank)
+  var rows: list<dict<any>> = []
+  const limit = 1000
+  for info in buffers
+    var buf = info.bufnr
+    var changes = get(getchangelist(buf), 0, [])
+    if empty(changes)
+      continue
+    endif
+    var path = ChangePath(buf)
+    if empty(path) || stridx(path, root) != 0
+      continue
+    endif
+    var label = strtrans(strpart(path, strlen(root)))
+    var seen: dict<bool> = {}
+    for pos in reverse(changes)
+      if pos.lnum < 1 || pos.lnum > info.linecount
+        continue
+      endif
+      var line = get(getbufline(buf, pos.lnum), 0, '')
+      # A deletion can leave a mark past EOL or inside the bytes of a
+      # replacement character. Expose the same column that cursor() can use.
+      var offset = min([max([0, pos.col]), strlen(line) - 1])
+      var col = empty(line) ? 1 : byteidx(line, charidx(line, offset)) + 1
+      var key = pos.lnum .. ':' .. col
+      if has_key(seen, key)
+        continue
+      endif
+      seen[key] = true
+      var text = BufferMatchExcerpt(line, col - 1)
+      add(rows, {bufnr: buf, path: path, changedtick: info.changedtick,
+        lnum: pos.lnum, col: col, text: text,
+        display: printf('%s:%d:%d  %s', label, pos.lnum, col, text)})
+      if len(rows) == limit
+        break
+      endif
+    endfor
+    if len(rows) == limit
+      break
+    endif
+  endfor
+  if empty(rows)
+    echo '[SimpleFinder] No edit positions in loaded project files'
+    return
+  endif
+  Pick({title: len(rows) == limit ? 'Edits (first 1000)' : 'Edits', items: rows, query: query,
+    _result_source: source, Validate: ValidChange, Accept: function(OpenChange, [source]),
+    hint: 'Tab mark · ^A all · ^D omit · ^R restore · ^Q quickfix · ^L locations'})
+enddef
+
 # Capture byte ranges while the original regex options and source window
 # are active. A zero-width or overly dense row remains navigable, but cannot
 # silently contribute an incomplete set of edits.
@@ -6131,6 +6282,28 @@ export def OnRemoteWorkspace()
     payload = {}
   endif
   var event = get(payload, 'event', '')
+  # Project-local edit history must disappear as soon as a remote session starts.
+  if s_mode ==# 'list' && has_key(get(s_list_hooks, '_result_source', {}), 'change_root')
+      && (event ==# 'SimpleRemoteConnecting' || event ==# 'SimpleRemoteConnected' || !LocalChanges())
+    if s_panel_winid > 0
+      var focused = win_getid()
+      if win_id2win(s_panel_winid) > 0 && winbufnr(s_panel_winid) != s_panel_bufnr
+        s_panel_winid = 0  # The split now displays a different file.
+      endif
+      PanelClose()
+      if win_id2win(focused) > 0
+        win_gotoid(focused)
+      endif
+    endif
+    # A hidden panel or a panel in another tab can still hold local excerpts.
+    # Resume only needs the query and root, and will gather fresh positions.
+    s_list_all = []
+    s_items = []
+    if s_panel_bufnr > 0 && bufloaded(s_panel_bufnr) && getbufvar(s_panel_bufnr, '&buftype') ==# 'nofile'
+      execute 'silent bwipeout ' .. s_panel_bufnr
+      s_panel_bufnr = -1
+    endif
+  endif
   var previous = s_remote_workspace
   var current = ActiveRemoteWorkspace()
 

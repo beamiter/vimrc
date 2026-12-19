@@ -188,6 +188,20 @@ daemon with ./install.sh to enable this ranking.
                                                           *:SimpleFinderJumps*
 :SimpleFinderJumps           Fuzzy-find the jump list, most recent first.
 
+                                                        *:SimpleFinderChanges*
+:SimpleFinderChanges [query]
+        From a local project file, search edit positions by path or current
+        line excerpt, including unsaved changes. Press <CR> to return to the
+        line and byte column. Mark rows with <Tab>, then use CTRL-Q or CTRL-L
+        to export them to quickfix or the location list.
+
+        Reads |changelist| entries from loaded, listed project files. Files
+        are grouped by last observed edit, falling back to last visit. Within
+        each file the newest edits come first. Duplicate positions collapse
+        and the picker stops at 1000 rows. Remote workspaces and symlinks
+        outside the project are excluded. If an edit makes the results stale,
+        use |:SimpleFinderResume| to refresh them within the same project.
+
                                                        *:SimpleFinderQuickfix*
 :SimpleFinderQuickfix [query]
         Fuzzy-find inside the current quickfix list. Search by path, message,
@@ -744,7 +758,7 @@ The full set: *simplefinder-plugs*
   <Plug>(simplefinder-symbols)     <Plug>(simplefinder-marks)
   <Plug>(simplefinder-jumps)       <Plug>(simplefinder-quickfix)
   <Plug>(simplefinder-loclist)     <Plug>(simplefinder-resume)
-  <Plug>(simplefinder-remote-workspaces)
+  <Plug>(simplefinder-changes)     <Plug>(simplefinder-remote-workspaces)
 
                                         *<Plug>(simplefinder-grep-visual)*
 Visual-mode grep is the exception, and the plugin ships the mapping: >

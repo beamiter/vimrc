@@ -80,6 +80,7 @@ command! -nargs=? SimpleFinderGitFiles simplefinder#GitFiles(<q-args>)
 command! -nargs=? SimpleFinderSymbols simplefinder#Symbols(<q-args>)
 command! SimpleFinderMarks          simplefinder#Marks()
 command! SimpleFinderJumps          simplefinder#Jumps()
+command! -nargs=* SimpleFinderChanges simplefinder#Changes(<q-args>)
 command! -nargs=* SimpleFinderQuickfix simplefinder#QuickfixList(false, <q-args>)
 command! -nargs=* SimpleFinderLoclist simplefinder#QuickfixList(true, <q-args>)
 command! SimpleFinderRemoteWorkspaces simplefinder#RemoteWorkspaces()
@@ -106,6 +107,7 @@ nnoremap <silent> <Plug>(simplefinder-help)       <Cmd>SimpleFinderHelp<CR>
 nnoremap <silent> <Plug>(simplefinder-symbols)    <Cmd>SimpleFinderSymbols<CR>
 nnoremap <silent> <Plug>(simplefinder-marks)      <Cmd>SimpleFinderMarks<CR>
 nnoremap <silent> <Plug>(simplefinder-jumps)      <Cmd>SimpleFinderJumps<CR>
+nnoremap <silent> <Plug>(simplefinder-changes)    <Cmd>SimpleFinderChanges<CR>
 nnoremap <silent> <Plug>(simplefinder-quickfix)   <Cmd>SimpleFinderQuickfix<CR>
 nnoremap <silent> <Plug>(simplefinder-loclist)    <Cmd>SimpleFinderLoclist<CR>
 nnoremap <silent> <Plug>(simplefinder-resume)     <Cmd>SimpleFinderResume<CR>
@@ -139,11 +141,22 @@ highlight default SFinderPreviewLine ctermbg=237 guibg=#3a3a3a
 # =============================================================
 # Autocommands
 # =============================================================
+# Changelists have no timestamps. Keep just the relative edit order per
+# buffer, without scanning paths, copying text or loading the finder on input.
+var edit_order = 0
+def TrackEdit()
+  if &buftype ==# '' && &buflisted
+    edit_order += 1
+    b:simplefinder_edit_order = edit_order
+  endif
+enddef
+
 augroup SimpleFinder
   autocmd!
   autocmd VimLeavePre * try | simplefinder#Stop() | catch | endtry
   autocmd BufEnter * simplefinder#TrackRecentFile()
   autocmd VimResized * simplefinder#Reflow()
+  autocmd TextChanged,TextChangedI,TextChangedP * TrackEdit()
   autocmd TextChanged,TextChangedI SimpleFinder simplefinder#OnPanelTextChanged()
   autocmd BufLeave,WinLeave SimpleFinder simplefinder#CancelPendingOpen()
   # Registered whether or not SimpleRemote is installed: a User event nothing

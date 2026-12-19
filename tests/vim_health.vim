@@ -187,6 +187,16 @@ call s:WaitFor({-> join(s:Report(), "\n") !~# 'probing'}, 'the stale binary answ
 call assert_match('\[ERROR\] version: daemon 0\.0\.1, plugin \d\+\.\d\+\.\d\+',
       \ join(s:Section(s:Report(), 'BINARY'), "\n"),
       \ 'a daemon that does not match the plugin is the upgrade that only half happened')
+if has('unix')
+  " A child holding stdout can supply version data after the parent exits.
+  let s:late = s:root .. '/tests/health-late.sh'
+  call writefile(['#!/bin/sh', '(sleep 0.2; echo "simplefinder-daemon 0.0.2") &', 'exit 0'], s:late)
+  call setfperm(s:late, 'rwxr-xr-x')
+  let g:simplefinder_daemon_path = s:late
+  call s:WaitFor({-> join(s:Report(), "\n") !~# 'probing'}, 'the child closes stdout')
+  call assert_match('version: daemon 0\.0\.2, plugin', join(s:Report(), "\n"))
+  call delete(s:late)
+endif
 let g:simplefinder_daemon_path = s:daemon
 call delete(s:shim)
 call s:WaitFor({-> join(s:Report(), "\n") !~# 'probing'}, 'the real binary answers again')

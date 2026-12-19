@@ -62,6 +62,7 @@ Plug 'your-name/simplefinder', { 'do': './install.sh' }
 | `:SimpleFinderResume` | 恢复上次搜索（模式、查询、选项） |
 | `:SimpleFinderMarks` | 模糊搜索标记(当前 buffer 的 a-z,以及 A-Z / 0-9) |
 | `:SimpleFinderJumps` | 模糊搜索跳转表 |
+| `:SimpleFinderChanges [query]` | 查找当前项目内已加载文件的最近编辑位置，可按路径或行内文本筛选 |
 | `:SimpleFinderQuickfix [query]` / `:SimpleFinderLoclist [query]` | 可按路径、内容、级别（如 `warning`）、编号和模块筛选。Ctrl-Q 导出 quickfix，Ctrl-L 导出源窗口位置列表。保留诊断字段和列表上下文，源列表变化后需重新打开 |
 | `:SimpleFinderRoot [dir]` | 查看或设置固定搜索根目录 |
 | `:SimpleFinderRemoteWorkspaces` | 模糊选择 SimpleRemote 最近 workspace / profile 并连接 |
@@ -78,7 +79,7 @@ xmap <leader>fg <Plug>(simplefinder-grep-visual)
 ```
 
 其余可用目标:`-gitfiles`、`-grep`、`-recent`、`-lines`、`-help`、`-symbols`、
-`-marks`、`-jumps`、`-quickfix`、`-loclist`、`-remote-workspaces`。
+`-marks`、`-jumps`、`-changes`、`-quickfix`、`-loclist`、`-remote-workspaces`。
 
 可视模式请用 `<Plug>(simplefinder-grep-visual)`,不要自行绑定。它必须在可视模式
 仍然生效时运行才能读到当前选区：`'<` / `'>` 标记要等选区结束才写入,自己写的
@@ -127,6 +128,17 @@ xmap <leader>fg <Plug>(simplefinder-grep-visual)
 | `<C-g>` | 切换是否遵循忽略文件 |
 | `<C-d>` | 缓冲区模式中关闭选中 buffer，结果列表筛选中排除当前条目 |
 | `<Esc>` | 关闭面板 |
+
+### 回到最近编辑的位置
+
+在本地项目文件中运行 `:SimpleFinderChanges`，或用 `:SimpleFinderChanges parse`
+筛选路径及当前行摘要。面板预览包含未保存的修改。按回车跳到对应行和字节列，
+用 Tab 标记后按 Ctrl-Q 或 Ctrl-L 可导出到 quickfix 或位置列表。
+
+Vim 按文件记录编辑位置。同一文件内按新到旧排列，重复位置只显示一次。
+文件按插件观察到的最近编辑排序，缺少记录的文件按最近访问排序。最多显示
+1000 个位置，只读取已加载、已列出的普通缓冲区。远程工作区和指向项目外的
+符号链接不参与。若目标内容已变更，用 `:SimpleFinderResume` 在原项目重新查询。
 
 ### 从搜索到批量修改
 
