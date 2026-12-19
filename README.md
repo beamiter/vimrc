@@ -60,6 +60,7 @@ The installer performs a locked release build, atomically installs `lib/simplegi
 | `:SimpleGitToggleLineBlame` | Toggle the inline annotation |
 | `:SimpleGitHunkNext` / `:SimpleGitHunkPrev` | Jump to the next/previous hunk |
 | `:SimpleGitPickHunk [query]` | Filter the current file's unstaged hunks in SimpleFinder and preview each diff |
+| `:SimpleGitProjectHunks` | Collect unstaged changes across the local project in quickfix, including edits in hidden tracked buffers. |
 | `:SimpleGitHunkList` | Send unstaged hunks to the current window's location list. Use `:lnext` or `:lopen` to review them. Unsaved edits are supported within the live diff limit. |
 | `:[range]SimpleGitSelectedLinesPreview` | Read-only diff of selected saved lines (Linux x86-64) |
 | `:[range]SimpleGitHunkPreview` | Popup diff of the hunk under the cursor, or of every hunk in the range |
@@ -69,6 +70,14 @@ The installer performs a locked release build, atomically installs `lib/simplegi
 | `:SimpleGitHealth` | Diagnostics |
 
 ### Search changed files
+
+For a review of just the changed lines, run `:SimpleGitProjectHunks` and
+then `:copen`. Each row shows a hunk's type and the first text added or
+removed. Use `:SimpleFinderQuickfix delete` to focus on deletions or
+`:cnext` to move between hunks. This compares tracked files with the
+index, including unsaved changes. Staged-only edits, untracked files,
+deleted files and conflicts remain available in `:SimpleGitStatus`.
+See `:help :SimpleGitProjectHunks` for the review limits.
 
 Run `:SimpleGitGrepChanged! TODO` and use `:copen` or `:cnext` to review
 the matches. Git enumerates staged, unstaged and untracked files, including

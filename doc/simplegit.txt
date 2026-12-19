@@ -176,6 +176,38 @@ COMMANDS                                                   *simplegit-commands*
   matches, more than 256 hits on a line or a line longer than 4096 bytes
   mark that result as truncated and unavailable for batch selection.
 
+                                                  *:SimpleGitProjectHunks*
+:SimpleGitProjectHunks                     *<Plug>(simplegit-project-hunks)*
+  Review unstaged changes across a local worktree. One quickfix item per
+  hunk shows the line, type, counts and a text summary. Pure deletions use
+  the sign column's anchor. The user_data fields old_start, old_count,
+  new_start and new_count preserve Git's original ranges. Try: >
+    :SimpleGitProjectHunks
+    :copen
+    :SimpleFinderQuickfix delete
+<
+  Wait for the quickfix count before opening the list. Use |:cnext| or
+  |:cprev| to move between hunks. The last example needs SimpleFinder.
+
+  Git compares tracked files against the index, including unsaved edits
+  in hidden buffers. A staged rename uses its destination. Untracked,
+  staged-only, conflicted and deleted files, symlinks, binary files and
+  submodules are outside this review. Use |:SimpleGitStatus| for those.
+  A status window uses its own worktree. Remote projects are unsupported.
+
+  The daemon must support changed_search (rerun ./install.sh). Git status
+  may report up to 256 UTF-8 paths including untracked files. Review is
+  limited to 128 candidates, 250000 lines per file, 2 MiB per file on disk,
+  8 MiB on disk in total, and 2000 hunks. Live diffs use
+  |g:simplegit_live_max_bytes| with a hard limit of 2 MiB. Exceeding a
+  limit keeps the previous quickfix list.
+
+  Git checks one file at a time in the background. A newer request, window
+  switch, quickfix replacement or detected index, file or buffer change
+  cancels publication. No partial or empty list is published. Success
+  appends a quickfix list, keeps focus and fires User SimpleResultsChanged.
+  No files are staged, saved or reverted.
+
                                                          *:SimpleGitHunkList*
 :SimpleGitHunkList                            *<Plug>(simplegit-hunk-list)*
   Compare the current file against the Git index and append a new location

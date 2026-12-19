@@ -580,7 +580,8 @@ def Dispatch(req: dict<any>, ctx: dict<any>): bool
   if type(required) == v:t_string && required !=# ''
         && !simplegit#core#HasCap(required)
     if required ==# CAP_CHANGED_SEARCH
-      OnRequestError(ctx, 'changed-file search requires a newer daemon. Rerun ./install.sh')
+      var feature = has_key(ctx, 'project') ? 'project hunk review' : 'changed-file search'
+      OnRequestError(ctx, feature .. ' requires a newer daemon. Rerun ./install.sh')
       return true
     endif
     var message = required ==# CAP_REPOSITORY_FILE_OPS
@@ -654,6 +655,10 @@ def OnDaemonEvent(ev: dict<any>)
   var ctx = TakePending(id)
   if empty(ctx)
     DebugLog('ignored stale daemon response ' .. id)
+    return
+  endif
+  if has_key(ctx, 'project')
+    ProjectReply(ctx, ev)
     return
   endif
   if ev.type ==# 'error'
@@ -2587,6 +2592,20 @@ def HunkLabel(hunk: dict<any>, lines: list<string>): string
     hunk.new_count, hunk.old_count, substitute(summary, '[[:cntrl:]]', ' ', 'g'))
 enddef
 
+# Quickfix, location list and picker all use the same hunk boundaries.
+def HunkResult(hunk: dict<any>, label: string, last: number): dict<any>
+  var start = HunkLine(hunk)
+  var finish = start + max([1, hunk.new_count]) - 1
+  if finish > last || finish < start || hunk.new_start < 0 || hunk.old_start < 0
+      || hunk.new_count < 0 || hunk.old_count < 0
+      || (hunk.new_count == 0 && hunk.old_count == 0)
+    return {}
+  endif
+  return {lnum: start, end_lnum: finish, col: 1, text: trim(label),
+    user_data: {old_start: hunk.old_start, old_count: hunk.old_count,
+      new_start: hunk.new_start, new_count: hunk.new_count}}
+enddef
+
 # The picker and location list use the same in-flight diff. Whichever
 # interactive request came last owns the reply, including a live-diff retry.
 def QueueHunkView(buf: number, request: dict<any>)
@@ -2634,16 +2653,12 @@ def FinishHunkPicker(buf: number, ctx: dict<any>, request: dict<any>)
       endif
     endfor
     var label = HunkLabel(hunk, lines)
-    var start = HunkLine(hunk)
-    var finish = start + max([1, hunk.new_count]) - 1
-    if start > line('$') || finish > line('$') || hunk.new_count < 0 || hunk.old_count < 0
+    var item = HunkResult(hunk, label, line('$'))
+    if empty(item)
       Warn('hunk positions no longer match this buffer')
       return
     endif
-    var item: dict<any> = {bufnr: buf, lnum: start, end_lnum: finish, col: 1,
-      text: trim(label),
-      user_data: {old_start: hunk.old_start, old_count: hunk.old_count,
-        new_start: hunk.new_start, new_count: hunk.new_count}}
+    item.bufnr = buf
     if !listing
       extend(item, {display: label, changedtick: request.tick,
         preview_lines: lines, preview_syntax: 'diff',
@@ -3799,6 +3814,122 @@ enddef
 
 def StatusDir(): string
   return bufname() ==# STATUS_BUF ? get(b:, 'simplegit_dir', '') : CurrentBufferDir()
+enddef
+
+# Reserve the originating status request until every diff has completed.
+# One file in flight at a time keeps the daemon responsive for live signs.
+# Project replies never enter the per-buffer cache or its action queue.
+export def ProjectHunks()
+  var dir = StatusDir()
+  if IsRemotePath(dir)
+    Warn('project hunks require a local worktree')
+    return
+  endif
+  try
+    var repo = RepoToken(dir)
+    var modified = simplegit#grep#Modified(repo)
+    var ctx = InitialStatusContext(dir, true)
+    ctx.requires_capability = CAP_CHANGED_SEARCH
+    ctx.project = {repo: repo, modified: modified, list: getqflist({id: 0, changedtick: 0})}
+    if !Dispatch({type: 'status', path: dir, grep_buffers: keys(modified)}, ctx)
+      ConsumeStatusRequest(ctx)
+      Warn('daemon unavailable. Run ./install.sh')
+    endif
+  catch
+    Warn('project hunks failed: ' .. v:exception)
+  endtry
+enddef
+
+def AddProjectHunks(state: dict<any>, ev: dict<any>)
+  var file = state.repo .. state.name
+  if get(ev, 'path', '') !=# file || type(get(ev, 'hunks', 0)) != v:t_list
+    throw 'unexpected hunk response'
+  endif
+  var loaded = get(state.loaded, state.name, [])
+  for hunk in ev.hunks
+    if len(state.items) >= 2000
+      throw 'more than 2000 hunks'
+    endif
+    if !ValidHunk(hunk)
+      throw 'invalid project hunk'
+    endif
+    var item = HunkResult(hunk, HunkLabel(hunk, hunk.lines), state.lines)
+    if empty(item)
+      throw 'hunk positions no longer match this file'
+    endif
+    if empty(loaded)
+      item.filename = file
+    else
+      item.bufnr = loaded[0]
+    endif
+    add(state.items, item)
+  endfor
+enddef
+
+def ProjectReply(ctx: dict<any>, ev: dict<any>)
+  if !ConsumeStatusRequest(ctx)
+    return
+  endif
+  var state = ctx.project
+  try
+    if ev.type ==# 'error'
+      throw get(ev, 'message', 'Git error')
+    elseif ev.type !=# ctx.kind || RepoToken(StatusDir()) !=# state.repo
+      throw 'worktree or request changed during review'
+    elseif state.list !=# getqflist({id: 0, changedtick: 0})
+      throw 'quickfix changed during review. Keeping the newer list'
+    endif
+    if ev.type ==# 'status'
+      if empty(get(ev, 'root', '')) || !isdirectory(ev.root)
+          || fnamemodify(resolve(ev.root), ':p') !=# state.repo
+        throw 'repository changed during review'
+      endif
+      simplegit#project#Prepare(state, ev.entries)
+    else
+      AddProjectHunks(state, ev)
+    endif
+    var req = simplegit#project#Next(state)
+    if !empty(req)
+      if has_key(state.modified, state.name)
+        var info = state.modified[state.name]
+        if get(state.loaded, state.name, []) !=# info
+            || getbufvar(info[0], 'changedtick', -1) != info[1]
+          throw 'modified buffer changed during review'
+        endif
+        var text = BufferText(info[0])
+        var limit = min([LiveMaxBytes(), 2 * 1024 * 1024])
+        if limit <= 0 || strlen(text) > limit
+          throw 'unsaved buffer exceeds the live diff limit'
+        endif
+        req.content = text
+      endif
+      ctx.kind = 'hunks'
+      s_status_latest[ctx.status_request_key] = ctx.status_request_generation
+      if !Dispatch(req, ctx)
+        ConsumeStatusRequest(ctx)
+        throw 'daemon unavailable'
+      endif
+      return
+    endif
+
+    if state.modified !=# simplegit#grep#Modified(state.repo)
+      throw 'modified buffers changed during review'
+    endif
+    simplegit#project#Verify(state)
+    if empty(state.items)
+      echomsg '[SimpleGit] No unstaged project hunks'
+      return
+    endif
+    var target = {nr: '$', title: 'SimpleGit unstaged project hunks', items: state.items,
+      context: {simplegit: 'project_hunks', root: state.repo}}
+    if setqflist([], ' ', target) != 0
+      throw 'could not update quickfix'
+    endif
+    NotifyResults()
+    echomsg printf('[SimpleGit] %d unstaged project hunks in quickfix', len(state.items))
+  catch
+    Warn('project hunks failed: ' .. v:exception)
+  endtry
 enddef
 
 export def GrepChanged(pattern: string = '', literal: bool = false)

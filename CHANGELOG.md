@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add `:SimpleGitProjectHunks` to review unstaged hunks across the local
+  worktree in quickfix. Includes unsaved tracked buffers, preserves hunk
+  ranges and discards stale results. Works with the changed_search daemon.
+
 - Add `:SimpleGitGrepChanged[!] [pattern]` to search changed files and
   tracked buffers edited only in Vim. Quickfix preserves exact ranges for
   SimpleMulti. Run `./install.sh` to update the daemon.

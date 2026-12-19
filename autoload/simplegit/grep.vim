@@ -2,7 +2,7 @@ vim9script
 
 # Only the modified repository-relative names go to Git. The editor's text
 # stays in memory, including edits hidden in a different window or tab.
-def Buffers(repo: string, modified: bool): dict<any>
+export def Buffers(repo: string, modified: bool): dict<any>
   var result: dict<any> = {}
   for info in getbufinfo({bufloaded: 1})
     if (modified && !info.changed) || empty(info.name) || info.name =~# '^\a\+://'

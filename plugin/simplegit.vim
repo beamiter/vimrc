@@ -129,6 +129,7 @@ command! -nargs=? SimpleGitDiff simplegit#Diff(<q-args>)
 command! -nargs=? SimpleGitShow simplegit#Show(<q-args>)
 command! SimpleGitHunkNext simplegit#HunkNext()
 command! SimpleGitHunkList simplegit#HunkList()
+command! SimpleGitProjectHunks simplegit#ProjectHunks()
 command! -nargs=* SimpleGitPickHunk simplegit#PickHunk(<q-args>)
 command! SimpleGitHunkPrev simplegit#HunkPrev()
 # -range: with no range Vim passes the cursor line as both ends, so the
@@ -156,6 +157,7 @@ nnoremap <silent> <Plug>(simplegit-unstage-all) <Cmd>SimpleGitUnstageAll<CR>
 nnoremap <silent> <Plug>(simplegit-toggle-line-blame) <Cmd>SimpleGitToggleLineBlame<CR>
 nnoremap <silent> <Plug>(simplegit-hunk-next) <Cmd>SimpleGitHunkNext<CR>
 nnoremap <silent> <Plug>(simplegit-hunk-list) <Cmd>SimpleGitHunkList<CR>
+nnoremap <silent> <Plug>(simplegit-project-hunks) <Cmd>SimpleGitProjectHunks<CR>
 nnoremap <silent> <Plug>(simplegit-pick-hunk) <Cmd>SimpleGitPickHunk<CR>
 nnoremap <silent> <Plug>(simplegit-hunk-prev) <Cmd>SimpleGitHunkPrev<CR>
 nnoremap <silent> <Plug>(simplegit-hunk-preview) <Cmd>SimpleGitHunkPreview<CR>
