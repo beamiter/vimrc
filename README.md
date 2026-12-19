@@ -3,7 +3,8 @@
 Small editing primitives shared by the Simple workbench:
 
 - asynchronous yank highlighting using text properties;
-- moving or duplicating a range of lines with one undo step;
+- moving, duplicating, naturally sorting and deduplicating lines with one
+  undo step per change;
 - Julia-compatible LaTeX/emoji Unicode expansion through
   `simpleedit#UnicodeTab()`;
 - completion data exposed without taking ownership of insert-mode mappings.
@@ -83,3 +84,35 @@ insertion cursors follow the moved lines or the copies. Each line command
 is one undo step. Use an explicit range without `!` to work with closed
 folds as visible units. Run `make vim-multi` with a sibling SimpleMulti
 checkout to test these commands.
+
+## Sort lines and remove duplicates
+
+Use `:SimpleEditSort` to order a list of names such as `item2`, `item10`
+and `item100`. Each run of ASCII digits compares by value, even for numbers
+too large for an integer. Equal keys retain their original order, including
+when sorting downwards with `:SimpleEditSort!`. Add `i` to ignore case.
+
+`:SimpleEditUnique` keeps the first occurrence of each complete line in the
+original order. Spaces and leading zeros matter. Use `:SimpleEditUnique i`
+to ignore case. For example, to deduplicate selected lines before sorting
+them in descending order:
+
+```vim
+xmap <leader>cZ <Plug>(simpleedit-unique)
+xmap <leader>cD <Plug>(simpleedit-sort-desc)
+xmap <leader>cA <Plug>(simpleedit-sort)
+```
+
+Select the lines, press your leader followed by `cZ`, then leader and `cD`.
+The result stays selected linewise, including when you selected upwards.
+These are optional mappings. The plugin does not bind a leader key.
+
+Without a range, the commands act on adjacent visible nonblank lines with
+the same leading whitespace as the cursor line. A trailing header followed
+by a more deeply indented line is left in place. Use an explicit range to
+choose the exact lines, e.g. `:3,11SimpleEditSort i` or
+`:%SimpleEditUnique`. Open any closed folds in that range first.
+
+Each change takes one undo step and leaves registers alone. In Normal mode
+the cursor follows its line, or the first surviving copy of a duplicate.
+A read-only or unmodifiable buffer is left alone.

@@ -26,6 +26,15 @@ command! -range -bang -nargs=? SimpleEditMoveDown simpleedit#lines#Shift(1, fals
 command! -range -bang SimpleEditDuplicateUp simpleedit#lines#Shift(-1, true, <range> == 0 ? 0 : <line1>, <line2>, <q-args>, '<bang>' ==# '!')
 command! -range -bang SimpleEditDuplicateDown simpleedit#lines#Shift(1, true, <range> == 0 ? 0 : <line1>, <line2>, <q-args>, '<bang>' ==# '!')
 
+command! -range -bang -nargs=? SimpleEditSort simpleedit#lines#Order('<bang>' ==# '!' ? 'desc' : 'sort', <range> == 0 ? 0 : <line1>, <line2>, <q-args>)
+command! -range -nargs=? SimpleEditUnique simpleedit#lines#Order('unique', <range> == 0 ? 0 : <line1>, <line2>, <q-args>)
+nnoremap <silent> <Plug>(simpleedit-sort) <ScriptCmd>simpleedit#lines#Order('sort')<CR>
+nnoremap <silent> <Plug>(simpleedit-sort-desc) <ScriptCmd>simpleedit#lines#Order('desc')<CR>
+nnoremap <silent> <Plug>(simpleedit-unique) <ScriptCmd>simpleedit#lines#Order('unique')<CR>
+xnoremap <silent> <Plug>(simpleedit-sort) <ScriptCmd>simpleedit#lines#Order('sort')<CR>
+xnoremap <silent> <Plug>(simpleedit-sort-desc) <ScriptCmd>simpleedit#lines#Order('desc')<CR>
+xnoremap <silent> <Plug>(simpleedit-unique) <ScriptCmd>simpleedit#lines#Order('unique')<CR>
+
 nnoremap <silent> <Plug>(simpleedit-move-selections-up) <ScriptCmd>simpleedit#lines#Shift(-1, false, 0, 0, string(v:count1), true)<CR>
 nnoremap <silent> <Plug>(simpleedit-move-selections-down) <ScriptCmd>simpleedit#lines#Shift(1, false, 0, 0, string(v:count1), true)<CR>
 nnoremap <silent> <Plug>(simpleedit-duplicate-selections-up) <ScriptCmd>simpleedit#lines#Shift(-1, true, 0, 0, '', true)<CR>

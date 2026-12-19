@@ -130,3 +130,159 @@ export def Shift(direction: number, duplicate: bool, first: number = 0,
   endif
   setpos('.', current)
 enddef
+
+# Prefix an ASCII number with its significant length in unary. All such
+# keys start between '/' and ':' and can be compared as ordinary strings.
+# No conversion to a machine integer, including for very long identifiers.
+def Digits(hit: list<string>): string
+  var value = trim(hit[0], '0', 1)
+  return '0' .. repeat('1', strlen(value)) .. '0' .. value
+enddef
+
+# Sort only distinct keys in Vim's native sort(). Within each key preserve
+# original order even when sorting downwards (e.g. v02, v2, v002).
+def Plan(rows: list<string>, operation: string, insensitive: bool,
+    cursor: number): list<any>
+  var buckets: dict<list<number>> = {}
+  var order: list<string> = []
+  var selected = cursor
+  for [i, row] in items(rows)
+    var key = insensitive ? tolower(row) : row
+    if operation !=# 'unique'
+      key = substitute(key, '\m[0-9]\+', Digits, 'g')
+    endif
+    if !has_key(buckets, key)
+      buckets[key] = [i]
+      add(order, key)
+    elseif operation !=# 'unique'
+      add(buckets[key], i)
+    elseif cursor == i
+      selected = buckets[key][0]
+    endif
+  endfor
+  if operation !=# 'unique'
+    sort(order)
+    if operation ==# 'desc'
+      reverse(order)
+    endif
+  endif
+  var indices: list<number> = []
+  for key in order
+    extend(indices, buckets[key])
+  endfor
+  var target = cursor < 0 ? cursor : cursor >= len(rows)
+    ? cursor + len(indices) - len(rows) : index(indices, selected)
+  return [mapnew(indices, (_, i) => rows[i]), target]
+enddef
+
+# Default to the visible run with the same exact leading whitespace. Never
+# infer a range across a blank line, a closed fold, or a change of indent.
+def Run(row: number): list<number>
+  var text = getline(row)
+  if text =~# '^\s*$' || foldclosed(row) >= 0
+    return []
+  endif
+  var indent = matchstr(text, '^\s*')
+  var ends: list<number> = []
+  var limit = line('$')
+  for step in [-1, 1]
+    var at = row + step
+    while at > 0 && at <= limit && foldclosed(at) < 0
+      var next = getline(at)
+      if next =~# '^\s*$' || matchstr(next, '^\s*') !=# indent
+        break
+      endif
+      at += step
+    endwhile
+    # The last peer may introduce a nested block. Do not detach that
+    # header from its body when inferring a range in Normal mode.
+    if step == 1 && at <= limit && indent(at) > indent(row) && getline(at) !~# '^\s*$'
+      at -= 1
+      if at == row
+        return []
+      endif
+    endif
+    add(ends, at - step)
+  endfor
+  return ends
+enddef
+
+export def Order(operation: string, first: number = 0, last: number = 0,
+    option: string = ''): bool
+  if !&l:modifiable || &l:readonly || index(['sort', 'desc', 'unique'], operation) < 0
+    return false
+  endif
+  if option !=# '' && option !=# 'i'
+    echo '[SimpleEdit] Use i to ignore case or omit the argument'
+    return false
+  endif
+  var origin = [win_getid(), bufnr(), b:changedtick]
+  var view = winsaveview()
+  var live = first == 0 && index(['v', 'V', "\<C-v>"], mode()) >= 0
+  var anchor = live ? line('v') : view.lnum
+  var backwards = anchor > view.lnum
+  var top = first
+  var bottom = last
+  if live
+    top = min([anchor, view.lnum])
+    bottom = max([anchor, view.lnum])
+  elseif first == 0
+    var run = Run(view.lnum)
+    if empty(run)
+      return false
+    endif
+    [top, bottom] = run
+  endif
+  if top < 1 || bottom <= top || bottom > line('$')
+    return false
+  endif
+  if first != 0 || live
+    for row in range(top, bottom)
+      if foldclosed(row) >= 0
+        echo '[SimpleEdit] Open the folds in this range first'
+        return false
+      endif
+    endfor
+  endif
+  var before = getline(top, bottom)
+  var [after, target] = Plan(before, operation, option ==# 'i', view.lnum - top)
+  if after ==# before
+    return false
+  endif
+  if live
+    execute "normal! \<Esc>"
+  endif
+  if origin !=# [win_getid(), bufnr(), b:changedtick] || !&l:modifiable || &l:readonly
+    return false
+  endif
+  var end = top + len(after) - 1
+  # Leave matching edges untouched so marks and text properties on
+  # those rows survive. A pure deletion needs no preceding rewrite.
+  var start = 0
+  while start < len(after) && before[start] ==# after[start]
+    start += 1
+  endwhile
+  var stop = len(after)
+  while stop > start && before[stop - 1 + bottom - end] ==# after[stop - 1]
+    stop -= 1
+  endwhile
+  if start < stop && setline(top + start, after[start : stop - 1]) != 0
+    return false
+  endif
+  if end < bottom
+    if start < stop
+      undojoin
+    endif
+    deletebufline(bufnr(), top + stop, top + stop + bottom - end - 1)
+  endif
+  # Follow the original occurrence, or the first surviving copy. A live
+  # selection still covers the entire result, with its active end intact.
+  view.lnum = top + target
+  if live
+    cursor(backwards ? end : top, 1)
+    normal! V
+    view.lnum = backwards ? top : end
+  endif
+  winrestview(view)
+  return true
+enddef

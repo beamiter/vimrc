@@ -71,6 +71,36 @@ Map <Plug>(simpleedit-move-up), <Plug>(simpleedit-move-down),
 in Normal or Visual mode. The Visual mappings retain the selection on the
 moved lines or new copy. A count before a move mapping sets the distance.
 
+                                                        *:SimpleEditSort*
+:[range]SimpleEditSort[!] [i]
+        Sort whole lines in ascending order. Add ! for descending order.
+        Each ASCII digit run sorts by numeric value, regardless of length.
+        For example, item2 and item02 stay in input order before item10.
+        The i argument folds case. Both directions preserve ties.
+
+                                                      *:SimpleEditUnique*
+:[range]SimpleEditUnique [i]
+        Keep the first occurrence of each complete line, in input order.
+        Compare all whitespace and digits literally. Add i to ignore case.
+
+Without a range, these commands use adjacent visible nonblank lines with
+identical leading whitespace. If the last such line introduces an indented
+block, leave that line with its body. An explicit range includes blank lines
+and uses the full line, including indentation. A closed fold in an explicit
+range cancels the operation. Read-only or unmodifiable text is unchanged.
+
+In Normal mode follow the original line or the first retained copy. In
+Visual mode process all touched lines, then keep the entire changed result
+selected linewise with the same direction. Each change preserves registers
+and takes one undo step. Examples >
+        :2,20SimpleEditSort! i
+        :%SimpleEditUnique
+<
+Optional mappings for Normal and Visual mode:
+        <Plug>(simpleedit-sort)                         Ascending
+        <Plug>(simpleedit-sort-desc)                    Descending
+        <Plug>(simpleedit-unique)                       Keep first
+
                                              *simpleedit#UnicodeTab()*
 simpleedit#UnicodeTab() returns an expression-mapping expansion for a complete
 LaTeX or emoji token before the cursor, or an empty string when it did not
