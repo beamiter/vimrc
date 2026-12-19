@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 缓冲区、最近文件和 Git 文件面板支持初始查询。粘贴项目内绝对路径时自动匹配相对路径。
+- 修正文件名含数字后缀时追加行列的解析，如 `笔记::42:7:5`。完整路径匹配排在模糊结果前，需重建本地 daemon。
+
 - `:SimpleFinderQuickfix [query]` 与 `:SimpleFinderLoclist [query]` 支持按级别、编号和模块检索诊断。
 - `simplefinder#Pick()` 新增可选的 `Validate(item)` 回调，跳转和导出前复核结果是否有效。自定义条目可携带诊断字段与 `user_data`。
 

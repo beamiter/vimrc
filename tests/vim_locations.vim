@@ -11,14 +11,17 @@ let g:simplefinder_preview = 1
 let g:simplefinder_panel_width = 32
 let s:dir = tempname()
 call mkdir(s:dir)
+call mkdir(s:dir .. '/目录:1')
+let s:unicode = '目录:1/中 文:42'
 let g:simplefinder_root = s:dir
 let s:lines = map(range(1, 120), {_, n -> printf('中 row %03d', n)})
-for s:name in ['alpha.txt', 'beta.txt', 'gamma.txt', 'notes:42']
+for s:name in ['alpha.txt', 'beta.txt', 'gamma.txt', 'notes:42', s:unicode, '标记 !draft', '标记 other']
   call writefile(s:lines, s:dir .. '/' .. s:name)
 endfor
 call writefile(['old_query', 'ignored', '  latest_query', 'def oldname():', 'def freshname():'],
       \ s:dir .. '/targets.py')
 runtime plugin/simplefinder.vim
+call assert_equal(1, g:simplefinder_initial_query)
 
 function! s:Row() abort
   return get(filter(getline(4, '$'), {_, text -> text =~# '^▸'}), 0, '')
@@ -117,6 +120,12 @@ try
   call feedkeys("\<CR>", 'xt')
   call assert_equal('notes:42', expand('%:t'))
   call assert_notequal(42, line('.'), 'literal file name did not trigger a jump')
+  SimpleFinderFiles notes::42:33
+  call s:Wait('s:Row() =~# "notes:42:33"')
+  call feedkeys(':1', 'xt')
+  call assert_match(':33:1', popup_getoptions(popup_list()[0]).title)
+  call feedkeys("\<CR>", 'xt')
+  call assert_equal([33, 1], getcurpos()[1:2])
   call setline(1, ['note:43', 'note:42'])
   SimpleFinderLines
   call feedkeys('note:42', 'xt')
@@ -142,6 +151,52 @@ try
   call s:Wait('&buftype ==# "quickfix"')
   call assert_equal([3], map(getqflist(), {_, v -> v.lnum}), 'export the latest grep result')
   cclose
+
+  " Absolute and ./ queries must use the normal project listing. Preserve
+  " spaces, multibyte names and a numeric filename component before :line:col.
+  let s:path = s:dir .. '/' .. s:unicode
+  let s:query = s:dir .. '/目录:1/中 文::42:61:5'
+  call simplefinder#Files(s:query)
+  call s:Wait('s:Row() =~# "中 文:42:61:5"')
+  call feedkeys("\<CR>", 'xt')
+  call assert_equal(s:path, expand('%:p'))
+  call assert_equal([61, 5], getcurpos()[1:2])
+  call assert_equal('中 row 061', getline('.'))
+  SimpleFinderFiles ./目录:1/中 文::42:27:2
+  call s:Wait('s:Row() =~# "中 文:42:27:2"')
+  let s:match = filter(getmatches(popup_list()[0]), {_, m -> m.group ==# 'SFinderMatch'})[0]
+  call assert_equal([1, 3], s:match.pos1[1:], 'highlight a complete UTF-8 character')
+  call feedkeys("\<CR>", 'xt')
+  call assert_equal([27, 1], getcurpos()[1:2], 'cursor lands on the same character')
+  execute 'SimpleFinderBuffers ' .. s:query
+  call assert_match('中 文:42:61:5', s:Row())
+  call feedkeys("\<C-l>", 'xt')
+  call assert_equal([[61, 5]], map(getloclist(0), {_, v -> [v.lnum, v.col]}))
+  lclose
+  SimpleFinderRecent 中 文::42:73
+  call assert_match('中 文:42:73', s:Row())
+  call feedkeys("\<Esc>", 'xt')
+  SimpleFinderResume
+  call feedkeys("\<CR>", 'xt')
+  call assert_equal([73, 1], getcurpos()[1:2])
+  if executable('git')
+    call system('git -C ' .. shellescape(s:dir) .. ' init -q')
+    execute 'SimpleFinderGitFiles ' .. s:query
+    call assert_match('中 文:42:61:5', s:Row())
+    call feedkeys("\<CR>", 'xt')
+    call assert_equal([61, 5], getcurpos()[1:2])
+  endif
+  let g:simplefinder_max_results = 1
+  SimpleFinderFiles 标记 !draft:17
+  call feedkeys("\<CR>", 'xt')
+  call s:Wait('bufname() !=# "SimpleFinder"')
+  call assert_equal('标记 !draft', expand('%:t'), 'literal path wins over fuzzy operators')
+  call assert_equal(17, line('.'))
+  let g:simplefinder_exclude_globs = ['目录:1/*']
+  call simplefinder#Files(s:query)
+  call s:Wait('getline(1) =~# "0 results"')
+  call assert_equal('', s:Row(), 'pasted paths respect globs')
+  call feedkeys("\<Esc>", 'xt')
 catch
   call assert_report(v:throwpoint .. ' ' .. v:exception)
 finally

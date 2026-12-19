@@ -69,10 +69,19 @@ Requires Vim 9.0+ with |+job|, |+channel|, |+timers|, |+textprop| and
 Append :line or :line:column to a file query, e.g. main.rs:42:7. Both are
 one-based, with columns in bytes. Use :42 on its own in the Files panel to
 preview the current buffer, even before saving it. Buffers, Recent and Git
-files also accept the suffix. Type report::42 to find a literal report:42.
+files also accept the suffix. Type report::42 to find a literal report:42,
+or report::42:7:5 to open that file at line 7, byte column 5. An offset
+inside a multibyte character highlights and opens the whole character.
 Changing only the location keeps the focused file. Preview, open, resume,
 marks and list export all use the location, including separate positions
 marked in the same file.
+
+In Files and Git Files, paste a path under the search root directly.
+Absolute paths, ./ paths and matching remote:// workspace paths are
+searched against the normal file list. Existing ignore and glob filters
+still apply. Spaces need no quoting. A complete matching path ranks first,
+even when its name contains a fuzzy operator such as !. Rebuild the local
+daemon with ./install.sh to enable this ranking.
 
                                                            *:SimpleFinderGrep*
 :SimpleFinderGrep [text]     Grep project text (prompts if no argument).
@@ -114,10 +123,10 @@ marked in the same file.
                              not by hand -- see |simplefinder-mappings|.
 
                                                         *:SimpleFinderBuffers*
-:SimpleFinderBuffers         Fuzzy-find open buffers (most recent first).
+:SimpleFinderBuffers [query] Fuzzy-find open buffers (most recent first).
 
                                                          *:SimpleFinderRecent*
-:SimpleFinderRecent          Fuzzy-find recently used files.
+:SimpleFinderRecent [query]  Fuzzy-find recently used files.
 
                                                         *:SimpleFinderSymbols*
 :SimpleFinderSymbols [query]
@@ -144,7 +153,8 @@ marked in the same file.
                              because it shares the daemon grep traversal.
 
                                                        *:SimpleFinderGitFiles*
-:SimpleFinderGitFiles        Fuzzy-find files in the current git repository.
+:SimpleFinderGitFiles [query]
+                             Fuzzy-find files in the current git repository.
                              Reads the index with `git ls-files` instead of
                              walking the tree, so it stays fast in very large
                              repositories and already honours .gitignore,
@@ -751,6 +761,12 @@ Override any of these with :highlight after the plugin loads.
 
 ==============================================================================
 7. EXTENDING                                          *simplefinder-extending*
+
+Use simplefinder#Files(query), simplefinder#Buffers(query),
+simplefinder#RecentFiles(query) or simplefinder#GitFiles(query) to open
+a prefilled file panel from Vim script. Passing a string directly avoids
+Ex command quoting. Check get(g:, 'simplefinder_initial_query', 0) for
+support across all four sources.
 
                                                           *simplefinder#Pick()*
 simplefinder#Pick({spec})

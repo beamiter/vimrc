@@ -239,8 +239,9 @@ function! s:HealthLines() abort
 endfunction
 
 " File enumeration crosses the transport and keeps fuzzy matching local.
-SimpleFinderFiles alpha
+call simplefinder#Files('remote://' .. s:first .. '/src/alpha.rs')
 call s:WaitFor({-> s:SearchDone('src/alpha.rs')}, 'remote file search')
+call assert_match('src/alpha.rs', s:CursorRow())
 call assert_match('\[ssh:fixture-target\]', s:Panel())
 call assert_false(simplefinder#core#IsRunning(),
       \ 'a virtual remote search must not start the local finder daemon')
@@ -249,7 +250,7 @@ call feedkeys("\<Esc>", 'xt')
 " A virtual result previews through SimpleRemoteReadFile and opens through the
 " remote:// BufReadCmd boundary.
 let g:simplefinder_preview = 1
-SimpleFinderFiles alpha:2:4
+call simplefinder#Files(s:first .. '/src/alpha.rs:2:4')
 call s:WaitFor({-> s:SearchDone('src/alpha.rs')}, 'preview file search')
 call s:WaitFor({-> g:remote_preview_reads > 0}, 'remote preview read')
 call s:WaitFor({-> !empty(popup_list())
@@ -553,6 +554,10 @@ if executable('git')
         \ 'remote git files keeps a Unicode path readable')
   call assert_match('break.txt', s:Panel(),
         \ 'remote git files keeps an embedded-newline path in one item')
+  call feedkeys("\<Esc>", 'xt')
+  call simplefinder#GitFiles('remote://' .. s:first .. '/src/alpha.rs:2:4')
+  call s:WaitFor({-> s:SearchDone('1 result\>')}, 'remote Git path and position')
+  call assert_match('src/alpha.rs:2:4', s:CursorRow())
   call feedkeys("\<Esc>", 'xt')
 endif
 

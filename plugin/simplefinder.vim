@@ -5,6 +5,7 @@ if exists('g:loaded_simplefinder')
 endif
 g:loaded_simplefinder = 1
 g:simplefinder_pick_validate = 1
+g:simplefinder_initial_query = 1
 
 # =============================================================
 # Configuration
@@ -67,15 +68,15 @@ command! -nargs=? SimpleFinderFiles  simplefinder#Files(<q-args>)
 command! -nargs=+ -bang SimpleFinderGrepBuffers simplefinder#GrepBuffers(<q-args>, <bang>0)
 command! -nargs=? SimpleFinderGrep   simplefinder#Grep(<q-args>)
 command! -nargs=? SimpleFinderIGrep  simplefinder#IGrep(<q-args>)
-command! SimpleFinderRecent          simplefinder#RecentFiles()
-command! SimpleFinderBuffers         simplefinder#Buffers()
+command! -nargs=? SimpleFinderRecent simplefinder#RecentFiles(<q-args>)
+command! -nargs=? SimpleFinderBuffers simplefinder#Buffers(<q-args>)
 command! SimpleFinderGrepWord        simplefinder#GrepWord()
 command! -range SimpleFinderGrepVisual simplefinder#GrepVisual()
 command! -nargs=? -complete=dir SimpleFinderRoot simplefinder#ProjectRoot(<q-args>)
 command! SimpleFinderResume         simplefinder#Resume()
 command! SimpleFinderLines          simplefinder#Lines()
 command! SimpleFinderHelp           simplefinder#HelpTags()
-command! SimpleFinderGitFiles       simplefinder#GitFiles()
+command! -nargs=? SimpleFinderGitFiles simplefinder#GitFiles(<q-args>)
 command! -nargs=? SimpleFinderSymbols simplefinder#Symbols(<q-args>)
 command! SimpleFinderMarks          simplefinder#Marks()
 command! SimpleFinderJumps          simplefinder#Jumps()

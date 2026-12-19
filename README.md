@@ -53,12 +53,12 @@ Plug 'your-name/simplefinder', { 'do': './install.sh' }
 | `:SimpleFinderIGrep [text]` | 打开实时全文搜索 |
 | `:SimpleFinderGrepWord` | 搜索光标下单词 |
 | `:SimpleFinderGrepVisual` | 搜索当前可视选择 |
-| `:SimpleFinderBuffers` | 查找已打开缓冲区 |
-| `:SimpleFinderRecent` | 查找最近文件 |
+| `:SimpleFinderBuffers [query]` | 查找已打开缓冲区 |
+| `:SimpleFinderRecent [query]` | 查找最近文件 |
 | `:SimpleFinderLines` | 模糊搜索当前缓冲区的行 |
 | `:SimpleFinderHelp` | 模糊搜索帮助标签并打开 `:help` |
 | `:SimpleFinderSymbols [query]` | 无需 tags/LSP 搜索项目定义 |
-| `:SimpleFinderGitFiles` | 基于 Git 索引查找 tracked/untracked 文件 |
+| `:SimpleFinderGitFiles [query]` | 基于 Git 索引查找 tracked/untracked 文件 |
 | `:SimpleFinderResume` | 恢复上次搜索（模式、查询、选项） |
 | `:SimpleFinderMarks` | 模糊搜索标记(当前 buffer 的 a-z,以及 A-Z / 0-9) |
 | `:SimpleFinderJumps` | 模糊搜索跳转表 |
@@ -90,7 +90,11 @@ xmap <leader>fg <Plug>(simplefinder-grep-visual)
 - `:SimpleFinderFiles src/main.rs:42:7` 直接预览并跳转到第 42 行第 7 字节列。
   行列从 1 开始，列可省略。`:SimpleFinderFiles :42` 预览当前缓冲区，包括未保存内容。
   缓冲区、最近文件和 Git 文件面板同样支持行列后缀。文件名本身以 `:42` 结尾时输入
-  `::42`。只改行列会保留当前命中，按 Tab 标记的位置也会独立保留。
+  `::42`。例如 `:SimpleFinderBuffers 中文 笔记::42:7:5` 打开文件 `中文 笔记:42` 的第 7 行第 5 字节列。
+  只改行列会保留当前命中，按 Tab 标记的位置也会独立保留。
+- 文件和 Git 文件面板可直接粘贴搜索根目录内的绝对路径、`./` 相对路径或当前远端的 `remote://` 路径。
+  路径含空格时无需加引号。完整路径匹配优先，原有忽略规则和路径过滤仍然有效。
+  本地搜索请运行 `./install.sh` 重建 daemon 以启用新的排序。
 - 在 `:SimpleFinderIGrep` 或 `:SimpleFinderGrep` 里按 `<C-b>`，把当前文件的
   全部命中交给 [SimpleMulti](https://github.com/beamiter/simplemulti) 选中。同一行多处命中会分别高亮。
   也可先用 Tab 指定同一文件的几行。核对后用 `:SimpleMultiReplace` 预览并替换，

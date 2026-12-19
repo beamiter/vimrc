@@ -540,11 +540,16 @@ fn build_path_overrides(
 /// thread setup than it saves.
 const FUZZY_CHUNK_MIN: usize = 2_000;
 
+// A literal project-relative path wins even if its name contains fuzzy
+// operators. Keep the score above every u32 score returned by Pattern.
+const EXACT_FILE_SCORE: i64 = u32::MAX as i64 + 1;
+
 /// Score one slice of the candidate list.  `None` means the search was
 /// cancelled — a superseded keystroke — and nothing downstream should run.
 fn score_range(
     files: &[String],
     range: std::ops::Range<usize>,
+    query: &str,
     pattern: &Pattern,
     token: &CancellationToken,
 ) -> Option<Vec<(i64, usize)>> {
@@ -556,6 +561,10 @@ fn score_range(
     for index in range {
         if index % 1024 == 0 && token.is_cancelled() {
             return None;
+        }
+        if files[index] == query {
+            scored.push((EXACT_FILE_SCORE, index));
+            continue;
         }
         let haystack = Utf32Str::new(&files[index], &mut buf);
         if let Some(score) = pattern.score(haystack, &mut matcher) {
@@ -596,7 +605,7 @@ fn fuzzy_filter(
     // which thread finished first.
     let workers = worker_threads(threads).min(files.len().div_ceil(FUZZY_CHUNK_MIN).max(1));
     let mut scored: Vec<(i64, usize)> = if workers <= 1 {
-        score_range(files, 0..files.len(), &pattern, token)?
+        score_range(files, 0..files.len(), query, &pattern, token)?
     } else {
         let chunk = files.len().div_ceil(workers);
         std::thread::scope(|scope| {
@@ -605,7 +614,7 @@ fn fuzzy_filter(
                 .map(|start| {
                     let end = (start + chunk).min(files.len());
                     let pattern = &pattern;
-                    scope.spawn(move || score_range(files, start..end, pattern, token))
+                    scope.spawn(move || score_range(files, start..end, query, pattern, token))
                 })
                 .collect();
             let mut merged: Vec<(i64, usize)> = Vec::new();
@@ -642,7 +651,9 @@ fn fuzzy_filter(
         let path = &files[index];
         idx_buf.clear();
         let haystack = Utf32Str::new(path, &mut buf);
-        let indices = if pattern
+        let indices = if score == EXACT_FILE_SCORE {
+            (0..path.chars().count()).collect()
+        } else if pattern
             .indices(haystack, &mut matcher, &mut idx_buf)
             .is_some()
         {
@@ -2148,6 +2159,24 @@ mod tests {
         assert_eq!(worker_threads(7), 7);
         assert_eq!(worker_threads(usize::MAX), 64);
         assert!(worker_threads(0) >= 1);
+    }
+
+    #[test]
+    fn literal_path_outranks_fuzzy_operators_before_truncation() {
+        let query = "目录:1/中 文 !ignore.rs";
+        let mut files: Vec<String> = (0..5_000).map(|n| format!("目录:1/中 文{n}.rs")).collect();
+        files.push(query.to_owned());
+        for threads in [1, 4] {
+            let token = CancellationToken::new();
+            let (items, total) = fuzzy_filter(&files, query, 1, threads, &token).unwrap();
+            assert_eq!(total, files.len());
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].path, query);
+            assert_eq!(
+                items[0].indices,
+                (0..query.chars().count()).collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]

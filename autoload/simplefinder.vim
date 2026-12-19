@@ -580,7 +580,7 @@ enddef
 # refuses to open is a worse answer to a typo than one that opens on defaults.
 export def ValidateConfig(): list<string>
   var problems: list<string> = []
-  var known: dict<bool> = {simplefinder_pick_validate: true}
+  var known: dict<bool> = {simplefinder_pick_validate: true, simplefinder_initial_query: true}
   for spec in CONFIG_SPEC
     var key = 'simplefinder_' .. spec.name
     known[key] = true
@@ -2415,7 +2415,7 @@ def PreviewUpdate()
   # Repainting an identical popup is the common case while typing (the cursor
   # stays pinned on the first result): same target, same line, same geometry,
   # same scroll.  Skip the stats, the slice and the popup calls in that case.
-  var preview_key = join([path, lnum, string(DisplaySpans(item)), supplied ? ItemIdentity(item) : '',
+  var preview_key = join([path, lnum, s_file_target.suffix, string(DisplaySpans(item)), supplied ? ItemIdentity(item) : '',
     buf, buf > 0 ? getbufvar(buf, 'changedtick', 0) : 0, width, height, s_preview_scroll,
     len(s_items)], "\n")
   if preview_key ==# s_preview_key && s_preview_winid > 0
@@ -2917,17 +2917,13 @@ def FileTarget(text: string): dict<any>
   if !FileSource() || stridx(text, ':') < 0
     return plain
   endif
-  var found = matchlist(text, ':\(\d*\)\%(:\(\d*\)\)\?$')
+  # Only unescaped colons can start a position. Decode a literal numeric
+  # component afterwards, so notes::42:7 and notes::42:7:2 both find notes:42.
+  var found = matchlist(text, ':\@<!:\(\d\+\)\%(:\(\d*\)\)\?$')
+  var base = empty(found) ? substitute(text, ':$', '', '')
+    : strpart(text, 0, strlen(text) - strlen(found[0]))
+  base = substitute(base, '::\ze\d\+\%(:\|$\)', ':', 'g')
   if empty(found)
-    return plain
-  endif
-  var base = strpart(text, 0, strlen(text) - strlen(found[0]))
-  # Double the separator to match literal numeric suffixes (report::42).
-  if found[0] =~# '^::' || base =~# ':$'
-    plain.query = base .. strpart(found[0], 1)
-    return plain
-  endif
-  if found[1] ==# '' && found[2] ==# ''
     plain.query = base
     return plain
   endif
@@ -2937,6 +2933,25 @@ def FileTarget(text: string): dict<any>
   endif
   return {query: base, suffix: substitute(found[0], ':$', '', ''),
     lnum: str2nr(found[1]), col: max([1, str2nr(found[2])])}
+enddef
+
+# Keep the prompt, marks and history intact. Match pasted paths against the
+# same filtered list as typing a relative name, without probing the filesystem.
+def FileSearchQuery(): string
+  var query = s_file_target.query
+  if query =~# '^\./'
+    return strpart(query, 2)
+  endif
+  if s_mode ==# 'buffers' || s_mode ==# 'recent'
+    return query =~# '^/' ? fnamemodify(query, ':~:.') : query
+  endif
+  var root = s_mode ==# 'gitfiles' ? s_git_root : s_project_root
+  if !empty(s_remote_workspace) && query =~# '^remote://'
+    root = RemoteSearchRoot(s_remote_workspace)
+    query = strpart(query, 9)
+  endif
+  var prefix = root ==# '/' ? '/' : root .. '/'
+  return root !=# '' && stridx(query, prefix) == 0 ? strpart(query, strlen(prefix)) : query
 enddef
 
 # Do not mutate file caches or earlier mark snapshots on each digit.
@@ -3164,7 +3179,7 @@ def DispatchSearch(may_start: bool = true)
       s_elapsed_ms = 0
       PanelRender()
     else
-      SendFilesRequest(s_file_target.query, may_start)
+      SendFilesRequest(FileSearchQuery(), may_start)
     endif
   elseif s_mode ==# 'grep'
     SendGrepRequest(s_query, may_start)
@@ -3713,7 +3728,7 @@ def FinishRemoteFiles(id: number, key: string)
     endif
   endfor
   s_remote_file_cache = {key: key, items: items}
-  FilterRemoteFiles(s_file_target.query)
+  FilterRemoteFiles(FileSearchQuery())
 enddef
 
 def FinishRemoteGitFiles()
@@ -4546,15 +4561,11 @@ export def Resume()
   var mode = s_mode
   var query = s_query
   if mode ==# 'buffers'
-    Buffers()
-    SetQuery(query)
-    FilterBuffers()
+    Buffers(query)
     return
   endif
   if mode ==# 'recent'
-    RecentFiles()
-    SetQuery(query)
-    FilterRecentFiles()
+    RecentFiles(query)
     return
   endif
   if mode ==# 'lines'
@@ -4570,15 +4581,7 @@ export def Resume()
     return
   endif
   if mode ==# 'gitfiles'
-    GitFiles()
-    SetQuery(query)
-    # A remote gitfiles listing is a job: filtering the (empty or previous)
-    # snapshot here would paint a stale list and clear `searching…` while
-    # the transport is still walking.  FinishRemoteGitFiles() filters with
-    # s_query when the listing lands.
-    if !RemoteTransportActive()
-      FilterGitFiles()
-    endif
+    GitFiles(query)
     return
   endif
   if mode ==# 'list'
@@ -4681,7 +4684,7 @@ def IsRemoteFileBuffer(bufnr: number, name: string): bool
   return name =~# '^remote://' && getbufvar(bufnr, '&buftype') ==# 'acwrite'
 enddef
 
-export def Buffers()
+export def Buffers(query: string = '')
   s_all_buffers = []
   for info in getbufinfo({buflisted: 1})
     if info.name ==# ''
@@ -4703,14 +4706,12 @@ export def Buffers()
   endfor
   sort(s_all_buffers, (a, b) => b.lastused - a.lastused)
   AssignItemIdentities(s_all_buffers)
-  PanelOpen('buffers')
-  s_items = copy(s_all_buffers)
-  s_total = len(s_items)
-  PanelRender()
+  PanelOpen('buffers', query)
+  FilterBuffers()
 enddef
 
 def FilterBuffers()
-  s_items = FuzzyFilterLocal(s_all_buffers, s_file_target.query)
+  s_items = FuzzyFilterLocal(s_all_buffers, FileSearchQuery())
   s_total = len(s_items)
   s_cursor_idx = 0
   s_scroll_off = 0
@@ -4798,12 +4799,18 @@ enddef
 # (char indices) as `indices` for highlighting.
 def FuzzyFilterLocal(all: list<dict<any>>, query: string, key = 'path'): list<dict<any>>
   if query ==# ''
-    return mapnew(all, (_, v) => extendnew(v, {indices: []}))
+    return FileSource() ? copy(all) : mapnew(all, (_, v) => extendnew(v, {indices: []}))
   endif
   var res = matchfuzzypos(all, query, {key: key})
   var out: list<dict<any>> = []
+  var files = FileSource() && key ==# 'path'
   for pi in range(len(res[0]))
-    add(out, extendnew(res[0][pi], {indices: res[1][pi]}))
+    var item = extendnew(res[0][pi], {indices: res[1][pi]})
+    if files && item.path ==# query
+      insert(out, item)
+    else
+      add(out, item)
+    endif
   endfor
   return out
 enddef
@@ -4996,10 +5003,10 @@ def GitRootFor(dir: string): string
   return substitute(out[0], '[\r\n]\+$', '', '')
 enddef
 
-export def GitFiles()
+export def GitFiles(query: string = '')
   var remote = CurrentRemoteWorkspace()
   if RemoteTransportFor(remote)
-    PanelOpen('gitfiles')
+    PanelOpen('gitfiles', query)
     s_git_root = RemoteSearchRoot(remote)
     var id = NextId()
     s_current_id = id
@@ -5049,14 +5056,12 @@ export def GitFiles()
     endif
   endfor
   AssignItemIdentities(s_all_gitfiles)
-  PanelOpen('gitfiles')
-  s_items = copy(s_all_gitfiles)
-  s_total = len(s_items)
-  PanelRender()
+  PanelOpen('gitfiles', query)
+  FilterGitFiles()
 enddef
 
 def FilterGitFiles()
-  s_items = FuzzyFilterLocal(s_all_gitfiles, s_file_target.query)
+  s_items = FuzzyFilterLocal(s_all_gitfiles, FileSearchQuery())
   s_total = len(s_items)
   s_cursor_idx = 0
   s_scroll_off = 0
@@ -5069,7 +5074,7 @@ enddef
 
 var s_all_recent: list<dict<any>> = []
 
-export def RecentFiles()
+export def RecentFiles(query: string = '')
   var combined: list<string> = copy(s_recent_files)
   for f in v:oldfiles
     # A remote:// entry has no local file to check; whether it is still there
@@ -5100,14 +5105,12 @@ export def RecentFiles()
   endif
   s_all_recent = mapnew(combined, (_, f) => ({path: fnamemodify(f, ':~:.')}))
   AssignItemIdentities(s_all_recent)
-  PanelOpen('recent')
-  s_items = copy(s_all_recent)
-  s_total = len(s_items)
-  PanelRender()
+  PanelOpen('recent', query)
+  FilterRecentFiles()
 enddef
 
 def FilterRecentFiles()
-  s_items = FuzzyFilterLocal(s_all_recent, s_file_target.query)
+  s_items = FuzzyFilterLocal(s_all_recent, FileSearchQuery())
   s_total = len(s_items)
   s_cursor_idx = 0
   s_scroll_off = 0
@@ -6060,7 +6063,7 @@ export def OnRemoteWorkspace()
   endif
   s_project_root = FindProjectRoot()
   if s_mode ==# 'gitfiles'
-    GitFiles()
+    GitFiles(s_query)
   else
     DispatchSearch()
   endif
