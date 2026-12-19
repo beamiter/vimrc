@@ -68,6 +68,9 @@ The minimum widths are used only to form the random candidate pool.  When no
 configured style fits, "minimal" is the safe fallback.  A style explicitly
 passed to |:SimpleStartify| is still rendered at narrower widths.  Lines are
 measured with |strdisplaywidth()| and shortened with an ellipsis as needed.
+Recent files keep the end of the path in all eight styles so files in
+the same directory remain distinguishable. The original paths are still
+available for filtering and opening.
 
 The default value of |g:simplestartify_style| is "random".  Each automatic or
 manual entry to the dashboard therefore draws from

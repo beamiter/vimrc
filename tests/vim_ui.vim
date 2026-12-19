@@ -118,6 +118,31 @@ assert_equal('minimal', simplestartify#ui#PickStyle([], '', 9))
 assert_equal(['minimal'], simplestartify#ui#Candidates(['neon'], 20))
 assert_equal('ab…', simplestartify#ui#Fit('abcdef', 4))
 
+# Recent files that share a deep parent must remain distinguishable. The
+# shortened label is for display only, never the path an action opens.
+var recent = deepcopy(model)
+var names = ["cafe\u0301-甲.vim", "cafe\u0301-乙.vim"]
+for i in range(2)
+  var item = recent.sections[0].entries[i]
+  item.label = repeat('项目/长目录/', 30) .. names[i]
+  item.path = '/tmp/' .. item.label
+endfor
+for setting in ['single', 'double']
+  &ambiwidth = setting
+  for style in simplestartify#ui#Styles()
+    var view = simplestartify#ui#Build(recent, style, 32)
+    for i in range(2)
+      var lnum = view.entry_lines[i]
+      var text = view.lines[lnum - 1]
+      assert_true(strdisplaywidth(text) <= 32, text)
+      assert_true(stridx(text, '[' .. (i + 1) .. ']') >= 0, text)
+      assert_true(stridx(text, names[i]) >= 0, text)
+      assert_equal(recent.sections[0].entries[i], view.actions[lnum], style)
+    endfor
+  endfor
+endfor
+assert_equal("e\u0301…", simplestartify#ui#Fit("e\u0301abcdef", 3))
+
 if !empty(v:errors)
   writefile(v:errors, '/dev/stderr')
   cquit 1

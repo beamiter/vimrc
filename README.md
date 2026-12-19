@@ -30,6 +30,8 @@ The width limits only select sensible candidates for random mode at the
 current window width. If none of the configured candidates fits, `minimal` is
 used. An explicitly requested style still renders at any width; every line is
 measured with Vim's display width and shortened when necessary.
+Long recent paths keep their filename and as much of the parent directory
+as fits. Filtering and opening still use the original path.
 
 ## Install
 

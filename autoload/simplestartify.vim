@@ -213,9 +213,7 @@ def ShortRemoteTarget(spec: dict<any>): string
     return name
   endif
   var target = substitute(get(spec, 'target', ''), '^[^@]\+@', '', '')
-  return strdisplaywidth(target) > 28
-    ? strcharpart(target, 0, 27) .. '…'
-    : target
+  return simplestartify#ui#Fit(target, 28)
 enddef
 
 # The workspace SimpleRemote is connected to, or {}.  The global exists only

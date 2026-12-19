@@ -18,21 +18,27 @@ const STYLE_MIN_WIDTH = {
   sparkle: 24,
 }
 
-def DisplaySlice(text: string, width: number): string
+def DisplaySlice(text: string, width: number, tail: bool = false): string
   if width <= 0
     return ''
   endif
-  var out = ''
-  var index = 0
-  while index < strchars(text)
-    var char = strcharpart(text, index, 1)
-    if strdisplaywidth(out .. char) > width
+  # Select a bounded prefix or suffix before splitting. A composing accent
+  # stays attached to its base even when it falls on the cut.
+  var start = tail ? max([0, strchars(text, 1) - width]) : 0
+  var chars = split(strcharpart(text, start, width, 1), '\zs')
+  if tail
+    reverse(chars)
+  endif
+  var kept: list<string> = []
+  var used = 0
+  for char in chars
+    used += strdisplaywidth(char)
+    if used > width
       break
     endif
-    out ..= char
-    index += 1
-  endwhile
-  return out
+    add(kept, char)
+  endfor
+  return join(tail ? reverse(kept) : kept, '')
 enddef
 
 export def Fit(text: string, width: number): string
@@ -113,15 +119,28 @@ def Name(section: dict<any>, field: string): string
   return type(value) == v:t_string ? value : ''
 enddef
 
-def Label(entry: dict<any>): string
+def Label(entry: dict<any>, prefix: string, width: number): string
   var key = get(entry, 'key', '')
   var label = get(entry, 'label', '')
   # More entries than shortcut letters is a legitimate state: such an entry
   # keeps the marker's width so the column stays aligned, and is opened with
   # the cursor instead.
-  return type(key) == v:t_string && !empty(key)
-        \ ? $'[{key}]  {label}'
-        \ : $'     {label}'
+  var marker = prefix .. (type(key) == v:t_string && !empty(key) ? $'[{key}]  ' : '     ')
+  if get(entry, 'kind', '') ==# 'file' && type(label) == v:t_string
+    # Keep the filename and as much of its parent path as will fit. The
+    # model and the action retain the original path for filtering and open.
+    var room = width - strdisplaywidth(marker)
+    if room > 0 && strdisplaywidth(label) > room
+      var tail = fnamemodify(label, ':t')
+      var remaining = room - strdisplaywidth('…')
+      if strdisplaywidth(tail) <= room && strdisplaywidth(tail) > remaining
+        label = tail
+      elseif remaining > 0
+        label = '…' .. DisplaySlice(label, remaining, true)
+      endif
+    endif
+  endif
+  return marker .. label
 enddef
 
 def AddMinimalSection(
@@ -137,7 +156,7 @@ def AddMinimalSection(
     Add(lines, '    (none yet)', width)
   else
     for entry in entries
-      AddAction(lines, actions, entry_lines, '    ' .. Label(entry), entry, width)
+      AddAction(lines, actions, entry_lines, Label(entry, '    ', width), entry, width)
     endfor
   endif
   Add(lines, '', width)
@@ -191,7 +210,7 @@ def AddTerminalSection(
   else
     for entry in entries
       AddAction(lines, actions, entry_lines,
-        '  -> ' .. Label(entry), entry, width)
+        Label(entry, '  -> ', width), entry, width)
     endfor
   endif
   Add(lines, '', width)
@@ -275,7 +294,7 @@ def AddBlocksSection(
     Add(lines, '    (none yet)', width)
   else
     for entry in entries
-      AddAction(lines, actions, entry_lines, '  ▪ ' .. Label(entry), entry, width)
+      AddAction(lines, actions, entry_lines, Label(entry, '  ▪ ', width), entry, width)
     endfor
   endif
   Add(lines, '', width)
@@ -363,7 +382,7 @@ def BuildNeon(model: dict<any>, width: number): dict<any>
       Add(lines, '    (none yet)', width)
     else
       for entry in Entries(section)
-        AddAction(lines, actions, entry_lines, '  ▸ ' .. Label(entry), entry, width)
+        AddAction(lines, actions, entry_lines, Label(entry, '  ▸ ', width), entry, width)
       endfor
     endif
     Add(lines, '', width)
@@ -407,7 +426,7 @@ def AddRetroSection(
   else
     for entry in entries
       AddAction(lines, actions, entry_lines,
-        RetroRow('  ' .. Label(entry), inner), entry, width)
+        RetroRow(Label(entry, '  ', inner), inner), entry, width)
     endfor
   endif
 enddef
@@ -420,7 +439,7 @@ def BuildRetro(model: dict<any>, width: number): dict<any>
   var entry_lines: list<number> = []
   var footer_lines: list<number> = []
   var frame = min([64, max([12, width])])
-  var inner = max([1, frame - 4])
+  var inner = max([1, frame - strdisplaywidth('│  │')])
   var top = '╭' .. repeat('─', inner + 2) .. '╮'
   var bottom = '╰' .. repeat('─', inner + 2) .. '╯'
 
@@ -509,7 +528,7 @@ def BuildShadow(model: dict<any>, width: number): dict<any>
     else
       for entry in Entries(section)
         AddAction(lines, actions, entry_lines,
-          '  ▒ ' .. Label(entry), entry, width)
+          Label(entry, '  ▒ ', width), entry, width)
       endfor
     endif
     Add(lines, '', width)
@@ -573,7 +592,7 @@ def BuildHeavy(model: dict<any>, width: number): dict<any>
     else
       for entry in Entries(section)
         AddAction(lines, actions, entry_lines,
-          '  ◆ ' .. Label(entry), entry, width)
+          Label(entry, '  ◆ ', width), entry, width)
       endfor
     endif
     Add(lines, '', width)
@@ -629,7 +648,7 @@ def BuildSparkle(model: dict<any>, width: number): dict<any>
     else
       for entry in Entries(section)
         AddAction(lines, actions, entry_lines,
-          '  ⋆ ' .. Label(entry), entry, width)
+          Label(entry, '  ⋆ ', width), entry, width)
       endfor
     endif
     Add(lines, '', width)
