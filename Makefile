@@ -75,6 +75,7 @@ vim-test:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_paste_paths.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_fsop_failures.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_filter.vim
+	vim -Nu NONE -n -i NONE -es -S tests/vim_filter_results.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_git_multi.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_columns.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_session_state.vim

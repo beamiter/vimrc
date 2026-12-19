@@ -216,10 +216,10 @@ var s_git_timer: number = 0
 var s_git_last_error: string = ''
 var s_git_last_ok: number = 0
 
-# 树内过滤：只作用于已加载缓存的节点
+# 按名称或结果列表过滤树，目录展开状态单独维护。
 var s_filter_query: string = ''
 var s_filter_memo: dict<bool> = {}       # dir -> 已加载后代中是否有匹配（'loaded' 模式）
-var s_filter_daemon: bool = false        # 当前过滤集合来自后端 search
+var s_filter_source = ''                # loaded / daemon / quickfix / location
 var s_filter_hits: dict<bool> = {}       # 匹配到的路径
 var s_filter_ancestors: dict<bool> = {}  # 匹配路径到根之间的每一级目录
 var s_filter_search_id: number = 0
@@ -537,6 +537,12 @@ enddef
 def RStripSlash(p: string): string
   if p ==# ''
     return ''
+  endif
+  # Most normalized paths have neither a trailing separator nor a drive
+  # suffix. Skip both regular expressions on the hot containment path.
+  var tail = strpart(p, strlen(p) - 1)
+  if tail !=# '/' && tail !=# '\' && tail !=# ':'
+    return p
   endif
   var q = substitute(p, '[\\/]\+$', '', '')
   # 如果全是斜杠被去没了，说明原本就是根
@@ -1802,6 +1808,10 @@ def EndFrontendSession()
     # 之后展开集合还在，但会话已经不是会话了。
     PersistSessionState()
     UnwatchAllDirs()
+    if FilterActive()
+      ResetFilter()
+      BumpRenderEpoch()
+    endif
     s_open = false
     s_session_generation += 1
     Emit('Close', {root: s_root})
@@ -2882,7 +2892,7 @@ def GitCodeFor(path: string): string
 enddef
 
 # ---------------- 树内过滤 ----------------
-# 过滤有两种数据来源。
+# 文件名过滤有两种数据来源。quickfix 和位置列表则直接提供一组路径快照。
 #
 # 'loaded'：只看 s_cache，也就是用户手动展开过的部分。刚打开一棵树时那部分是
 # 空的，于是 F + router 什么也找不到——看起来像功能坏了，而不像一条有文档的
@@ -2907,8 +2917,12 @@ def FilterMaxResults(): number
   return maximum > 5000 ? 5000 : maximum
 enddef
 
+export def FilterSource(): string
+  return s_filter_source
+enddef
+
 def FilterActive(): bool
-  return s_filter_query !=# ''
+  return s_filter_source !=# ''
 enddef
 
 def NameMatchesFilter(name: string): bool
@@ -2941,8 +2955,8 @@ def FilterAllowsEntry(e: dict<any>): bool
   if !FilterActive()
     return true
   endif
-  if s_filter_daemon
-    # 后端结果覆盖整棵树，所以"没在结果里"就是真的不匹配，而不是"还没展开"。
+  if s_filter_source !=# 'loaded'
+    # Both daemon searches and imported lists provide explicit paths.
     return has_key(s_filter_hits, e.path)
       || (e.is_dir && has_key(s_filter_ancestors, e.path))
   endif
@@ -2955,7 +2969,7 @@ enddef
 # 通往匹配项的目录必须在渲染时展开，否则深层匹配没有一条能走到它的路。刻意
 # 不落到 s_state：清掉过滤之后，用户自己的展开状态必须原样回来。
 def FilterForcesExpand(path: string): bool
-  return s_filter_daemon && FilterActive() && has_key(s_filter_ancestors, path)
+  return has_key(s_filter_ancestors, path)
 enddef
 
 def NodeExpanded(path: string): bool
@@ -2965,11 +2979,14 @@ enddef
 # 记下从匹配项到根之间的每一级目录。往上走时碰到已经记过的那一级就可以停：
 # 它上面的祖先必然也已经记过，深树下这把 O(命中数 × 深度) 摊成接近线性。
 def RecordFilterAncestors(path: string)
+  # Files in the same directory can reuse the validated ancestor chain
+  # without resolving paths or consulting the filesystem again.
+  if has_key(s_filter_ancestors, fnamemodify(path, ':h'))
+    return
+  endif
   var parent = ParentDir(path)
-  while parent !=# '' && !PathEq(parent, s_root) && IsSubPath(s_root, parent)
-    if has_key(s_filter_ancestors, parent)
-      return
-    endif
+  while parent !=# '' && !has_key(s_filter_ancestors, parent)
+      && !PathEq(parent, s_root) && IsSubPath(s_root, parent)
     s_filter_ancestors[parent] = true
     var next = ParentDir(parent)
     if PathEq(next, parent)
@@ -2992,6 +3009,13 @@ def ClearFilterHits()
   s_filter_hits = {}
   s_filter_ancestors = {}
   s_filter_truncated = false
+enddef
+
+def ResetFilter()
+  ClearFilterHits()
+  s_filter_query = ''
+  s_filter_source = ''
+  s_filter_memo = {}
 enddef
 
 def StartFilterSearch(query: string)
@@ -3059,18 +3083,31 @@ enddef
 
 # 所有设置过滤的入口都走这里，包括测试钩子：模式判定、命中集合和渲染失效必须
 # 只有一份。
-def ApplyFilter(query: string)
+def ApplyFilter(query: string, source: string = '', files: dict<bool> = {})
   s_filter_query = query
   s_filter_memo = {}
-  s_filter_daemon = query !=# '' && FilterMode() ==# 'daemon'
-  if s_filter_daemon
+  s_filter_source = query ==# '' ? source : FilterMode()
+  if s_filter_source ==# 'daemon'
     StartFilterSearch(query)
   else
     ClearFilterHits()
+    if !empty(files)
+      s_filter_hits = files
+      s_filter_ancestors[s_root] = true
+      for path in keys(files)
+        RecordFilterAncestors(path)
+      endfor
+    endif
   endif
   BumpRenderEpoch()
-  Emit('FilterChanged', {query: query})
+  Emit('FilterChanged', {query: query, source: s_filter_source, count: len(files)})
   Render()
+enddef
+
+export def ClearFilter()
+  if WinValid() && FilterActive()
+    ApplyFilter('')
+  endif
 enddef
 
 export def OnFilter()
@@ -3529,6 +3566,8 @@ const KEY_ACTIONS: dict<string> = {
   yank_path: 'OnYankAbsPath',
   system_open: 'OnSystemOpen',
   filter: 'OnFilter',
+  filter_quickfix: 'FilterQuickfix',
+  clear_filter: 'ClearFilter',
   find: 'OnFind',
   find_next: 'OnFindNext',
   find_prev: 'OnFindPrev',
@@ -3591,6 +3630,8 @@ const DEFAULT_KEYS: dict<string> = {
   'Y': 'yank_path',
   'gx': 'system_open',
   'F': 'filter',
+  'gQ': 'filter_quickfix',
+  'gF': 'clear_filter',
   '/': 'find',
   ']f': 'find_next',
   '[f': 'find_prev',
@@ -4264,15 +4305,15 @@ def Render()
   var lines: list<string> = []
   var idx: list<dict<any>> = []
 
-  var stroot = GetNodeState(s_root)
   var show_root = !!get(g:, 'simpletree_show_root', 1)
   if show_root
-    var root_icon = stroot.expanded ? s_icons.dir_open : s_icons.dir
+    var root_icon = NodeExpanded(s_root) ? s_icons.dir_open : s_icons.dir
     var root_suffix = !!get(g:, 'simpletree_folder_suffix', 1) ? '/' : ''
     lines->add(root_icon .. ' ' .. RootLabel() .. root_suffix)
     idx->add({path: s_root, is_dir: true, name: RootLabel(), depth: 0, is_root: true})
     BuildLines(s_root, 1, lines, idx)
   else
+    var stroot = GetNodeState(s_root)
     stroot.expanded = true
     BuildLines(s_root, 0, lines, idx)
   endif
@@ -4350,7 +4391,7 @@ def DiscardRootScopedState()
   # 重新赋值，其余换根入口回到默认全开。
   s_root_opts = RootOptsFrom({})
   # 命中集合是按根算出来的：换根之后它们指向的是一批屏幕上看不见的路径。
-  ClearFilterHits()
+  ResetFilter()
   # 换根后旧根下的标记不再可见，留着只会让下一次批量操作作用在看不见的路径上。
   ClearMarks()
   s_git_status = {}
@@ -4360,7 +4401,6 @@ def DiscardRootScopedState()
   # 会在新根下重新落盘，直到下一次查询才被顶掉。
   s_git_request_id = 0
   s_git_awaiting_first = false
-  s_filter_memo = {}
   BumpRenderEpoch()
 enddef
 
@@ -5628,7 +5668,9 @@ def BuildHelpLines(): list<string>
     'Y     复制完整路径到寄存器',
     'gx    用系统默认程序打开',
     ca_key .. '     一键折叠根下所有目录',
-    'F     过滤已加载节点（空串清除）',
+    'F     按名称过滤文件树（空串清除）',
+    'gQ    仅显示 quickfix 文件及上级目录',
+    'gF    清除过滤',
     '/     按名称查找并跳转；]f/[f 下一个/上一个匹配',
     '<Space> 标记/取消标记当前节点（可视模式下按整段选区标记）',
     'gm    标记当前节点的全部可见同级节点',
@@ -5878,7 +5920,7 @@ def AttachRevealScan(path: string, reveal_generation: number)
   endif
 enddef
 
-def RevealPath(path: string)
+def RevealPath(path: string, restoring: bool = false)
   if !s_open || path ==# '' || s_root ==# ''
     return
   endif
@@ -5900,6 +5942,11 @@ def RevealPath(path: string)
 
   # 目标本身或相对根路径中的任一祖先是点目录时，都必须先显示隐藏项。
   if s_hide_dotfiles && HasHiddenRelativeComponent(s_root, ap)
+    # Restoring the cursor after H must respect the user's new setting.
+    if restoring
+      s_reveal_target = ''
+      return
+    endif
     s_hide_dotfiles = false
     g:simpletree_hide_dotfiles = 0
     echo '[SimpleTree] dotfiles hidden => OFF (auto). Showing hidden to reveal target.'
@@ -5924,13 +5971,19 @@ def RevealPath(path: string)
     guard += 1
   endwhile
 
+  # Restoring a selection on refresh must not persist expansion that came
+  # solely from a temporary filter.
   for d in chain
-    var d_state = GetNodeState(d)
-    d_state.expanded = true
+    if !restoring || !FilterForcesExpand(d)
+      var d_state = GetNodeState(d)
+      d_state.expanded = true
+    endif
     AttachRevealScan(d, reveal_generation)
   endfor
-  var r_state = GetNodeState(r)
-  r_state.expanded = true
+  if !restoring || !FilterForcesExpand(r)
+    var r_state = GetNodeState(r)
+    r_state.expanded = true
+  endif
   # The root is excluded from chain. Attach the token explicitly when its
   # first scan predates this reveal; otherwise a top-level target could miss
   # the bounded timer and never be selected after a slow root response.
@@ -6086,7 +6139,7 @@ export def Refresh()
   s_dir_mtimes = {}
   # 后端过滤的命中集合是上一次遍历的快照。刷新的意思正是"磁盘变了"，所以它
   # 必须跟着重算，否则过滤视图会一直显示已经删掉的路径。
-  if s_filter_daemon && FilterActive()
+  if s_filter_source ==# 'daemon'
     StartFilterSearch(s_filter_query)
   endif
   if s_root !=# ''
@@ -6096,7 +6149,7 @@ export def Refresh()
 
   # 异步扫描期间目标行暂时不存在，用 Reveal 在扫描完成后恢复。
   if current_path !=# ''
-    RevealPath(current_path)
+    RevealPath(current_path, true)
   endif
 enddef
 
@@ -6987,14 +7040,10 @@ enddef
 
 # Import paths only. Never jump, load a buffer or change the workspace to
 # satisfy an entry. A file may have thousands of matching lines in the list.
-export def MarkQuickfix(location: bool = false)
-  if s_root ==# '' || !WinValid()
-    echo '[SimpleTree] open the tree in this tab first'
-    return
-  endif
+def ResultFiles(location: bool, limit: number = 0): dict<bool>
   var seen: dict<bool> = {}
   var parents: dict<bool> = {}
-  var added = 0
+  var paths: dict<bool> = {}
   for row in (location ? getloclist(0) : getqflist())
     var buf = row.bufnr
     if !row.valid || buf <= 0 || has_key(seen, buf)
@@ -7012,8 +7061,42 @@ export def MarkQuickfix(location: bool = false)
     if !has_key(parents, parent)
       parents[parent] = RevealPathIsContained(parent)
     endif
-    if parents[parent] && !IsMarked(path) && getftype(path) ==# 'file'
-        && filereadable(path) && MarkPath(path)
+    if parents[parent] && getftype(path) ==# 'file' && filereadable(path)
+      paths[path] = true
+      if limit > 0 && len(paths) > limit
+        break
+      endif
+    endif
+  endfor
+  return paths
+enddef
+
+export def FilterQuickfix(location: bool = false)
+  if s_root ==# '' || !WinValid()
+    echo '[SimpleTree] open the tree in this tab first'
+    return
+  endif
+  var limit = FilterMaxResults()
+  var paths = ResultFiles(location, limit)
+  if empty(paths)
+    echo '[SimpleTree] no readable workspace files in result list'
+    return
+  elseif len(paths) > limit
+    echo printf('[SimpleTree] more than %d files. Narrow the result list', limit)
+    return
+  endif
+  ApplyFilter('', location ? 'location' : 'quickfix', paths)
+  echo printf('[SimpleTree] %d files in filter, %d marks retained', len(paths), len(s_marked))
+enddef
+
+export def MarkQuickfix(location: bool = false)
+  if s_root ==# '' || !WinValid()
+    echo '[SimpleTree] open the tree in this tab first'
+    return
+  endif
+  var added = 0
+  for path in keys(ResultFiles(location))
+    if !IsMarked(path) && MarkPath(path)
       added += 1
     endif
   endfor
@@ -7029,6 +7112,37 @@ enddef
 const GREP_BYTES = 8 * 1024 * 1024
 const GREP_LINES = 200000
 const GREP_HITS = 2000
+
+# SimpleMulti consumes all byte ranges on a matching line together. Never
+# publish a partial set that looks safe to edit.
+def MatchRanges(text: string, query: string, literal: bool, first: number, last: number): dict<any>
+  var unsafe = {vimrc_grep: true, truncated: true}
+  if strlen(text) > 4096
+    return unsafe
+  endif
+  var spans: list<list<number>> = []
+  var at = first
+  var stop = last
+  while at >= 0
+    if stop <= at || len(spans) >= 256
+      return unsafe
+    endif
+    add(spans, [at, stop])
+    if literal
+      at = stridx(text, query, stop)
+      stop = at + strlen(query)
+    else
+      # The count argument keeps ^ anchored to the original line.
+      var hit = matchstrpos(text, query, stop, 1)
+      if hit[1] >= 0 && hit[1] < stop
+        return unsafe
+      endif
+      at = hit[1]
+      stop = hit[2]
+    endif
+  endwhile
+  return {vimrc_grep: true, line: text, matches: spans}
+enddef
 
 def MarkedExcerpt(text: string, at: number): string
   var pos = at == strlen(text) ? strchars(text, true) : charidx(text, at)
@@ -7059,6 +7173,7 @@ export def GrepMarked(pattern: string = '', literal: bool = false)
     endif
   endfor
   var rows: list<dict<any>> = []
+  var keep_ranges = has('patch-9.0.1688')
   var remaining = GREP_BYTES
   var left = GREP_LINES
   var skipped = 0
@@ -7121,7 +7236,10 @@ export def GrepMarked(pattern: string = '', literal: bool = false)
         endif
         var stop = literal ? at + strlen(query) : matchend(text, query)
         var row: dict<any> = {lnum: lnum, col: at + 1, end_lnum: lnum,
-          end_col: stop + 1, text: MarkedExcerpt(text, at)}
+          end_col: stop + 1, text: keep_ranges && strlen(text) <= 4096 ? text : MarkedExcerpt(text, at)}
+        if keep_ranges
+          row.user_data = MatchRanges(text, query, literal, at, stop)
+        endif
         if buf > 0
           row.bufnr = buf
         else
@@ -7318,7 +7436,8 @@ export def StatusLine(): string
   if FilterActive()
     # 后端过滤是流式到达的，"没有更多结果了"和"结果还在路上"看起来一模一样；
     # 截断同理，否则用户会以为剩下的文件不存在。
-    var filter_flag = 'filter:' .. s_filter_query
+    var filter_flag = 'filter:' .. (s_filter_query ==# ''
+      ? printf('%s(%d)', s_filter_source, len(s_filter_hits)) : s_filter_query)
     if s_filter_pending
       filter_flag ..= '…'
     elseif s_filter_truncated

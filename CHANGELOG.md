@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- 树内按 `gQ` 仅看 quickfix 结果文件，按 `gF` 清除过滤。新增 `:SimpleTreeFilterQuickfix[!]` 和 `:SimpleTreeClearFilter`，支持编辑窗口的位置列表。刷新不会将临时展开的目录写入会话。光标停在点文件上按 `H` 可以正常隐藏该文件。
+- `:SimpleTreeGrepMarked` 为 SimpleMulti 保留同一行的多处匹配，截断或空匹配仍可跳转并拒绝批量导入。
+
 - 新增 `:SimpleTreeGrepMarked[!] [pattern]`，在标记文件中搜索正则或原文，包含已加载缓冲区的未保存内容。结果可通过 quickfix 继续筛选。
 
 - 新增 `:SimpleTreeMarkQuickfix[!]`，把搜索或编译结果中的工作区文件加入已有标记。

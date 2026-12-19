@@ -186,6 +186,30 @@ under lib/ first, then target/release/ and target/debug/ for development use.
         symlinks and paths outside the root are skipped. Existing marks
         survive. Importing does not open files, move focus or edit the list.
 
+                                             *:SimpleTreeFilterQuickfix*
+:SimpleTreeFilterQuickfix[!]
+        With a tree open in this tab, show just the files from quickfix and
+        their parent directories. Use ! in the source window to read its
+        location list instead. The tree expands ancestors temporarily. It
+        keeps the current window, lists and marks, including marks outside
+        the filtered view. Batch actions still act on all marks.
+
+        The tree takes a snapshot of distinct paths. The same exclusions
+        as |:SimpleTreeMarkQuickfix| apply. Empty results or more files
+        than |g:simpletree_filter_max_results| leave the view alone.
+        Existing dotfile and ignore settings still apply. Tabs showing
+        the same tree share this view. Refreshing the tree retains the
+        paths. Repeat the command to read newer results.
+
+                                             *:SimpleTreeClearFilter*
+:SimpleTreeClearFilter
+        Remove either kind of filter and restore manual expansion.
+        simpletree#FilterSource() returns 'quickfix', 'location', 'daemon'
+        or 'loaded' while filtering and an empty string otherwise.
+        The SimpleTreeFilterChanged event includes source, query and
+        count. For a list, count is the number of eligible files and the
+        query is empty. For a name filter, count is zero.
+
                                                  *:SimpleTreeGrepMarked*
 :SimpleTreeGrepMarked[!] [pattern]          *<Plug>(simpletree-grep-marked)*
         Search the marked files of this tab's tree for a Vim pattern.
@@ -198,6 +222,11 @@ under lib/ first, then target/release/ and target/debug/ for development use.
         pattern or exceeded limit leaves the current list intact.
         Limits are 128 marked paths, 8 MiB, 200000 lines and 2000 matching
         lines in total. Use :copen to inspect matches.
+        Vim 9.0.1688 and newer keep quickfix user_data with each
+        nonempty match as a byte range. In an editable source buffer,
+        use :SimpleMultiFromQuickfix to select matches with SimpleMulti.
+        Lines longer than 4096 bytes, with more than 256 hits or any
+        empty match stay navigable and are flagged unsafe for import.
 
                                                  *:SimpleTreeMarkedQuickfix*
 :SimpleTreeMarkedQuickfix                 *<Plug>(simpletree-marked-quickfix)*
@@ -304,6 +333,8 @@ F       Filter the tree by name; matching entries and the directories leading
         to them stay visible.  An empty query clears the filter.  Matches are
         found across the whole tree, including directories that have never
         been expanded — see |simpletree-filter|.
+gQ      Show only the files in quickfix. See |:SimpleTreeFilterQuickfix|.
+gF      Clear the active filter. See |:SimpleTreeClearFilter|.
 /       Prompt for a name and jump to the next matching row.
 ]f, [f  Jump to the next / previous match of the last / query.
 ?       Toggle the mapping help window.
@@ -321,8 +352,9 @@ Available actions: open, expand, collapse, collapse_all, refresh,
 toggle_hidden, toggle_git_ignore, close, root_here, root_up, root_prompt,
 root_cwd, root_current, toggle_root_lock, copy, cut, paste, new_file,
 new_folder, rename, delete, help, open_vsplit, open_split, open_tab,
-preview, reveal_active, yank_name, yank_path, system_open, filter, find,
-find_next, find_prev, sort_cycle, sort_reverse, bookmark_toggle,
+preview, reveal_active, yank_name, yank_path, system_open, filter,
+filter_quickfix, clear_filter, find, find_next, find_prev, sort_cycle,
+sort_reverse, bookmark_toggle,
 bookmark_list, bookmark_next, bookmark_prev, mark_toggle, mark_siblings,
 mark_clear.
 

@@ -1,7 +1,9 @@
 :SimpleTree	simpletree.txt	/*:SimpleTree*
+:SimpleTreeClearFilter	simpletree.txt	/*:SimpleTreeClearFilter*
 :SimpleTreeClose	simpletree.txt	/*:SimpleTreeClose*
 :SimpleTreeColumns	simpletree.txt	/*:SimpleTreeColumns*
 :SimpleTreeDebug	simpletree.txt	/*:SimpleTreeDebug*
+:SimpleTreeFilterQuickfix	simpletree.txt	/*:SimpleTreeFilterQuickfix*
 :SimpleTreeGrepMarked	simpletree.txt	/*:SimpleTreeGrepMarked*
 :SimpleTreeHealth	simpletree.txt	/*:SimpleTreeHealth*
 :SimpleTreeLog	simpletree.txt	/*:SimpleTreeLog*
