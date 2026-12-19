@@ -153,6 +153,7 @@ g:simpleline_filetype_icons           {}
 g:simpleline_custom_left              [] (user segments, see below)
 g:simpleline_custom_right             [] (user segments, see below)
 g:simpleline_sections                 {} (segment layout, see below)
+g:simpleline_sections_compact         {} (layout for narrow splits)
 g:simpleline_sections_filetype        {} (per-kind layouts, see below)
 g:simpleline_debug                    0
 g:simpleline_enable_default_mappings  1
@@ -478,6 +479,17 @@ mentioned keeps its default, so overriding only "right" does not blank the
 left. An explicit empty list is a layout rather than a missing one and clears
 that side. A value that is not a dictionary, and a side that is not a list,
 are ignored in favour of the default instead of breaking a redraw.
+
+                                              *g:simpleline_sections_compact*
+In windows narrower than g:simpleline_compact_width, this dictionary
+overrides either side of g:simpleline_sections. Filetype or buffer-type
+layouts still take priority. An omitted side inherits the normal layout. >
+
+  let g:simpleline_sections_compact = {
+        \ 'left': ['mode', 'recording', 'diagnostics', 'filename'],
+        \ 'right': ['position'],
+        \ }
+<
 
 The built-in segment names, in default order:
 

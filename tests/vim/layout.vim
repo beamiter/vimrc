@@ -50,6 +50,31 @@ call assert_match('&filetype', simpleline#ActiveStatusline(),
 
 set laststatus=2
 only
+let s:wide = win_getid()
+vertical 24split
+let s:narrow_id = win_getid()
+let g:simpleline_compact_width = winwidth(s:narrow_id) + 1
+let g:simpleline_sections = {'left': ['filename'], 'right': ['metadata']}
+let g:simpleline_sections_compact = {'right': ['position']}
+call assert_match('%f.*%l:%c', simpleline#ActiveStatusline())
+let g:statusline_winid = s:wide
+call assert_match('%f.*&filetype', simpleline#ActiveStatusline(), 'wide target while narrow is active')
+unlet g:statusline_winid
+call win_gotoid(s:wide)
+let g:statusline_winid = s:narrow_id
+call assert_match('%f.*%l:%c', simpleline#ActiveStatusline(), 'narrow target while wide is active')
+set laststatus=3
+call assert_match('&filetype', simpleline#ActiveStatusline())
+set laststatus=2
+let g:simpleline_sections_compact = {'left': [], 'right': ['position']}
+call assert_notmatch('%f', simpleline#ActiveStatusline())
+let g:simpleline_sections_filetype = {'testcompact': {'left': ['filename']}}
+setlocal filetype=testcompact
+call assert_match('%f.*%l:%c', simpleline#ActiveStatusline(), 'filetype overrides only its own side')
+let g:simpleline_sections_compact = {'right': 'invalid'}
+call assert_match('%f.*%=$', simpleline#ActiveStatusline())
+unlet g:statusline_winid
+only
 unlet g:simpleline_compact_width
 
 if !empty(v:errors)

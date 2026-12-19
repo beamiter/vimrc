@@ -81,6 +81,7 @@ g:simpleline_filename_mode = get(g:, 'simpleline_filename_mode', 'native')
 # Empty means "the built-in order"; a side left out keeps its default, so
 # overriding one side does not blank the other.
 g:simpleline_sections = get(g:, 'simpleline_sections', {})
+g:simpleline_sections_compact = get(g:, 'simpleline_sections_compact', {})
 # Per-kind overrides, keyed by 'filetype' first and 'buftype' second so that one
 # entry can cover every scratch buffer without naming each filetype.
 g:simpleline_sections_filetype = get(g:, 'simpleline_sections_filetype', {})

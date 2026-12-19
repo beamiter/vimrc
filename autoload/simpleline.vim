@@ -157,8 +157,14 @@ def IsCompact(): bool
   # of whichever window happens to be current says nothing about the space this
   # line has.  Measuring the window there hid metadata, Git counts and
   # ahead/behind on a 160-column global statusline as soon as it was split.
-  var width = &laststatus == 3 ? &columns : winwidth(0)
-  return width < threshold
+  if &laststatus == 3
+    return &columns < threshold
+  endif
+  # A %! expression runs in the current window even when Vim redraws
+  # another split. Only Vim's target ID gives the available cell count.
+  var target = get(g:, 'statusline_winid', 0)
+  var width = type(target) == v:t_number ? winwidth(target) : -1
+  return (width < 0 ? winwidth(0) : width) < threshold
 enddef
 
 # ----------- Mode display -----------
@@ -1310,21 +1316,24 @@ def ValidSections(value: any): dict<list<any>>
   return out
 enddef
 
-# A per-filetype layout wins over the global one, which wins over the default.
+# A per-filetype layout wins over compact, then global, then the default.
 # Each is merged over the one below it side by side, so overriding only `right`
 # leaves the left side at its default instead of blanking it; `left: []` is an
 # explicit empty layout and does blank it.
-def ResolveSections(): dict<list<any>>
+def ResolveSections(compact: bool = IsCompact()): dict<list<any>>
   var sections = copy(DEFAULT_SECTIONS)
   sections->extend(ValidSections(get(g:, 'simpleline_sections', {})))
+  if compact
+    sections->extend(ValidSections(get(g:, 'simpleline_sections_compact', {})))
+  endif
   var by_kind = get(g:, 'simpleline_sections_filetype', {})
   if type(by_kind) != v:t_dict || empty(by_kind)
     return sections
   endif
   # 'buftype' is the fallback key so that every scratch, quickfix or terminal
   # buffer can share one layout without naming each filetype that lands in one.
-  var target = StatusTarget()
-  for key in [getbufvar(target.bufnr, '&filetype'), getbufvar(target.bufnr, '&buftype')]
+  var target = TargetBufnr()
+  for key in [getbufvar(target, '&filetype'), getbufvar(target, '&buftype')]
     if type(key) == v:t_string && key !=# '' && has_key(by_kind, key)
       sections->extend(ValidSections(by_kind[key]))
       break
@@ -1333,9 +1342,8 @@ def ResolveSections(): dict<list<any>>
   return sections
 enddef
 
-def RenderSection(entries: list<any>, default_hl: string): string
+def RenderSection(entries: list<any>, default_hl: string, compact: bool): string
   var out = ''
-  var compact = IsCompact()
   for entry in entries
     if type(entry) == v:t_dict
       # An inline segment: the same shape g:simpleline_custom_left takes, so a
@@ -1374,12 +1382,13 @@ def RenderSection(entries: list<any>, default_hl: string): string
 enddef
 
 export def ActiveStatusline(): string
-  var sections = ResolveSections()
+  var compact = IsCompact()
+  var sections = ResolveSections(compact)
   # '%=' is the only thing the walk itself contributes: everything before it is
   # packed to the left, everything after it pushed to the right end.
-  return RenderSection(sections.left, 'SimpleLineMid')
+  return RenderSection(sections.left, 'SimpleLineMid', compact)
         \ .. '%='
-        \ .. RenderSection(sections.right, 'SimpleLineRight')
+        \ .. RenderSection(sections.right, 'SimpleLineRight', compact)
 enddef
 
 export def InactiveStatusline(): string

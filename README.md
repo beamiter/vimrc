@@ -118,6 +118,7 @@ Set options before Simpleline loads. After changing a visual/runtime option, run
 | `g:simpleline_custom_left` | `[]` | User segments before the filename, see below. |
 | `g:simpleline_custom_right` | `[]` | User segments on the right, see below. |
 | `g:simpleline_sections` | `{}` | Segment layout, `{'left': [...], 'right': [...]}`; empty means the built-in order. See below. |
+| `g:simpleline_sections_compact` | `{}` | Override either side below `g:simpleline_compact_width`. Filetype-specific layouts take precedence. |
 | `g:simpleline_sections_filetype` | `{}` | Per-kind layouts keyed by `'filetype'` then `'buftype'`. See below. |
 | `g:simpleline_debug` | `0` | Emit daemon/client errors through `:messages`. |
 | `g:simpleline_enable_default_mappings` | `1` | Add historical mappings only when their keys are unused. |
@@ -231,6 +232,16 @@ The legacy `:BufferJump1` … `:BufferJump0` commands remain available.
   `left` is packed against the left edge and `right` against the right; the `%=` between them is the only thing the walk itself contributes. The built-in names, in default order, are `mode`, `remote`, `recording`, `selections`, `git`, `hunks`, `diagnostics`, `custom_left`, `filename` on the left and `search`, `results`, `lsp`, `custom_right`, `metadata`, `position` on the right — `custom_left`/`custom_right` render the two lists above in place, so both mechanisms compose. A side that is not mentioned keeps its default, an explicit empty list clears that side, and a malformed value falls back to the default rather than breaking a redraw. An unknown name is skipped and `:SimpleLineHealth` lists it under `segments unknown`.
 
   An entry may also be a `{'fn': ..., 'hl': ...}` dictionary inline, needing no registration. `simpleline#RegisterSegment('ticket', {'fn': 'MyTicket', 'hl': 'SimpleLineGit'})` gives one a name a layout can use; `simpleline#SegmentNames()` lists everything available. A registration cannot take a built-in name: built-ins emit Vim format items on purpose, while a registered segment's text is always escaped.
+
+  Keep a shorter line in narrow terminal splits. A side you omit inherits the
+  normal layout. Omitted segments and their providers are skipped on redraw.
+
+  ```vim
+  let g:simpleline_sections_compact = {
+        \ 'left':  ['mode', 'recording', 'diagnostics', 'filename'],
+        \ 'right': ['position'],
+        \ }
+  ```
 
   `g:simpleline_sections_filetype` overrides the layout per buffer, keyed by `'filetype'` first and `'buftype'` second so one entry covers every scratch buffer:
 
