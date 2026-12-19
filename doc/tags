@@ -28,6 +28,7 @@ g:simpletreesitter_scope_prefetch	simpletreesitter.txt	/*g:simpletreesitter_scop
 g:simpletreesitter_textobject_maps	simpletreesitter.txt	/*g:simpletreesitter_textobject_maps*
 g:simpletreesitter_textobjects	simpletreesitter.txt	/*g:simpletreesitter_textobjects*
 simpletreesitter	simpletreesitter.txt	/*simpletreesitter*
+simpletreesitter#BreadcrumbParts()	simpletreesitter.txt	/*simpletreesitter#BreadcrumbParts()*
 simpletreesitter-commands	simpletreesitter.txt	/*simpletreesitter-commands*
 simpletreesitter-daemon	simpletreesitter.txt	/*simpletreesitter-daemon*
 simpletreesitter-daemon-cli	simpletreesitter.txt	/*simpletreesitter-daemon-cli*

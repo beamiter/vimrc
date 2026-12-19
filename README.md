@@ -237,7 +237,12 @@ g:simpletreesitter_breadcrumb_separator = ' > '
 " set statusline+=%{simpletreesitter#Breadcrumb()}
 " 'winbar' 也只放这一个固定表达式，符号名永远按字面渲染：
 " 两个选项都按 'statusline' 格式解析，名字里的 %{...} 否则会在每次重绘时求值。
-" 面包屑按窗口缓存：同一文件的两个窗口各自显示自己光标所在的符号。
+" 面包屑按窗口缓存。同一个文件分屏时，各窗口显示自身光标所在的符号。
+" 配合新版 SimpleLine，只需将上方 simpletreesitter_breadcrumb 设为 1。
+" 状态栏会显示「控制器 > 读取」，窄窗下自动隐藏。
+" 其他状态栏可读取 simpletreesitter#BreadcrumbParts([winid])，按从外到内
+" 的顺序返回名称列表。返回值是未经转义的文本，拼接到 %! 时需转义 %。
+" 缓存失效会立即返回空列表，不会在重绘时请求解析。
 
 " 打开 Outline 时可选暂停高亮
 g:simpletreesitter_suspend_highlight_on_outline = 0

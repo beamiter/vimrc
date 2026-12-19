@@ -36,10 +36,15 @@ daemon:
 	cargo build --locked
 
 vim-test: daemon
+	vim -Nu NONE -n -i NONE -es -S tests/vim_breadcrumb.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_smoke.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_options.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_reload.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_picker.vim
+
+.PHONY: vim-simpleline
+vim-simpleline: daemon
+	SIMPLETREESITTER_TEST_SIMPLELINE=1 vim -Nu NONE -n -i NONE -es -S tests/vim_breadcrumb.vim
 
 .PHONY: vim-finder
 vim-finder: daemon

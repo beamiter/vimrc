@@ -371,6 +371,26 @@ The breadcrumb belongs to the window whose cursor produced it.  Vim evaluates a
 windows showing the same file each report their own enclosing symbol, and a
 window keeps its own breadcrumb while you work in another one.
 
+                                         *simpletreesitter#BreadcrumbParts()*
+simpletreesitter#BreadcrumbParts([{winid}]) returns a copy of the cached
+enclosing names from outermost to innermost, e.g. ['Controller', 'render'].
+The default is the current window. A %! statusline should pass the window
+being drawn (g:statusline_winid) and escape any percent signs in the names
+before including them in the format. SimpleLine handles both automatically
+when g:simpletreesitter_breadcrumb is enabled before loading the plugin.
+
+Both accessors read memory only. They return an empty list or empty string
+while disabled, after edits or filetype changes and when the cursor leaves
+the cached scope. Motion inside the same scope reuses its range. Crossing
+a boundary coalesces updates for 60 ms. A jump outside the symbols viewport
+can trigger an asynchronous refresh from a cursor event. Neither accessor
+starts the daemon or requests symbols.
+
+With the Outline closed, a viewport larger than the symbol scan limit is
+centered around the cursor. This keeps dense files within the scan budget.
+A declaration outside that range may be absent from the path, for example
+when editing the middle of an exceptionally long function.
+
 Disable one buffer with: >
 
   let b:simpletreesitter_disable = 1

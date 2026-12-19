@@ -219,6 +219,7 @@ var s_symbol_request_kinds: dict<list<string>> = {}
 # never accept a late reply from its previous lifetime.
 var s_next_symbol_request_id: number = 0
 var s_symbol_request_ids: dict<number> = {}
+var s_symbol_request_ranges: dict<list<number>> = {}
 # Last full-buffer response per buffer, keyed by revision and kind snapshot.
 var s_full_symbol_cache: dict<dict<any>> = {}
 # buf -> {steps, winid, lnum, col, revision}。导航响应必须回到发起窗口，
@@ -292,6 +293,8 @@ var s_bc_buf: number = 0
 # difference — skipping an "unchanged" reply is only safe when this consumer
 # already holds that very payload.
 var s_bc_items_buf: number = 0
+var s_bc_revision: number = -1
+var s_bc_range: list<number> = []
 var s_bc_timer: number = 0
 # winid (as a string key) -> the breadcrumb that window's own cursor produced.
 # Every window's 'winbar' holds the same fixed %{simpletreesitter#Breadcrumb()}
@@ -300,7 +303,7 @@ var s_bc_timer: number = 0
 # into `bar` below, and the top window started advertising `bar`.  Vim evaluates
 # %{} with the drawn window temporarily current (see |stl-%{|), so keying on
 # win_getid() gives each window back its own text.
-var s_breadcrumb_cache: dict<string> = {}
+var s_breadcrumb_cache: dict<dict<any>> = {}
 # =============== Outline 跟随状态 ===============
 var s_outline_cursor_line: number = 0
 # =============== Outline 折叠状态 ===============
@@ -917,6 +920,7 @@ def ResetProtocolState()
   s_symbol_request_purpose = {}
   s_symbol_request_kinds = {}
   s_symbol_request_ids = {}
+  s_symbol_request_ranges = {}
   s_full_symbol_cache = {}
   s_symbol_jump_pending = {}
   # 摘要描述的是“上一次会话告诉过我们的那份载荷”。新 daemon 从零开始重算，留着
@@ -951,6 +955,9 @@ def NextSymbolRequestId(): number
 enddef
 
 def ClearSymbolRequestId(buf: number)
+  if has_key(s_symbol_request_ranges, buf)
+    remove(s_symbol_request_ranges, string(buf))
+  endif
   if has_key(s_symbol_request_ids, buf)
     remove(s_symbol_request_ids, string(buf))
   endif
@@ -1008,6 +1015,7 @@ def OnDaemonEvent(ev: dict<any>)
     var purpose = get(s_symbol_request_purpose, buf, '')
     var was_full = purpose ==# 'full'
     var request_kinds = get(s_symbol_request_kinds, buf, [])
+    var requested_range = get(s_symbol_request_ranges, buf, [])
     s_inflight_syms[buf] = false
     s_pending_syms[buf] = false
     ClearSymbolRequestId(buf)
@@ -1023,9 +1031,14 @@ def OnDaemonEvent(ev: dict<any>)
       return
     endif
     if get(ev, 'unchanged', false)
-      # daemon 确认这份载荷与我们提供的摘要逐字节相同；消费者已经持有它，
-      # 什么都不用做。整个符号查询的序列化、传输与重建都被省掉了。
+      # The daemon confirmed the payload is unchanged. Its revision and
+      # viewport may have advanced even though the symbols did not.
       Log('Symbols unchanged for buffer ' .. buf)
+      if buf == s_bc_items_buf && buf == s_bc_buf && ConfFlag('simpletreesitter_breadcrumb', false)
+        s_bc_revision = BufferRevision(buf)
+        s_bc_range = requested_range
+        ScheduleBreadcrumbUpdate()
+      endif
       if FullSymbolsPending(buf)
         RequestFullSymbols(buf)
       elseif retry
@@ -1042,8 +1055,12 @@ def OnDaemonEvent(ev: dict<any>)
       s_symbols_digest[buf] = get(ev, 'digest', '')
     endif
     var syms = get(ev, 'symbols', [])
-    # 面包屑：保存符号数据
-    SetBreadcrumbItems(buf, syms)
+    # A jump request may contain only classes and no methods. Never replace
+    # the breadcrumb's viewport data with a filtered navigation result.
+    if !was_full || (empty(request_kinds)
+        && len(syms) <= ConfNumber('simpletreesitter_outline_scan_max_items', 5000))
+      SetBreadcrumbItems(buf, syms, requested_range)
+    endif
     if was_full
       s_full_symbol_cache[buf] = {
         revision: BufferRevision(buf),
@@ -2517,31 +2534,73 @@ enddef
 
 # The single entry point for symbol payloads reaching the breadcrumb, so the
 # untrusted-name path has one place to test and one place to guard.
-def SetBreadcrumbItems(buf: number, syms: list<dict<any>>)
-  if buf != s_bc_buf || !get(g:, 'simpletreesitter_breadcrumb', 0)
+def SetBreadcrumbItems(buf: number, syms: list<dict<any>>, span: list<number> = [])
+  if buf != s_bc_buf || !ConfFlag('simpletreesitter_breadcrumb', false)
     return
   endif
   s_bc_items = syms
   s_bc_items_buf = buf
-  ScheduleBreadcrumbUpdate()
+  s_bc_revision = BufferRevision(buf)
+  s_bc_range = span
+  ScheduleBreadcrumbUpdate(true)
+enddef
+
+# This is the only path reached from a statusline. No timers, parsing or
+# symbol requests. A %! expression may be evaluated in another window.
+def CachedBreadcrumb(winid: number): dict<any>
+  var item = get(s_breadcrumb_cache, winid, {})
+  if empty(item) || !s_enabled || !ConfFlag('simpletreesitter_breadcrumb', false)
+    return {}
+  endif
+  var buf = winbufnr(winid)
+  if buf != item.buf || item.tick != getbufvar(buf, 'changedtick', -1)
+      || item.ft !=# getbufvar(buf, '&filetype') || item.eol != getbufvar(buf, '&endofline')
+      || getbufvar(buf, 'simpletreesitter_disable', 0)
+    return {}
+  endif
+  var lnum = line('.', winid)
+  if item.mincol > 0
+    var pos = getcurpos(winid)
+    if pos[2] < item.mincol || pos[2] > item.maxcol
+      return {}
+    endif
+  endif
+  return lnum >= item.first && lnum <= item.last ? item : {}
 enddef
 
 def UpdateBreadcrumb()
-  if !get(g:, 'simpletreesitter_breadcrumb', 0)
+  if !s_enabled || !ConfFlag('simpletreesitter_breadcrumb', false)
     return
   endif
   var buf = bufnr('%')
   # The breadcrumb describes *this* window's cursor, so it is cached against
   # this window and never against the plugin as a whole.
   var wkey = string(win_getid())
-  if buf != s_bc_buf || empty(s_bc_items)
-    if get(s_breadcrumb_cache, wkey, '') !=# ''
+  if buf != s_bc_buf || buf != s_bc_items_buf || s_bc_revision != BufferRevision(buf)
+      || !IsSupportedLang(buf)
+    if has_key(s_breadcrumb_cache, wkey)
       remove(s_breadcrumb_cache, wkey)
       SetWinbar('')
+      silent! redrawstatus
     endif
     return
   endif
   var cur_line = line('.')
+  # Save the interval where this entire ancestor chain is valid. Even a
+  # nested child not under the cursor bounds it. Movement inside the same
+  # interval can reuse the result without scheduling a timer or rescanning.
+  var first = empty(s_bc_range) ? 1 : s_bc_range[0]
+  var last = empty(s_bc_range) ? line('$') : s_bc_range[1]
+  var mincol = 0
+  var maxcol = v:maxcol
+  if cur_line < first || cur_line > last
+    # The cursor may have jumped beyond the viewport during the request.
+    # Only the timer, never a cache reader, can ask for another viewport.
+    if s_sym_timer == 0 && !get(s_inflight_syms, buf, false)
+      ScheduleSymbols(buf)
+    endif
+    return
+  endif
   # 找出包含当前行的所有符号
   var enclosing: list<dict<any>> = []
   var container_kinds = ['function', 'method', 'class', 'struct', 'enum', 'namespace', 'type', 'module']
@@ -2552,7 +2611,33 @@ def UpdateBreadcrumb()
     if index(container_kinds, skind) < 0
       continue
     endif
-    if slnum <= cur_line && elnum >= cur_line
+    if slnum > cur_line
+      # Daemon results are ordered by declaration line and column.
+      last = min([last, slnum - 1])
+      break
+    elseif elnum < cur_line
+      if elnum >= first
+        first = elnum + 1
+      endif
+    else
+      first = max([first, slnum])
+      last = min([last, elnum])
+      # Two sibling definitions can share a line. Only in that case does
+      # horizontal movement cross a scope boundary, measured in byte columns.
+      if slnum == cur_line && !empty(enclosing) && enclosing[-1].end_lnum == cur_line
+          && get(enclosing[-1], 'end_col', 0) > 0 && enclosing[-1].end_col <= get(item, 'col', 0)
+        var boundary = enclosing[-1].end_col
+        mincol = max([1, mincol])
+        if col('.') < boundary
+          maxcol = boundary - 1
+          break
+        endif
+        mincol = boundary
+        while !empty(enclosing) && enclosing[-1].end_lnum == cur_line
+            && enclosing[-1].end_col <= item.col
+          remove(enclosing, -1)
+        endwhile
+      endif
       enclosing->add(item)
     endif
   endfor
@@ -2564,31 +2649,40 @@ def UpdateBreadcrumb()
   })
   var sep = get(g:, 'simpletreesitter_breadcrumb_separator', ' > ')
   var parts: list<string> = []
+  var names: list<string> = []
   for item in enclosing
+    # Rust impl blocks, for example, can supply a container name without
+    # supplying a separate type definition covering this method's lines.
+    var parent = OutlineStringField(item, 'container_name')
+    if parent !=# '' && (empty(names) || names[-1] !=# parent)
+      names->add(parent)
+    endif
+    names->add(item.name)
     var icon = BreadcrumbIcon(item.kind)
     parts->add(icon .. ' ' .. item.name)
   endfor
-  var text = join(parts, sep)
-  if text ==# get(s_breadcrumb_cache, wkey, '')
-    return
+  var text = join(parts, type(sep) == v:t_string ? sep : ' > ')
+  var previous = CachedBreadcrumb(win_getid())
+  var old_text = get(get(s_breadcrumb_cache, wkey, {}), 'text', '')
+  s_breadcrumb_cache[wkey] = {buf: buf, tick: b:changedtick, ft: &filetype,
+    eol: &endofline, first: first, last: last, mincol: mincol, maxcol: maxcol,
+    text: text, parts: names}
+  if text !=# old_text
+    SetWinbar(text)
   endif
-  if text ==# ''
-    remove(s_breadcrumb_cache, wkey)
-  else
-    s_breadcrumb_cache[wkey] = text
+  if text !=# old_text || names !=# get(previous, 'parts', [])
+    silent! redrawstatus
   endif
-  SetWinbar(text)
 enddef
 
-def ScheduleBreadcrumbUpdate()
-  if !get(g:, 'simpletreesitter_breadcrumb', 0)
+def ScheduleBreadcrumbUpdate(force: bool = false)
+  if !ConfFlag('simpletreesitter_breadcrumb', false) || s_bc_timer != 0
+      || (!force && (!empty(CachedBreadcrumb(win_getid()))
+        || (bufnr() != s_bc_buf && !has_key(s_breadcrumb_cache, win_getid()))))
     return
   endif
-  if s_bc_timer != 0
-    try | timer_stop(s_bc_timer) | catch | endtry
-    s_bc_timer = 0
-  endif
-  s_bc_timer = timer_start(200, (_) => {
+  # Coalesce motion into one update even under continuous scrolling.
+  s_bc_timer = timer_start(60, (_) => {
     s_bc_timer = 0
     UpdateBreadcrumb()
   })
@@ -2791,12 +2885,20 @@ export def Disable()
   DisableIndentGuides()
   # 清理面包屑
   s_bc_items = []
+  s_bc_buf = 0
+  s_bc_items_buf = 0
+  s_bc_revision = -1
+  s_bc_range = []
+  var had_breadcrumbs = !empty(s_breadcrumb_cache)
   s_breadcrumb_cache = {}
   if s_bc_timer != 0
     try | timer_stop(s_bc_timer) | catch | endtry
     s_bc_timer = 0
   endif
   ClearAllWinbars()
+  if had_breadcrumbs
+    silent! redrawstatus
+  endif
   # 清理文本对象/增量选择状态
   s_scope_cache = {}
   s_inflight_scope = {}
@@ -2836,7 +2938,12 @@ enddef
 # evaluates a %{} item (|stl-%{|), so win_getid() names the right window both
 # during a redraw and when called directly.
 export def Breadcrumb(): string
-  return get(s_breadcrumb_cache, string(win_getid()), '')
+  return get(CachedBreadcrumb(win_getid()), 'text', '')
+enddef
+
+# Bare names for statuslines which apply their own width and escaping rules.
+export def BreadcrumbParts(winid: number = win_getid()): list<string>
+  return copy(get(CachedBreadcrumb(winid), 'parts', []))
 enddef
 
 def ShowOutlineMessage(message: string)
@@ -3036,6 +3143,17 @@ enddef
 
 export def OnBufClose(buf: number)
   s_closed_bufs[buf] = true
+  if buf == s_bc_items_buf
+    s_bc_items = []
+    s_bc_items_buf = 0
+    s_bc_revision = -1
+    s_bc_range = []
+  endif
+  for [key, item] in items(s_breadcrumb_cache)
+    if item.buf == buf
+      remove(s_breadcrumb_cache, key)
+    endif
+  endfor
   var had_cache = has_key(s_sent_revisions, buf) || has_key(s_inflight_sync, buf)
   if has_key(s_active_bufs, buf)
     s_active_bufs[buf] = false
@@ -3049,7 +3167,7 @@ export def OnBufClose(buf: number)
   for state in [s_inflight_sync, s_pending_ast, s_inflight_syms, s_inflight_hl,
       s_pending_syms, s_pending_hl, s_oversized_notified,
       s_inflight_folds, s_pending_folds, s_loclist_pending, s_picker_pending, s_symbol_request_purpose,
-      s_symbol_request_kinds, s_symbol_request_ids, s_full_symbol_cache,
+      s_symbol_request_kinds, s_symbol_request_ids, s_symbol_request_ranges, s_full_symbol_cache,
       s_inflight_scope, s_scope_cache, s_languages]
     if has_key(state, buf)
       remove(state, string(buf))
@@ -3347,7 +3465,7 @@ def SymbolsDigestToSend(buf: number): string
   if digest ==# '' || !get(s_daemon_capabilities, 'payload_digest', false)
     return ''
   endif
-  if get(g:, 'simpletreesitter_breadcrumb', 0) && s_bc_items_buf != buf
+  if ConfFlag('simpletreesitter_breadcrumb', false) && s_bc_items_buf != buf
     return ''
   endif
   if s_outline_win != 0 && s_outline_src_buf == buf
@@ -3407,9 +3525,22 @@ def RequestSymbolsNow(buf: number)
   var request_id = NextSymbolRequestId()
   s_symbol_request_ids[buf] = request_id
 
-  var [vstart, vend] = VisibleRangeForBufSymbols(buf)
   var render_limit = get(g:, 'simpletreesitter_outline_max_items', 1000)
   var scan_limit = max([render_limit, get(g:, 'simpletreesitter_outline_scan_max_items', 5000)])
+  var [vstart, vend] = VisibleRangeForBufSymbols(buf)
+  if buf == s_bc_buf && IsCursorBuf(buf)
+    # getwininfo().botline can lag behind a jump until the next redraw.
+    vstart = min([vstart, line('.')])
+    vend = max([vend, line('.')])
+    # Without an Outline the only consumer is this cursor. A large margin
+    # can otherwise exhaust the symbol cap thousands of lines before it.
+    if (s_outline_win == 0 || s_outline_src_buf != buf) && vend - vstart + 1 > scan_limit
+      var radius = max([0, scan_limit / 4])
+      vstart = max([vstart, line('.') - radius])
+      vend = min([vend, line('.') + radius])
+    endif
+  endif
+  s_symbol_request_ranges[buf] = [vstart, vend]
   if !Send({type: 'symbols', buf: buf, lang: lang, lstart: vstart, lend: vend,
       max_items: scan_limit, request_id: request_id,
       have_digest: SymbolsDigestToSend(buf)})
@@ -3436,7 +3567,7 @@ def ScheduleSymbols(buf: number)
   # IsCursorBuf(), not bufnr('%'): SimpleRemote detects the filetype of a
   # background remote:// read with win_execute(), which makes that buffer
   # current while the FileType autocmd runs.
-  var need_bc = get(g:, 'simpletreesitter_breadcrumb', 0) && IsCursorBuf(buf)
+  var need_bc = ConfFlag('simpletreesitter_breadcrumb', false) && IsCursorBuf(buf)
     && IsSupportedLang(buf)
   if !need_outline && !need_bc
     return
