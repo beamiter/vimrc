@@ -49,6 +49,23 @@ The default range is the current line. A closed fold counts as one visible
 line. The default distance is one. Moves stop at the buffer edge. These
 commands use a single native move or copy and preserve registers.
 
+Add ! to any of the four line commands to target SimpleMulti lines.
+With ! omit the range. An empty or stale selection leaves the text alone.
+Repeated hits count once and adjacent lines form one block. Moves preserve
+all gaps, stopping every block when the first reaches an edge. Distances
+use physical lines, including those inside folds. One |u| undoes the whole
+move or copy. The selection follows the copied or moved text, so a second
+command acts only on those positions. Example >
+        :SimpleMultiSearch TODO
+        :SimpleEditDuplicateDown!
+        :SimpleMultiReplace DONE
+<
+Optional Normal mappings for these actions are
+<Plug>(simpleedit-move-selections-up)
+<Plug>(simpleedit-move-selections-down)
+<Plug>(simpleedit-duplicate-selections-up)
+<Plug>(simpleedit-duplicate-selections-down)
+
 Map <Plug>(simpleedit-move-up), <Plug>(simpleedit-move-down),
 <Plug>(simpleedit-duplicate-up) and <Plug>(simpleedit-duplicate-down)
 in Normal or Visual mode. The Visual mappings retain the selection on the

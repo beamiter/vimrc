@@ -63,3 +63,23 @@ xmap <M-k> <Plug>(simpleedit-move-up)
 
 The corresponding duplicate targets are `<Plug>(simpleedit-duplicate-up)`
 and `<Plug>(simpleedit-duplicate-down)`.
+
+### Move or duplicate several blocks together
+
+With SimpleMulti, add `!` to any of those commands. For example, to
+duplicate each block of lines containing `old` and change only the copies,
+run
+
+```vim
+:SimpleMultiSearch old
+:SimpleEditDuplicateDown!
+:SimpleMultiReplace new
+```
+
+Lines with several matches are copied once. Contiguous lines stay together.
+`:SimpleEditMoveUp! 2` moves all selected blocks by the same number of
+physical lines, stopping together at the buffer edge. The selections or
+insertion cursors follow the moved lines or the copies. Each line command
+is one undo step. Use an explicit range without `!` to work with closed
+folds as visible units. Run `make vim-multi` with a sibling SimpleMulti
+checkout to test these commands.

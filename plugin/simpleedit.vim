@@ -21,11 +21,15 @@ command! SimpleEditUnicodeInfo echomsg simpleedit#UnicodeInfo()
 nnoremap <silent> <Plug>(simpleedit-unicode) <Cmd>SimpleEditUnicode<CR>
 command! SimpleEditHealth simpleedit#Health()
 command! SimpleEditClearYank simpleedit#ClearYank(bufnr())
-command! -range -nargs=? SimpleEditMoveUp simpleedit#lines#Shift(-1, false, <line1>, <line2>, <q-args>)
-command! -range -nargs=? SimpleEditMoveDown simpleedit#lines#Shift(1, false, <line1>, <line2>, <q-args>)
-command! -range SimpleEditDuplicateUp simpleedit#lines#Shift(-1, true, <line1>, <line2>)
-command! -range SimpleEditDuplicateDown simpleedit#lines#Shift(1, true, <line1>, <line2>)
+command! -range -bang -nargs=? SimpleEditMoveUp simpleedit#lines#Shift(-1, false, <range> == 0 ? 0 : <line1>, <line2>, <q-args>, '<bang>' ==# '!')
+command! -range -bang -nargs=? SimpleEditMoveDown simpleedit#lines#Shift(1, false, <range> == 0 ? 0 : <line1>, <line2>, <q-args>, '<bang>' ==# '!')
+command! -range -bang SimpleEditDuplicateUp simpleedit#lines#Shift(-1, true, <range> == 0 ? 0 : <line1>, <line2>, <q-args>, '<bang>' ==# '!')
+command! -range -bang SimpleEditDuplicateDown simpleedit#lines#Shift(1, true, <range> == 0 ? 0 : <line1>, <line2>, <q-args>, '<bang>' ==# '!')
 
+nnoremap <silent> <Plug>(simpleedit-move-selections-up) <ScriptCmd>simpleedit#lines#Shift(-1, false, 0, 0, string(v:count1), true)<CR>
+nnoremap <silent> <Plug>(simpleedit-move-selections-down) <ScriptCmd>simpleedit#lines#Shift(1, false, 0, 0, string(v:count1), true)<CR>
+nnoremap <silent> <Plug>(simpleedit-duplicate-selections-up) <ScriptCmd>simpleedit#lines#Shift(-1, true, 0, 0, '', true)<CR>
+nnoremap <silent> <Plug>(simpleedit-duplicate-selections-down) <ScriptCmd>simpleedit#lines#Shift(1, true, 0, 0, '', true)<CR>
 nnoremap <silent> <Plug>(simpleedit-move-up) <ScriptCmd>simpleedit#lines#Shift(-1, false, 0, 0, string(v:count1))<CR>
 nnoremap <silent> <Plug>(simpleedit-move-down) <ScriptCmd>simpleedit#lines#Shift(1, false, 0, 0, string(v:count1))<CR>
 nnoremap <silent> <Plug>(simpleedit-duplicate-up) <ScriptCmd>simpleedit#lines#Shift(-1, true)<CR>

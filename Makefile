@@ -34,6 +34,7 @@ vim-finder:
 
 .PHONY: vim-multi
 vim-multi:
+	vim -N -u NONE -n -i NONE -es -S tests/multi_lines.vim
 	vim -N -u NONE -n -i NONE -es -S tests/multi_symbols.vim
 
 .PHONY: vim-multi-finder
