@@ -46,6 +46,7 @@ filter:
 
 loclist:
 	$(call run_ex,tests/loclist.vim)
+	$(call run_ex,tests/quickfix.vim)
 
 transform:
 	$(call run_ex,tests/transform.vim)

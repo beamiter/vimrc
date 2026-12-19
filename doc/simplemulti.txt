@@ -109,6 +109,38 @@ keys. Example for copying distinct matching lines to register a >
     matches leave existing selections intact. Neither @/ nor the last
     substitute command is changed.
 
+                                                *:SimpleMultiFromQuickfix*
+:SimpleMultiFromQuickfix[!]
+    Select the current buffer's exact matches from quickfix. With ! read
+    this window's location list. Run in the editable source buffer.
+    Other buffers are ignored. The lists, windows, cursor and registers
+    are unchanged. If the current result targets this buffer, its first
+    match becomes primary. Example >
+        :vimgrep /old_name/gj %
+        :SimpleMultiFromQuickfix
+        :SimpleMultiReplace new_name
+<
+    Use :SimpleMultiUndo before editing to undo the selection change, or
+    |u| after replacing text. Native |:vimgrep| and |:lvimgrep| results
+    carry one range per entry. Supported Vimrc project searches can have
+    multiple matches on the same row. Diagnostics also require the exact
+    buffer version. A stale source line, duplicate, overlap, incomplete
+    entry, invalid character boundary or selection limit violation cancels
+    the entire import. SimpleMulti exports use |:SimpleMultiFromLoclist|.
+
+    Optional Normal targets are <Plug>(simplemulti-from-quickfix) and
+    <Plug>(simplemulti-from-location). The corresponding function
+    simplemulti#FromQuickfix([location]) returns true on success.
+
+    Providers can use native fields with one-based byte columns, exclusive
+    end_col, end_lnum equal to lnum, and the complete line in text. For
+    Vimrc grep entries user_data holds vimrc_grep set to true, the complete
+    source line in line, and matches as zero-based [start, end) byte spans.
+    The first span must agree with col and end_col. The preview in text
+    can be a prefix. Vimrc diagnostics use vimrc_diagnostic set to true,
+    a single span and the buffer's b:changedtick in tick. Their text is the
+    diagnostic message. A truncated flag prevents importing the entry.
+
                                                     *:SimpleMultiLoclist*
 :SimpleMultiLoclist
     Export active text selections in file order as a new entry at the end

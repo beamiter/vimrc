@@ -66,6 +66,29 @@ file order. Use `:SimpleMultiUnique!` for case-insensitive comparison. Both
 commands only change the selection. You can review it before copying or
 editing, and `:SimpleMultiAll` remains limited to that set.
 
+### Edit search results in the current file
+
+After a project search, open one of the matching files and run
+`:SimpleMultiFromQuickfix`. It selects the exact hits in that buffer and
+leaves other files, the result list and the cursor alone. Add `!` to read
+the current window's location list instead. For example, in Vim itself
+
+```vim
+:vimgrep /old_name/gj %
+:SimpleMultiFromQuickfix
+:SimpleMultiReplace new_name
+```
+
+Use `:SimpleMultiUndo` to go back to the previous selection before editing.
+After the replacement, one `u` restores the text.
+
+This also works with Vimrc project searches that include exact byte spans,
+including multiple matches on one line. For Vimrc diagnostics the buffer
+version must also match. If any result in this file has stale text, a
+truncated range, overlapping matches or no exact single-line range, the
+previous selection stays intact. Refresh or filter the list and try again.
+For lists created by `:SimpleMultiLoclist`, use `:SimpleMultiFromLoclist`.
+
 ### Review and filter selections in the location list
 
 `:SimpleMultiLoclist` adds a new entry to the current window's location list

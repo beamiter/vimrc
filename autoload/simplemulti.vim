@@ -1337,6 +1337,105 @@ export def FromLoclist(): bool
   return true
 enddef
 
+# :vimgrep stores one range per entry and the complete source line as
+# text. Vimrc grep stores every submatch on a line together. Diagnostic
+# text is a message, so require both the source line and its buffer tick.
+def ResultSpans(row: dict<any>, text: string): list<any>
+  if !row.valid || row.vcol || !empty(row.pattern) || row.end_lnum != row.lnum
+      || row.col < 1 || row.end_col <= row.col || row.end_col > strlen(text) + 1
+    return []
+  endif
+  if !has_key(row, 'user_data')
+    return row.text ==# text ? [[row.col - 1, row.end_col - 1]] : []
+  endif
+  # Never fall back to a single native range for malformed or truncated
+  # metadata. In particular, SimpleMulti exports require FromLoclist().
+  var data = row.user_data
+  if type(data) != v:t_dict || has_key(data, 'simplemulti')
+      || type(get(data, 'truncated', false)) != v:t_bool || get(data, 'truncated', false)
+      || type(get(data, 'line', 0)) != v:t_string || data.line !=# text
+      || type(get(data, 'matches', 0)) != v:t_list || empty(data.matches)
+    return []
+  endif
+  if has_key(data, 'vimrc_diagnostic')
+    if type(data.vimrc_diagnostic) != v:t_bool || !data.vimrc_diagnostic
+        || has_key(data, 'vimrc_grep') || type(get(data, 'tick', '')) != v:t_number
+        || data.tick != b:changedtick || len(data.matches) != 1
+      return []
+    endif
+  elseif type(get(data, 'vimrc_grep', 0)) != v:t_bool || !data.vimrc_grep
+      || empty(row.text) || stridx(text, row.text) != 0
+    return []
+  endif
+  return data.matches
+enddef
+
+# Explicitly import only rows for the current buffer. Filtering may have
+# changed the title, ordering and context, so validate each retained row.
+export def FromQuickfix(location: bool = false): bool
+  if &l:readonly || !&l:modifiable || &l:buftype ==# 'quickfix'
+    echo '[SimpleMulti] Run this command in the editable source buffer'
+    return false
+  endif
+  var fields = {items: 0, idx: 0}
+  var info = location ? getloclist(0, fields) : getqflist(fields)
+  var buf = bufnr()
+  var cap = MaximumSelections()
+  var ranges: list<dict<any>> = []
+  var preferred: dict<any> = {}
+  var lnum = 0
+  var text = ''
+  var index = 0
+  for row in info.items
+    index += 1
+    if row.bufnr != buf
+      continue
+    endif
+    if row.lnum < 1 || row.lnum > line('$')
+      echo $'[SimpleMulti] Invalid line number in result {index}'
+      return false
+    endif
+    if row.lnum != lnum
+      lnum = row.lnum
+      text = getline(lnum)
+    endif
+    var spans = ResultSpans(row, text)
+    if empty(spans)
+      echo $'[SimpleMulti] Result {index} is stale, truncated or lacks an exact single-line range'
+      return false
+    endif
+    if len(spans) > cap - len(ranges)
+      echo '[SimpleMulti] Too many matches in this buffer. Narrow the result list'
+      return false
+    endif
+    var first = true
+    for span in spans
+      if type(span) != v:t_list || len(span) != 2
+          || type(span[0]) != v:t_number || type(span[1]) != v:t_number
+          || span[0] < 0 || span[1] <= span[0] || span[1] > strlen(text)
+          || (first && (row.col != span[0] + 1 || row.end_col != span[1] + 1))
+        echo $'[SimpleMulti] Invalid byte range in result {index}'
+        return false
+      endif
+      var item = {lnum: lnum, col: span[0] + 1, length: span[1] - span[0]}
+      if first && index == info.idx
+        preferred = item
+      endif
+      add(ranges, item)
+      first = false
+    endfor
+  endfor
+  if empty(ranges)
+    echo '[SimpleMulti] No results for this buffer'
+    return false
+  endif
+  if !InstallRanges(ranges, preferred)
+    echo '[SimpleMulti] Results overlap or split a character'
+    return false
+  endif
+  return true
+enddef
+
 export def CompleteTransform(lead: string, _line: string, _pos: number): list<string>
   return filter(['upper', 'lower', 'swapcase', 'sort', 'reverse'], (_, name) => stridx(name, lead) == 0)
 enddef
