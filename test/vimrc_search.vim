@@ -112,6 +112,13 @@ for pattern in ['SPAN_TOO_LONG', 'SPANCOUNT']
   assert_equal({vimrc_grep: true, truncated: true}, result.user_data)
   assert_equal(0, result.end_col)
 endfor
+# A final match without LF retains its last byte. Strip only a terminal
+# CRLF pair, never a carriage return embedded in the source line.
+writefile(["carry\rmark_end", '结尾mark_end'], spans, 'b')
+assert_equal(2, Search('mark_end', true).count)
+var endings = Results()
+assert_true(endings[0].user_data.truncated)
+assert_equal({vimrc_grep: true, line: '结尾mark_end', matches: [[6, 14]]}, endings[1].user_data)
 delete(spans)
 silent! cclose
 VimrcGrep a.b

@@ -28,7 +28,7 @@ class PublishedSnapshot(unittest.TestCase):
         names = PREFLIGHT.declared_plugins()
         directory = ROOT / "test/snapshots"
         snapshots = sorted(directory.glob("vim9-local-v*.json"))
-        self.assertIn(directory / "vim9-local-v8.json", snapshots)
+        self.assertIn(directory / "vim9-local-v9.json", snapshots)
         for snapshot in snapshots:
             with self.subTest(snapshot=snapshot.name):
                 pins = PREFLIGHT.read_pins(snapshot, names)

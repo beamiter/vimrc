@@ -111,7 +111,10 @@ for [provider, functions] in items({
     extend(fixture, ['export def ' .. name .. '(query: string)',
       "  g:called = ['" .. name .. "', query]", 'enddef'])
   endfor
-  if provider ==# 'simplecc'
+  if provider ==# 'simplefinder'
+    extend(fixture, ['export def QuickfixList(location: bool, query: string)',
+      "  g:called = ['QuickfixList', location, query]", 'enddef'])
+  elseif provider ==# 'simplecc'
     extend(fixture, ['export def WorkbenchSupports(name: string): bool',
       "  return name ==# 'workspace_symbol' && get(g:, 'supports_symbols', false)", 'enddef'])
   endif
@@ -151,6 +154,19 @@ VimrcGo +TODO|let g:injected=1
 assert_equal(['GrepChanged', 'TODO|let g:injected=1'], g:called)
 assert_false(exists('g:injected'))
 execute 'buffer ' .. before_git
+command! SimpleFinderQuickfix g:called = ['QuickfixList', false, '']
+VimrcGo
+assert_notmatch('快速修复列表', Lines())
+feedkeys("\<Esc>", 'xt')
+setqflist([{bufnr: bufnr(), lnum: 1, text: 'hello'}])
+VimrcGo &关键字 | let g:injected=1
+assert_equal(['QuickfixList', false, '关键字 | let g:injected=1'], g:called)
+assert_false(exists('g:injected'))
+VimrcGo
+feedkeys('&', 'xt')
+assert_equal(['QuickfixList', false, ''], g:called)
+VimrcGo ~/开发
+assert_equal(['Files', '~/开发'], g:called)
 VimrcGo %buf
 assert_equal(['Buffers', 'buf'], g:called)
 VimrcGo 'recent file

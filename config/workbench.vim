@@ -80,6 +80,7 @@ const ACTIONS = [
   {id: 'simple_task_stop', command: 'VimrcTaskStop', label: '停止项目任务', title: 'Stop running project task', scope: 'task-stop'},
   {id: 'simple_task_log', command: 'VimrcTaskLog', label: '查看任务输出', title: 'Show project task output', scope: 'task-log'},
   {id: 'simple_task_history', command: 'VimrcTaskHistory', label: '查看本项目的任务历史', title: 'Browse recent task runs in this project', scope: 'task-history'},
+  {id: 'simple_task_find', command: 'VimrcTaskFind', label: '搜索项目任务日志', title: 'Search project task output', scope: 'task-history'},
   {id: 'simple_task_quickfix', command: 'VimrcTaskQuickfix', label: '把任务诊断导入快速修复列表', title: 'Send task diagnostics to quickfix', scope: 'task-results'},
   {id: 'simple_task_locations', command: 'VimrcTaskLocations', label: '把任务诊断导入位置列表', title: 'Send task diagnostics to this window', scope: 'task-results'},
   {id: 'simple_next_diagnostic', command: 'SimpleCCNextDiag', label: '下一条诊断', title: 'Go to next diagnostic', scope: 'code'},
@@ -164,6 +165,8 @@ const ACTIONS = [
   {id: 'simple_remote_reload', command: 'SimpleRemoteReload', label: '重新读取远程文件', title: 'Reload clean remote file', scope: 'remote-clean'},
   {id: 'simple_remote_cancel_reload', command: 'SimpleRemoteCancelReload', label: '取消读取远程文件', title: 'Cancel remote reload', scope: 'remote-loading'},
   {id: 'simple_terminal_pick', command: 'SimpleTerminalPick', label: '搜索终端会话', title: 'Find terminal session', scope: 'any', requires: 'finder'},
+  {id: 'simple_terminal_project', command: 'SimpleTerminalProject', label: '返回本项目终端', title: 'Return to the last project terminal', scope: 'terminal-project'},
+  {id: 'simple_terminal_project_pick', command: 'SimpleTerminalProject', bang: '!', label: '选择本项目终端', title: 'Pick a terminal in this project', scope: 'terminal-project', requires: 'finder'},
   {id: 'simple_terminal_quickfix', command: 'SimpleTerminalQuickfix', label: '导入终端诊断到快速修复列表', title: 'Import terminal diagnostics to quickfix', scope: 'terminal-local'},
   {id: 'simple_preview_find_log', command: 'SimplePreviewFindLog', label: '搜索网页预览日志', title: 'Search preview logs', scope: 'any', requires: 'finder'},
   {id: 'simple_key_search', command: 'SimpleWhichKeySearch', label: '搜索快捷键与插件动作', title: 'Search mappings and plugin actions', scope: 'keys', requires: 'finder'},
@@ -189,17 +192,26 @@ const ACTIONS = [
   {id: 'simple_copy_quickfix', command: 'SimpleCopyQuickfix', label: '复制快速修复列表到剪贴板', title: 'Copy quickfix results to clipboard', scope: 'quickfix'},
   {id: 'simple_copy_loclist', command: 'SimpleCopyLoclist', label: '复制位置列表到剪贴板', title: 'Copy location list to clipboard', scope: 'loclist'},
   {id: 'simple_tree_mark_quickfix', command: 'SimpleTreeMarkQuickfix', label: '在文件树标记快速修复列表的文件', title: 'Mark quickfix files in tree', scope: 'tree-quickfix'},
+  {id: 'simple_tree_filter_quickfix', command: 'SimpleTreeFilterQuickfix', label: '文件树只看快速修复结果', title: 'Filter tree to quickfix files', scope: 'tree-quickfix'},
+  {id: 'simple_tree_filter_locations', command: 'SimpleTreeFilterQuickfix', bang: '!', label: '文件树只看位置列表结果', title: 'Filter tree to location list files', scope: 'tree-locations'},
+  {id: 'simple_tree_clear_filter', command: 'SimpleTreeClearFilter', label: '清除文件树筛选', title: 'Clear project tree filter', scope: 'tree-filtered'},
   {id: 'simple_multi_loclist', command: 'SimpleMultiLoclist', label: '将多选导出到位置列表', title: 'Send selections to location list', scope: 'selection-text'},
   {id: 'simple_multi_restore', command: 'SimpleMultiFromLoclist', label: '从位置列表恢复多选', title: 'Restore selections from location list', scope: 'selection-restore'},
   {id: 'simple_multi_upper', command: 'SimpleMultiTransform', label: '多选文本转大写', title: 'Uppercase selected text', scope: 'selection-edit-text', argument: 'upper'},
   {id: 'simple_multi_lower', command: 'SimpleMultiTransform', label: '多选文本转小写', title: 'Lowercase selected text', scope: 'selection-edit-text', argument: 'lower'},
   {id: 'simple_multi_swapcase', command: 'SimpleMultiTransform', label: '多选文本反转大小写', title: 'Swap case of selected text', scope: 'selection-edit-text', argument: 'swapcase'},
+  {id: 'simple_multi_snake', command: 'SimpleMultiTransform', label: '多选转 snake_case', title: 'Convert selections to snake_case', scope: 'selection-name', argument: 'snake'},
+  {id: 'simple_multi_camel', command: 'SimpleMultiTransform', label: '多选转 camelCase', title: 'Convert selections to camelCase', scope: 'selection-name', argument: 'camel'},
+  {id: 'simple_multi_pascal', command: 'SimpleMultiTransform', label: '多选转 PascalCase', title: 'Convert selections to PascalCase', scope: 'selection-name', argument: 'pascal'},
+  {id: 'simple_multi_kebab', command: 'SimpleMultiTransform', label: '多选转 kebab-case', title: 'Convert selections to kebab-case', scope: 'selection-name', argument: 'kebab'},
+  {id: 'simple_multi_constant', command: 'SimpleMultiTransform', label: '多选转 CONSTANT_CASE', title: 'Convert selections to CONSTANT_CASE', scope: 'selection-name', argument: 'constant'},
   {id: 'simple_multi_sort', command: 'SimpleMultiTransform', label: '多选文本按字节排序', title: 'Sort selected texts in place', scope: 'selection-order', argument: 'sort'},
   {id: 'simple_multi_reverse', command: 'SimpleMultiTransform', label: '多选文本逆序排列', title: 'Reverse the order of selected texts', scope: 'selection-order', argument: 'reverse'},
   {id: 'simple_motion_quickfix', command: 'SimpleMotionQuickfix', label: '跳到可见的快速修复结果', title: 'Jump to visible quickfix entries', scope: 'motion-quickfix'},
   {id: 'simple_motion_locations', command: 'SimpleMotionLocations', label: '跳到可见的位置列表结果', title: 'Jump to visible locations', scope: 'motion-locations'},
   {id: 'simple_project_diagnostics', command: 'SimpleCCProjectDiagnostics', label: '汇总本地项目缓存的诊断', title: 'Collect diagnostics for the local project', scope: 'project-diagnostics'},
   {id: 'simple_git_hunk_list', command: 'SimpleGitHunkList', label: '将当前文件的改动块列入位置列表', title: 'List unstaged Git hunks in this window', scope: 'git-hunk-list'},
+  {id: 'simple_git_project_hunks', command: 'SimpleGitProjectHunks', label: '列出项目未暂存改动块', title: 'List unstaged project Git hunks in quickfix', scope: 'git-grep'},
   {id: 'simple_markdown_task_list', command: 'SimpleMarkdownTaskList', label: '将未完成任务列入位置列表', title: 'List open Markdown tasks in this window', scope: 'markdown'},
   {id: 'simple_minimap_next_marker', command: 'SimpleMinimapNextMarker', label: '跳到下一个缩略图标记', title: 'Jump to next minimap marker', scope: 'minimap-nav'},
   {id: 'simple_minimap_prev_marker', command: 'SimpleMinimapPrevMarker', label: '跳到上一个缩略图标记', title: 'Jump to previous minimap marker', scope: 'minimap-nav'},
@@ -436,9 +448,13 @@ def g:VimrcSourceWorkspace(number: number = bufnr()): dict<any>
   return getbufvar(number, '&buftype') ==# '' ? {} : {invalid: true}
 enddef
 
+def TerminalRoot(): string
+  return get(get(roots, string(win_getid()), {}), 'terminal', '')
+enddef
+
 def TerminalTarget(): dict<any>
   return Dictionary(Cached('simpleterminal#WorkbenchTarget',
-    [g:VimrcCachedRoot(), g:VimrcSourceWorkspace()]))
+    [TerminalRoot(), g:VimrcSourceWorkspace()]))
 enddef
 
 def LiveCode(entry: dict<string>, cache: dict<any>): bool
@@ -547,8 +563,12 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     return get(getloclist(0, {size: 0}), 'size', 0) > 0
   elseif scope ==# 'tree'
     return TreeVisible()
-  elseif scope ==# 'tree-quickfix'
-    return get(getqflist({size: 0}), 'size', 0) > 0 && TreeVisible()
+  elseif scope ==# 'tree-quickfix' || scope ==# 'tree-locations'
+    return get(scope ==# 'tree-quickfix' ? getqflist({size: 0}) : getloclist(0, {size: 0}), 'size', 0) > 0 && TreeVisible()
+  elseif scope ==# 'tree-filtered'
+    return TreeVisible() && !empty(Cached('simpletree#FilterSource'))
+  elseif scope ==# 'terminal-project'
+    return Boolean(Cached('simpleterminal#HasProject', [TerminalRoot(), g:VimrcSourceWorkspace()]))
   elseif scope ==# 'plugin-retry'
     return Boolean(Cached('simpleplug#CanRetry'))
   elseif scope ==# 'plugin-failures'
@@ -647,6 +667,13 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     if scope ==# 'selection-shift'
       return writable && exists('*simplemulti#EditLines')
         && !empty(maparg('<Plug>(simpleedit-move-selections-up)', 'n'))
+    endif
+    if scope ==# 'selection-name'
+      if !writable || get(cache.selections, 'kind', '') ==# 'vertical'
+        return false
+      endif
+      var names = Cached('simplemulti#CompleteTransform', ['snake', '', 0])
+      return type(names) == v:t_list && index(names, 'snake') >= 0
     endif
     if scope ==# 'selection-order'
       if !writable || get(cache.selections, 'kind', '') ==# 'vertical'
@@ -757,7 +784,15 @@ def RefreshRoot()
     var project = BoundedString(g:VimrcProjectRoot(), 4096)
     var local = g:VimrcLocalSource()
     var file = local ? expand('%:p') : ''
-    roots[key] = {project: project, git: local ? g:VimrcGitRoot(project) : '',
+    # A global remote connection can override the workbench's project root
+    # while the current file still belongs to a local terminal.
+    var terminal = project
+    if &buftype !=# '' || bufname() =~# '^\a[[:alnum:]+.-]*://'
+      terminal = ''
+    elseif !empty(get(g:, 'simpleremote_workspace', {}))
+      terminal = BoundedString(g:VimrcProjectRoot('', true), 4096)
+    endif
+    roots[key] = {project: project, terminal: terminal, git: local ? g:VimrcGitRoot(project) : '',
       existing: local && getftype(file) ==# 'file' ? file : ''}
   endif
 enddef
@@ -950,7 +985,7 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
         endif
       elseif action ==# 'simple_terminal_send_line'
         call('simpleterminal#SendWorkbenchLine',
-          [g:VimrcCachedRoot(), g:VimrcSourceWorkspace(), getline('.')])
+          [TerminalRoot(), g:VimrcSourceWorkspace(), getline('.')])
       elseif action ==# 'simple_task_run' || action ==# 'simple_task_rerun'
         if !g:VimrcStartTask(action ==# 'simple_task_rerun')
           return false
@@ -961,6 +996,14 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
         endif
       elseif entry.scope ==# 'multi-qf' || entry.scope ==# 'multi-ll'
         if !call('simplemulti#FromQuickfix', [entry.scope ==# 'multi-ll'])
+          return false
+        endif
+      elseif entry.scope ==# 'terminal-project'
+        if !call('simpleterminal#Project', ['', action ==# 'simple_terminal_project_pick'])
+          return false
+        endif
+      elseif action ==# 'simple_task_find'
+        if !g:VimrcTaskFind()
           return false
         endif
       elseif entry.scope ==# 'task-history'
@@ -1081,7 +1124,7 @@ def g:VimrcWorkbenchReport()
     'Terminal: ' .. (empty(g:VimrcTerminalHost()) ? 'other / unspecified' : g:VimrcTerminalHost()),
     'Render protocol: ' .. (state.native && type(render_protocol) == v:t_number && render_protocol > 0
       ? string(render_protocol) : 'not negotiated'),
-    'Quick open: :VimrcGo  ·  : line   > actions   @ document   # project   = problems   + changes   ! text   % buffers   ? keys',
+    'Quick open: :VimrcGo  ·  : line   > actions   @ document   # project   = problems   + changes   & results   ; tasks   ! text   % buffers   ? keys',
     'Editor: ' .. (state.native ? 'authenticated native Vim bridge' : 'ordinary Vim / bridge disconnected'),
     'Popups: ' .. (native_popups ? 'native text surfaces from opted-in plugins; complex popups use Vim compatibility'
       : 'Vim compatibility view'),

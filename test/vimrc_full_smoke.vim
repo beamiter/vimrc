@@ -92,6 +92,13 @@ for action in ['simple_finder_lines', 'simple_finder_resume', 'simple_finder_hel
 endfor
 assert_equal(-1, index(actions, 'simple_preview_stop'))
 assert_equal('quick-open', g:simplewhichkey_map.f.j)
+assert_equal('<Cmd>VimrcActions +<CR>', maparg('<Space>vF', 'n'))
+assert_equal('<Cmd>VimrcTaskFind<CR>', maparg('<Space>tO', 'n'))
+assert_equal('<Cmd>VimrcActions @multi SimpleMultiTransform<CR>', maparg('<Space>xT', 'n'))
+for [key, name] in items({qv: 'tree_filter_quickfix', qV: 'tree_filter_locations',
+    qC: 'tree_clear_filter', gQ: 'git_project_hunks', tP: 'terminal_project', tW: 'terminal_project_pick'})
+  assert_equal('<Cmd>VimrcAction simple_' .. name .. '<CR>', maparg('<Space>' .. key, 'n'))
+endfor
 assert_equal('<Cmd>VimrcGo<CR>', maparg('<Space>fj', 'n'))
 assert_equal('<Cmd>VimrcAction simple_copy_snippet<CR>', maparg('<Space>cy', 'n'))
 assert_equal('<Plug>(SimpleCopySnippet)', maparg('<Space>cy', 'x'))

@@ -77,6 +77,17 @@ class TerminalBridge(unittest.TestCase):
         editor.screen.clear()
         editor.keys("\x15simple_workbench")
         fixture.assert_pty_text(editor, b"VimrcWorkbench")
+        # Ctrl-F pins a validated ID in the session. Closing a popup must
+        # restore rendering before a second leader sequence is delivered.
+        frame = editor.gui_frame()
+        editor.keys(b"\x06\x1b")
+        editor.wait(lambda msg: msg.get("event") == "render" and msg.get("supported")
+                    and msg["revision"] > frame["revision"], timeout=5)
+        ordinary(1, 3)
+        self.assertEqual(fixture.capture(editor, "g:vimrc_action_favorites"), ["simple_workbench"])
+        editor.screen.clear()
+        editor.keys(" vF")
+        fixture.assert_pty_text(editor, b"VimrcWorkbench")
         editor.keys("\r")
         editor.state_where(lambda state: state["filetype"] == "vimrcreport")
         editor.keys("q")

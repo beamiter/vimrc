@@ -115,7 +115,8 @@ writefile(['vim9script', 'export def SelectRanges(ranges: list<any>)', 'enddef',
   'export def Filter(query: string): bool', '  g:filter_pattern = query',
   '  return true', 'enddef'], TMP .. '/autoload/simplemulti.vim')
 writefile(['vim9script', 'export def MarkedCount(): number',
-  '  return 1', 'enddef'], TMP .. '/autoload/simpletree.vim')
+  '  return 1', 'enddef', 'export def FilterSource(): string',
+  "  return get(g:, 'filter_source', '')", 'enddef'], TMP .. '/autoload/simpletree.vim')
 for provider in ['simplecc', 'simplemulti', 'simpletree']
   execute 'source ' .. fnameescape(TMP .. '/autoload/' .. provider .. '.vim')
 endfor
@@ -133,7 +134,21 @@ for name in ['multi_filter', 'multi_unique', 'multi_loclist', 'multi_upper', 'mu
 endfor
 b:selections = {count: 3}
 assert_false(Has('multi_sort'))
-g:transforms = ['sort']
+assert_false(Has('multi_snake'), 'older SimpleMulti')
+g:transforms = ['sort', 'snake']
+feedkeys(g:mapleader .. 'xT', 'xt')
+assert_true(len(Lines()) >= 10)
+assert_true(empty(filter(Lines(), (_, item) => item !~# 'SimpleMultiTransform')))
+feedkeys(" camel\<CR>", 'xt')
+assert_equal('camel', get(g:, 'transform', ''))
+for name in ['snake', 'camel', 'pascal', 'kebab', 'constant']
+  assert_true(Has('multi_' .. name))
+  assert_true(g:VimrcWorkbenchAction('simple_multi_' .. name))
+  assert_equal(name, g:transform)
+endfor
+setlocal readonly
+assert_false(Has('multi_kebab'))
+setlocal noreadonly
 assert_true(Has('multi_sort'))
 assert_true(Has('multi_reverse'))
 VimrcAction simple_multi_reverse
@@ -176,6 +191,71 @@ assert_false(Has('pairs_change'))
 b:vimrc_large_file = 1
 assert_false(Has('multi_filter'))
 assert_false(Has('finder_buffers_grep'))
+
+unlet b:vimrc_large_file
+
+# Filter actions require an actual tree in this tab and a nonempty source.
+command! -bang SimpleTreeFilterQuickfix g:filter_source = <bang>0 ? 'location' : 'quickfix'
+command! SimpleTreeClearFilter g:filter_source = ''
+assert_false(Has('tree_filter_quickfix'))
+var edit_window = win_getid()
+new
+setlocal buftype=nofile filetype=simpletree
+var tree_window = win_getid()
+win_gotoid(edit_window)
+setqflist([], 'f')
+setloclist(0, [], 'f')
+assert_false(Has('tree_filter_quickfix'))
+assert_false(Has('tree_filter_locations'))
+assert_false(Has('tree_clear_filter'))
+setqflist([{bufnr: bufnr(), lnum: 1, text: 'qf'}])
+assert_true(Has('tree_filter_quickfix'))
+VimrcAction simple_tree_filter_quickfix
+assert_equal('quickfix', get(g:, 'filter_source', ''))
+assert_true(Has('tree_clear_filter'))
+setloclist(0, getqflist())
+VimrcAction simple_tree_filter_locations
+assert_equal('location', get(g:, 'filter_source', ''))
+VimrcAction simple_tree_clear_filter
+assert_equal('', g:filter_source)
+win_execute(tree_window, 'close')
+assert_false(Has('tree_filter_locations'))
+assert_false(Has('tree_filter_quickfix'))
+
+# Global remote state is not enough to identify a local file's project.
+mkdir(TMP .. '/.git', 'p')
+writefile(['abc'], TMP .. '/local.txt')
+command! SimpleGitProjectHunks g:hunks = true
+execute 'edit! ' .. fnameescape(TMP .. '/local.txt')
+assert_true(Has('git_project_hunks'))
+VimrcAction simple_git_project_hunks
+assert_true(get(g:, 'hunks', false))
+command! -bang SimpleTerminalProject echo 'project'
+writefile(['vim9script', 'g:terminal_loaded = true',
+  'export def HasProject(root: string, workspace: dict<any>): bool',
+  '  g:checked_root = root', '  return root ==# g:terminal_root && empty(workspace)', 'enddef',
+  'export def Project(query: string, pick: bool): bool',
+  '  g:terminal_action = [query, pick]', '  return true', 'enddef'], TMP .. '/autoload/simpleterminal.vim')
+assert_false(Has('terminal_project'))
+assert_false(exists('g:terminal_loaded'), 'catalog must not start terminal provider')
+execute 'source ' .. fnameescape(TMP .. '/autoload/simpleterminal.vim')
+g:terminal_root = TMP
+def g:SimpleRemoteProjectRoot(path: string): string
+  return '/remote'
+enddef
+g:simpleremote_workspace = {id: 1, root: '/remote', kind: 'ssh', target: 'test'}
+doautocmd <nomodeline> BufEnter
+assert_equal('/remote', g:VimrcCachedRoot())
+assert_false(Has('git_project_hunks'))
+assert_true(Has('terminal_project'))
+assert_equal(TMP, g:checked_root)
+VimrcAction simple_terminal_project
+assert_equal(['', false], get(g:, 'terminal_action', []))
+VimrcAction simple_terminal_project_pick
+assert_equal(['', true], get(g:, 'terminal_action', []))
+g:terminal_root = '/different'
+assert_false(Has('terminal_project_pick'))
+delfunction g:SimpleRemoteProjectRoot
 
 # Only the matching live remote connection may reload a clean virtual file.
 enew!

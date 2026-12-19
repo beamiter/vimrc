@@ -104,7 +104,8 @@ enddef
 # line after comparing the original line with the live buffer.
 def MatchData(text: string, matches: list<any>): dict<any>
   var incomplete = {vimrc_grep: true, truncated: true}
-  if strlen(text) > 4096 || len(matches) > 256 || empty(matches) || text =~# '[\r\n]'
+  if strlen(text) > 4096 || len(matches) > 256 || empty(matches)
+      || stridx(text, "\r") >= 0 || stridx(text, "\n") >= 0
     return incomplete
   endif
   var spans: list<list<number>> = []
@@ -147,7 +148,14 @@ def ReadRecord(record: string)
       path = current.root .. '/' .. path
     endif
     var first = get(data.submatches, 0, {start: 0})
-    var text = substitute(data.lines.text, '\r\=\n$', '', '')
+    # ripgrep includes the terminator. Test only the last bytes instead
+    # of running an end-anchored pattern over every long source line.
+    var text: string = data.lines.text
+    var size = strlen(text)
+    if size > 0 && strpart(text, size - 1) ==# "\n"
+      var eol = size >= 2 && strpart(text, size - 2, 1) ==# "\r" ? 2 : 1
+      text = strpart(text, 0, size - eol)
+    endif
     var details = MatchData(text, data.submatches)
     var item = {
       filename: path, lnum: data.line_number, col: first.start + 1,

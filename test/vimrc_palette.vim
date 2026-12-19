@@ -192,6 +192,63 @@ assert_match('^\* .*SimpleFinderFiles', Lines()[0])
 assert_equal(-1, match(Lines(), '^\* .*SimpleCCDiagnostics error'))
 feedkeys("\<Esc>", 'xt')
 
+# Favorites never execute text from user configuration. They are kept by ID
+# even when the provider disappears, and remain subject to current scope.
+assert_equal('<Cmd>VimrcActions +<CR>', maparg(g:mapleader .. 'vF', 'n'))
+feedkeys(g:mapleader .. 'vF', 'xt')
+assert_match('无匹配收藏', Lines()[0])
+feedkeys("\<C-F>\<CR>\<Esc>", 'xt')
+assert_false(exists('g:vimrc_action_favorites'))
+g:vimrc_action_favorites = ['simple_files', 'simple_files', 'bad | let g:injected=1', 88]
+VimrcActions
+assert_match('^+ .*SimpleFinderFiles', Lines()[0])
+assert_equal(1, len(filter(Lines(), (_, text) => text =~# 'SimpleFinderFiles')))
+feedkeys("\<C-U>simple_finder_lines\<C-F>", 'xt')
+assert_match('^+ .*SimpleFinderLines', Lines()[0])
+assert_equal(['simple_finder_lines', 'simple_files'], g:vimrc_action_favorites)
+feedkeys("\<Esc>", 'xt')
+VimrcActions +@finder
+assert_equal(2, len(Lines()))
+feedkeys("\<End>\<C-F>", 'xt')
+assert_equal(1, len(Lines()))
+assert_match('SimpleFinderLines', Lines()[0])
+feedkeys("\<CR>", 'xt')
+assert_equal('lines', g:palette_called)
+assert_false(exists('g:injected'))
+VimrcActions +
+g:vimrc_workbench_disabled_actions = ['simple_finder_lines']
+g:palette_called = 'unchanged'
+feedkeys("\<CR>", 'xt')
+assert_equal('unchanged', g:palette_called)
+VimrcActions +
+assert_match('无匹配收藏', Lines()[0])
+feedkeys("\<C-C>", 'xt')
+unlet g:vimrc_workbench_disabled_actions
+VimrcActions +
+feedkeys("\<C-F>", 'xt')
+assert_match('无匹配收藏', Lines()[0])
+assert_equal([], g:vimrc_action_favorites)
+feedkeys("\<C-U>", 'xt')
+assert_notmatch('^+', Lines()[0])
+feedkeys("\<Esc>", 'xt')
+unlet g:vimrc_action_favorites
+
+# Replacing a mapping at the same key, or shadowing it with a local
+# expression whose RHS is identical, must not leave a stale hint.
+nnoremap <buffer> ; <Cmd>VimrcAction simple_files<CR>
+VimrcActions simple_files
+assert_match(' ;$', Lines()[0])
+feedkeys("\<Esc>", 'xt')
+nnoremap <buffer> <expr> ; <Cmd>VimrcAction simple_files<CR>
+VimrcActions simple_files
+assert_notmatch(' ;$', Lines()[0])
+feedkeys("\<Esc>", 'xt')
+nnoremap <buffer> ; <Cmd>VimrcAction simple_finder_lines<CR>
+VimrcActions simple_finder_lines
+assert_match(' ;$', Lines()[0])
+feedkeys("\<Esc>", 'xt')
+nunmap <buffer> ;
+
 # Hot reload closes just the workbench, preserving unrelated plugin popups.
 var other = popup_create('other', {})
 VimrcActions

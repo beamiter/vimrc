@@ -18,7 +18,32 @@ def ClosePalette()
 enddef
 
 def Source(): list<any>
-  return [win_getid(), bufnr(), bufname(), b:changedtick, line('.'), col('.')]
+  return [win_getid(), bufnr(), bufname(), b:changedtick, line('.'), col('.'), getcwd()]
+enddef
+
+# Cache only candidate keys. A Normal-mode listing changes with global or
+# buffer-local remaps. Never parse its presentation or retain the RHS text.
+# Resolve each active binding again, in particular the expression flag which
+# is invisible in a listing. Fall back to a full read on older builds.
+var mapping_stamp = ''
+var direct_keys: list<string> = []
+
+def DirectKeys(wanted: dict<bool>): list<string>
+  var stamp = ''
+  if exists('*sha256') && empty(&verbosefile) && &verbose == 0
+    stamp = sha256(execute('silent nmap') .. string(keys(wanted)))
+  endif
+  if empty(stamp) || stamp !=# mapping_stamp
+    var candidates: list<string> = []
+    for m in maplist()
+      if has_key(wanted, m.rhs) && and(m.mode_bits, 1) && m.lhs !~? '^<\%(Plug\|SNR\)>'
+        add(candidates, m.lhs)
+      endif
+    endfor
+    direct_keys = candidates
+    mapping_stamp = stamp
+  endif
+  return direct_keys
 enddef
 
 # Read direct Normal mappings once per opening, including local overrides.
@@ -32,16 +57,12 @@ def Shortcuts(actions: list<dict<string>>): dict<string>
     endif
   endfor
   var hints: dict<string> = {}
-  for m in maplist()
-    if m.expr || !and(m.mode_bits, 1) || !has_key(wanted, m.rhs)
-        || m.lhs =~? '^<\%(Plug\|SNR\)>'
+  for lhs in DirectKeys(wanted)
+    var m = maparg(lhs, 'n', false, true)
+    if empty(m) || m.expr || !has_key(wanted, m.rhs)
       continue
     endif
-    var active = maparg(m.lhs, 'n', false, true)
-    if empty(active) || active.expr || active.rhs !=# m.rhs
-      continue
-    endif
-    var key = trim(substitute(m.lhs, '<Space>', 'Space ', 'g'))
+    var key = trim(substitute(lhs, '<Space>', 'Space ', 'g'))
     if strdisplaywidth(key) <= 11
         && (!has_key(hints, m.rhs) || strdisplaywidth(key) < strdisplaywidth(hints[m.rhs]))
       hints[m.rhs] = key
@@ -85,6 +106,49 @@ def Remember(action: string)
   endif
 enddef
 
+# Favorites are action IDs only. Never persist an Ex command, a file path
+# or a provider snapshot. Ignore unknown IDs until the provider is available.
+def Favorites(): list<string>
+  var configured: any = get(g:, 'vimrc_action_favorites', [])
+  var result: list<string> = []
+  if type(configured) == v:t_list
+    for item in configured
+      if type(item) == v:t_string && item =~# '^[a-z][a-z0-9_]*$' && index(result, item) < 0
+        add(result, item)
+      endif
+    endfor
+  endif
+  return result
+enddef
+
+def Order(menu: dict<any>)
+  var ids = Favorites()
+  if empty(ids) && empty(recent) && empty(menu.all)
+    menu.all = menu.catalog
+    return
+  endif
+  var items: list<dict<any>> = []
+  var top: dict<dict<any>> = {}
+  for row in menu.catalog
+    row.favorite = index(ids, row.id) >= 0
+    var mark = row.favorite ? '+' : index(recent, row.id) >= 0 ? '*' : ''
+    if !empty(mark)
+      row.display = mark .. strpart(row.display, 1)
+      top[row.id] = row
+    else
+      row.display = ' ' .. strpart(row.display, 1)
+      add(items, row)
+    endif
+  endfor
+  var leading: list<dict<any>> = []
+  for id in ids + recent
+    if has_key(top, id)
+      add(leading, remove(top, id))
+    endif
+  endfor
+  menu.all = extend(leading, items)
+enddef
+
 def ExactScore(row: dict<any>, raw: string, query: string): number
   if row.id ==# query
     return 4
@@ -121,10 +185,15 @@ def Render(id: number, menu: dict<any>)
   # A leading @ narrows the command prefix before fuzzy scoring. An
   # unmatched prefix must not fall back to actions from other plugins.
   var candidates = menu.all
+  var favorites = raw[0] ==# '+'
+  if favorites
+    candidates = filter(copy(candidates), (_, row) => get(row, 'favorite', false))
+    raw = trim(strpart(raw, 1))
+  endif
   if raw =~# '^@'
     var token = matchstr(raw, '^@\S*')
     var prefix = substitute(tolower(strpart(token, 1)), '^simple', '', '')
-    candidates = filter(copy(menu.all), (_, row) => stridx(row.provider, prefix) == 0)
+    candidates = filter(copy(candidates), (_, row) => stridx(row.provider, prefix) == 0)
     raw = trim(strpart(raw, strlen(token)))
   endif
   var query = tolower(raw)
@@ -146,15 +215,38 @@ def Render(id: number, menu: dict<any>)
     endif
   endif
   menu.rows = rows
-  var heading = empty(menu.query) ? '输入搜索  ↑↓ 选择  Enter 执行  Esc 取消' : '> ' .. menu.query
+  var heading = empty(menu.query) ? '输入搜索  Ctrl-F 收藏  Enter 执行  Esc 取消' : '> ' .. menu.query
+  var missing = favorites ? '无匹配收藏，按 Ctrl-U 查看全部，Ctrl-F 收藏' : '无匹配动作，按 Ctrl-U 清空搜索'
   popup_setoptions(id, {title: printf(' Simple  %d/%d  %s ', len(rows), len(menu.all), heading)})
-  popup_settext(id, empty(rows) ? ['无匹配动作，按 Ctrl-U 清空搜索'] : mapnew(rows, (_, row) => row.display))
+  popup_settext(id, empty(rows) ? [missing] : mapnew(rows, (_, row) => row.display))
   win_execute(id, 'call cursor(1, 1)')
 enddef
 
 def HandleKey(menu: dict<any>, id: number, key: string): bool
-  if key ==# "\<Esc>"
+  if key ==# "\<Esc>" || key ==# "\<C-C>"
     ClosePalette()
+  elseif key ==# "\<C-F>"
+    var current = line('.', id)
+    var row = get(menu.rows, current - 1, {})
+    if !empty(row)
+      var ids = Favorites()
+      var previous = index(ids, row.id)
+      if previous >= 0
+        remove(ids, previous)
+      else
+        insert(ids, row.id)
+      endif
+      if exists('g:vimrc_action_favorites') && islocked('g:vimrc_action_favorites')
+        g:VimrcWarn('收藏配置已锁定')
+        return true
+      endif
+      g:vimrc_action_favorites = ids
+      Order(menu)
+      Render(id, menu)
+      var pos = index(mapnew(menu.rows, (_, item) => item.id), row.id)
+      var target = pos >= 0 ? pos + 1 : max([1, min([len(menu.rows), current])])
+      win_execute(id, 'call cursor(' .. target .. ', 1)')
+    endif
   elseif key ==# "\<CR>" || key ==# "\<kEnter>"
     var selected = line('.', id) - 1
     if selected >= 0 && selected < len(menu.rows)
@@ -211,26 +303,12 @@ def g:VimrcOpenActions(query: string)
     return
   endif
   var hints = Shortcuts(actions)
-  var rows: list<dict<any>> = []
-  var pinned: dict<dict<any>> = {}
-  for entry in actions
-    var row = Presentation(entry, hints)
-    if index(recent, entry.id) >= 0
-      row.display = '*' .. strpart(row.display, 1)
-      pinned[entry.id] = row
-    else
-      add(rows, row)
-    endif
-  endfor
-  for action in reverse(copy(recent))
-    if has_key(pinned, action)
-      insert(rows, pinned[action])
-    endif
-  endfor
   var menu = {
-    all: rows, source: Source(), rows: [],
+    catalog: mapnew(actions, (_, entry) => Presentation(entry, hints)),
+    all: [], source: Source(), rows: [],
     query: substitute(strcharpart(query, 0, 80), '[[:cntrl:]]', ' ', 'g'),
   }
+  Order(menu)
   var width = max([1, min([75, &columns - 5])])
   var id = popup_menu([''], {
     minwidth: width, maxwidth: width, maxheight: max([1, min([16, &lines - 5])]),

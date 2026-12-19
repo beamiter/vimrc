@@ -51,6 +51,7 @@ g:vimrc_tasks[ROOT] = {
   quiet: ['printf', 'no output'],
 }
 assert_false(Has('history'))
+assert_false(g:VimrcTaskFind())
 assert_false(g:VimrcTaskResults(false))
 assert_false(g:VimrcTaskHistory())
 assert_false(g:VimrcTaskResults(true, '999'))
@@ -126,6 +127,74 @@ execute 'VimrcTaskLocations ' .. FIRST
 assert_equal(ROWS, getloclist(0))
 lclose
 
+# A task search is a view over completed output. Keep both the source and
+# existing lists untouched until the user explicitly exports a result.
+def Finder(name: string = 'vimrc_task_find'): number
+  return get(filter(popup_list(), (_, id) => getwinvar(id, name, false)), 0, 0)
+enddef
+
+def Found(): list<string>
+  return getbufline(winbufnr(Finder()), 1, '$')
+enddef
+
+if has('popupwin')
+  assert_true(Has('find'))
+  assert_true(g:VimrcWorkbenchAction('simple_task_find'))
+  assert_equal(11, len(Found()))
+  feedkeys("\<End>", 'xt')
+  assert_equal(11, line('.', Finder()))
+  feedkeys("\<PageUp>", 'xt')
+  assert_true(line('.', Finder()) < 11)
+  feedkeys("\<Home>", 'xt')
+  assert_equal(1, line('.', Finder()))
+  feedkeys("\<Esc>", 'xt')
+  feedkeys(g:mapleader .. 'tO', 'xt')
+  assert_equal(11, len(Found()))
+  feedkeys("\<Esc>", 'xt')
+  VimrcGo ;@DIAG text TS2304
+  assert_equal(1, len(Found()))
+  assert_match('类型 file:one.ts', Found()[0])
+  assert_false(bufloaded(ROWS[0].bufnr), 'log preview never opens source files')
+  if &lines >= 18
+    const PREVIEW = Finder('vimrc_task_find_preview')
+    assert_equal('IncSearch', getmatches(PREVIEW)[0].group)
+    assert_match('current buffer', join(getbufline(winbufnr(PREVIEW), 1, '$')))
+  endif
+  feedkeys("\<C-U>out\<C-V>", 'xt')
+  assert_true(Finder() > 0, 'external paths stay in the picker')
+  assert_equal(ORIGIN, win_getid())
+  feedkeys("\<C-U>link\<C-V>", 'xt')
+  assert_true(Finder() > 0, 'project symlinks cannot escape the task root')
+  feedkeys("\<C-U>current buf\<C-V>", 'xt')
+  assert_notequal(ORIGIN, win_getid())
+  assert_equal([MAIN, 1, 8], [expand('%:p'), line('.'), col('.')])
+  assert_true(&modified)
+  close
+  assert_equal(ORIGIN, win_getid())
+  assert_equal(POS, getpos('.'))
+  assert_false(exists('g:injected'))
+  execute 'VimrcTaskFind #' .. SECOND
+  assert_equal(1, len(Found()))
+  assert_match('no output', Found()[0])
+  feedkeys("\<C-F>", 'xt')
+  assert_match('无匹配输出', Found()[0])
+  feedkeys("\<C-U>main.py\<Down>\<CR>", 'xt')
+  assert_equal('vimrctask', &filetype)
+  assert_equal(FIRST, b:vimrc_task_id)
+  assert_match('--> main.py:2:3', getline('.'))
+  const FOUND_LOG = win_getid()
+  normal f
+  assert_equal(10, len(Found()), 'f scopes the search to this log')
+  feedkeys("warning\<CR>", 'xt')
+  assert_equal(FOUND_LOG, win_getid())
+  assert_match('current buffer', getline('.'))
+  normal q
+  assert_equal(ORIGIN, win_getid())
+  assert_equal(POS, getpos('.'))
+  assert_equal(ROWS, getqflist())
+  assert_equal(ROWS, getloclist(0))
+endif
+
 # Pick the older record without Finder. New runs must not repaint the archive.
 feedkeys("2\<CR>", 'nt')
 assert_true(g:VimrcWorkbenchAction('simple_task_history'))
@@ -185,6 +254,7 @@ assert_equal(BEFORE_JUMP, getpos('.'))
 only
 execute 'edit ' .. fnameescape(EXTERNAL)
 assert_false(Has('history'))
+assert_false(g:VimrcTaskFind())
 assert_equal([], getcompletion('VimrcTaskLog ', 'cmdline'))
 assert_false(g:VimrcTaskResults(false, string(FIRST)))
 execute 'VimrcTaskLog ' .. FIRST
@@ -223,9 +293,54 @@ VimrcTaskQuickfix
 assert_equal([4, 4, 1], mapnew(getqflist(), (_, row) => row.col))
 assert_equal(['中🙃x'], readfile(REAL))
 cclose
+if has('popupwin')
+  const PREVIOUS = getqflist({id: 0, items: 0})
+  const FROM_ALIAS = g:VimrcTaskState().id
+  VimrcTaskFind @alias repeated
+  feedkeys("\<C-Q>", 'xt')
+  assert_equal(PREVIOUS.items, getqflist({id: PREVIOUS.id, items: 0}).items)
+  assert_equal(1, len(getqflist()))
+  assert_equal({task_id: FROM_ALIAS, log_line: 3}, getqflist()[0].user_data)
+  assert_equal(4, getqflist()[0].col)
+  assert_equal(ORIGIN, win_getid())
+  cclose
+  const PREVIOUS_LL = getloclist(0, {id: 0, items: 0})
+  VimrcTaskFind warning
+  feedkeys("\<C-L>", 'xt')
+  assert_equal(PREVIOUS_LL.items, getloclist(0, {id: PREVIOUS_LL.id, items: 0}).items)
+  assert_equal([4, 8, 8], mapnew(getloclist(0), (_, row) => row.col))
+  assert_equal([2, 6, 6], mapnew(getloclist(0), (_, row) => row.user_data.log_line))
+  assert_equal(FIRST, getloclist(0)[2].user_data.task_id)
+  assert_equal(ORIGIN, win_getid())
+  lclose
+  const BEFORE = getqflist({id: 0, changedtick: 0})
+  VimrcTaskFind missing.c
+  feedkeys("\<C-Q>", 'xt')
+  assert_true(Finder() > 0)
+  assert_equal(BEFORE, getqflist({id: 0, changedtick: 0}))
+  feedkeys("\<Esc>", 'xt')
+  assert_equal(0, Finder())
+  VimrcTaskFind warning
+  setline(1, 'source edited')
+  feedkeys("\<C-Q>", 'xt')
+  assert_equal(0, Finder())
+  assert_equal(BEFORE, getqflist({id: 0, changedtick: 0}))
+  assert_equal('source edited', getline(1))
+  assert_false(exists('g:injected'))
+  # An asynchronous completion can evict a run while the picker is open.
+  execute 'VimrcTaskFind #' .. FIRST .. ' warning'
+  assert_equal(1, len(Found()))
+endif
 for i in range(8)
   Run('quiet')
 endfor
+if has('popupwin')
+  assert_true(Finder() > 0)
+  feedkeys("\<CR>", 'xt')
+  assert_equal(0, Finder())
+  assert_equal(ORIGIN, win_getid())
+  assert_equal('source edited', getline(1))
+endif
 assert_equal(8, len(getcompletion('VimrcTaskLog ', 'cmdline')))
 assert_false(g:VimrcTaskResults(true, string(FIRST)), 'evicted IDs cannot alias new tasks')
 assert_match('没有可重跑', execute('VimrcTaskRerun ' .. FIRST))

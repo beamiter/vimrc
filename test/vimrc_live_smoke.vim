@@ -104,6 +104,14 @@ def CheckSuiteActions()
         assert_equal(-1, index(g:VimrcWorkbenchCapabilities(), 'simple_multi_restore'))
         assert_equal(source, win_getid())
         SimpleMultiClear
+        if index(simplemulti#CompleteTransform('snake', '', 0), 'snake') >= 0
+          setline(1, ['中文 getHTTPServer2ID getHTTPServer2ID', 'other', 'label'])
+          SimpleMultiSearch getHTTPServer2ID
+          feedkeys(g:mapleader .. "xT snake\<CR>", 'xt')
+          assert_equal('中文 get_http_server2_id get_http_server2_id', getline(1))
+          assert_equal(source, win_getid())
+          SimpleMultiClear
+        endif
         silent! lclose
         silent! cclose
         setloclist(0, [], 'f')
