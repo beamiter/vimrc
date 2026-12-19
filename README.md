@@ -202,13 +202,13 @@ minimap 缓冲区内的按键：
 | `g:simpleminimap_width` | `18` | minimap 宽度，限制为 `6..80` |
 | `g:simpleminimap_max_columns` | `120` | 每条样本最多分析的逻辑列数，限制为 `20..1000` |
 | `g:simpleminimap_debounce` | `80` | 编辑后的重绘防抖，单位毫秒，限制为 `0..2000` |
-| `g:simpleminimap_render_style` | `'braille'` | `'braille'`、`'blocks'` 或 `'ascii'` |
+| `g:simpleminimap_render_style` | `'braille'` | `'braille'`、`'blocks'` 或 `'ascii'`。若 Vim 将块字符显示为双宽，当前渲染自动改用 ASCII，保留原设置 |
 | `g:simpleminimap_fill` | `'proportional'` | minimap 行数策略：`'proportional'` 每行源码占一行（直到行数用完），`'compact'` 保持历史上固定的“4 行源码 = 1 行 minimap” |
 | `g:simpleminimap_sampling` | `'adaptive'` | `'adaptive'` 会在每个采样带中选择更有信息量的代码行；`'uniform'` 固定取中点 |
 | `g:simpleminimap_display` | `'split'` | minimap 的呈现方式：`'split'` 独立窗口（可进入、有按键表与状态栏），`'popup'` 浮在被跟踪窗口之上、不占用任何窗口（只读展示，无法进入，需要 `+popupwin`） |
 | `g:simpleminimap_side` | `'right'` | 新建 minimap 的位置：`'right'` 或 `'left'` |
 | `g:simpleminimap_daemon_path` | `''` | 后台可执行文件绝对路径；空值时自动查找 |
-| `g:simpleminimap_show_statusline` | `1` | 是否显示 minimap 状态栏标题 |
+| `g:simpleminimap_show_statusline` | `1` | 显示 minimap 状态栏。窄窗口优先保留进度和警告，固定窗口的 `pinned` 可缩写为 `P` |
 | `g:simpleminimap_overlays` | `['signs', 'search', 'selections']` | 哪些叠加层会画在渲染结果之上；内置名字为 `signs` / `search` / `selections` / `quickfix` / `loclist` / `marks` / `diff`，也可以是 `simpleminimap#RegisterOverlay()` 注册的第三方名字 |
 | `g:simpleminimap_show_signs` | `1` | 是否把源缓冲区中的 Vim signs 聚合显示到 minimap |
 | `g:simpleminimap_show_search` | `1` | 是否把 `hlsearch` 匹配投影到 minimap（需要 `matchbufline()`）；按行区间扫描并在首个命中处停止，不再跳过大文件 |

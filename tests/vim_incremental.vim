@@ -136,6 +136,44 @@ call assert_equal(s:browsed[-1], s:Session().source_bufnr,
 call assert_equal(1, simpleminimap#SampleCacheStats().buffers,
       \ 'one session watches one buffer, however many it has browsed through')
 
+" A combining mark occupies no extra cells. The last visible column still
+" contributes after a run of accents, including at the sampling limit.
+noautocmd enew!
+let g:simpleminimap_max_columns = 20
+call setline(1, repeat('e', 19) .. 'X')
+call simpleminimap#OnContextChanged()
+let s:renders = s:WaitForRenders(s:renders + 1)
+let s:skips = s:Session().render_skips
+call setline(1, repeat("e\u0301", 19) .. 'X')
+doautocmd TextChanged
+let s:attempt = 0
+while s:Session().source_tick != b:changedtick && s:attempt < 100
+  sleep 10m
+  let s:attempt += 1
+endwhile
+call assert_true(s:Session().render_skips > s:skips, 'composing accents do not occupy extra cells')
+call setline(1, repeat("e\u0301", 19) .. ' ')
+doautocmd TextChanged
+call assert_equal(s:renders + 1, s:WaitForRenders(s:renders + 1), 'last display cell remains sampled')
+
+" A global width option changes the same source line without a text edit.
+set ambiwidth=single
+call setline(1, repeat('─', 12))
+doautocmd TextChanged
+let s:renders = s:WaitForRenders(s:renders + 2)
+let s:before = simpleminimap#SampleCacheStats()
+set ambiwidth=double
+doautocmd OptionSet ambiwidth
+call assert_equal(s:renders + 1, s:WaitForRenders(s:renders + 1))
+call assert_true(simpleminimap#SampleCacheStats().misses > s:before.misses)
+SimpleMinimapStyle blocks
+let g:statusline_winid = s:Session().winid
+call assert_match('ascii', simpleminimap#Statusline())
+call assert_equal('blocks', g:simpleminimap_render_style)
+set ambiwidth=single
+call assert_match('blocks', simpleminimap#Statusline())
+unlet g:statusline_winid
+
 " ---------------------------------------------------------------------------
 " Closing the last session that tracks a buffer stops watching it.
 " ---------------------------------------------------------------------------

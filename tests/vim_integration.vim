@@ -89,6 +89,7 @@ call assert_match('SimpleMinimapTogglePin',
       \ maparg('<Plug>(simpleminimap-toggle-pin)', 'n'))
 let g:statusline_winid = session.winid
 call assert_match('pinned', simpleminimap#Statusline())
+call assert_true(strdisplaywidth(simpleminimap#Statusline()) <= winwidth(session.winid))
 unlet g:statusline_winid
 vnew
 let s:other_source_winid = win_getid()
@@ -216,6 +217,7 @@ SimpleMinimapStyle
 call assert_equal('braille', g:simpleminimap_render_style)
 call assert_match('braille', simpleminimap#Statusline())
 call assert_match('\d\+%', simpleminimap#Statusline())
+call assert_true(strdisplaywidth(simpleminimap#Statusline()) <= winwidth(0))
 call assert_equal(['braille', 'blocks', 'ascii'], simpleminimap#CompleteStyle('', '', 0))
 
 " Preview follows a minimap row but intentionally keeps minimap focus.

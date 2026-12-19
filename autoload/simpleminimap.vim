@@ -1107,15 +1107,18 @@ enddef
 
 
 def NormalizeDisplayCells(text: string, max_columns: number, tabstop: number): string
-  if text !~# '[^\x09\x20-\x7E]'
+  if strlen(text) == strchars(text) && text !~# '[^\x09\x20-\x7E]'
     return text
   endif
   var output = ''
   var logical_column = 0
-  var char_index = 0
-  var char_count = strchars(text)
-  while char_index < char_count && logical_column < max_columns
-    var ch = strcharpart(text, char_index, 1)
+  # Vim groups a base and its composing marks when splitting on \zs. The
+  # renderer consumes one scalar per occupied cell, so only repeat the base.
+  # A single walk also avoids rescanning a long UTF-8 prefix for every cell.
+  for ch in split(text, '\zs')
+    if logical_column >= max_columns
+      break
+    endif
     if ch ==# "\t"
       output ..= ch
       logical_column = min([max_columns, ((logical_column / tabstop) + 1) * tabstop])
@@ -1123,13 +1126,12 @@ def NormalizeDisplayCells(text: string, max_columns: number, tabstop: number): s
       var cell_width = strdisplaywidth(ch)
       if cell_width > 0
         cell_width = min([cell_width, max_columns - logical_column])
-        output ..= repeat(ch, cell_width)
+        output ..= repeat(strcharpart(ch, 0, 1), cell_width)
         logical_column += cell_width
       endif
     endif
-    char_index += 1
-  endwhile
-  return strcharpart(output, 0, max_columns)
+  endfor
+  return output
 enddef
 
 
@@ -1138,7 +1140,7 @@ def SampleText(bufnr: number, line_number: number, max_chars: number, tabstop: n
   if empty(text)
     return ''
   endif
-  return NormalizeDisplayCells(strcharpart(text[0], 0, max_chars), max_chars, tabstop)
+  return NormalizeDisplayCells(strcharpart(text[0], 0, max_chars, 1), max_chars, tabstop)
 enddef
 
 
@@ -1488,6 +1490,21 @@ def RowCountFor(height: number, source_lines: number): number
 enddef
 
 
+def DisplayStyle(): string
+  var style = get(g:, 'simpleminimap_render_style', 'braille')
+  if index(['braille', 'blocks', 'ascii'], style) < 0
+    style = 'braille'
+  endif
+  # The renderer emits one glyph for every column. Clipping a double-width
+  # block line would silently discard the right half of the source.
+  if (style ==# 'blocks' && strdisplaywidth('▁▂▃▄▅▆▇█') != 8)
+      || (style ==# 'braille' && strdisplaywidth('⠁⣿') != 2)
+    return 'ascii'
+  endif
+  return style
+enddef
+
+
 def BuildRequestBody(key: string): dict<any>
   var session = sessions[key]
   var dimensions = WindowDimensions(session.winid)
@@ -1508,10 +1525,7 @@ def BuildRequestBody(key: string): dict<any>
   var row_count = RowCountFor(height, source_lines)
   var max_columns = Clamp(get(g:, 'simpleminimap_max_columns', 120), 20, 1000)
   var tabstop = Clamp(getbufvar(session.source_bufnr, '&tabstop'), 1, 64)
-  var style = get(g:, 'simpleminimap_render_style', 'braille')
-  if index(['braille', 'blocks', 'ascii'], style) < 0
-    style = 'braille'
-  endif
+  var style = DisplayStyle()
 
   var incremental = IncrementalEnabled()
   var entries: dict<any> = {}
@@ -1530,9 +1544,8 @@ def BuildRequestBody(key: string): dict<any>
       listener_flush(session.source_bufnr)
     catch
     endtry
-    entries = SampleCacheEntries(session.source_bufnr,
-      printf('%d|%d|%s', max_columns, tabstop,
-        get(g:, 'simpleminimap_sampling', 'adaptive')))
+    entries = SampleCacheEntries(session.source_bufnr, string([max_columns, tabstop,
+      get(g:, 'simpleminimap_sampling', 'adaptive'), &ambiwidth, &emoji, &display, getcellwidths()]))
     # :SimpleMinimapRefresh! is the documented way to say "I do not trust what
     # I am looking at", so it has to reach past the cache as well.
     if get(session, 'force_render', false)
@@ -3379,8 +3392,8 @@ export def Statusline(): string
   endif
   var session = sessions[key]
   var source_name = bufname(get(session, 'source_bufnr', -1))
-  var label = source_name ==# '' ? '[No Name]' : fnamemodify(source_name, ':t')
-  var style = get(g:, 'simpleminimap_render_style', 'braille')
+  var label = source_name ==# '' ? '[No Name]' : strtrans(fnamemodify(source_name, ':t'))
+  var style = DisplayStyle()
   var state = backend_ready ? '' : ' !'
   var last_render_ms = get(session, 'last_render_ms', -1.0)
   var timing = last_render_ms >= 0.0 ? printf(' · %.0fms', last_render_ms) : ''
@@ -3395,7 +3408,25 @@ export def Statusline(): string
       position = printf(' · %d%%', min([100, (cursor_pos[1] * 100 + source_lines - 1) / source_lines]))
     endif
   endif
-  return printf(' %s · %s%s%s%s%s%s ', label, style, pinned, position, timing, partial, state)
+  var full = printf(' %s · %s%s%s%s%s%s ', label, style, pinned, position, timing, partial, state)
+  var width = winwidth(session.winid)
+  if strdisplaywidth(full) <= width
+    return full
+  endif
+  # Split minimaps are often only 12–18 cells wide. Preserve the position
+  # and warning indicators, then use spare columns for the pin and style.
+  var short = trim(substitute(position, '^ · ', '', '') .. partial .. state)
+  if strlen(short) > width
+    return strpart(short, strlen(short) - max([0, width]))
+  endif
+  for field in [pinned !=# '' ? 'pinned' : '', style, label]
+    if field !=# '' && strdisplaywidth(field) + 1 + strdisplaywidth(short) <= width
+      short = trim(field .. ' ' .. short)
+    elseif field ==# 'pinned' && strdisplaywidth(short) + 2 <= width
+      short = 'P ' .. short
+    endif
+  endfor
+  return short
 enddef
 
 

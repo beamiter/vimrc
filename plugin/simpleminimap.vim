@@ -196,6 +196,7 @@ augroup SimpleMinimap
   endif
   if exists('##OptionSet')
     autocmd OptionSet tabstop try | call simpleminimap#OnTextChanged(bufnr()) | catch | endtry
+    autocmd OptionSet ambiwidth,emoji,display try | call simpleminimap#OnResized() | catch | endtry
     autocmd OptionSet filetype,buftype try | call simpleminimap#OnContextChanged() | catch | endtry
     autocmd OptionSet ignorecase,smartcase,casemap,encoding,regexpengine try | call simpleminimap#OnSearchOptionsChanged() | catch | endtry
   endif

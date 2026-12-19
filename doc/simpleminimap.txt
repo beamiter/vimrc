@@ -208,7 +208,9 @@ All options must be set before the plugin is loaded.
 
 *g:simpleminimap_max_columns*
         Number, default 120.  Maximum logical source columns analyzed per
-        sample, clamped to 20..1000.
+        sample, clamped to 20..1000. Vim composing marks share the cell
+        of their base character. Changing 'ambiwidth' or 'emoji' refreshes
+        the samples even when the source text has not changed.
 
 *g:simpleminimap_debounce*
         Number, default 80.  Delay in milliseconds after edits, clamped to
@@ -218,6 +220,8 @@ All options must be set before the plugin is loaded.
 *g:simpleminimap_render_style*
         String, default "braille".  Accepted values are "braille", "blocks"
         and "ascii".  Unknown values fall back to "braille".
+        When block glyphs occupy two screen cells the renderer uses ASCII
+        for that display. The configured style remains intact.
 
 *g:simpleminimap_fill*
         String, 'proportional' (default) or 'compact'.  How many minimap rows a
@@ -276,6 +280,8 @@ All options must be set before the plugin is loaded.
 
 *g:simpleminimap_show_statusline*
         Boolean number, default 1.  Show a small SimpleMinimap statusline.
+        Narrow splits prioritize position and warnings. A pin can appear
+        as P and timing is shown only when the full status line fits.
 
                                             *simpleminimap#StatuslineExpr()*
         The minimap owns the window-local 'statusline', 'wincolor' and
