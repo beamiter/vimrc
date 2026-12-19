@@ -616,7 +616,8 @@ export def Operator()
   # in typeahead.  Appending g@ put the motion in front of the operator: `gcj`
   # moved down one line and only then entered operator-pending mode.  Insert g@
   # at the head so it consumes the motion that caused this mapping to resolve.
-  feedkeys('g@', 'in')
+  # Preserve a count before gc as well as a count on the motion itself.
+  feedkeys((v:count > 0 ? string(v:count) : '') .. 'g@', 'in')
 enddef
 
 # Resolve the markers once at the cursor. Scan only whole commented lines,

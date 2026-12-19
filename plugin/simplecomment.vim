@@ -28,9 +28,9 @@ command! -range -bang SimpleCommentRemove simplecomment#Change(<range> > 0 ? <li
 command! SimpleCommentSelections simplecomment#ToggleSelections()
 command! SimpleCommentHealth simplecomment#Health()
 
-nnoremap <silent> <Plug>(simplecomment-toggle-line) <ScriptCmd>simplecomment#Toggle(line('.'), line('.'))<CR>
-nnoremap <silent> <Plug>(simplecomment-add) <Cmd>SimpleCommentAdd<CR>
-nnoremap <silent> <Plug>(simplecomment-remove) <Cmd>SimpleCommentRemove<CR>
+nnoremap <silent> <Plug>(simplecomment-toggle-line) <ScriptCmd>simplecomment#Toggle(line('.'), line('.') + v:count1 - 1)<CR>
+nnoremap <silent> <Plug>(simplecomment-add) <ScriptCmd>simplecomment#Change(line('.'), line('.') + v:count1 - 1, 'add')<CR>
+nnoremap <silent> <Plug>(simplecomment-remove) <ScriptCmd>simplecomment#Change(line('.'), line('.') + v:count1 - 1, 'remove')<CR>
 xnoremap <silent> <Plug>(simplecomment-add) <Esc><ScriptCmd>simplecomment#Change(line("'<"), line("'>"), 'add')<CR>
 xnoremap <silent> <Plug>(simplecomment-remove) <Esc><ScriptCmd>simplecomment#Change(line("'<"), line("'>"), 'remove')<CR>
 nnoremap <silent> <Plug>(simplecomment-selections) <ScriptCmd>simplecomment#ToggleSelections()<CR>

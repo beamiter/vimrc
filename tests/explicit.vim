@@ -50,6 +50,25 @@ setlocal readonly
 setlocal noreadonly
 assert_equal(tick, b:changedtick)
 
+enew!
+&l:commentstring = '# %s'
+var lines = ['a', 'b', '  中', 'd', 'e', 'f']
+setline(1, lines)
+&l:undolevels = &l:undolevels
+cursor(2, 1)
+feedkeys('3gcc', 'xt')
+assert_equal(['a', '# b', '  # 中', '# d', 'e', 'f'], getline(1, '$'))
+silent undo
+assert_equal(lines, getline(1, '$'))
+cursor(4, 1)
+feedkeys("8\<Plug>(simplecomment-add)", 'xt')
+assert_equal(['a', 'b', '  中', '# d', '# e', '# f'], getline(1, '$'))
+feedkeys("3\<Plug>(simplecomment-remove)", 'xt')
+assert_equal(lines, getline(1, '$'))
+cursor(1, 1)
+feedkeys('2gc2j', 'xt')
+assert_equal(['# a', '# b', '  # 中', '# d', '# e', 'f'], getline(1, '$'))
+
 if !empty(v:errors)
   writefile(v:errors, '/dev/stderr')
   cquit

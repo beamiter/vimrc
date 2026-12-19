@@ -21,7 +21,8 @@ A small Vim9 comment operator driven by the buffer-local `commentstring`.
   uses the cursor line's markers and stops at blank or non-comment lines.
   It opens folds at the boundaries so adjacent code stays outside the block.
   To review the selection first, bind `nmap <leader>c <Plug>(simplecomment-block)`.
-- `gcc` toggles the current line.
+- `gcc` toggles the current line. Use `3gcc` for three lines. The Normal
+  add and remove mappings also accept a count, stopping at end of file.
 - `gc{motion}` and visual `gc` toggle a region.
 - `<Plug>(simplecomment-toggle-line)`, `<Plug>(simplecomment-operator)` and
   `<Plug>(simplecomment-toggle)` are available when default mappings are off.

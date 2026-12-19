@@ -33,7 +33,9 @@ that language's markers instead.
                          region detected on the current line.
 
                                                 *simplecomment-mappings*
-gcc                      Toggle the current line.
+[count]gcc               Toggle [count] lines starting at the cursor.
+                         The Normal add and remove mappings also accept a
+                         count. All stop at the last line of the buffer.
 gc{motion}               Toggle the operated lines.
 {Visual}gc               Toggle the selected lines.
 
