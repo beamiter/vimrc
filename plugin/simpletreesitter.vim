@@ -139,7 +139,10 @@ command! -bang TsHlInspect  call simpletreesitter#Inspect(<bang>0)
 command! TsHlStatus         call simpletreesitter#Status()
 command! -nargs=? -complete=customlist,simpletreesitter#SymbolKindComplete TsHlSymbols
   \ call simpletreesitter#SymbolsToLoclist(<q-args>)
-command! -nargs=* TsHlPickSymbol call simpletreesitter#PickSymbol(<q-args>)
+command! -nargs=* -complete=customlist,simpletreesitter#PickerComplete TsHlPickSymbol
+  \ call simpletreesitter#PickSymbol(<q-args>)
+command! -nargs=* -complete=customlist,simpletreesitter#PickerComplete TsHlPickScope
+  \ call simpletreesitter#PickScope(<q-args>)
 command! -count=1 -nargs=? -complete=customlist,simpletreesitter#ScopeComplete TsHlScopeStart
   \ call simpletreesitter#ScopeBoundary(0, <count>, <q-args>)
 command! -count=1 -nargs=? -complete=customlist,simpletreesitter#ScopeComplete TsHlScopeEnd
@@ -158,6 +161,7 @@ command! TsHlLog     call simpletreesitter#ShowLog()
 # =============== 快捷键 ===============
 nnoremap <silent> <Plug>(simpletreesitter-toggle) <Cmd>TsHlToggle<CR>
 nnoremap <silent> <Plug>(simpletreesitter-outline-toggle) <Cmd>TsHlOutlineToggle<CR>
+nnoremap <silent> <Plug>(simpletreesitter-pick-scope) <Cmd>TsHlPickScope<CR>
 nnoremap <silent> <Plug>(simpletreesitter-pick-symbol) <Cmd>TsHlPickSymbol<CR>
 nnoremap <silent> <Plug>(simpletreesitter-next-symbol) <Cmd>call simpletreesitter#NextSymbol(v:count1)<CR>
 nnoremap <silent> <Plug>(simpletreesitter-prev-symbol) <Cmd>call simpletreesitter#PrevSymbol(v:count1)<CR>

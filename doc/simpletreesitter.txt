@@ -132,13 +132,28 @@ Build or update the daemon from the plugin directory: >
 :TsHlPickSymbol [query] Search the current buffer's parsed symbols with
                         SimpleFinder (optional). The name, kind and parent
                         are searchable, e.g. :TsHlPickSymbol Second render.
-                        Includes unsaved edits and all symbol kinds. <CR>
-                        jumps, CTRL-V opens a vertical split. Lists are left
-                        untouched unless explicitly exported. Leaving the
-                        split or editing cancels a pending picker.
+                        Prefix a query with :kind to match a kind exactly,
+                        e.g. :TsHlPickSymbol :method render. Press Tab after
+                        the colon to complete kinds. Includes unsaved edits
+                        and defaults to all kinds. <CR> jumps, CTRL-V opens
+                        a vertical split. Lists are left untouched unless
+                        explicitly exported. Leaving the split or editing
+                        cancels a pending picker.
                         A change of 'filetype' invalidates the parse even
                         without a text edit. SimpleFinder versions with row
                         validation reject resumed rows from another filetype.
+
+                                                *:TsHlPickScope*
+:TsHlPickScope [query]                   *<Plug>(simpletreesitter-pick-scope)*
+        Pick an enclosing named symbol with SimpleFinder, innermost first.
+        For example, :TsHlPickScope :class shows just enclosing classes.
+        The :kind prefix and keys work as for |:TsHlPickSymbol|. CTRL-L
+        exports to the location list and CTRL-Q to the quickfix list.
+        A complete breadcrumb cache is reused when available. Otherwise
+        the picker requests symbols for this buffer within normal limits.
+        Breadcrumb display need not be enabled. Moving the source cursor
+        while waiting cancels the picker. SimpleFinder versions with row
+        validation also check the original split and cursor on resume.
 
                                            *:TsHlScopeStart* *:TsHlScopeEnd*
 :[count]TsHlScopeStart [kind]           *<Plug>(simpletreesitter-scope-start)*

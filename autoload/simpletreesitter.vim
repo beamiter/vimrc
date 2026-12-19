@@ -209,6 +209,8 @@ var s_fold_windows: dict<dict<string>> = {}
 # =============== 符号 location list 请求 ===============
 var s_loclist_pending: dict<dict<any>> = {}
 var s_picker_pending: dict<dict<any>> = {}
+const FULL_SYMBOL_LIMIT = 100000
+const CONTAINER_KINDS = ['function', 'method', 'class', 'struct', 'enum', 'namespace', 'type', 'module']
 # 当前 symbols 请求的用途：partial 只覆盖视口，full 服务列表、搜索和导航。
 var s_symbol_request_purpose: dict<string> = {}
 # Kind filter sent with the inflight symbol request, used to validate/cache the
@@ -1985,12 +1987,12 @@ export def FoldsToggle()
 enddef
 
 # =============== 全量符号请求 ===============
-def AllKindsPending(buf: number): bool
+def SymbolListPending(buf: number): bool
   return has_key(s_loclist_pending, buf) || has_key(s_picker_pending, buf)
 enddef
 
 def FullSymbolsPending(buf: number): bool
-  return AllKindsPending(buf) || has_key(s_symbol_jump_pending, buf)
+  return SymbolListPending(buf) || has_key(s_symbol_jump_pending, buf)
 enddef
 
 def CancelSymbolLists(buf: number)
@@ -2010,6 +2012,14 @@ def CancelSymbolConsumers(buf: number, notice: string = '')
   if notice !=# ''
     echo '[ts-hl] ' .. notice
   endif
+enddef
+
+# The daemon filters before truncating. An all-kinds reply at the limit
+# can miss a class or method near the end of the file. Retry with the
+# requested filter when supported, even on a cache hit.
+def SymbolsCover(requested: list<string>, actual: list<string>, count: number): bool
+  return actual == requested || (empty(actual)
+    && (s_protocol_version < 4 || count < FULL_SYMBOL_LIMIT))
 enddef
 
 def RequestFullSymbols(buf: number)
@@ -2040,17 +2050,18 @@ def RequestFullSymbols(buf: number)
   # filters navigation kinds in the daemon before this hard cap. The kind set
   # comes from the queued command, not mutable configuration at response time.
   var kinds: list<string> = []
-  if !AllKindsPending(buf) && has_key(s_symbol_jump_pending, buf)
-      && s_protocol_version >= 4
-    kinds = JumpKindsSnapshot(s_symbol_jump_pending[buf])
+  if s_protocol_version >= 4
+    if has_key(s_picker_pending, buf)
+      kinds = s_picker_pending[buf].kinds
+    elseif !SymbolListPending(buf) && has_key(s_symbol_jump_pending, buf)
+      kinds = JumpKindsSnapshot(s_symbol_jump_pending[buf])
+    endif
   endif
 
   var cached = get(s_full_symbol_cache, buf, {})
   var cached_kinds = get(cached, 'kinds', [])
-  var cache_compatible = empty(kinds)
-    ? empty(cached_kinds)
-    : empty(cached_kinds) || cached_kinds == kinds
-  if get(cached, 'revision', -1) == revision && cache_compatible
+  if get(cached, 'revision', -1) == revision
+      && SymbolsCover(kinds, cached_kinds, len(cached.symbols))
     ConsumeFullSymbols(buf, get(cached, 'symbols', []), cached_kinds, false)
     return
   endif
@@ -2067,7 +2078,7 @@ def RequestFullSymbols(buf: number)
   var request_id = NextSymbolRequestId()
   s_symbol_request_ids[buf] = request_id
   if !Send({type: 'symbols', buf: buf, lang: lang, lstart: 1,
-      lend: BufLineCount(buf), max_items: 100000, kinds: kinds, request_id: request_id})
+      lend: BufLineCount(buf), max_items: FULL_SYMBOL_LIMIT, kinds: kinds, request_id: request_id})
     s_inflight_syms[buf] = false
     ClearSymbolRequestId(buf)
     remove(s_symbol_request_purpose, string(buf))
@@ -2122,8 +2133,41 @@ def PopulateSymbolLoclist(buf: number, syms: list<dict<any>>, request: dict<any>
   endif
 enddef
 
-def SymbolFiletypeCurrent(item: dict<any>): bool
-  return getbufvar(item.bufnr, '&filetype') ==# item.filetype
+def SymbolCurrent(item: dict<any>): bool
+  if !s_enabled || !IsSupportedLang(item.bufnr)
+      || getbufvar(item.bufnr, '&filetype') !=# item.filetype
+      || BufferRevision(item.bufnr) != item.revision
+    return false
+  endif
+  # A scope belongs to the original split's cursor, even on Resume.
+  return !has_key(item, 'origin') || (winbufnr(item.origin) == item.bufnr
+    && getcurpos(item.origin)[1 : 2] == item.pos)
+enddef
+
+# A method can have a named owner without a covering definition, e.g. a
+# Rust impl. Use only an explicit, source-verified position from the parser.
+def ScopeTargets(chain: list<dict<any>>): list<dict<any>>
+  var result: list<dict<any>> = []
+  var positions: dict<bool> = {}
+  for symbol in chain
+    positions[symbol.lnum .. ':' .. symbol.col] = true
+  endfor
+  for symbol in reverse(copy(chain))
+    add(result, symbol)
+    var parent = OutlineStringField(symbol, 'container_name')
+    var row = get(symbol, 'container_lnum', 0)
+    var column = get(symbol, 'container_col', 0)
+    if empty(parent) || type(row) != v:t_number || type(column) != v:t_number
+        || row < 1 || row > line('$') || column < 1
+        || has_key(positions, row .. ':' .. column)
+        || strpart(getline(row), column - 1, strlen(parent)) !=# parent
+      continue
+    endif
+    positions[row .. ':' .. column] = true
+    add(result, {name: parent, kind: OutlineStringField(symbol, 'container_kind'),
+      lnum: row, col: column})
+  endfor
+  return result
 enddef
 
 def OpenSymbolPicker(buf: number, syms: list<dict<any>>, request: dict<any>)
@@ -2139,7 +2183,15 @@ def OpenSymbolPicker(buf: number, syms: list<dict<any>>, request: dict<any>)
   var tick = b:changedtick
   var ft = &l:filetype
   var last = line('$')
-  for symbol in syms
+  var candidates = syms
+  if request.scope
+    var chain = has_key(request, 'chain') ? request.chain : Enclosing(syms, 1, last).chain
+    candidates = ScopeTargets(chain)
+  endif
+  for symbol in candidates
+    if request.kind !=# '' && get(symbol, 'kind', '') !=# request.kind
+      continue
+    endif
     var lnum = get(symbol, 'lnum', 0)
     var col = get(symbol, 'col', 0)
     var name = OutlineStringField(symbol, 'name')
@@ -2150,15 +2202,21 @@ def OpenSymbolPicker(buf: number, syms: list<dict<any>>, request: dict<any>)
     var kind = OutlineStringField(symbol, 'kind')
     var parent = OutlineStringField(symbol, 'container_name')
     var label = kind .. ' ' .. (parent ==# '' ? '' : parent .. ' › ') .. name
-    add(items, {display: printf('%5d  %s', lnum, label), text: label,
-      bufnr: buf, changedtick: tick, filetype: ft, lnum: lnum, col: col})
+    var row: dict<any> = {display: printf('%5d  %s', lnum, label), text: label,
+      bufnr: buf, changedtick: tick, filetype: ft, lnum: lnum, col: col, revision: request.revision}
+    if request.scope
+      row.origin = request.winid
+      row.pos = request.pos
+    endif
+    add(items, row)
   endfor
   if empty(items)
-    echo '[ts-hl] no symbols in this buffer'
+    echo request.scope ? '[ts-hl] no matching enclosing symbol' : '[ts-hl] no matching buffer symbol'
     return
   endif
-  simplefinder#Pick({title: 'Buffer symbols', query: request.query, items: items,
-    Validate: SymbolFiletypeCurrent})
+  var title = request.scope ? 'Enclosing symbols' : 'Buffer symbols'
+  simplefinder#Pick({title: title .. (empty(request.kind) ? '' : ' · ' .. request.kind),
+    query: request.query, items: items, Validate: SymbolCurrent})
 enddef
 
 def JumpKindsSnapshot(jump: dict<any>): list<string>
@@ -2177,8 +2235,10 @@ enddef
 
 def ConsumeFullSymbols(buf: number, syms: list<dict<any>>,
     response_kinds: list<string> = [], apply_outline: bool = true)
-  # A filtered navigation response cannot satisfy either unfiltered list.
-  if empty(response_kinds) && has_key(s_picker_pending, buf)
+  # A pending picker can replace a narrower request while its reply is
+  # in flight. Only a complete or identically filtered response will do.
+  if has_key(s_picker_pending, buf)
+      && SymbolsCover(s_picker_pending[buf].kinds, response_kinds, len(syms))
     var request = remove(s_picker_pending, string(buf))
     OpenSymbolPicker(buf, syms, request)
   endif
@@ -2188,12 +2248,12 @@ def ConsumeFullSymbols(buf: number, syms: list<dict<any>>,
   if has_key(s_symbol_jump_pending, buf)
     var jump = s_symbol_jump_pending[buf]
     var jump_kinds = JumpKindsSnapshot(jump)
-    if empty(response_kinds) || response_kinds == jump_kinds
+    if SymbolsCover(jump_kinds, response_kinds, len(syms))
       remove(s_symbol_jump_pending, string(buf))
       JumpToSymbol(buf, syms, jump)
     endif
   endif
-  if apply_outline
+  if apply_outline && empty(response_kinds)
     ApplySymbols(buf, syms)
   endif
 enddef
@@ -2398,9 +2458,15 @@ export def PrevSymbol(count: number = 1)
   QueueSymbolJump(-1, count)
 enddef
 
-export def PickSymbol(query: string = '')
+def PickSymbols(query: string, scope: bool)
   if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
-    echo '[ts-hl] TsHlPickSymbol needs SimpleFinder. Use :TsHlSymbols for the location list.'
+    echo '[ts-hl] Symbol pickers need SimpleFinder. Use :TsHlSymbols for the location list.'
+    return
+  endif
+  var prefix = matchstr(query, '\m^:[[:alpha:]]\+\ze\%(\s\|$\)')
+  var kind = tolower(strpart(prefix, 1))
+  if kind !=# '' && index(scope ? CONTAINER_KINDS : SYMBOL_KINDS, kind) < 0
+    echo '[ts-hl] Unknown symbol kind: ' .. kind
     return
   endif
   if bufnr() == s_outline_buf && s_outline_src_buf > 0
@@ -2421,14 +2487,41 @@ export def PickSymbol(query: string = '')
     return
   endif
   CancelSymbolConsumers(buf)
-  s_picker_pending[buf] = {winid: win_getid(), pos: getcurpos()[1 : 2],
-    revision: BufferRevision(buf), lang: DetectLang(buf), query: query}
+  var request: dict<any> = {winid: win_getid(), pos: getcurpos()[1 : 2],
+    revision: BufferRevision(buf), lang: DetectLang(buf), scope: scope, kind: kind,
+    query: empty(prefix) ? query : trim(strpart(query, strlen(prefix)), " \t", 1),
+    kinds: scope ? copy(CONTAINER_KINDS) : empty(kind) ? [] : [kind]}
+  if scope
+    var cached = CachedBreadcrumb(win_getid())
+    if get(cached, 'complete', false)
+      request.chain = cached.chain
+      OpenSymbolPicker(buf, [], request)
+      return
+    endif
+  endif
+  s_picker_pending[buf] = request
   RequestFullSymbols(buf)
+enddef
+
+export def PickSymbol(query: string = '')
+  PickSymbols(query, false)
+enddef
+
+export def PickScope(query: string = '')
+  PickSymbols(query, true)
 enddef
 
 const SYMBOL_KINDS = ['class', 'const', 'enum', 'event', 'field', 'function',
   'macro', 'mapping', 'method', 'module', 'namespace', 'property', 'struct',
   'type', 'variable', 'variant']
+
+export def PickerComplete(arg: string, cmd: string, pos: number): list<string>
+  if strpart(cmd, 0, pos) !~# 'TsHlPick\%(Scope\|Symbol\)\s\+:[[:alpha:]]*$'
+    return []
+  endif
+  var kinds = cmd =~# 'TsHlPickScope' ? CONTAINER_KINDS : SYMBOL_KINDS
+  return filter(mapnew(kinds, (_, kind) => ':' .. kind), (_, item) => stridx(item, tolower(arg)) == 0)
+enddef
 
 export def SymbolKindComplete(arg: string, _line: string, _pos: number): list<string>
   return filter(copy(SYMBOL_KINDS), (_, kind) => stridx(kind, arg) == 0)
@@ -2568,47 +2661,21 @@ def CachedBreadcrumb(winid: number): dict<any>
   return lnum >= item.first && lnum <= item.last ? item : {}
 enddef
 
-def UpdateBreadcrumb()
-  if !s_enabled || !ConfFlag('simpletreesitter_breadcrumb', false)
-    return
-  endif
-  var buf = bufnr('%')
-  # The breadcrumb describes *this* window's cursor, so it is cached against
-  # this window and never against the plugin as a whole.
-  var wkey = string(win_getid())
-  if buf != s_bc_buf || buf != s_bc_items_buf || s_bc_revision != BufferRevision(buf)
-      || !IsSupportedLang(buf)
-    if has_key(s_breadcrumb_cache, wkey)
-      remove(s_breadcrumb_cache, wkey)
-      SetWinbar('')
-      silent! redrawstatus
-    endif
-    return
-  endif
+# A picker and its statusline must agree even with sibling definitions
+# sharing one line. Keep the valid cursor interval along with the chain.
+def Enclosing(symbols: list<dict<any>>, lower: number, upper: number): dict<any>
   var cur_line = line('.')
-  # Save the interval where this entire ancestor chain is valid. Even a
-  # nested child not under the cursor bounds it. Movement inside the same
-  # interval can reuse the result without scheduling a timer or rescanning.
-  var first = empty(s_bc_range) ? 1 : s_bc_range[0]
-  var last = empty(s_bc_range) ? line('$') : s_bc_range[1]
+  var first = lower
+  var last = upper
   var mincol = 0
   var maxcol = v:maxcol
-  if cur_line < first || cur_line > last
-    # The cursor may have jumped beyond the viewport during the request.
-    # Only the timer, never a cache reader, can ask for another viewport.
-    if s_sym_timer == 0 && !get(s_inflight_syms, buf, false)
-      ScheduleSymbols(buf)
-    endif
-    return
-  endif
   # 找出包含当前行的所有符号
   var enclosing: list<dict<any>> = []
-  var container_kinds = ['function', 'method', 'class', 'struct', 'enum', 'namespace', 'type', 'module']
-  for item in s_bc_items
+  for item in symbols
     var slnum = get(item, 'lnum', 0)
     var elnum = get(item, 'end_lnum', 0)
     var skind = get(item, 'kind', '')
-    if index(container_kinds, skind) < 0
+    if index(CONTAINER_KINDS, skind) < 0
       continue
     endif
     if slnum > cur_line
@@ -2647,6 +2714,42 @@ def UpdateBreadcrumb()
     var rb = get(b, 'end_lnum', 0) - get(b, 'lnum', 0)
     return rb < ra ? -1 : (rb > ra ? 1 : 0)
   })
+  return {chain: enclosing, first: first, last: last, mincol: mincol, maxcol: maxcol}
+enddef
+
+def UpdateBreadcrumb()
+  if !s_enabled || !ConfFlag('simpletreesitter_breadcrumb', false)
+    return
+  endif
+  var buf = bufnr('%')
+  # The breadcrumb describes *this* window's cursor, so it is cached against
+  # this window and never against the plugin as a whole.
+  var wkey = string(win_getid())
+  if buf != s_bc_buf || buf != s_bc_items_buf || s_bc_revision != BufferRevision(buf)
+      || !IsSupportedLang(buf)
+    if has_key(s_breadcrumb_cache, wkey)
+      remove(s_breadcrumb_cache, wkey)
+      SetWinbar('')
+      silent! redrawstatus
+    endif
+    return
+  endif
+  var cur_line = line('.')
+  # Save the interval where this entire ancestor chain is valid. Even a
+  # nested child not under the cursor bounds it. Movement inside the same
+  # interval can reuse the result without scheduling a timer or rescanning.
+  var first = empty(s_bc_range) ? 1 : s_bc_range[0]
+  var last = empty(s_bc_range) ? line('$') : s_bc_range[1]
+  if cur_line < first || cur_line > last
+    # The cursor may have jumped beyond the viewport during the request.
+    # Only the timer, never a cache reader, can ask for another viewport.
+    if s_sym_timer == 0 && !get(s_inflight_syms, buf, false)
+      ScheduleSymbols(buf)
+    endif
+    return
+  endif
+  var scope = Enclosing(s_bc_items, first, last)
+  var enclosing = scope.chain
   var sep = get(g:, 'simpletreesitter_breadcrumb_separator', ' > ')
   var parts: list<string> = []
   var names: list<string> = []
@@ -2665,8 +2768,9 @@ def UpdateBreadcrumb()
   var previous = CachedBreadcrumb(win_getid())
   var old_text = get(get(s_breadcrumb_cache, wkey, {}), 'text', '')
   s_breadcrumb_cache[wkey] = {buf: buf, tick: b:changedtick, ft: &filetype,
-    eol: &endofline, first: first, last: last, mincol: mincol, maxcol: maxcol,
-    text: text, parts: names}
+    eol: &endofline, first: scope.first, last: scope.last, mincol: scope.mincol, maxcol: scope.maxcol,
+    text: text, parts: names, chain: enclosing,
+    complete: first == 1 && len(s_bc_items) < ConfNumber('simpletreesitter_outline_scan_max_items', 5000)}
   if text !=# old_text
     SetWinbar(text)
   endif

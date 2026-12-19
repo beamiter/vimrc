@@ -113,7 +113,8 @@ install -m 0755 target/release/ts-hl-daemon lib/ts-hl-daemon
 | `:TsHlSelect {object}` | 选中光标处的文本对象，如 `:TsHlSelect function.inner`（支持补全） |
 | `:TsHlStatus` | 显示 daemon 协议、cache 和解析统计；不会启动 daemon |
 | `:TsHlSymbols [kind]` | 在当前分屏中打开符号位置列表。可用 Tab 补全类别，如 `:TsHlSymbols function`。用 `:lolder` 回到旧列表。等待期间换窗、编辑或更新列表会取消此次打开 |
-| `:TsHlPickSymbol [query]` | 在 SimpleFinder 中按名称、类别或所属容器筛选和预览当前缓冲区的符号 |
+| `:TsHlPickSymbol [query]` | 用 SimpleFinder 筛选和预览当前缓冲区的符号。`:TsHlPickSymbol :method render` 限定为方法 |
+| `:TsHlPickScope [query]` | 从内到外列出光标所在的方法、类等具名作用域。输入 `:class` 可只看所属类 |
 | `:[count]TsHlScopeStart [kind]` / `:[count]TsHlScopeEnd [kind]` | 跳到语法范围首尾。可用 Tab 补全类别，如 `:2TsHlScopeEnd function` 跳到向外数第二个函数末尾。首次解析后可重试 |
 | `:[count]TsHlNextSymbol` / `:[count]TsHlPrevSymbol` | 在结构符号间前后跳转，到头循环 |
 | `:TsHlFoldsToggle` | 切换 Tree-sitter 折叠（`foldexpr` 驱动，可恢复原设置） |
@@ -254,9 +255,16 @@ g:simpletreesitter_debug = 0
 g:simpletreesitter_log_file = '/tmp/ts-hl.log'
 ```
 
-同时安装 SimpleFinder 后，`:TsHlPickSymbol Second render` 能在多个同名方法中
-找到 `Second` 下的 `render`。面板读取包括未保存修改在内的全量符号，
-不受导航类别配置影响。回车跳转，`<C-v>` 分屏打开，只有显式按 `<C-q>` 或
+安装 SimpleFinder 后，在方法内部执行 `:TsHlPickScope` 可从当前方法跳到所属类，
+也可用 `<Plug>(simpletreesitter-pick-scope)` 映射按键。面板优先复用完整的
+面包屑缓存。即使未开启面包屑，或外层声明超出可见区域，也会按需查询当前
+缓冲区。等待时移动光标会取消打开面板。两种选择器都支持在开头输入
+`:` 后用 Tab 补全类别，类别按精确值匹配，余下的文字交给 SimpleFinder 搜索。
+
+`:TsHlPickSymbol Second render` 能在多个同名方法中找到 `Second` 下的 `render`。
+面板读取包括未保存修改在内的当前缓冲区符号，不受导航类别配置影响。
+单次最多读取 10 万项，协议 v4 及以上会先筛选指定类别再截断。
+回车跳转，`<C-v>` 分屏打开，只有显式按 `<C-q>` 或
 `<C-l>` 才导出列表。可以自行映射 `<Plug>(simpletreesitter-pick-symbol)`。
 两个仓库放在同一目录时可用 `make vim-finder` 运行真实联动测试。
 切换 `filetype` 后即使文字未变，符号与作用域也按新语言重新解析。

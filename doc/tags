@@ -11,6 +11,7 @@
 :TsHlOutlineOpen	simpletreesitter.txt	/*:TsHlOutlineOpen*
 :TsHlOutlineRefresh	simpletreesitter.txt	/*:TsHlOutlineRefresh*
 :TsHlOutlineToggle	simpletreesitter.txt	/*:TsHlOutlineToggle*
+:TsHlPickScope	simpletreesitter.txt	/*:TsHlPickScope*
 :TsHlPickSymbol	simpletreesitter.txt	/*:TsHlPickSymbol*
 :TsHlPrevSymbol	simpletreesitter.txt	/*:TsHlPrevSymbol*
 :TsHlRestart	simpletreesitter.txt	/*:TsHlRestart*
@@ -20,6 +21,7 @@
 :TsHlStatus	simpletreesitter.txt	/*:TsHlStatus*
 :TsHlSymbols	simpletreesitter.txt	/*:TsHlSymbols*
 :TsHlToggle	simpletreesitter.txt	/*:TsHlToggle*
+<Plug>(simpletreesitter-pick-scope)	simpletreesitter.txt	/*<Plug>(simpletreesitter-pick-scope)*
 <Plug>(simpletreesitter-scope-end)	simpletreesitter.txt	/*<Plug>(simpletreesitter-scope-end)*
 <Plug>(simpletreesitter-scope-start)	simpletreesitter.txt	/*<Plug>(simpletreesitter-scope-start)*
 g:simpletreesitter_inspect_popup	simpletreesitter.txt	/*g:simpletreesitter_inspect_popup*

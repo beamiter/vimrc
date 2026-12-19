@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 新增 `:TsHlPickScope`，用 SimpleFinder 从当前方法逐层跳到所属类等外层符号。
+  与 `:TsHlPickSymbol` 均支持用 `:method`、`:class` 等前缀精确限定类别并按 Tab 补全。
+
 - 修复只切换 `filetype` 时可能复用旧语言符号及作用域的问题。新语法树使用完整快照，支持校验的 SimpleFinder 也会拒绝旧语言的跳转和导出。
 
 - `:TsHlSymbols [kind]` 支持按符号类别筛选并用 Tab 补全。切换类别复用当前版本的完整解析缓存。
