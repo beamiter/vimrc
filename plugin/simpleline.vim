@@ -56,6 +56,8 @@ g:simpleline_show_encoding = ConfigFlag('simpleline_show_encoding', 1)
 g:simpleline_show_fileformat = ConfigFlag('simpleline_show_fileformat', 1)
 g:simpleline_show_position = ConfigFlag('simpleline_show_position', 1)
 g:simpleline_show_lsp = ConfigFlag('simpleline_show_lsp', 1)
+g:simpleline_show_breadcrumb = ConfigFlag('simpleline_show_breadcrumb', 1)
+g:simpleline_breadcrumb_width = get(g:, 'simpleline_breadcrumb_width', 36)
 # The simpleremote workspace segment ('ssh:host:project'); it renders nothing
 # without simpleremote or while disconnected.
 g:simpleline_show_remote = ConfigFlag('simpleline_show_remote', 1)

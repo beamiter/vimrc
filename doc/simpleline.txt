@@ -127,6 +127,8 @@ g:simpleline_show_filetype            1
 g:simpleline_show_encoding            1
 g:simpleline_show_fileformat          1
 g:simpleline_show_position            1 (active also shows percentage)
+g:simpleline_show_breadcrumb          1 (cached scope from SimpleTreesitter)
+g:simpleline_breadcrumb_width         36 (maximum text width in display cells)
 g:simpleline_show_lsp                 1
 g:simpleline_show_remote              1 (simpleremote workspace, see
                                       |simpleline-simpleremote|)
@@ -494,8 +496,28 @@ layouts still take priority. An omitted side inherits the normal layout. >
 The built-in segment names, in default order:
 
   left     mode, remote, recording, selections, git, hunks, diagnostics,
-           custom_left, filename
+           custom_left, filename, breadcrumb
   right    search, results, lsp, custom_right, metadata, position
+
+                                              *g:simpleline_show_breadcrumb*
+                                              *g:simpleline_breadcrumb_width*
+The breadcrumb segment displays the current class and method after the
+filename, for example "Controller > render". Enable the source before
+loading SimpleTreesitter: >
+
+  let g:simpletreesitter_breadcrumb = 1
+<
+Only an already-loaded simpletreesitter#BreadcrumbParts(winid) cache is
+read. A statusline redraw never starts a parser or requests symbols.
+The segment stays empty in compact windows, with an older provider, and
+while waiting for a fresh scope. The separator follows
+g:simpletreesitter_breadcrumb_separator. Set g:simpleline_show_breadcrumb
+to 0 to hide just this segment.
+
+SimpleLineBreadcrumb highlights the path. Its text takes up to one quarter
+of the statusline, capped by g:simpleline_breadcrumb_width. Outer names
+drop first, then a long innermost name is clipped to fit the remaining
+cells. Percent signs and control characters display literally.
 
 The results segment shows the selected entry in an open quickfix window
 (QF 2/10) and the active window's open location list (LL 1/4). A list

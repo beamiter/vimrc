@@ -148,23 +148,24 @@ def DebugLog(message: string)
   endif
 enddef
 
-def IsCompact(): bool
-  var threshold = ConfNumber('simpleline_compact_width', 80)
-  if threshold <= 0
-    return false
-  endif
+def StatusWidth(): number
   # 'laststatus' = 3 draws one statusline across the whole screen, so the width
   # of whichever window happens to be current says nothing about the space this
   # line has.  Measuring the window there hid metadata, Git counts and
   # ahead/behind on a 160-column global statusline as soon as it was split.
   if &laststatus == 3
-    return &columns < threshold
+    return &columns
   endif
   # A %! expression runs in the current window even when Vim redraws
   # another split. Only Vim's target ID gives the available cell count.
   var target = get(g:, 'statusline_winid', 0)
   var width = type(target) == v:t_number ? winwidth(target) : -1
-  return (width < 0 ? winwidth(0) : width) < threshold
+  return width < 0 ? winwidth(0) : width
+enddef
+
+def IsCompact(): bool
+  var threshold = ConfNumber('simpleline_compact_width', 80)
+  return threshold > 0 && StatusWidth() < threshold
 enddef
 
 # ----------- Mode display -----------
@@ -969,6 +970,7 @@ def SetupHighlights()
   highlight default SimpleLineRec       guibg=#e06c75 guifg=#282c34 gui=bold ctermfg=235 ctermbg=168 cterm=bold
   highlight default link SimpleLineSelections SimpleLineLSP
   highlight default link SimpleLineResults SimpleLineSearch
+  highlight default link SimpleLineBreadcrumb SimpleLineLSP
 
   # Diagnostics
   highlight default SimpleLineDiagError guibg=#3e4452 guifg=#e06c75 ctermfg=168 ctermbg=238
@@ -1097,6 +1099,66 @@ enddef
 def SegFilename(): string
   return '%#SimpleLineMid# ' .. RenderEscape(FtIcon()) .. '%<' .. StatusFilename()
         \ .. '%( %m%r%)' .. '%#SimpleLineMidSep#' .. s_sep_l
+enddef
+
+# Prefer complete names, innermost first. Cap each read before strtrans():
+# a single Markdown heading can be as large as the rest of the document.
+def BreadcrumbText(parts: list<any>, width: number): string
+  var separator = get(g:, 'simpletreesitter_breadcrumb_separator', ' > ')
+  var sep = type(separator) == v:t_string ? strtrans(strcharpart(separator, 0, width, 1)) : ' > '
+  var result = ''
+  var remaining = width
+  var i = len(parts) - 1
+  while i >= 0 && remaining > 0
+    var value = parts[i]
+    if type(value) != v:t_string || value ==# ''
+      return ''
+    endif
+    var name = strtrans(strcharpart(value, 0, remaining + 1, 1))
+    var cells = strdisplaywidth(name)
+    if cells > remaining
+      if result !=# ''
+        break
+      endif
+      var hint = strdisplaywidth('…') == 1 ? '…' : '~'
+      for ch in name
+        remaining -= strdisplaywidth(ch)
+        if remaining < 1
+          break
+        endif
+        result ..= ch
+      endfor
+      return result .. hint
+    endif
+    result = name .. (result ==# '' ? '' : sep .. result)
+    remaining -= cells + strdisplaywidth(sep)
+    i -= 1
+  endwhile
+  return result
+enddef
+
+def SegBreadcrumb(): string
+  if !ConfBool('simpleline_show_breadcrumb', true) || !exists('*simpletreesitter#BreadcrumbParts')
+    return ''
+  endif
+  var width = StatusWidth()
+  var budget = min([ConfNumber('simpleline_breadcrumb_width', 36), width / 4])
+  if width < ConfNumber('simpleline_compact_width', 80) || budget < 2
+    return ''
+  endif
+  var winid = get(g:, 'statusline_winid', win_getid())
+  try
+    # Only the already-loaded cache accessor. Never request symbols, enable
+    # a parser, switch windows or read source text during a statusline redraw.
+    var parts: any = call('simpletreesitter#BreadcrumbParts', [winid])
+    if type(parts) == v:t_list && !empty(parts)
+      var text = BreadcrumbText(parts, budget)
+      return text ==# '' ? '' : '%#SimpleLineBreadcrumb# ' .. RenderEscape(text) .. ' '
+    endif
+  catch
+    # A missing or incompatible optional provider leaves the segment blank.
+  endtry
+  return ''
 enddef
 
 # Search count while highlighting is active
@@ -1242,6 +1304,7 @@ def Segments(): dict<func(): string>
       diagnostics: SegDiagnostics,
       custom_left: SegCustomLeft,
       filename: SegFilename,
+      breadcrumb: SegBreadcrumb,
       search: SegSearch,
       results: SegResults,
       lsp: SegLsp,
@@ -1266,7 +1329,7 @@ var s_unknown_segments: dict<bool> = {}
 # walking it produces the statusline byte for byte as the hardcoded builder did.
 # tests/vim/sections.vim pins that against a golden string.
 const DEFAULT_SECTIONS: dict<list<any>> = {
-  left: ['mode', 'remote', 'recording', 'selections', 'git', 'hunks', 'diagnostics', 'custom_left', 'filename'],
+  left: ['mode', 'remote', 'recording', 'selections', 'git', 'hunks', 'diagnostics', 'custom_left', 'filename', 'breadcrumb'],
   right: ['search', 'results', 'lsp', 'custom_right', 'metadata', 'position'],
 }
 

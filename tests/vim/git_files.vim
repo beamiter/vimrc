@@ -87,6 +87,20 @@ function! s:GitRequests(log) abort
   return filter(readfile(a:log), 'v:val =~# ''"type":"git_info"''')
 endfunction
 
+" A cold daemon can take more than 400 ms to answer under parallel builds.
+" Wait for this handshake and all its replies before checking the cache.
+function! s:WaitForGit() abort
+  for attempt in range(200)
+    sleep 10m
+    let health = execute('SimpleLineHealth')
+    if health =~# 'daemon ready/compatible/waiting: yes/yes/0'
+          \ && health =~# 'git cache/pending: [0-9]\+/0'
+      return
+    endif
+  endfor
+  call assert_report('Timed out waiting for Git replies: ' .. health)
+endfunction
+
 let s:caps = {'git-status': v:true}
 let s:log = tempname()
 call writefile([], s:log)
@@ -107,7 +121,7 @@ execute 'edit ' . fnameescape(s:repo . '/dirty.txt')
 execute 'edit ' . fnameescape(s:repo . '/deep/nested.txt')
 execute 'edit ' . fnameescape(s:repo . '/clean.txt')
 call simpleline#RequestGitRefresh()
-sleep 400m
+call s:WaitForGit()
 
 " ------------------------------------------------------------- painting ---
 
@@ -165,7 +179,7 @@ let g:simpletabline_git_status_icons = {}
 call writefile([], s:log)
 let g:simpleline_tabline = 0
 call simpleline#RequestGitRefresh()
-sleep 400m
+call s:WaitForGit()
 call assert_notequal([], s:GitRequests(s:log), 'the branch is still queried')
 call assert_notmatch('want_files', join(s:GitRequests(s:log), "\n"),
       \ 'nothing renders a tabline, so no paths are asked for')
@@ -175,7 +189,7 @@ call assert_match('git file status: off/unavailable', execute('SimpleLineHealth'
 call writefile([], s:log)
 let g:simpleline_tabline = 1
 call simpleline#RequestGitRefresh()
-sleep 400m
+call s:WaitForGit()
 call assert_match('want_files', join(s:GitRequests(s:log), "\n"),
       \ 'a tabline that renders again asks for the paths again')
 
@@ -195,7 +209,7 @@ let g:simpleline_daemon_path = s:old
 call simpleline#Enable()
 execute 'buffer ' . bufnr(s:repo . '/dirty.txt')
 call simpleline#RequestGitRefresh()
-sleep 400m
+call s:WaitForGit()
 call assert_notequal([], s:GitRequests(s:old_log), 'the daemon was asked for git info')
 call assert_notmatch('want_files', join(s:GitRequests(s:old_log), "\n"),
       \ 'a daemon without the capability is never asked for the paths')
@@ -250,7 +264,7 @@ call simpleline#Enable()
 execute 'edit ' . fnameescape(s:other . '/elsewhere.txt')
 execute 'edit ' . fnameescape(s:other . '/current.txt')
 execute 'edit ' . fnameescape(s:repo . '/clean.txt')
-sleep 400m
+call s:WaitForGit()
 let s:in_repo = simpleline#Tabline()
 call assert_match('SimpleTablineGitModified#dirty.txt', s:in_repo,
       \ 'the file inside the current repository is marked')
@@ -258,7 +272,7 @@ call assert_notmatch('SimpleTablineGitModified#[^#]*elsewhere.txt', s:in_repo,
       \ 'a file outside it is not, despite sharing the name in the payload')
 
 execute 'buffer ' . bufnr(s:other . '/current.txt')
-sleep 400m
+call s:WaitForGit()
 let s:in_other = simpleline#Tabline()
 call assert_match('SimpleTablineGitModified#[^#]*elsewhere.txt', s:in_other,
       \ 'the other repository answers once its buffer is current')
@@ -277,7 +291,7 @@ let s:bad = s:Daemon(s:caps, {'dirty.txt': 42}, '')
 let g:simpleline_daemon_path = s:bad
 call simpleline#Enable()
 call simpleline#RequestGitRefresh()
-sleep 400m
+call s:WaitForGit()
 let s:render_error = ''
 try
   call simpleline#Tabline()
