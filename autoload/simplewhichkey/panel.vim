@@ -66,11 +66,11 @@ def Truncate(text: string, width: number): string
   endif
   var budget = width - strdisplaywidth(ELLIPSIS)
   if budget <= 0
-    return ''
+    return budget == 0 ? ELLIPSIS : ''
   endif
   var kept = ''
   var used = 0
-  for char in split(text, '\zs')
+  for char in split(strcharpart(text, 0, width, 1), '\zs')
     var char_width = strdisplaywidth(char)
     if used + char_width > budget
       break
@@ -121,7 +121,7 @@ export def SortEntries(entries: list<dict<any>>): list<dict<any>>
 enddef
 
 def Cell(entry: dict<any>, key_width: number, desc_width: number, separator: string): dict<any>
-  var key = Pad(entry.label, key_width)
+  var key = Pad(Truncate(entry.label, key_width), key_width)
   var desc = Truncate(entry.desc, desc_width)
   var text = key .. separator .. desc
   return {
@@ -145,7 +145,8 @@ const MIN_DESC_WIDTH = 10
 # Pick a grid.  Start from the width a description would like to have, add
 # columns while the panel is taller than it may be, and page only after columns
 # run out.  Descriptions shrink before a second page becomes necessary.
-def Layout(entries: list<dict<any>>, available: number, requested_page: number): dict<any>
+def Layout(entries: list<dict<any>>, available: number, requested_page: number,
+    available_rows: number): dict<any>
   var separator = get(g:, 'simplewhichkey_separator', ' → ')
   if type(separator) != v:t_string
     separator = ' → '
@@ -153,15 +154,24 @@ def Layout(entries: list<dict<any>>, available: number, requested_page: number):
   var separator_width = strdisplaywidth(separator)
   var key_width = 0
   var natural_desc = 0
-  for entry in entries
-    key_width = max([key_width, strdisplaywidth(entry.label)])
-    natural_desc = max([natural_desc, strdisplaywidth(entry.desc)])
-  endfor
   var desc_cap = get(g:, 'simplewhichkey_max_desc_width', 30)
   if type(desc_cap) != v:t_number
     desc_cap = 30
   endif
-  natural_desc = min([natural_desc, max([MIN_DESC_WIDTH, desc_cap])])
+  desc_cap = max([MIN_DESC_WIDTH, desc_cap])
+  for entry in entries
+    key_width = max([key_width, strdisplaywidth(entry.label)])
+    if natural_desc < desc_cap
+      natural_desc = min([desc_cap, max([natural_desc, strdisplaywidth(entry.desc)])])
+    endif
+  endfor
+  # Preserve the key itself on narrow screens. Shrink the separator before
+  # giving up description cells, even for a custom multi-character arrow.
+  key_width = min([key_width, available])
+  if key_width + separator_width + MIN_DESC_WIDTH > available
+    separator = key_width < available ? ' ' : ''
+    separator_width = strlen(separator)
+  endif
 
   var max_height = get(g:, 'simplewhichkey_max_height', 0)
   if type(max_height) != v:t_number
@@ -170,6 +180,7 @@ def Layout(entries: list<dict<any>>, available: number, requested_page: number):
   if max_height <= 0
     max_height = max([4, &lines / 2 - 2])
   endif
+  max_height = max([1, min([max_height, available_rows])])
   var total = len(entries)
   var natural_cell = key_width + separator_width + natural_desc
   var min_cell = key_width + separator_width + MIN_DESC_WIDTH
@@ -182,7 +193,8 @@ def Layout(entries: list<dict<any>>, available: number, requested_page: number):
   endwhile
 
   var cell_width = (available - GAP * (columns - 1)) / columns
-  var desc_width = max([MIN_DESC_WIDTH, min([natural_desc, cell_width - key_width - separator_width])])
+  var desc_width = min([max([MIN_DESC_WIDTH, natural_desc]),
+    max([0, cell_width - key_width - separator_width])])
   cell_width = key_width + separator_width + desc_width
 
   if height > max_height
@@ -288,20 +300,20 @@ def Frame(): dict<any>
   var border = border_on ? [1, 1, 1, 1] : [0, 0, 0, 0]
   return {
     border: border,
-    borderchars: BORDER_CHARS,
+    borderchars: strdisplaywidth(join(BORDER_CHARS, '')) == len(BORDER_CHARS)
+      ? BORDER_CHARS : ['-', '|', '-', '|', '+', '+', '+', '+'],
     padding: PADDING,
     width: border[1] + border[3] + PADDING[1] + PADDING[3],
     height: border[0] + border[2] + PADDING[0] + PADDING[2],
   }
 enddef
 
-# The widest text a panel may hold, in display columns.  The floor keeps a
-# pathologically narrow terminal from producing a zero-column grid; the panel
-# is then clipped by Vim rather than by arithmetic that divides by nothing.
+# A requested width has a 20-column minimum when space allows. The actual
+# screen is always the upper bound, including on a terminal split into panes.
 const MIN_WIDTH = 20
 
 def Budget(frame: dict<any>): number
-  return max([MIN_WIDTH, &columns - frame.width])
+  return max([1, &columns - frame.width])
 enddef
 
 # The last screen row a panel may occupy: above the command line, and above the
@@ -404,13 +416,19 @@ export def Show(title: string, entries: list<dict<any>>, level_id: string = '')
   endif
   var frame = Frame()
   var allowed = RequestedWidth(Budget(frame))
-  var layout = Layout(SortEntries(entries), allowed, current_page)
+  var layout = Layout(SortEntries(entries), allowed, current_page, LastRow() - frame.height)
   current_page = layout.page
   current_pages = layout.pages
   pages_by_level[identity] = current_page
-  var display_title = title
+  var title_space = max([1, allowed - 2])
+  var display_title = Truncate(title, title_space)
   if current_pages > 1
-    display_title ..= printf(' [%d/%d PgUp/PgDn]', current_page + 1, current_pages)
+    var pager = printf('[%d/%d PgUp/PgDn]', current_page + 1, current_pages)
+    if strdisplaywidth(title) + 1 + strlen(pager) > title_space
+      pager = printf('[%d/%d]', current_page + 1, current_pages)
+    endif
+    var name = Truncate(title, title_space - strlen(pager) - 1)
+    display_title = empty(name) ? Truncate(pager, title_space) : name .. ' ' .. pager
   endif
   # A fitted panel still has to hold its own title: Vim truncates a title that
   # is wider than the popup, and the title is where the page counter lives.

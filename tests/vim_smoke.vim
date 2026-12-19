@@ -186,6 +186,43 @@ var clamped = popup_getpos(popup_list()[-1])
 assert_equal(&columns, clamped.col + clamped.width - 1,
   'an oversized width escaped the screen')
 g:simplewhichkey_width = 0
+
+# In a short terminal an explicit tall panel must still page. Long key
+# names and a custom separator cannot push the description under the edge.
+var original_screen = [&columns, &lines, &cmdheight, &laststatus, &ambiwidth]
+var original_separator = g:simplewhichkey_separator
+set columns=20 lines=9 cmdheight=1 laststatus=2 ambiwidth=double
+g:simplewhichkey_max_height = 100
+g:simplewhichkey_separator = '  ───→  '
+var dense = mapnew(range(1, 20), (_, n) => ({label: printf('<C-F%02d>', n),
+  desc: repeat("查找e\u0301", 12), group: false}))
+var narrow_page = 1
+var displayed: list<string> = []
+while true
+  simplewhichkey#panel#Show('很长的快捷键前缀标题', dense, 'tiny-panel')
+  var narrow_popup = popup_list()[-1]
+  var opts = popup_getoptions(narrow_popup)
+  var bounds = popup_getpos(narrow_popup)
+  assert_true(bounds.width <= &columns, string(bounds))
+  assert_true(bounds.height <= &lines - &cmdheight - 1, string(bounds))
+  assert_true(strdisplaywidth(opts.title) <= bounds.core_width, opts.title)
+  assert_match('\[' .. narrow_page .. '/4\]', opts.title)
+  for text in getbufline(winbufnr(narrow_popup), 1, '$')
+    assert_true(strdisplaywidth(text) <= bounds.core_width, text)
+    assert_match('查找', text)
+    add(displayed, matchstr(text, '^<C-F\d\d>'))
+  endfor
+  if narrow_page == 4
+    break
+  endif
+  assert_true(simplewhichkey#panel#Scroll(1))
+  narrow_page += 1
+endwhile
+assert_equal(mapnew(dense, (_, item) => item.label), displayed)
+simplewhichkey#panel#Close()
+[&columns, &lines, &cmdheight, &laststatus, &ambiwidth] = original_screen
+g:simplewhichkey_separator = original_separator
+g:simplewhichkey_max_height = 0
 simplewhichkey#panel#Close()
 
 # The bottom panel stops above the statusline instead of covering it.

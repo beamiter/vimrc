@@ -251,6 +251,10 @@ Text between key and description.  Default " -> " (an arrow).
 
                                                 *g:simplewhichkey_max_height*
 Maximum panel height in lines.  0 (default) means half the screen.
+The panel also respects the available height above the command line and
+status line. A short terminal gets extra pages when needed. In narrow
+panes the page counter shrinks to [2/4] and the separator can collapse
+to one space. Double-width frame characters are replaced by ASCII.
 
                                                 *g:simplewhichkey_list_depth*
 How many levels |:SimpleWhichKeyList| and |simplewhichkey#Tree()| descend.

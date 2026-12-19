@@ -60,6 +60,7 @@ const TERMS: dict<string> = {
   'simplecopytoggle': '切换自动复制',
   'simplecopypath': '复制文件路径',
   'simplecopylocation': '复制文件位置',
+  'simplecopysnippet': '复制带位置的代码片段',
   'simplecopyquickfix': '复制快速修复列表',
   'simplecopyloclist': '复制窗口位置列表',
   'simplecomment-toggle-line': '切换行注释',
@@ -73,6 +74,10 @@ const TERMS: dict<string> = {
   'simpleedit-move-down': '下移行 向下移动',
   'simpleedit-duplicate-up': '向上复制行',
   'simpleedit-duplicate-down': '向下复制行',
+  'simpleedit-move-selections-up': '多选行上移',
+  'simpleedit-move-selections-down': '多选行下移',
+  'simpleedit-duplicate-selections-up': '多选行向上复制',
+  'simpleedit-duplicate-selections-down': '多选行向下复制',
   'simpleeditorconfig-explain': '缩进来源 项目配置规则',
   'simplefinder-files': '查找文件 快速打开 打开文件 文件',
   'simplefinder-gitfiles': '查找版本库文件',
@@ -178,6 +183,7 @@ const TERMS: dict<string> = {
   'simplemulti-above': '上方添加光标',
   'simplemulti-below': '下方添加光标',
   'simplemulti-clear': '清除选区',
+  'simplemulti-undo': '撤销上次选区变化',
   'simplepairs-surround': '包围选区 添加括号 引号',
   'simplepairs-surround-lines': '逐行添加包围符',
   'simpleplug-browse': '浏览插件源码 插件帮助',
@@ -222,6 +228,7 @@ const TERMS: dict<string> = {
 # Only an exact, existing shortcut gets an alias. There is no command
 # registration or execution here and no matching of mappings with arguments.
 const COMMAND_TERMS = {
+  VimrcGo: '快速导航 快速打开文件、符号和动作',
   QFHistory: '快速修复列表历史',
   LLHistory: '窗口位置列表历史',
   QFFilter: '按正则筛选快速修复列表',

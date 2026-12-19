@@ -75,6 +75,9 @@ the panel is open, or use `<PageUp>` / `<PageDown>`, to move between pages.
 An explicit mapping for either Page key still wins at that level. Each group
 remembers its page for the current key sequence, so entering a child and using
 `<BS>` returns to the same part of the parent instead of page one.
+The grid reserves space for the command line and status line. Short panes
+use a compact page counter such as `[2/4]`. If Vim measures the frame
+glyphs as double-width, the panel uses single-cell ASCII borders.
 
 ## Install
 

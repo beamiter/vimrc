@@ -138,6 +138,10 @@ var steps = [
   () => {
     simplewhichkey#Disable()
     PutFixture()
+    # A fresh Vim can still have its startup v:register (") after assigning
+    # 'clipboard'. Finish a real Normal command first, so Vim has applied
+    # the provider's default before comparing native and replayed operators.
+    normal! 0
     Type('g@iw')
   },
   () => {
