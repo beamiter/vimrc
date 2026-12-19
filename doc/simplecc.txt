@@ -182,9 +182,23 @@ Navigation ~
 *:SimpleCCReferences*            List references.
 *:SimpleCCImplementation*        Go to implementation.
 *:SimpleCCTypeDef*               Go to type definition.
-*:SimpleCCOutline*               Show document symbols.
-*:SimpleCCWorkspaceSymbol* [q]   Search workspace symbols.
-*:SimpleCCWorkspaceSymbolLive*   Open live workspace-symbol search.
+*:SimpleCCOutline*               Open document symbols in a new location list.
+*:SimpleCCWorkspaceSymbol* [q]   Search workspace symbols in a new quickfix list.
+*:SimpleCCWorkspaceSymbolLive* [query]
+        Start live search with optional initial text. For example >
+            :SimpleCCWorkspaceSymbolLive render
+<       A supplied query runs immediately. Further edits wait 200 ms and
+        immediately clear the previous selection. Backspace removes a full
+        character. CTRL-U clears the query. CTRL-R retries the current query
+        if the server was still indexing the project.
+        Use Up/Down or CTRL-P/CTRL-N to choose a symbol. PageUp and PageDown
+        reach results beyond the first page. Enter jumps and CTRL-O returns.
+        CTRL-Q sends all matches to quickfix. CTRL-L sends them to the
+        source window's location list. Both keep the selected index, append
+        to history and trigger User SimpleResultsChanged. Esc cancels.
+        Replies for an earlier query, split or buffer revision are ignored.
+        The command accepts a query if g:simplecc_workspace_symbol_live_query
+        is 1. This flag is independent of language server availability.
 *:SimpleCCHighlight*             Highlight symbol references.
 *:SimpleCCHighlightClear*        Clear document highlights.
 *:SimpleCCIncomingCalls*         Show incoming calls.
@@ -1067,11 +1081,13 @@ simplecc#PopupScrollKey(direction, fallback)      *simplecc#PopupScrollKey()*
 NATIVE WORKBENCH SUPPORT                         *simplecc-workbench-support*
 
 simplecc#WorkbenchSupports(feature) reads only existing daemon/server tables.
-The closed feature vocabulary is document_highlight, diagnostics and
-clear_highlights. Request features require an initialized daemon and a server
-serving the current filetype. Explicit false capabilities are unavailable;
-missing keys retain the same legacy-daemon policy as the plugin's native Vim
-hooks. clear_highlights refers only to the current buffer's owned highlights.
+document_highlight, linked_editing and diagnostics require an initialized
+daemon and a server serving the current filetype. Missing capabilities on
+legacy daemons retain the policy of the plugin's native Vim hooks.
+workspace_symbol requires explicit support from a running primary server for
+the current filetype. Rebuild the daemon to report this capability. An older
+daemon returns false here and still accepts explicit search commands.
+clear_highlights refers only to the current buffer's owned highlights.
 No server is started or queried by this hook. Native actions keep Vim's actual
 source window, buffer, changedtick and UTF-8 cursor coordinates.
 

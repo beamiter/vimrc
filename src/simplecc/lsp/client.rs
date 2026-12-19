@@ -1661,6 +1661,7 @@ impl LspClient {
             "completion": caps.completion_provider.is_some(),
             "definition": provides(&caps.definition_provider),
             "references": provides(&caps.references_provider),
+            "workspace_symbol": provides(&caps.workspace_symbol_provider),
             "document_highlight": provides(&caps.document_highlight_provider),
             "linked_editing": !matches!(
                 caps.linked_editing_range_provider,

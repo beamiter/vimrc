@@ -266,11 +266,23 @@ impl Registry {
                 // claimed `gq` in a markdown buffer on the strength of a
                 // running rust-analyzer, and then had nowhere to send the
                 // range.  'stopped' has carried this list all along.
+                // workspace/symbol goes only to the primary server. A server
+                // started for another filetype may overlap without owning it.
+                let primary_filetypes: Vec<_> = cfg
+                    .filetypes
+                    .iter()
+                    .filter(|ft| {
+                        self.config
+                            .server_for_filetype(ft)
+                            .is_some_and(|(primary, _)| primary == name)
+                    })
+                    .collect();
                 let status_event = serde_json::json!({
                     "type": "serverStatus",
                     "server": &name,
                     "status": "running",
                     "filetypes": &cfg.filetypes,
+                    "primary_filetypes": primary_filetypes,
                     "capabilities": client.editor_capabilities().await,
                 });
                 let _ = event_tx

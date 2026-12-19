@@ -305,7 +305,7 @@ behavior, or pass explicit interpreter and LSP paths for a custom setup.
 | <code>:SimpleCCTypeDef</code> | Go to type definition |
 | <code>:SimpleCCOutline</code> | Show document symbols |
 | <code>:SimpleCCWorkspaceSymbol [query]</code> | Search workspace symbols |
-| <code>:SimpleCCWorkspaceSymbolLive</code> | Open live workspace-symbol search |
+| <code>:SimpleCCWorkspaceSymbolLive [query]</code> | Search indexed project symbols as you type |
 | <code>:SimpleCCHighlight</code> | Highlight references under the cursor |
 | <code>:SimpleCCLinkedEdit</code> | Select linked spellings such as paired HTML tag names with SimpleMulti when the server supports linked editing |
 | <code>:SimpleCCSelectReferences [all/read/write]</code> | Select this symbol's in-buffer references with SimpleMulti |
@@ -314,6 +314,26 @@ behavior, or pass explicit interpreter and LSP paths for a custom setup.
 | <code>:SimpleCCOutgoingCalls</code> | Show outgoing calls |
 | <code>:SimpleCCSupertypes</code> | Show supertypes |
 | <code>:SimpleCCSubtypes</code> | Show subtypes |
+
+Start with `:SimpleCCWorkspaceSymbolLive render` or open the picker without
+a query. The optional query runs immediately. Subsequent edits are debounced
+for 200 ms and invalidate the previous selection immediately. Backspace
+removes a full character, including combining marks.
+
+| Key | Action |
+| --- | --- |
+| Up / Down or Ctrl-P / Ctrl-N | Select a symbol |
+| Page Up / Page Down | Browse all pages returned by the server |
+| Ctrl-U / Ctrl-R | Clear the query / retry it after indexing |
+| Enter | Jump to the symbol. Ctrl-O returns to the origin |
+| Ctrl-Q / Ctrl-L | Send all results to quickfix / the source window's location list, keeping the selected index |
+| Esc | Cancel the search and discard pending replies |
+
+The picker, `:SimpleCCWorkspaceSymbol` and `:SimpleCCOutline` preserve list
+history. Switching splits or editing the source cancels pending results.
+For automatic routing, `simplecc#WorkbenchSupports('workspace_symbol')`
+reads the running server's advertised capability. Rebuild the daemon to
+enable this check. Explicit searches remain available with an older daemon.
 
 ### Editing and language features
 

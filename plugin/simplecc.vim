@@ -156,7 +156,8 @@ command! -nargs=0 SimpleCCCodeLensRun  simplecc#CodeLensRun()
 command! -nargs=0 SimpleCCPullDiag     simplecc#PullDiagnostics()
 command! -nargs=0 SimpleCCSupertypes   simplecc#Supertypes()
 command! -nargs=0 SimpleCCSubtypes     simplecc#Subtypes()
-command! -nargs=0 SimpleCCWorkspaceSymbolLive simplecc#WorkspaceSymbolLive()
+g:simplecc_workspace_symbol_live_query = 1
+command! -nargs=* SimpleCCWorkspaceSymbolLive simplecc#WorkspaceSymbolLive(<q-args>)
 command! -nargs=? -complete=custom,SimpleCCInstallComplete SimpleCCInstall simplecc#InstallServer(<q-args>)
 command! -nargs=0 SimpleCCServers       simplecc#ListServers()
 

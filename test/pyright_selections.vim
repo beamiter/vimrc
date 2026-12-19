@@ -65,6 +65,27 @@ try
   if !s:Wait("simplecc#WorkbenchSupports('document_highlight')")
     throw 'pyright did not start'
   endif
+  if !s:workbench
+    call assert_true(simplecc#WorkbenchSupports('workspace_symbol'))
+    SimpleCCWorkspaceSymbolLive second
+    " Pyright may advertise workspaceSymbolProvider before indexing the project.
+    let s:start = reltime()
+    while reltimefloat(reltime(s:start)) < 12.0
+      sleep 200m
+      let s:rows = getbufline(winbufnr(popup_list()[0]), 2, '$')
+      if join(s:rows[1:]) =~# 'second'
+        break
+      endif
+      if s:rows[0] =~# 'No results'
+        call feedkeys("\<C-r>", 'xt')
+      endif
+    endwhile
+    call assert_match('second', join(s:rows[1:]))
+    call feedkeys("\<CR>", 'xt')
+    call assert_equal(s:origin + [4], [win_getid(), bufnr(), line('.')])
+    call feedkeys("\<C-o>", 'xt')
+    call assert_equal(s:origin + [2], [win_getid(), bufnr(), line('.')])
+  endif
   if s:workbench
     SimpleWhichKeySearch 选择引用
     call feedkeys("\<CR>", 'xt')

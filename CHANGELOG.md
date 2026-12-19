@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `:SimpleCCWorkspaceSymbolLive [query]` 支持预填查询、中文输入、翻页和 Ctrl-R 重试。回车跳转后可用 Ctrl-O 返回，Ctrl-Q 和 Ctrl-L 分别将全部结果送到 quickfix 和位置列表。
+- 实时搜索、单次搜索和文档大纲会丢弃迟到的结果，保留列表历史。工作台可通过 `simplecc#WorkbenchSupports('workspace_symbol')` 判断当前主语言服务是否提供项目符号搜索。需重新构建 daemon 才能报告该能力。
+
 - 新增 `:SimpleCCPickDiagnostics [query]`，用 SimpleFinder 按来源、错误码、路径和消息筛选项目诊断，跳转和导出前检查缓冲区版本与服务端诊断是否仍然有效。
 
 - 新增 `:SimpleCCProjectDiagnostics [severity]`，汇总当前本地项目已加载文件中的诊断。按服务分别核对缓冲区版本，排除嵌套项目和指向项目外的链接。

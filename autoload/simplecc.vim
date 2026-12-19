@@ -62,6 +62,7 @@ var s_server_caps: dict<dict<any>> = {}
 # question from what that server can do, and the one the native 'omnifunc' /
 # 'tagfunc' / 'formatexpr' hooks have to answer before they claim a key.
 var s_server_filetypes: dict<list<string>> = {}
+var s_server_primary_filetypes: dict<list<string>> = {}
 # Re-entrancy guard for the one synchronous wait in the plugin ('tagfunc').
 var s_tagfunc_busy: bool = false
 # This plugin's own directory, resolved while the script is sourced because
@@ -149,10 +150,10 @@ var s_semtok_modifier_cache: dict<bool> = {}
 # Workspace symbol live search state
 var s_ws_input: string = ''
 var s_ws_popup: number = 0
-var s_ws_results_popup: number = 0
+var s_ws_source: dict<any> = {}
+var s_ws_id: number = 0
 var s_ws_timer: number = 0
 var s_ws_results: list<dict<any>> = []
-var s_ws_live: bool = false
 var s_ws_selected: number = 0
 # Code-lens indices belong to one daemon reply, never to the current buffer
 # at execution time. Keep that reply's document and generation with its items.
@@ -285,11 +286,10 @@ def StopFeatureTimers(closing_bufnr: number = -1)
       s_sig_timer = 0
     endif
   endif
+  if closing_bufnr < 0 || get(s_ws_source, 'bufnr', -1) == closing_bufnr
+    CloseWsSearch()
+  endif
   if closing_bufnr < 0
-    if s_ws_timer > 0
-      timer_stop(s_ws_timer)
-      s_ws_timer = 0
-    endif
     if s_spinner_timer > 0
       timer_stop(s_spinner_timer)
       s_spinner_timer = 0
@@ -309,6 +309,9 @@ def OnDaemonExit(code: number, restarting: bool)
   s_stopping = false
   s_initialize_id = 0
   s_navigation_contexts = {}
+  s_server_caps = {}
+  s_server_filetypes = {}
+  s_server_primary_filetypes = {}
   s_popup_requests = {}
   s_inlay_requests = {}
   s_semtok_requests = {}
@@ -568,6 +571,14 @@ def OnBackendEvent(ev: dict<any>)
     OnExecuteAction(ev)
 
   elseif ev.type ==# 'error'
+    if id > 0 && id == s_ws_id
+      s_ws_id = 0
+      if s_ws_popup > 0 && WsSourceCurrent()
+        popup_settext(s_ws_popup, ['> ' .. s_ws_input, '  Search failed. Ctrl-R to retry.'])
+      else
+        CloseWsSearch()
+      endif
+    endif
     var action_key = string(id)
     if has_key(s_action_executions, action_key)
       remove(s_action_executions, action_key)
@@ -1125,7 +1136,7 @@ def PlaceDeferredCursor(winid: number, bnr: number, lnum: number,
     return
   endif
   var col = Utf16LineColumn(get(getbufline(bnr, lnum), 0, ''), character)
-  win_execute(target, printf('call cursor(%d, %d) | normal! zz', lnum, col))
+  win_execute(target, printf('call cursor(%d, %d) | normal! zvzz', lnum, col))
 enddef
 
 def PythonStateFile(): string
@@ -2673,6 +2684,9 @@ enddef
 # Also used for WinLeave: even another split of the same buffer owns a
 # different popup anchor. Cancel a debounce before it can request in that split.
 export def OnPopupContextLeave()
+  if !empty(s_ws_source)
+    CloseWsSearch()
+  endif
   s_dochl_requests = {}
   CloseActionMenu()
   s_action_requests = {}
@@ -3892,12 +3906,22 @@ enddef
 
 def PublishDiagnosticList(qf_items: list<dict<any>>, workspace: bool, title: string, severity_name: string)
   sort(qf_items, CompareDiagnosticQf)
+  PublishResultList(qf_items, workspace, title)
+  if empty(qf_items)
+    echo printf('No %sdiagnostics%s', severity_name ==# '' || severity_name ==# 'all'
+        ? '' : tolower(severity_name) .. ' ', workspace ? ' in workspace' : '')
+  endif
+enddef
+
+def PublishResultList(qf_items: list<dict<any>>, workspace: bool, title: string, idx: number = 1)
   # Append past the newest list even if the user is viewing an older one.
-  # An empty filtered result also gets its own list, never stale entries.
-  var report = {nr: '$', title: title, items: qf_items}
+  var report: dict<any> = {nr: '$', title: title, items: qf_items}
+  if !empty(qf_items)
+    report.idx = idx
+  endif
   var status = workspace ? setqflist([], ' ', report) : setloclist(0, [], ' ', report)
   if status != 0
-    echo '[SimpleCC] Could not create diagnostic list'
+    echo '[SimpleCC] Could not create result list'
     return
   endif
   var source_winid = win_getid()
@@ -3906,15 +3930,9 @@ def PublishDiagnosticList(qf_items: list<dict<any>>, workspace: bool, title: str
   catch
     # A statusline observer cannot undo a successfully published list.
   endtry
-  if win_getid() != source_winid
+  if win_getid() != source_winid || empty(qf_items)
     return
   endif
-  if empty(qf_items)
-    echo printf('No %sdiagnostics%s', severity_name ==# '' || severity_name ==# 'all'
-        ? '' : tolower(severity_name) .. ' ', workspace ? ' in workspace' : '')
-    return
-  endif
-
   if workspace
     copen
   else
@@ -4120,6 +4138,7 @@ def OnServerStatus(ev: dict<any>)
     # this whether to answer at all or hand the key back to Vim.
     s_server_caps[server] = get(ev, 'capabilities', {})
     s_server_filetypes[server] = get(ev, 'filetypes', [])
+    s_server_primary_filetypes[server] = get(ev, 'primary_filetypes', s_server_filetypes[server])
     # A buffer is usually opened before its server finishes starting, so the
     # didOpen that ran first could not know whether this filetype had a server
     # and left the native hooks alone.  Now that the answer exists, apply them
@@ -4152,6 +4171,7 @@ def OnServerStatus(ev: dict<any>)
     endif
     if has_key(s_server_filetypes, server)
       remove(s_server_filetypes, server)
+      remove(s_server_primary_filetypes, server)
     endif
     # The options themselves are left in place: with no server serving the
     # filetype the hooks now hand every key straight back to Vim, which is the
@@ -4902,7 +4922,7 @@ def JumpToFilePosition(fpath: string, lnum: number, col: number,
     return
   endif
   cursor(lnum, col > 0 ? col : 1)
-  normal! zz
+  normal! zvzz
 enddef
 
 def JumpToLocation(loc: dict<any>, context: dict<any> = {})
@@ -4925,7 +4945,7 @@ def JumpToLocation(loc: dict<any>, context: dict<any> = {})
     return
   endif
   cursor(lnum, Utf16LineColumn(getline(lnum), character))
-  normal! zz
+  normal! zvzz
 enddef
 
 # The LSP column travels in the quickfix item's user_data so QfEnter() can
@@ -6202,15 +6222,25 @@ export def DocumentSymbol()
     echom '[SimpleCC] not initialized'
     return
   endif
+  SyncDecorationDocument(bufnr())
+  var id = NextId()
+  RememberPopupRequest('outline', id)
+  s_popup_requests.outline.document = DecorationContext(bufnr())
+  s_popup_requests.outline.list_state = getloclist(0, {id: 0, changedtick: 0})
   Send({
     type: 'textDocument/documentSymbol',
-    id: NextId(),
+    id: id,
     uri: BufUri(),
     languageId: BufFt(),
   })
 enddef
 
 def OnDocumentSymbol(ev: dict<any>)
+  var request = get(s_popup_requests, 'outline', {})
+  if !TakePopupRequest('outline', ev) || !LiveDecorationContext(request.document)
+      || request.list_state != getloclist(0, {id: 0, changedtick: 0})
+    return
+  endif
   var symbols = get(ev, 'symbols', [])
   if empty(symbols)
     echo 'No symbols found'
@@ -6218,8 +6248,7 @@ def OnDocumentSymbol(ev: dict<any>)
   endif
   var qf_items: list<dict<any>> = []
   FlattenSymbols(symbols, qf_items, 0)
-  setloclist(0, qf_items)
-  lopen
+  PublishResultList(qf_items, false, 'SimpleCC document symbols')
 enddef
 
 def FlattenSymbols(symbols: list<any>, items: list<dict<any>>, depth: number)
@@ -6228,11 +6257,12 @@ def FlattenSymbols(symbols: list<any>, items: list<dict<any>>, depth: number)
     var kind = get(s, 'kind', '')
     var name = get(s, 'name', '')
     add(items, {
-      filename: expand('%:p'),
+      bufnr: bufnr(),
       lnum: get(s, 'line', 0) + 1,
       col: Utf16LineColumn(getline(get(s, 'line', 0) + 1),
           get(s, 'character', 0)),
       text: printf('%s[%s] %s', indent, kind, name),
+      user_data: {character: get(s, 'character', 0)},
     })
     var children = get(s, 'children', [])
     if !empty(children)
@@ -6245,53 +6275,110 @@ enddef
 # Workspace Symbol
 # ═════════════════════════════════════════════════════════
 
+# Both one-shot and interactive requests use the daemon's same latest-query
+# channel. Keep only one owner, including during the debounce interval.
+def CancelWsQuery()
+  s_ws_id = 0
+  s_ws_results = []
+  s_ws_selected = 0
+  if s_ws_timer > 0
+    timer_stop(s_ws_timer)
+    s_ws_timer = 0
+  endif
+enddef
+
+def CloseWsSearch()
+  CancelWsQuery()
+  s_ws_source = {}
+  s_ws_input = ''
+  var popup = s_ws_popup
+  s_ws_popup = 0
+  if popup > 0
+    popup_close(popup)
+  endif
+enddef
+
+def StartWsSearch(query: string)
+  CloseWsSearch()
+  s_ws_source = {winid: win_getid(), bufnr: bufnr(), ft: BufFt(), tick: b:changedtick,
+    remote: get(RemoteWorkspace(), 'id', -1)}
+  s_ws_input = query
+enddef
+
+def WsSourceCurrent(): bool
+  return s_initialized && !empty(s_ws_source)
+    && s_ws_source.winid == win_getid() && s_ws_source.bufnr == bufnr()
+    && s_ws_source.ft ==# BufFt() && s_ws_source.tick == b:changedtick
+    && s_ws_source.remote == get(RemoteWorkspace(), 'id', -1)
+enddef
+
+def SendWsSymbolQuery(timer: number = 0)
+  if timer != s_ws_timer
+    return
+  endif
+  s_ws_timer = 0
+  if !WsSourceCurrent()
+    CloseWsSearch()
+    return
+  endif
+  s_ws_id = NextId()
+  Send({type: 'workspace/symbol', id: s_ws_id,
+    languageId: s_ws_source.ft, query: s_ws_input})
+enddef
+
 export def WorkspaceSymbol(query: string = '')
   if !s_initialized
     echom '[SimpleCC] not initialized'
     return
   endif
-  var q = query
+  var q = query ==# '' ? input('Symbol query: ') : query
   if q ==# ''
-    q = input('Symbol query: ')
-    if q ==# ''
-      return
-    endif
+    return
   endif
-  Send({
-    type: 'workspace/symbol',
-    id: NextId(),
-    languageId: BufFt(),
-    query: q,
-  })
+  StartWsSearch(q)
+  s_ws_source.list_state = getqflist({id: 0, changedtick: 0})
+  SendWsSymbolQuery()
 enddef
 
 def OnWorkspaceSymbol(ev: dict<any>)
-  var symbols = get(ev, 'symbols', [])
-  # Live search mode: update popup instead of quickfix
-  if s_ws_live && s_ws_popup > 0
-    s_ws_results = symbols
+  # A late live response after Escape must never fall through to quickfix.
+  if s_ws_id == 0 || get(ev, 'id', 0) != s_ws_id
+    return
+  endif
+  s_ws_id = 0
+  if !WsSourceCurrent()
+    CloseWsSearch()
+    return
+  endif
+  s_ws_results = get(ev, 'symbols', [])
+  if s_ws_popup > 0
     UpdateWsResults()
     return
   endif
-  if empty(symbols)
-    echo 'No symbols found'
+  if s_ws_source.list_state != getqflist({id: 0, changedtick: 0}) || empty(s_ws_results)
+    if empty(s_ws_results)
+      echo 'No symbols found'
+    endif
+    CloseWsSearch()
     return
   endif
-  var qf_items: list<dict<any>> = []
-  for s in symbols
-    var uri = get(s, 'detail', '')
-    var fpath = UriToPath(uri)
-    add(qf_items, {
-      filename: fpath,
-      lnum: get(s, 'line', 0) + 1,
-      col: UriUtf16Column(uri, get(s, 'line', 0) + 1,
-          get(s, 'character', 0)),
-      text: printf('[%s] %s', get(s, 'kind', ''), get(s, 'name', '')),
-      user_data: {character: get(s, 'character', 0)},
-    })
+  ExportWsSymbols(true)
+enddef
+
+def ExportWsSymbols(workspace: bool)
+  var items: list<dict<any>> = []
+  for item in s_ws_results
+    var uri = get(item, 'detail', get(item, 'uri', ''))
+    var lnum = item.line + 1
+    add(items, {filename: UriToPath(uri), lnum: lnum,
+      col: UriUtf16Column(uri, lnum, item.character),
+      text: printf('[%s] %s', item.kind, item.name),
+      user_data: {character: item.character}})
   endfor
-  setqflist(qf_items)
-  copen
+  var title = 'SimpleCC workspace symbols: ' .. strtrans(s_ws_input)
+  var idx = s_ws_selected + 1
+  CloseWsSearch()
+  PublishResultList(items, workspace, title, idx)
 enddef
 
 # ═════════════════════════════════════════════════════════
@@ -7831,164 +7918,134 @@ enddef
 # Workspace Symbol Live Search (F6)
 # ═════════════════════════════════════════════════════════
 
-export def WorkspaceSymbolLive()
+export def WorkspaceSymbolLive(query: string = '')
   if !s_initialized
     echom '[SimpleCC] not initialized'
     return
   endif
-  s_ws_input = ''
-  s_ws_results = []
-  s_ws_selected = 0
-  s_ws_live = true
-
+  StartWsSearch(query)
+  var width = max([1, &columns - 6])
   s_ws_popup = popup_create(['Type to search workspace symbols...'], {
-    title: ' Workspace Symbol ',
+    title: ' Workspace symbols ',
     border: [1, 1, 1, 1],
     borderchars: ['─', '│', '─', '│', '╭', '╮', '╯', '╰'],
     padding: [0, 1, 0, 1],
     pos: 'center',
-    minwidth: 60,
-    maxwidth: 80,
-    minheight: 1,
-    maxheight: 20,
-    filter: (id, key) => WsSymbolFilter(id, key),
-    callback: (id, result) => {
-      s_ws_live = false
-      if s_ws_results_popup > 0
-        popup_close(s_ws_results_popup)
-        s_ws_results_popup = 0
+    minwidth: min([60, width]), maxwidth: min([90, width]),
+    minheight: 1, maxheight: WsPageSize() + 2,
+    wrap: false, mapping: false,
+    filter: WsSymbolFilter,
+    callback: (id, _) => {
+      if id == s_ws_popup
+        s_ws_popup = 0
+        CloseWsSearch()
       endif
     },
   })
+  prop_type_add('SimpleCCWsSelected', {bufnr: winbufnr(s_ws_popup), highlight: 'SimpleCCPmenuSel'})
+  if s_ws_input !=# ''
+    RefreshWsSymbols()
+  endif
+enddef
+
+def RefreshWsSymbols(debounce: bool = false)
+  # Invalidate immediately: Enter during debounce must not accept an old row.
+  CancelWsQuery()
+  if s_ws_input ==# ''
+    popup_settext(s_ws_popup, ['Type to search workspace symbols...'])
+    return
+  endif
+  popup_settext(s_ws_popup, ['> ' .. s_ws_input, '  Searching...'])
+  if debounce
+    s_ws_timer = timer_start(200, SendWsSymbolQuery)
+  else
+    SendWsSymbolQuery()
+  endif
+enddef
+
+def WsPageSize(): number
+  return max([1, min([20, &lines - 7])])
 enddef
 
 def WsSymbolFilter(id: number, key: string): bool
-  if key ==# "\<Esc>"
-    popup_close(id, -1)
+  if id != s_ws_popup
+    return false
+  endif
+  if key ==# "\<Esc>" || key ==# "\<C-c>" || !WsSourceCurrent()
+    CloseWsSearch()
     return true
   endif
-  # Move the selection across the currently displayed results.
+  if key ==# "\<C-r>"
+    RefreshWsSymbols()
+    return true
+  endif
+  var step = 0
   if key ==# "\<C-n>" || key ==# "\<Down>"
-    if s_ws_selected < min([len(s_ws_results), 20]) - 1
-      s_ws_selected += 1
-    endif
-    UpdateWsResults()
-    return true
+    step = 1
+  elseif key ==# "\<C-p>" || key ==# "\<Up>"
+    step = -1
+  elseif key ==# "\<PageDown>"
+    step = WsPageSize()
+  elseif key ==# "\<PageUp>"
+    step = -WsPageSize()
   endif
-  if key ==# "\<C-p>" || key ==# "\<Up>"
-    if s_ws_selected > 0
-      s_ws_selected -= 1
-    endif
-    UpdateWsResults()
-    return true
-  endif
-  if key ==# "\<CR>"
-    # Jump to the selected result
+  if step != 0
     if !empty(s_ws_results)
-      var sel = max([0, min([s_ws_selected, len(s_ws_results) - 1])])
-      popup_close(id, sel)
-      var item = s_ws_results[sel]
-      var uri = get(item, 'detail', get(item, 'uri', ''))
-      var fpath = UriToPath(uri)
-      if fpath !=# '' && (filereadable(fpath) || fpath =~# '^remote://')
-        execute 'edit ' .. fnameescape(fpath)
-        var lnum = get(item, 'line', 0) + 1
-        var character = get(item, 'character', 0)
-        if !DeferRemoteCursor(bufnr('%'), lnum, character)
-          cursor(lnum, Utf16LineColumn(getline(lnum), character))
-          normal! zz
-        endif
-      endif
+      s_ws_selected = max([0, min([s_ws_selected + step, len(s_ws_results) - 1])])
+      UpdateWsResults()
     endif
     return true
   endif
-  if key ==# "\<BS>"
-    if len(s_ws_input) > 0
-      s_ws_input = s_ws_input[: -2]
+  if key ==# "\<CR>" || key ==# "\<C-q>" || key ==# "\<C-l>"
+    if empty(s_ws_results)
+      return true
     endif
-  elseif len(key) == 1 && key =~ '[[:print:]]'
+    if key !=# "\<CR>"
+      ExportWsSymbols(key ==# "\<C-q>")
+      return true
+    endif
+    var item = s_ws_results[s_ws_selected]
+    var uri = get(item, 'detail', get(item, 'uri', ''))
+    var path = UriToPath(uri)
+    if path !=# '' && (filereadable(path) || path =~# '^remote://' || bufloaded(path))
+      CloseWsSearch()
+      JumpToLocation({uri: uri, line: item.line, character: item.character})
+    endif
+    return true
+  endif
+  if key ==# "\<BS>" || key ==# "\<C-h>"
+    s_ws_input = strcharpart(s_ws_input, 0, max([0, strchars(s_ws_input, true) - 1]), true)
+  elseif key ==# "\<C-u>"
+    s_ws_input = ''
+  elseif strchars(key) == 1 && key =~# '[[:print:]]'
     s_ws_input ..= key
   else
     return false
   endif
-  # A new query invalidates the previous selection.
-  s_ws_selected = 0
-  # Update popup content to show query
-  popup_settext(id, ['> ' .. s_ws_input])
-  # Debounced request
-  if s_ws_timer > 0
-    timer_stop(s_ws_timer)
-  endif
-  if len(s_ws_input) >= 2
-    s_ws_timer = timer_start(300, (_) => SendWsSymbolQuery())
-  endif
+  RefreshWsSymbols(true)
   return true
 enddef
 
-# Deliberately not inlined into the debounce lambda above: a multi-line
-# dictionary literal nested inside a Vim9 lambda block body fails to parse
-# (E723), which silently made this whole function uncompilable and broke live
-# filtering in :SimpleCCWorkspaceSymbol.
-def SendWsSymbolQuery()
-  s_ws_timer = 0
-  if !s_ws_live
-    return
-  endif
-  Send({
-    type: 'workspace/symbol',
-    id: NextId(),
-    languageId: BufFt(),
-    query: s_ws_input,
-  })
-enddef
-
 def UpdateWsResults()
-  if !s_ws_live || s_ws_popup == 0
-    return
-  endif
-  var shown = min([len(s_ws_results), 20])
-  if s_ws_selected >= shown
-    s_ws_selected = shown > 0 ? shown - 1 : 0
-  endif
-  var lines = ['> ' .. s_ws_input, '']
-  var idx = 0
-  for item in s_ws_results[: 19]
-    var kind = get(item, 'kind', '')
-    var name = get(item, 'name', '')
-    var detail = get(item, 'detail', '')
-    var fpath = UriToPath(detail)
-    var short = fnamemodify(fpath, ':t')
+  var page = WsPageSize()
+  var first = s_ws_selected / page * page
+  var total = len(s_ws_results)
+  var lines = ['> ' .. s_ws_input,
+    total == 0 ? '  No results. Ctrl-R to retry.' : printf('  %d/%d   Enter jump   Ctrl-Q quickfix   Ctrl-L locations',
+      s_ws_selected + 1, total)]
+  var idx = first
+  for item in s_ws_results[first : first + page - 1]
+    var path = UriToPath(get(item, 'detail', get(item, 'uri', '')))
     var marker = idx == s_ws_selected ? '▸ ' : '  '
-    add(lines, printf('%s[%s] %s  %s', marker, kind, name, short))
+    add(lines, printf('%s[%s] %s  %s:%d', marker, item.kind, strtrans(item.name),
+      strtrans(fnamemodify(path, ':t')), item.line + 1))
     idx += 1
   endfor
-  if empty(s_ws_results)
-    add(lines, '  (no results)')
-  endif
   popup_settext(s_ws_popup, lines)
-  # Highlight the selected line with a text property in the popup buffer.
-  if shown > 0
-    var pbuf = winbufnr(s_ws_popup)
-    if pbuf > 0
-      try
-        prop_type_add('SimpleCCWsSelected', {bufnr: pbuf, highlight: 'SimpleCCPmenuSel'})
-      catch
-        # Already exists
-      endtry
-      try
-        prop_remove({type: 'SimpleCCWsSelected', bufnr: pbuf, all: true})
-      catch
-      endtry
-      var sel_lnum = 3 + s_ws_selected
-      var sel_text = get(getbufline(pbuf, sel_lnum), 0, '')
-      if sel_text !=# ''
-        try
-          prop_add(sel_lnum, 1, {type: 'SimpleCCWsSelected',
-            length: strlen(sel_text), bufnr: pbuf})
-        catch
-        endtry
-      endif
-    endif
+  if total > 0
+    var selected = 3 + s_ws_selected - first
+    prop_add(selected, 1, {type: 'SimpleCCWsSelected', bufnr: winbufnr(s_ws_popup),
+      length: strlen(lines[selected - 1])})
   endif
 enddef
 
@@ -8496,6 +8553,20 @@ enddef
 export def WorkbenchSupports(feature: string): bool
   if feature ==# 'clear_highlights'
     return s_dochighlight_bufnr == bufnr() && bufexists(s_dochighlight_bufnr)
+  endif
+  if feature ==# 'workspace_symbol'
+    # A caller with a project-index fallback needs a positive answer; an
+    # older daemon with no capability field cannot establish support.
+    var ft = BufFt()
+    if !s_initialized || ft ==# '' || !BufferServable()
+      return false
+    endif
+    for [name, filetypes] in items(s_server_primary_filetypes)
+      if index(filetypes, ft) >= 0 && get(s_server_caps[name], feature, false)
+        return true
+      endif
+    endfor
+    return false
   endif
   if index(['document_highlight', 'linked_editing', 'diagnostics'], feature) < 0
     return false
