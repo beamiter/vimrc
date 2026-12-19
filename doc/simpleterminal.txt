@@ -50,6 +50,28 @@ Requires Vim 9.1 with |+terminal| and |+popupwin|.
                 A bare number selects only that buffer; @ selects only an
                 alias. Completion offers unambiguous live targets.
 
+                                                *:SimpleTerminalProject*
+:SimpleTerminalProject [@alias]
+                Return to the most recently viewed live terminal of this
+                source project. An explicit @alias selects only that session
+                and must belong to the current project. Tab completes matching
+                aliases. Closed sessions and detached terminals are skipped.
+                No match leaves the popup unchanged. This command sends no
+                text and starts no job.
+
+:SimpleTerminalProject! [query]
+                Search only this project's terminals with SimpleFinder.
+                The picker checks the selected job, alias and source project
+                again on Enter. Escape leaves the popup hidden. Use
+                |:SimpleTerminalPick| to search across all projects.
+
+                Local matching uses the startup cwd recorded for the shell
+                and the local project root, or |getcwd()| without Vimrc. A cd
+                inside a running shell does not move it to a new project.
+                A remote:// buffer requires g:VimrcSourceWorkspace() to
+                verify the workspace kind, target, root and connection id.
+                A global connection alone does not select a remote shell.
+
                                                 *:SimpleTerminalAlias*
 :SimpleTerminalAlias [@alias]
                 Label the current live session, e.g. @julia, @tests or @shell.
@@ -126,6 +148,7 @@ No keys are bound by default.  Map the <Plug> targets yourself: >
     <Plug>(simpleterminal-toggle)      |:SimpleTerminalToggle|
     <Plug>(simpleterminal-new)         |:SimpleTerminalNew|
     <Plug>(simpleterminal-new-local)   |:SimpleTerminalNew|! -- a local shell
+    <Plug>(simpleterminal-project)     |:SimpleTerminalProject|
     <Plug>(simpleterminal-next)        |:SimpleTerminalNext|
     <Plug>(simpleterminal-prev)        |:SimpleTerminalPrev|
 
@@ -202,7 +225,10 @@ workspace snapshot also blocks fallback.  Malformed or throwing providers
 refuse creation regardless of status.  This applies to commands and interactive
 shells, leaves existing sessions unchanged, and makes Run() return -1.
 :SimpleTerminalNew! and <Plug>(simpleterminal-new-local) always open a local
-shell, bypassing both providers.  Setting g:simpleterminal_prefer_remote to 0
+shell, bypassing both providers. For a local file, it asks Vimrc for
+the local project root even while SimpleRemote has another root. From a
+remote:// buffer it uses the local |getcwd()|.
+Setting g:simpleterminal_prefer_remote to 0
 bypasses SimpleRemote, but still consults a custom spec provider.
 
 What a session remembers~
@@ -269,6 +295,14 @@ simpleterminal#SendRange({count}, {line1}, {line2}, {text})
                 lines {line1}-{line2} of the current buffer, then {text} if
                 non-empty, each followed by Enter.
 simpleterminal#Select({name})           |:SimpleTerminalSelect|
+simpleterminal#Project([query [, pick]]): bool
+                |:SimpleTerminalProject| with pick set to true for the bang.
+                Returns true on showing the terminal or opening the picker.
+simpleterminal#HasProject(root, workspace): bool
+                True when a live, attached terminal matches this source.
+                Uses the same arguments as simpleterminal#WorkbenchTarget()
+                and can match a session that is not current. Does not select
+                a session, prune buffers or start any job.
 simpleterminal#Complete({arglead}, {cmdline}, {cursorpos})
                 The completion function behind :SimpleTerminalSelect
                 (substring match over session names).
@@ -276,8 +310,9 @@ simpleterminal#Toggle() / #Show() / #Hide() / #Cycle({delta}) / #Kill()
 simpleterminal#List() / #Health()
 simpleterminal#State(): dict
                 {sessions, current, popup}; each session is {bufnr, name,
-                cwd, remote, workspace: {id, kind, target, root} or {},
-                detached, running, status}.
+                cwd, launch_dir, remote, workspace: {id, kind, target, root}
+                or {}, detached, running, status, visit} and an optional
+                alias. visit increases when the popup is shown.
 simpleterminal#OnRemoteDisconnected() / #OnRemoteConnected()
                 The `User SimpleRemoteDisconnected` / `SimpleRemoteConnected`
                 handlers, installed by the plugin in augroup

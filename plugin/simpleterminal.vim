@@ -71,6 +71,7 @@ command! -range=0 -nargs=? SimpleTerminalSend simpleterminal#SendRange(<count>, 
 command! -bang SimpleTerminalQuickfix simpleterminal#Quickfix(<bang>0)
 nnoremap <silent> <Plug>(simpleterminal-quickfix) <Cmd>SimpleTerminalQuickfix<CR>
 command! SimpleTerminalList simpleterminal#List()
+command! -bang -nargs=* -complete=customlist,simpleterminal#CompleteProject SimpleTerminalProject simpleterminal#Project(<q-args>, <bang>0)
 command! -nargs=* SimpleTerminalPick simpleterminal#Pick(<q-args>)
 command! SimpleTerminalHealth simpleterminal#Health()
 
@@ -79,6 +80,7 @@ nnoremap <silent> <Plug>(simpleterminal-new) <ScriptCmd>simpleterminal#New('')<C
 nnoremap <silent> <Plug>(simpleterminal-new-local) <ScriptCmd>simpleterminal#New('', true)<CR>
 nnoremap <silent> <Plug>(simpleterminal-next) <ScriptCmd>simpleterminal#Cycle(1)<CR>
 nnoremap <silent> <Plug>(simpleterminal-prev) <ScriptCmd>simpleterminal#Cycle(-1)<CR>
+nnoremap <silent> <Plug>(simpleterminal-project) <ScriptCmd>simpleterminal#Project()<CR>
 nnoremap <silent> <Plug>(simpleterminal-pick) <ScriptCmd>simpleterminal#Pick()<CR>
 
 # SimpleRemote integration. Registered whether or not SimpleRemote is

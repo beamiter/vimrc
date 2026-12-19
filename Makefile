@@ -22,10 +22,12 @@ defcompile:
 test:
 	vim -N -u NONE -n -i NONE -es -S tests/vim_smoke.vim
 	vim -N -u NONE -n -i NONE -es -S tests/picker.vim
+	vim -N -u NONE -n -i NONE -es -S tests/project.vim
 
 .PHONY: vim-finder
 vim-finder:
 	SIMPLETERMINAL_TEST_FINDER=1 vim -N -u NONE -n -i NONE -es -S tests/picker.vim
+	SIMPLETERMINAL_TEST_FINDER=1 vim -N -u NONE -n -i NONE -es -S tests/project.vim
 	vim -N -u NONE -n -i NONE -es -S tests/session_selection.vim
 
 lifecycle:

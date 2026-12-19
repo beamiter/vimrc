@@ -3,6 +3,7 @@ vim9script
 var s_sessions: list<dict<any>> = []
 var s_current = -1
 var s_popup = 0
+var s_visit = 0
 # Buffers of shells that have exited, still waiting to be wiped. See Reap().
 var s_orphans: list<number> = []
 
@@ -49,10 +50,19 @@ def DisconnectPolicy(): string
   return index(['keep', 'kill'], lowered) >= 0 ? lowered : 'keep'
 enddef
 
+# Vimrc's default root can point to the connected host even while the
+# source file is local. A remote path can also exist on this machine.
+def SourceRoot(): any
+  if !exists('*g:VimrcProjectRoot') || bufname() =~# '^remote://'
+    return getcwd()
+  endif
+  return exists('*g:SimpleRemoteProjectRoot') ? g:VimrcProjectRoot('', true) : g:VimrcProjectRoot()
+enddef
+
 def LocalRoot(): string
   if exists('*g:VimrcProjectRoot')
     try
-      var root = g:VimrcProjectRoot()
+      var root = SourceRoot()
       if type(root) == v:t_string && isdirectory(root)
         return root
       endif
@@ -362,6 +372,10 @@ def OpenPopup(session: dict<any>)
     highlight: 'Normal',
     borderhighlight: ['SimpleTerminalBorder'],
   })
+  # Visiting a popup establishes recency. Pruning a dead shell or querying
+  # the workbench must never count as a visit to its surviving neighbour.
+  s_visit += 1
+  session.visit = s_visit
   InstallTerminalMaps(s_popup)
   win_execute(s_popup, 'setlocal nonumber norelativenumber signcolumn=no')
   win_execute(s_popup, 'startinsert')
@@ -437,6 +451,7 @@ def Start(argument: string, local: bool): number
     workspace: workspace,
     detached: false,
     running: true,
+    visit: 0,
     status: v:null,
   })
   s_current = len(s_sessions) - 1
@@ -969,6 +984,84 @@ export def Quickfix(location: bool = false)
   endif
 enddef
 
+# Match by launch directory or by the complete SimpleRemote identity. This
+# check is also used on the workbench's hot path, without filesystem calls,
+# provider calls, mutation of the session list or a switch of active shell.
+def Owns(session: dict<any>, root: string, workspace: dict<any>): bool
+  if !session.running || session.detached
+    return false
+  endif
+  if session.remote
+    if empty(workspace) || get(workspace, 'invalid', false)
+        || empty(get(workspace, 'kind', '')) || empty(get(workspace, 'target', ''))
+        || empty(get(workspace, 'root', '')) || !has_key(workspace, 'id')
+        || !SameWorkspace(session, workspace)
+        || Text(session.workspace.id) !=# Text(workspace.id)
+      return false
+    endif
+  elseif !empty(workspace) || empty(root) || session.cwd !=# root
+    return false
+  endif
+  var target = session.bufnr
+  return target > 0 && bufexists(target) && term_getstatus(target) =~# 'running'
+enddef
+
+export def WorkbenchTarget(root: string, workspace: dict<any>): dict<any>
+  if s_current < 0 || s_current >= len(s_sessions)
+    return {}
+  endif
+  var session = s_sessions[s_current]
+  return Owns(session, root, workspace) ? {buffer: session.bufnr} : {}
+enddef
+
+export def HasProject(root: string, workspace: dict<any>): bool
+  for session in s_sessions
+    if Owns(session, root, workspace)
+      return true
+    endif
+  endfor
+  return false
+enddef
+
+# Use the source buffer's identity. A connected global workspace alone
+# cannot prove that a local file or an old remote buffer belongs to it.
+def SourceProject(): dict<any>
+  try
+    if bufname() =~# '^remote://'
+      if !exists('*g:VimrcSourceWorkspace')
+        return {}
+      endif
+      var remote: any = g:VimrcSourceWorkspace()
+      return type(remote) == v:t_dict && !empty(remote) && !get(remote, 'invalid', false)
+        ? {root: '', workspace: remote} : {}
+    endif
+    if &buftype !=# '' || bufname() =~# '^\a[[:alnum:]+.-]*://'
+      return {}
+    endif
+    var root = SourceRoot()
+    return type(root) == v:t_string && !empty(root) && isdirectory(root)
+      ? {root: root, workspace: {}} : {}
+  catch
+    return {}
+  endtry
+enddef
+
+def Matches(session: dict<any>, project: dict<any>): bool
+  return !empty(project) && Owns(session, project.root, project.workspace)
+enddef
+
+export def CompleteProject(lead: string, _cmdline: string, _cursorpos: number): list<string>
+  var project = SourceProject()
+  var aliases: list<string> = []
+  for session in s_sessions
+    var alias = get(session, 'alias', '')
+    if !empty(alias) && stridx(alias, lead) == 0 && Matches(session, project)
+      add(aliases, alias)
+    endif
+  endfor
+  return aliases
+enddef
+
 def PickSession(row: dict<any>, _openmode: string)
   Prune()
   var index = IndexOfBuffer(row.terminal)
@@ -977,7 +1070,9 @@ def PickSession(row: dict<any>, _openmode: string)
   if index < 0 || get(job_info(term_getjob(row.terminal)), 'process', -1) != row.process
       || s_sessions[index].workspace !=# row.workspace
       || s_sessions[index].detached != row.detached
-    Warn('terminal exited or changed workspace. Run :SimpleTerminalPick again')
+      || get(s_sessions[index], 'alias', '') !=# row.alias
+      || (row.scoped && !Matches(s_sessions[index], SourceProject()))
+    Warn('terminal, alias or source workspace changed. Reopen the picker')
     return
   endif
   Hide()
@@ -985,19 +1080,18 @@ def PickSession(row: dict<any>, _openmode: string)
   OpenPopup(s_sessions[index])
 enddef
 
-export def Pick(query: string = '')
+def PickFrom(query: string, project: dict<any>): bool
   if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
     Warn('SimpleTerminalPick requires SimpleFinder. Use :SimpleTerminalList to list sessions')
-    return
+    return false
   endif
-  Prune()
-  if empty(s_sessions)
-    Warn('no terminal session')
-    return
-  endif
+  var scoped = !empty(project)
   var rows: list<dict<any>> = []
   for index in range(len(s_sessions))
     var session = s_sessions[index]
+    if scoped && !Matches(session, project)
+      continue
+    endif
     var root = get(session.workspace, 'root', '')
     var location = strtrans(root ==# '' ? session.cwd : root)
     var alias = get(session, 'alias', '')
@@ -1012,35 +1106,60 @@ export def Pick(query: string = '')
       'Root    ' .. location, 'State   ' .. (session.detached ? 'detached' : 'running')]
     add(rows, {display: label, preview_lines: preview, preview_title: 'Terminal',
       terminal: session.bufnr, process: get(job_info(term_getjob(session.bufnr)), 'process', 0),
-      workspace: deepcopy(session.workspace), detached: session.detached})
+      workspace: deepcopy(session.workspace), detached: session.detached, alias: alias, scoped: scoped})
   endfor
+  if empty(rows)
+    Warn(scoped ? 'no running terminal for this project' : 'no terminal session')
+    return false
+  endif
   Hide()
-  simplefinder#Pick({title: 'Terminals', query: query, items: rows,
+  simplefinder#Pick({title: scoped ? 'Project terminals' : 'Terminals', query: query, items: rows,
     hint: '⏎ switch  ^f edit  ^e preview  esc', Accept: PickSession})
+  return true
 enddef
 
-# A read-only target proof for the native workbench. Unlike State(), this
-# never Prune()s, switches the current session, spawns a shell or calls a
-# remote provider. Exact workspace ownership is sampled again before send.
-export def WorkbenchTarget(root: string, workspace: dict<any>): dict<any>
-  if s_current < 0 || s_current >= len(s_sessions)
-    return {}
+export def Pick(query: string = '')
+  Prune()
+  PickFrom(query, {})
+enddef
+
+export def Project(query: string = '', pick: bool = false): bool
+  Prune()
+  var project = SourceProject()
+  if empty(project)
+    Warn('no verified project for this buffer')
+    return false
   endif
-  var session = s_sessions[s_current]
-  var target = get(session, 'bufnr', -1)
-  if !get(session, 'running', false) || get(session, 'detached', false)
-      || target <= 0 || !bufexists(target) || term_getstatus(target) !~# 'running'
-    return {}
+  if pick
+    return PickFrom(query, project)
   endif
-  if get(session, 'remote', false)
-    if empty(workspace) || !SameWorkspace(session, workspace)
-        || Text(get(get(session, 'workspace', {}), 'id', -1)) !=# Text(get(workspace, 'id', -2))
-      return {}
+  var alias = trim(query)
+  if !empty(alias) && !AliasSelector(alias)
+    Warn('use @alias or :SimpleTerminalProject! to search')
+    return false
+  endif
+  var best = -1
+  for index in range(len(s_sessions))
+    var session = s_sessions[index]
+    if (empty(alias) || alias ==# get(session, 'alias', '')) && Matches(session, project)
+        && (best < 0 || session.visit > s_sessions[best].visit)
+      best = index
     endif
-  elseif !empty(workspace) || empty(root) || get(session, 'cwd', '') !=# root
-    return {}
+  endfor
+  if best < 0
+    Warn('no matching running terminal for this project')
+    return false
   endif
-  return {buffer: target}
+  # Never call Show(): it may choose a neighbour or even start a new job.
+  var chosen = s_sessions[best]
+  if !SessionAlive(chosen)
+    Warn('project terminal exited')
+    return false
+  endif
+  Hide()
+  s_current = best
+  OpenPopup(chosen)
+  return true
 enddef
 
 # This is an explicit editor action, never an automatic reaction to a read or

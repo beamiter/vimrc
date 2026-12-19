@@ -19,6 +19,19 @@ Commands: `:SimpleTerminalNew[!] [cmd]`, `:SimpleTerminalToggle`,
 `:SimpleTerminalKill`, `:[range]SimpleTerminalSend [text]`,
 `:SimpleTerminalList`, `:SimpleTerminalPick [query]`, `:SimpleTerminalHealth`.
 
+When two projects both have a build running, use `:SimpleTerminalProject`
+in a source buffer to return to the last terminal you viewed for that project.
+Run `:SimpleTerminalProject @tests` for an exact alias, or
+`:SimpleTerminalProject! tests` to search just that project's terminals with
+SimpleFinder. Tab completes matching aliases. No session is started and no
+text is sent. Use `:SimpleTerminalNew` to start the first session.
+
+Local sessions match their startup directory against Vimrc’s local project
+root or the current directory without Vimrc. Remote buffers need Vimrc to verify
+the full workspace and connection generation. Detached terminals are excluded.
+The global `:SimpleTerminalPick` and `:SimpleTerminalSelect` still reach other
+projects and detached sessions.
+
 Run `:SimpleTerminalQuickfix` to parse a local terminal's retained output
 with Vim's `errorformat`. Paths are relative to the launch directory.
 Use `:cnext` to visit the reported locations. No matches leave quickfix intact.
