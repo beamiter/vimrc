@@ -37,7 +37,7 @@ def g:VimrcSourceExcerpt(panel: dict<any>, heading: string, source: list<string>
   for [i, text] in items(source)
     var lnum = first + i
     var gutter = printf('%s %4d │ ', lnum == target ? '▶' : ' ', lnum)
-    var excerpt = substitute(text, '[[:cntrl:]]', ' ', 'g')
+    var excerpt = substitute(lnum == target ? text : strcharpart(text, 0, panel.width), '[[:cntrl:]]', ' ', 'g')
     if lnum == target && column > 0 && column <= strlen(excerpt)
       var left = strpart(excerpt, 0, column - 1)
       if strdisplaywidth(gutter .. left) >= panel.width - 2

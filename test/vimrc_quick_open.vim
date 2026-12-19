@@ -104,7 +104,7 @@ feedkeys("\<Esc>", 'xt')
 
 # Providers receive plain arguments, even if a grep pattern contains Ex syntax.
 for [provider, functions] in items({
-    simplefinder: ['Files', 'IGrep', 'Buffers', 'RecentFiles', 'Symbols'],
+    simplefinder: ['Files', 'IGrep', 'Buffers', 'RecentFiles', 'Symbols', 'Changes'],
     simplegit: ['GrepChanged'], simpletreesitter: ['PickSymbol'], simplewhichkey: ['Search'], simplecc: ['WorkspaceSymbolLive']})
   var fixture = ['vim9script']
   for name in functions
@@ -127,6 +127,7 @@ command! SimpleFinderFiles g:called = ['Files', '']
 command! SimpleFinderIGrep g:called = ['IGrep', '']
 command! SimpleFinderBuffers g:called = ['Buffers', '']
 command! SimpleFinderRecent g:called = ['RecentFiles', '']
+command! SimpleFinderChanges g:called = ['Changes', '']
 command! SimpleFinderSymbols g:called = ['Symbols', '']
 command! SimpleCCWorkspaceSymbolLive g:called = ['WorkspaceSymbolLive', '']
 command! TsHlPickSymbol g:called = ['PickSymbol', '']
@@ -150,6 +151,8 @@ var before_git = bufnr()
 mkdir(TMP .. '/.git', 'p')
 execute 'hide edit ' .. fnameescape(TMP .. '/hello.rs')
 setlocal filetype=rust
+VimrcGo ,刚编辑|let g:injected=1
+assert_equal(['Changes', '刚编辑|let g:injected=1'], g:called)
 VimrcGo +TODO|let g:injected=1
 assert_equal(['GrepChanged', 'TODO|let g:injected=1'], g:called)
 assert_false(exists('g:injected'))

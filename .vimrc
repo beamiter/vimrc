@@ -158,6 +158,7 @@ for module in [
   'tasks.vim',
   'source_preview.vim',
   'problems.vim',
+  'todos.vim',
   'peek_request.vim',
   'format_request.vim',
   'fix_request.vim',
@@ -198,6 +199,9 @@ for module in [
   elseif module ==# 'replace_scan.vim'
         && exists('*g:VimrcConfigureReplaceScan') == 1
     execute 'call g:VimrcConfigureReplaceScan()'
+  elseif module ==# 'todos.vim'
+        && exists('*g:VimrcConfigureTodos') == 1
+    execute 'call g:VimrcConfigureTodos()'
   elseif module ==# 'tasks.vim'
         && exists('*g:VimrcConfigureTasks') == 1
     execute 'call g:VimrcConfigureTasks()'
@@ -238,6 +242,7 @@ endfor
 # after the shared defaults.
 if filereadable(LOCAL_AFTER)
   execute 'source ' .. fnameescape(LOCAL_AFTER)
+  g:VimrcCheckLocalMappings()
 endif
 
 g:vimrc_load_ms = reltimefloat(reltime(load_started)) * 1000.0

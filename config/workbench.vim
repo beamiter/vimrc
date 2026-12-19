@@ -181,7 +181,7 @@ const ACTIONS = [
   {id: 'simple_comment_remove', command: 'SimpleCommentRemove', label: '只去掉已有的注释', title: 'Remove existing comments', scope: 'comment'},
   {id: 'simple_edit_character', command: 'SimpleEditUnicodeInfo', label: '查看光标字符的码位与名称', title: 'Inspect Unicode code point and symbol name', scope: 'text'},
   {id: 'simple_tree_grep_marked', command: 'SimpleTreeGrepMarked', label: '搜索文件树中标记的文件', title: 'Search text in marked project files', scope: 'marked'},
-  {id: 'simple_pick_diagnostics', command: 'SimpleCCPickDiagnostics', label: '按来源和错误码搜索项目诊断', title: 'Find project diagnostics by source, code and message', scope: 'project-diagnostics', requires: 'diagnostic-picker'},
+  {id: 'simple_pick_diagnostics', command: 'SimpleCCPickDiagnostics', label: '按来源和错误码搜索项目诊断', title: 'Find project diagnostics by source, code and message', scope: 'project-diagnostics', requires: 'validated-picker'},
   {id: 'simple_markdown_next_section', command: 'SimpleMarkdownNextSection', label: '跳到下一同级章节', title: 'Jump to next sibling section', scope: 'markdown'},
   {id: 'simple_markdown_prev_section', command: 'SimpleMarkdownPrevSection', label: '跳到上一同级章节', title: 'Jump to previous sibling section', scope: 'markdown'},
   {id: 'simple_markdown_select_section', command: 'SimpleMarkdownSelectSection', label: '选中整个 Markdown 章节', title: 'Select current Markdown section', scope: 'markdown'},
@@ -248,6 +248,20 @@ const ACTIONS = [
   {id: 'simple_git_grep_changed', command: 'SimpleGitGrepChanged', label: '搜索 Git 改动文件', title: 'Search changed and untracked files', scope: 'git-grep'},
   {id: 'simple_multi_from_quickfix', command: 'SimpleMultiFromQuickfix', label: '多选当前文件的搜索结果', title: 'Select quickfix matches in current file', scope: 'multi-qf'},
   {id: 'simple_multi_from_locations', command: 'SimpleMultiFromQuickfix', bang: '!', label: '多选当前文件的位置列表结果', title: 'Select location matches in current file', scope: 'multi-ll'},
+  {id: 'simple_finder_changes', command: 'SimpleFinderChanges', label: '搜索项目编辑位置', title: 'Find recent project edit locations', scope: 'local-project'},
+  {id: 'simple_treesitter_scope', command: 'TsHlPickScope', label: '选择当前作用域', title: 'Pick an enclosing scope', scope: 'treesitter', requires: 'finder'},
+  {id: 'simple_edit_sort', command: 'SimpleEditSort', label: '自然排序所选行', title: 'Natural sort lines', scope: 'edit'},
+  {id: 'simple_edit_sort_desc', command: 'SimpleEditSort', label: '自然降序排列', title: 'Sort lines descending', scope: 'edit', bang: '!'},
+  {id: 'simple_edit_unique', command: 'SimpleEditUnique', label: '去除重复行', title: 'Remove duplicate lines', scope: 'edit'},
+  {id: 'simple_key_prefixes', command: 'SimpleWhichKeyPrefixes', label: '检查快捷键前缀冲突', title: 'Inspect mapping prefix conflicts', scope: 'keys'},
+  {id: 'simple_markdown_project_tasks', command: 'SimpleMarkdownProjectTasks', label: '搜索项目 Markdown 待办', title: 'Find project Markdown tasks', scope: 'local-project', requires: 'validated-picker'},
+  {id: 'simple_markdown_project_all', command: 'SimpleMarkdownProjectTasks', label: '搜索项目全部 Markdown 任务', title: 'Find all project Markdown tasks', scope: 'local-project', bang: '!', requires: 'validated-picker'},
+  {id: 'simple_motion_bookmark', command: 'SimpleMotionBookmark', label: '切换本行书签', title: 'Toggle line bookmark', scope: 'bookmarks'},
+  {id: 'simple_motion_bookmark_next', command: 'SimpleMotionBookmarkNext', label: '下一个项目书签', title: 'Next project bookmark', scope: 'bookmarks'},
+  {id: 'simple_motion_bookmark_prev', command: 'SimpleMotionBookmarkPrev', label: '上一个项目书签', title: 'Previous project bookmark', scope: 'bookmarks'},
+  {id: 'simple_motion_bookmarks', command: 'SimpleMotionBookmarks', label: '将项目书签列入快速修复列表', title: 'Send project bookmarks to quickfix', scope: 'bookmarks'},
+  {id: 'simple_motion_bookmark_locations', command: 'SimpleMotionBookmarks', label: '将项目书签列入位置列表', title: 'Send project bookmarks to locations', scope: 'bookmarks', bang: '!'},
+  {id: 'simple_todos', command: 'VimrcTodos', label: '查找项目代码待办', title: 'Find project TODO FIXME comments', scope: 'todos'},
   {id: 'simple_quick_open', command: 'VimrcGo', label: '快速导航', title: 'Quick open files, symbols, lines and actions', scope: 'launcher'},
   {id: 'simple_copy_snippet', command: 'SimpleCopySnippet', label: '复制带位置的代码片段', title: 'Copy code snippet with source location', scope: 'file'},
   {id: 'simple_multi_undo', command: 'SimpleMultiUndo', label: '撤销上次选区变化', title: 'Undo last selection change', scope: 'undo-selection'},
@@ -484,6 +498,12 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     return has('popupwin')
   elseif scope ==# 'keys'
     return Flag('simplewhichkey_enable')
+  elseif scope ==# 'local-project' || scope ==# 'bookmarks' || scope ==# 'todos'
+    if !has_key(cache, 'local_project')
+      cache.local_project = cache.file && g:VimrcLocalProjectSource()
+    endif
+    return cache.local_project && (scope !=# 'bookmarks' || has('signs'))
+      && (scope !=# 'todos' || has('popupwin'))
   elseif scope ==# 'problems'
     return cache.file && has('popupwin') && exists('*simplecc#DiagnosticSnapshot')
       && !get(g:VimrcSourceWorkspace(), 'invalid', false)
@@ -720,7 +740,7 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
   if scope ==# 'treesitter'
     var types: any = get(g:, 'simpletreesitter_auto_enable_filetypes', [])
     return !get(b:, 'simpletreesitter_disable', 0)
-      && type(types) == v:t_list && index(types, &filetype) >= 0
+      && (type(types) == v:t_string ? types ==# &filetype : type(types) == v:t_list && index(types, &filetype) >= 0)
   elseif scope ==# 'errors'
     var diagnostics = Dictionary(get(b:, 'simplecc_diag_counts', {}))
     return Count(get(diagnostics, 'error', 0)) > 0
@@ -749,7 +769,7 @@ def AvailableActions(entries: list<dict<string>> = ACTIONS, cache: dict<any> = {
     endif
     var requires = get(entry, 'requires', '')
     if (!finder && requires ==# 'finder')
-        || (requires ==# 'diagnostic-picker' && (!finder || !Flag('simplefinder_pick_validate', false)))
+        || (requires ==# 'validated-picker' && (!finder || !Flag('simplefinder_pick_validate', false)))
         || (requires ==# 'clipboard' && !exists('*simpleclipboard#CopyToSystemClipboard')
           && exists(':SimpleCopyYank') != 2)
       continue
@@ -1002,6 +1022,10 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
         if !call('simpleterminal#Project', ['', action ==# 'simple_terminal_project_pick'])
           return false
         endif
+      elseif action ==# 'simple_todos'
+        if !g:VimrcTodos()
+          return false
+        endif
       elseif action ==# 'simple_task_find'
         if !g:VimrcTaskFind()
           return false
@@ -1124,7 +1148,7 @@ def g:VimrcWorkbenchReport()
     'Terminal: ' .. (empty(g:VimrcTerminalHost()) ? 'other / unspecified' : g:VimrcTerminalHost()),
     'Render protocol: ' .. (state.native && type(render_protocol) == v:t_number && render_protocol > 0
       ? string(render_protocol) : 'not negotiated'),
-    'Quick open: :VimrcGo  ·  : line   > actions   @ document   # project   = problems   + changes   & results   ; tasks   ! text   % buffers   ? keys',
+    'Quick open: :VimrcGo  ·  : line   > actions   @ document   # project   = problems   + changes   & results   ^ TODO   , edits   ; tasks   ! text   % buffers   ? keys',
     'Editor: ' .. (state.native ? 'authenticated native Vim bridge' : 'ordinary Vim / bridge disconnected'),
     'Popups: ' .. (native_popups ? 'native text surfaces from opted-in plugins; complex popups use Vim compatibility'
       : 'Vim compatibility view'),

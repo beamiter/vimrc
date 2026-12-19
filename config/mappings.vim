@@ -2,6 +2,25 @@ vim9script
 
 var C = g:vimrc_context
 
+# The local after-file may replace a mapping without setting its own
+# description. Only remove a label that this script still owns.
+var labels: list<list<string>> = []
+
+def g:VimrcCheckLocalMappings()
+  var descriptions = get(g:, 'simplewhichkey_map', {})
+  if type(descriptions) != v:t_dict
+    return
+  endif
+  for [key, expected, label] in labels
+    var group = get(descriptions, key[0], {})
+    if type(group) == v:t_dict && type(get(group, key[1], 0)) == v:t_string
+        && group[key[1]] ==# label
+        && maparg(g:mapleader .. key, 'n') !=# expected
+      remove(group, key[1])
+    endif
+  endfor
+enddef
+
 # ============================================================================
 # 原生键位
 # ============================================================================
@@ -23,6 +42,7 @@ if empty(maparg(g:mapleader .. 'vA', 'n'))
   nnoremap <silent> <leader>vA <Cmd>VimrcActions<CR>
 endif
 const LOCAL_KEYS = [
+  ['sT', 'VimrcTodos', 'project-todos'],
   ['fj', 'VimrcGo', 'quick-open'],
   ['vF', 'VimrcActions +', 'favorite-actions'],
   ['qt', 'QFToLL', 'quickfix-transfer'],
@@ -605,11 +625,24 @@ if get(C, 'plugins_ready', false)
   for [key, cmd, label] in LOCAL_KEYS
     if maparg(g:mapleader .. key, 'n') ==# '<Cmd>' .. cmd .. '<CR>'
       g:simplewhichkey_map[key[0]][key[1]] = label
+      add(labels, [key, '<Cmd>' .. cmd .. '<CR>', label])
     endif
   endfor
 
   # 只描述本配置拥有的键位。与动作面板共用可用性检查，兼容插件延迟加载。
   for [keys, action, label] in [
+    ['fC', 'simple_finder_changes', 'edit-history'],
+    ['tC', 'simple_treesitter_scope', 'enclosing-scope'],
+    ['cA', 'simple_edit_sort', 'sort-lines'],
+    ['cD', 'simple_edit_sort_desc', 'sort-lines-descending'],
+    ['cZ', 'simple_edit_unique', 'unique-lines'],
+    ['vP', 'simple_key_prefixes', 'mapping-prefixes'],
+    ['pA', 'simple_markdown_project_tasks', 'project-tasks'],
+    ['jb', 'simple_motion_bookmark', 'toggle-bookmark'],
+    ['jn', 'simple_motion_bookmark_next', 'next-bookmark'],
+    ['jp', 'simple_motion_bookmark_prev', 'previous-bookmark'],
+    ['jB', 'simple_motion_bookmarks', 'list-bookmarks'],
+    ['jL', 'simple_motion_bookmark_locations', 'bookmark-locations'],
     ['sb', 'simple_finder_buffers_grep', 'search-loaded-buffers'],
     ['fP', 'simple_start_projects', 'recent-projects'],
     ['fE', 'simple_start_sessions', 'browse-sessions'],
@@ -710,12 +743,14 @@ if get(C, 'plugins_ready', false)
     endif
     if empty(existing) || existing ==# rhs
       g:simplewhichkey_map[keys[0]][keys[1]] = label
+      add(labels, [keys, rhs, label])
     endif
   endfor
 
   # Plugin entries may load after the vimrc. Keep Visual selections intact
   # until the provider consumes them and leave personal mappings alone.
-  for [key, target] in items({vA: 'simplewhichkey-search', pt: 'simplemarkdown-toggle-task',
+  for [key, target] in items({cA: 'simpleedit-sort', cD: 'simpleedit-sort-desc',
+      cZ: 'simpleedit-unique', vA: 'simplewhichkey-search', pt: 'simplemarkdown-toggle-task',
       'c+': 'simplecomment-add', 'c-': 'simplecomment-remove',
       cW: 'simplepairs-surround-lines', cy: 'SimpleCopySnippet',
       xa: 'simplemulti-all', xs: 'simplemulti-search', cS: 'simplepairs-surround'})

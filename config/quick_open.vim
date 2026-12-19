@@ -10,6 +10,8 @@ const ROUTES = [
   ['@', '当前文件符号', 'simple_treesitter_pick', 'simpletreesitter#PickSymbol'],
   ['#', '工作区符号 · LSP', 'simple_workspace_symbols', 'simplecc#WorkspaceSymbolLive'],
   ['#', '项目符号', 'simple_finder_symbols', 'simplefinder#Symbols'],
+  [',', '最近编辑位置', 'simple_finder_changes', 'simplefinder#Changes'],
+  ['^', '项目代码待办', 'simple_todos', 'VimrcTodos'],
   ['+', '搜索 Git 改动文件', 'simple_git_grep_changed', 'simplegit#GrepChanged'],
   ['=', '项目问题与诊断', 'simple_problems', 'problems'],
   ['&', '快速修复列表', 'simple_finder_quickfix', 'simplefinder#QuickfixList'],
@@ -20,8 +22,11 @@ const ROUTES = [
   ['?', '快捷键', 'simple_key_search', 'simplewhichkey#Search'],
 ]
 
+const PREFIXES = join(mapnew(ROUTES, (_, route) => route[0]), '')
+const ROUTE_IDS = ['simple_quick_open'] + mapnew(ROUTES, (_, route) => route[2])
+
 def Choices(): list<list<string>>
-  var available = g:VimrcWorkbenchCapabilities(['simple_quick_open'] + mapnew(ROUTES, (_, route) => route[2]))
+  var available = g:VimrcWorkbenchCapabilities(ROUTE_IDS)
   var choices: list<list<string>> = []
   var lsp = false
   for route in ROUTES
@@ -140,6 +145,8 @@ def Dispatch(prefix: string, query: string)
       g:VimrcWorkbenchAction(route[2])
     elseif prefix ==# '&'
       call(route[3], [false, query])
+    elseif prefix ==# '^'
+      g:VimrcTodos(query)
     elseif prefix ==# ';'
       g:VimrcTaskFind(query)
     elseif index(['%', "'"], prefix) >= 0 && !get(g:, 'simplefinder_initial_query', 0)
@@ -195,7 +202,7 @@ def Select(menu: dict<any>, win: number, key: string): bool
     menu.line = true
     Preview(win, '')
     return true
-  elseif !enter && stridx(">@#!=+&;%'?", key) < 0
+  elseif !enter && stridx(PREFIXES, key) < 0
     prefix = ''
     query = key
   endif
@@ -216,7 +223,7 @@ def Open(query: string)
   endif
   if !empty(query)
     var prefix = strcharpart(query, 0, 1)
-    if stridx(":>@#!=+&;%'?", prefix) < 0
+    if stridx(PREFIXES, prefix) < 0
       Dispatch('', query)
     else
       Dispatch(prefix, trim(strpart(query, 1), ' ', 1))

@@ -118,7 +118,7 @@ for suite in editing workflow search replace_scan replace_edit replace \
     changes diskdiff selected_save git_status git_diff git_review merge_plan merge merge_keys \
     timeline_git timeline_undo timeline timeline_keys hunk_plan restore_git restore restore_keys \
     update plughelp reports native_ide workbench \
-    workbench_services suite_actions list_history refine_results result_actions palette quick_open problems diagnostic_actions peek_request peek_target peek tasks task_results \
+    workbench_services suite_actions list_history refine_results result_actions palette quick_open problems todos diagnostic_actions peek_request peek_target peek tasks task_results \
     save save_ack buffers batch_save remote_reopen; do
   mkdir -p "$tmp/$suite-home" "$tmp/$suite-state"
   if HOME="$tmp/$suite-home" \

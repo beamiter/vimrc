@@ -53,6 +53,22 @@ def g:VimrcRegisterStatuslineSegment(segment: dict<any>)
       \ || get(value, 'fn', '') !=# get(segment, 'fn', '')) + [segment]
 enddef
 
+# Projections can retain a normal filename while a remote read is pending.
+def g:VimrcProjectBuffer(buf: number): bool
+  return !getbufvar(buf, '&binary') && !getbufvar(buf, 'vimrc_large_file', 0)
+    && empty(getbufvar(buf, 'simpleremote_workspace_id', 0))
+    && empty(getbufvar(buf, 'simpleremote_path', ''))
+    && empty(getbufvar(buf, 'vimrc_remote', {}))
+    && empty(getbufvar(buf, 'vimrc_remote_read', {}))
+    && empty(getbufvar(buf, 'vimrc_remote_deferred', {}))
+enddef
+
+def g:VimrcLocalProjectSource(): bool
+  return g:VimrcLocalSource() && empty(get(g:, 'vimrc_remote_workspace', {}))
+    && get(g:, 'simpleremote_status', '') !~# '^connecting '
+    && g:VimrcProjectBuffer(bufnr())
+enddef
+
 def g:VimrcEditablePreview(): bool
   return g:VimrcLocalSource() && &modifiable && !&readonly && !&binary
     && !get(b:, 'vimrc_large_file', 0) && empty(get(b:, 'vimrc_remote', {}))

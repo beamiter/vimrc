@@ -105,6 +105,17 @@ class TerminalBridge(unittest.TestCase):
         result = fixture.capture(editor, "[getline(1, '$'), len(popup_list()), win_getid(), bufnr()]")
         self.assertEqual(result, [["original line!", "second line"], 0, initial["window"], initial["buffer"]])
         self.assertTrue(editor.gui_frame()["supported"])
+        # Search the unsaved source and land on the exact tag byte.
+        editor.keys(b"o// TODO(test): unsaved-marker\x1b")
+        editor.state_where(lambda state: state["mode"] == "n" and state["line"] == 2)
+        editor.screen.clear()
+        editor.keys(" sT")
+        fixture.assert_pty_text(editor, b"unsaved-marker")
+        editor.keys(b"\r")
+        editor.state_where(lambda state: state["line"] == 2 and state["column"] == 4)
+        result = fixture.capture(editor, "[getline(2), &modified, len(popup_list()), win_getid()]")
+        self.assertEqual(result, ["// TODO(test): unsaved-marker", 1, 0, initial["window"]])
+        self.assertTrue(editor.gui_frame()["supported"])
         print(f"{host + suffix} render protocol {protocol} OK", flush=True)
 
 
