@@ -511,7 +511,7 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     return cache.file && g:VimrcCanPeek()
   elseif scope ==# 'rename-preview'
     return cache.file && g:VimrcCanRenamePreview()
-  elseif scope =~# '^document-'
+  elseif stridx(scope, 'document-') == 0
     return cache.file && g:VimrcCanDocumentPreview(strpart(scope, strlen('document-')))
   elseif scope ==# 'git-grep'
     return cache.file && g:VimrcLocalSource(false) && !empty(get(get(roots, string(win_getid()), {}), 'git', ''))
@@ -522,22 +522,22 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
       || get(get(roots, string(win_getid()), {}), 'existing', '') ==# expand('%:p'))
   elseif scope ==# 'timeline' || scope ==# 'timeline-undo'
     return g:VimrcCanTimeline(scope ==# 'timeline-undo')
-  elseif scope =~# '^restore-'
+  elseif stridx(scope, 'restore-') == 0
     var kind = strpart(scope, strlen('restore-'))
     var entryRoot = get(roots, string(win_getid()), {})
     return !empty(get(entryRoot, 'existing', '')) && entryRoot.existing ==# expand('%:p')
       && (kind ==# 'disk' || !empty(get(entryRoot, 'git', ''))) && g:VimrcCanRestore(kind)
-  elseif scope =~# '^replace-'
+  elseif stridx(scope, 'replace-') == 0
     if !has_key(cache, 'replace')
       cache.replace = g:VimrcReplaceState()
     endif
     return cache.replace[strpart(scope, strlen('replace-'))]
-  elseif scope =~# '^changes-'
+  elseif stridx(scope, 'changes-') == 0
     if !has_key(cache, 'changes')
       cache.changes = g:VimrcChangesState()
     endif
     return cache.changes[strpart(scope, strlen('changes-'))]
-  elseif scope =~# '^task-'
+  elseif stridx(scope, 'task-') == 0
     if !has_key(cache, 'task')
       cache.task = g:VimrcTaskState()
     endif
@@ -677,7 +677,7 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
       && (type(disabled) != v:t_list || index(disabled, &filetype) < 0)
   elseif scope ==# 'last-search'
     return writable && !empty(@/)
-  elseif scope ==# 'selections' || scope =~# '^selection-'
+  elseif scope ==# 'selections' || stridx(scope, 'selection-') == 0
     if !has_key(cache, 'selections')
       cache.selections = Dictionary(Cached('simplemulti#Summary'))
     endif
@@ -915,6 +915,23 @@ def g:VimrcWorkbenchCapabilities(only: list<string> = []): list<string>
   return extend(bridge, local)
 enddef
 
+# Index the fixed set of possible shortcut targets, including commands
+# that only become available later. Do not run any availability probes here.
+def g:VimrcShortcutTargets(): dict<bool>
+  var targets: dict<bool> = {}
+  for entry in ACTIONS
+    targets['<Cmd>VimrcAction ' .. entry.id .. '<CR>'] = true
+    if entry.id !=# 'simple_terminal_send_line'
+      var suffix = trim(get(entry, 'bang', '') .. ' ' .. get(entry, 'argument', ''), ' ', 2) .. '<CR>'
+      targets['<Cmd>' .. entry.command .. suffix] = true
+      if has_key(entry, 'fallback')
+        targets['<Cmd>' .. entry.fallback .. suffix] = true
+      endif
+    endif
+  endfor
+  return targets
+enddef
+
 # Return presentation data only. Callers must dispatch via the ID, which is
 # resolved again against the private catalog and the current editing context.
 def g:VimrcWorkbenchActions(): list<dict<string>>
@@ -1054,7 +1071,7 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
         if !g:VimrcRenamePreview()
           return false
         endif
-      elseif entry.scope =~# '^document-'
+      elseif stridx(entry.scope, 'document-') == 0
         if !g:VimrcDocumentPreview(strpart(entry.scope, strlen('document-')))
           return false
         endif
@@ -1074,7 +1091,7 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
         if !g:VimrcTimeline(get(entry, 'argument', ''))
           return false
         endif
-      elseif entry.scope =~# '^restore-'
+      elseif stridx(entry.scope, 'restore-') == 0
         if !g:VimrcRestore(get(entry, 'argument', ''))
           return false
         endif

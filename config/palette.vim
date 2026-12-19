@@ -26,18 +26,24 @@ enddef
 # Resolve each active binding again, in particular the expression flag which
 # is invisible in a listing. Fall back to a full read on older builds.
 var mapping_stamp = ''
-var direct_keys: list<string> = []
+var targets: dict<bool> = {}
+var direct_keys: list<list<string>> = []
 
-def DirectKeys(wanted: dict<bool>): list<string>
+def DirectKeys(): list<list<string>>
   var stamp = ''
   if exists('*sha256') && empty(&verbosefile) && &verbose == 0
-    stamp = sha256(execute('silent nmap') .. string(keys(wanted)))
+    stamp = sha256(execute('silent nmap'))
   endif
   if empty(stamp) || stamp !=# mapping_stamp
-    var candidates: list<string> = []
+    if empty(targets)
+      targets = g:VimrcShortcutTargets()
+    endif
+    var candidates: list<list<string>> = []
     for m in maplist()
-      if has_key(wanted, m.rhs) && and(m.mode_bits, 1) && m.lhs !~? '^<\%(Plug\|SNR\)>'
-        add(candidates, m.lhs)
+      if has_key(targets, m.rhs) && and(m.mode_bits, 1) && m.lhs !~? '^<\%(Plug\|SNR\)>'
+        # The displayed spelling only depends on the key. Width depends on
+        # the live display options and is checked again when the menu opens.
+        add(candidates, [m.lhs, trim(substitute(m.lhs, '<Space>', 'Space ', 'g'))])
       endif
     endfor
     direct_keys = candidates
@@ -48,23 +54,15 @@ enddef
 
 # Read direct Normal mappings once per opening, including local overrides.
 # Never evaluate an expression or guess what an arbitrary <Plug> chain does.
-def Shortcuts(actions: list<dict<string>>): dict<string>
-  var wanted: dict<bool> = {}
-  for entry in actions
-    wanted['<Cmd>VimrcAction ' .. entry.id .. '<CR>'] = true
-    if entry.id !=# 'simple_terminal_send_line'
-      wanted['<Cmd>' .. trim(entry.command .. ' ' .. entry.argument) .. '<CR>'] = true
-    endif
-  endfor
+def Shortcuts(): dict<string>
   var hints: dict<string> = {}
-  for lhs in DirectKeys(wanted)
+  for [lhs, key] in DirectKeys()
     var m = maparg(lhs, 'n', false, true)
-    if empty(m) || m.expr || !has_key(wanted, m.rhs)
+    if empty(m) || m.expr || !has_key(targets, m.rhs)
       continue
     endif
-    var key = trim(substitute(lhs, '<Space>', 'Space ', 'g'))
-    if strdisplaywidth(key) <= 11
-        && (!has_key(hints, m.rhs) || strdisplaywidth(key) < strdisplaywidth(hints[m.rhs]))
+    var width = strdisplaywidth(key)
+    if width <= 11 && (!has_key(hints, m.rhs) || width < strdisplaywidth(hints[m.rhs]))
       hints[m.rhs] = key
     endif
   endfor
@@ -302,7 +300,7 @@ def g:VimrcOpenActions(query: string)
     g:VimrcWarn('当前没有可用的工作台动作')
     return
   endif
-  var hints = Shortcuts(actions)
+  var hints = Shortcuts()
   var menu = {
     catalog: mapnew(actions, (_, entry) => Presentation(entry, hints)),
     all: [], source: Source(), rows: [],

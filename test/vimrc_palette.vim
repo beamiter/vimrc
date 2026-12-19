@@ -234,6 +234,10 @@ assert_notmatch('^+', Lines()[0])
 feedkeys("\<Esc>", 'xt')
 unlet g:vimrc_action_favorites
 
+# Exercise the normal shortcut cache even when a test runner enables logging.
+var logging = [&verbose, &verbosefile]
+set verbose=0 verbosefile=
+
 # Replacing a mapping at the same key, or shadowing it with a local
 # expression whose RHS is identical, must not leave a stale hint.
 nnoremap <buffer> ; <Cmd>VimrcAction simple_files<CR>
@@ -249,6 +253,23 @@ VimrcActions simple_finder_lines
 assert_match(' ;$', Lines()[0])
 feedkeys("\<Esc>", 'xt')
 nunmap <buffer> ;
+
+# A command can appear after the map listing has already been indexed.
+# Local overrides and command availability are still resolved on every open.
+nnoremap <leader>fq <Cmd>SimpleFinderQuickfix<CR>
+VimrcActions simple_finder_quickfix
+assert_notmatch('Space fq', join(Lines()))
+feedkeys("\<Esc>", 'xt')
+setqflist([{text: 'visible'}])
+VimrcActions simple_finder_quickfix
+assert_match('SimpleFinderQuickfix.*Space fq', join(Lines()))
+feedkeys("\<Esc>", 'xt')
+setqflist([], 'f')
+VimrcActions simple_finder_quickfix
+assert_notmatch('Space fq', join(Lines()))
+feedkeys("\<Esc>", 'xt')
+nunmap <leader>fq
+[&verbose, &verbosefile] = logging
 
 # Hot reload closes just the workbench, preserving unrelated plugin popups.
 var other = popup_create('other', {})
