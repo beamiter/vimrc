@@ -80,6 +80,7 @@ vim-test:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_preview.vim
 	python3 tests/preview_special.py
 	vim -Nu NONE -n -i NONE -es -S tests/vim_pick.vim
+	vim -Nu NONE -n -i NONE -es -S tests/vim_refine.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_cache.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_invalidation.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_tree_paths_changed.vim

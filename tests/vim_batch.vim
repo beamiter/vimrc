@@ -166,6 +166,63 @@ try
   call feedkeys("\<Esc>", 'xt')
   call assert_equal([], s:Positions())
   call assert_equal(s:prior, getqflist())
+
+  " Export real spans from an unsaved buffer, including a match outside
+  " the display excerpt. Refilter and then import into SimpleMulti.
+  SimpleFinderGrepBuffers! tmp
+  call feedkeys("\<Tab>\<Tab>\<C-q>", 'xt')
+  cclose
+  let s:qf = deepcopy(getqflist())
+  call assert_equal({'vimrc_grep': v:true, 'line': '中😀tmp tmp', 'matches': [[7,10],[11,14]]},
+        \ s:qf[0].user_data)
+  call assert_equal([1, 8, 11], [s:qf[0].end_lnum, s:qf[0].col, s:qf[0].end_col])
+  call assert_equal(s:wide .. 'tmp', s:qf[1].user_data.line)
+  call assert_equal(s:wide .. 'tmp', s:qf[1].text)
+  SimpleFinderQuickfix
+  call feedkeys("\<C-a>\<C-j>\<C-d>\<C-l>", 'xt')
+  lclose
+  call assert_equal([s:qf[0]], getloclist(0))
+  call assert_equal(s:qf, getqflist())
+  if s:real
+    SimpleMultiFromQuickfix!
+    call assert_equal([[1, 8, 3], [1, 12, 3]], s:Positions())
+    SimpleMultiClear
+    SimpleMultiFromQuickfix
+    call assert_equal([[1, 8, 3], [1, 12, 3], [2, strlen(s:wide) + 1, 3]], s:Positions())
+    SimpleMultiClear
+    call setline(1, 'changed tmp tmp')
+    call assert_false(simplemulti#FromQuickfix())
+    call assert_equal([], s:Positions())
+  endif
+
+  " Rows with incomplete spans remain navigable but never look selectable.
+  SimpleFinderGrepBuffers 漢
+  call feedkeys("\<C-q>", 'xt')
+  cclose
+  call assert_false(has_key(getqflist()[0], 'user_data'))
+  call assert_equal(0, getqflist()[0].end_col)
+
+  " A capped daemon result needs explicit marks for exact ranges.
+  edit a.txt
+  call s:Search()
+  call feedkeys("\<C-q>", 'xt')
+  cclose
+  call assert_false(has_key(getqflist()[0], 'user_data'))
+  call s:Search()
+  call feedkeys("\<Tab>\<C-q>", 'xt')
+  cclose
+  call assert_equal({'vimrc_grep': v:true, 'line': s:lines[0], 'matches': [[7,10],[11,14]]},
+        \ getqflist()[0].user_data)
+  let g:simplefinder_max_results = 100
+  call s:Search()
+  call feedkeys("\<C-l>", 'xt')
+  lclose
+  call assert_equal(3, len(getloclist(0)))
+  if s:real
+    SimpleMultiFromQuickfix!
+    call assert_equal([[1, 8, 3], [1, 12, 3], [3, 1, 3]], s:Positions())
+    SimpleMultiClear
+  endif
 catch
   call assert_report(v:throwpoint .. ' ' .. v:exception)
 finally

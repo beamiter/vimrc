@@ -53,6 +53,8 @@ var s_no_ignore: bool = false
 var s_marked: dict<bool> = {}       # stable item identity -> marked
 var s_marked_items: dict<dict<any>> = {} # complete snapshots, including hidden marks
 var s_mark_order: list<string> = [] # first-mark order, independent of result sorting
+var s_omitted: dict<bool> = {}      # quickfix/location picker only, keyed by original row
+var s_omit_history: list<dict<any>> = []
 var s_preview_on: bool = false
 var s_preview_winid: number = 0
 var s_has_session: bool = false     # a search was opened before (for Resume)
@@ -1439,6 +1441,8 @@ def PanelOpen(mode: string, initial_query: string = '', keep_options: bool = fal
   s_marked = {}
   s_marked_items = {}
   s_mark_order = []
+  s_omitted = {}
+  s_omit_history = []
   s_has_session = true
   if !keep_options
     s_regex = ConfigFlag('regex', false)
@@ -1560,6 +1564,8 @@ def PanelClose()
   s_marked = {}
   s_marked_items = {}
   s_mark_order = []
+  s_omitted = {}
+  s_omit_history = []
 enddef
 
 def ItemIdentityBase(item: dict<any>): string
@@ -1634,9 +1640,9 @@ def PanelRender()
     return
   endif
   # Item identities exist only to keep multi-select marks attached to their
-  # rows; with nothing marked the serialization pass buys nothing, and the
-  # first ToggleMark assigns identities on demand.
-  if !empty(s_mark_order)
+  # rows. Pick() already gave list rows IDs, including duplicates. Don't
+  # rescan thousands of them every time a mark or the cursor changes.
+  if s_mode !=# 'list' && !empty(s_mark_order)
     AssignItemIdentities(s_items)
   endif
 
@@ -1686,7 +1692,17 @@ def PanelRender()
   if !empty(s_mark_order)
     count_str = string(len(s_mark_order)) .. ' marked · ' .. count_str
   endif
+  if !empty(s_omitted)
+    count_str = string(len(s_omitted)) .. ' hidden · ' .. count_str
+  endif
   var title_line = ' ' .. title
+  if s_mode ==# 'list' && has_key(s_list_hooks, '_result_source')
+    # A long search title must not push the selection state off screen.
+    if strdisplaywidth(count_str) + 7 > width
+      count_str = printf('%d  *%d  -%d', len(s_items), len(s_mark_order), len(s_omitted))
+    endif
+    title_line = TruncDisplay(title_line, width - strdisplaywidth(count_str) - 1)
+  endif
   var pad = width - strdisplaywidth(title_line) - strdisplaywidth(count_str)
   if pad < 1
     pad = 1
@@ -1784,6 +1800,8 @@ def PanelRender()
     help = ' ! ' .. s_error
   elseif s_notice !=# ''
     help = ' ! ' .. s_notice
+  elseif s_mode ==# 'list' && has_key(s_list_hooks, '_result_source') && width < 50
+    help = ' Tab ^A ^D ^R ^Q ^L'
   elseif s_mode ==# 'list' && has_key(s_list_hooks, 'hint')
     help = ' ' .. s_list_hooks.hint
   elseif s_mode ==# 'list' && has_key(s_list_hooks, 'Accept')
@@ -2691,7 +2709,9 @@ def PanelHandleKey(winid: number, key: string): bool
   var export_all = empty(s_mark_order) && (k ==# "\<C-q>" || k ==# "\<C-l>")
   var batch = k ==# "\<C-b>" && (s_mode ==# 'grep' || s_mode ==# 'igrep'
       || (s_mode ==# 'list' && !empty(s_list_all) && has_key(s_list_all[0], '_simplefinder_live_bytes')))
-  if open !=# '' || export_all || batch || k ==# "\<Tab>" || k ==# "\<S-Tab>"
+  var refine = s_mode ==# 'list' && has_key(s_list_hooks, '_result_source')
+      && index(["\<C-a>", "\<C-d>", "\<C-r>"], k) >= 0
+  if open !=# '' || export_all || batch || refine || k ==# "\<Tab>" || k ==# "\<S-Tab>"
       || (k ==# "\<C-d>" && s_mode ==# 'buffers')
     # A fast Enter can arrive before debounce, or while the old rows are
     # still visible. A partial batch is actionable only for its own request.
@@ -2710,6 +2730,12 @@ def PanelHandleKey(winid: number, key: string): bool
   endif
   if open !=# ''
     AcceptItem(open)
+    return true
+  endif
+  if refine
+    if CurrentResultSource()
+      RefineResults(k)
+    endif
     return true
   endif
 
@@ -4055,7 +4081,9 @@ def ToggleMark(idx: number)
   if idx < 0 || idx >= len(s_items)
     return
   endif
-  AssignItemIdentities(s_items)
+  if s_mode !=# 'list'
+    AssignItemIdentities(s_items)
+  endif
   var item = s_items[idx]
   var key = ItemIdentity(item)
   if key ==# ''
@@ -4072,6 +4100,64 @@ def ToggleMark(idx: number)
     s_marked_items[key] = deepcopy(Located(item))
     add(s_mark_order, key)
   endif
+enddef
+
+# Pick gives each list row a unique key before filtering. Even duplicates
+# can be omitted independently without touching the source list or history.
+def RefineResults(key: string)
+  if key ==# "\<C-r>"
+    if !empty(s_omit_history)
+      var saved = remove(s_omit_history, -1)
+      remove(s_omitted, saved.id)
+      if saved.position >= 0
+        s_marked[saved.id] = true
+        s_marked_items[saved.id] = saved.item
+        insert(s_mark_order, saved.id, min([len(s_mark_order), saved.position]))
+      endif
+      FilterList(saved.id)
+    endif
+    return
+  endif
+  if empty(s_items)
+    return
+  endif
+  if key ==# "\<C-d>"
+    var id = ItemIdentity(s_items[s_cursor_idx])
+    var pos = index(s_mark_order, id)
+    add(s_omit_history, {id: id, position: pos, item: get(s_marked_items, id, {})})
+    if pos >= 0
+      remove(s_mark_order, pos)
+      remove(s_marked, id)
+      remove(s_marked_items, id)
+    endif
+    s_omitted[id] = true
+    remove(s_items, s_cursor_idx)
+    s_total = len(s_items)
+    s_cursor_idx = max([0, min([s_cursor_idx, s_total - 1])])
+    s_preview_scroll = 0
+  else
+    # Toggle the entire filtered set in linear time. Preserve marks hidden
+    # by other queries and the original order of already marked rows.
+    var added = false
+    for item in s_items
+      var id = ItemIdentity(item)
+      if !has_key(s_marked, id)
+        s_marked[id] = true
+        s_marked_items[id] = item
+        add(s_mark_order, id)
+        added = true
+      endif
+    endfor
+    if !added
+      for item in s_items
+        var id = ItemIdentity(item)
+        remove(s_marked, id)
+        remove(s_marked_items, id)
+      endfor
+      filter(s_mark_order, (_, id) => has_key(s_marked, id))
+    endif
+  endif
+  PanelRender()
 enddef
 
 # Resolve an item's path against the project root when relative.
@@ -4178,6 +4264,44 @@ def CurrentResultSource(): bool
   return false
 enddef
 
+# Keep one row per matching line. SimpleMulti understands the same zero-based
+# byte spans as VimrcGrep and rechecks the complete line before selecting it.
+# Rows with an incomplete search or ranges stay usable for navigation only.
+def AddGrepRanges(entry: dict<any>, item: dict<any>)
+  var spans: any = get(item, 'spans', [])
+  if type(spans) != v:t_list || empty(spans) || len(spans) > 64
+      || (empty(s_mark_order) && (s_capped || !s_total_exact))
+    return
+  endif
+  var bytes = get(item, '_simplefinder_live_bytes', strlen(entry.text))
+  if bytes > 4096
+    return
+  endif
+  # Live buffer results carry an excerpt, sometimes with a leading ellipsis.
+  # PickLocationValid already checked the buffer and changedtick.
+  var text = has_key(item, '_simplefinder_live_bytes')
+    ? get(getbufline(item.bufnr, item.lnum), 0, '') : entry.text
+  if strlen(text) != bytes
+    return
+  endif
+  var matches: list<list<number>> = []
+  var previous = 1
+  for span in spans
+    if type(span) != v:t_list || len(span) != 2
+        || type(span[0]) != v:t_number || type(span[1]) != v:t_number
+        || span[0] < previous || span[0] >= span[1] || span[1] > bytes + 1
+        || (empty(matches) && span[0] != entry.col)
+      return
+    endif
+    add(matches, [span[0] - 1, span[1] - 1])
+    previous = span[1]
+  endfor
+  entry.text = text
+  entry.end_lnum = entry.lnum
+  entry.end_col = matches[0][1] + 1
+  entry.user_data = {vimrc_grep: true, line: text, matches: matches}
+enddef
+
 # Send marked items (or all items when none are marked) to quickfix, or to the
 # location list owned by the exact window+buffer that launched the panel.
 def SendToList(location: bool)
@@ -4240,7 +4364,9 @@ def SendToList(location: bool)
       entry.lnum = item.lnum
       entry.col = max([1, get(item, 'col', 1)])
       entry.text = get(item, 'text', '')
-      if s_mode ==# 'list'
+      if s_mode ==# 'grep' || s_mode ==# 'igrep' || has_key(item, '_simplefinder_live_bytes')
+        AddGrepRanges(entry, item)
+      elseif s_mode ==# 'list'
         for field in ['type', 'nr', 'module', 'end_lnum', 'end_col', 'user_data']
           if has_key(item, field)
             entry[field] = field ==# 'user_data' ? deepcopy(item[field]) : item[field]
@@ -5300,8 +5426,11 @@ export def Pick(spec: dict<any>)
   FilterList()
 enddef
 
-def FilterList()
+def FilterList(restore: string = '')
   s_items = s_query ==# '' ? copy(s_list_all) : FuzzyFilterLocal(s_list_all, s_query, s_list_key)
+  if !empty(s_omitted)
+    filter(s_items, (_, item) => !has_key(s_omitted, ItemIdentity(item)))
+  endif
   # Keep Vim's scores and highlighted character offsets within both groups.
   # An exact action name wins even if a shorter binding or description
   # happens to contain that name earlier in its search field.
@@ -5321,6 +5450,15 @@ def FilterList()
   s_total = len(s_items)
   s_cursor_idx = 0
   s_scroll_off = 0
+  if restore !=# ''
+    s_preview_scroll = 0
+    for i in range(len(s_items))
+      if ItemIdentity(s_items[i]) ==# restore
+        s_cursor_idx = i
+        break
+      endif
+    endfor
+  endif
   PanelRender()
 enddef
 
@@ -5559,7 +5697,7 @@ export def QuickfixList(location: bool = false, query: string = '')
     _result_source: {owner: location ? win : 0, buf: winbufnr(win),
       context: get(what, 'context', ''),
       state: {id: get(what, 'id', 0), changedtick: get(what, 'changedtick', 0)}},
-    hint: 'Tab mark · Ctrl-Q quickfix · Ctrl-L source location list',
+    hint: 'Tab mark  ^A all  ^D hide  ^R undo  ^Q qf  ^L loc',
   })
 enddef
 

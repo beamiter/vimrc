@@ -198,6 +198,14 @@ daemon with ./install.sh to enable this ranking.
 :SimpleFinderLoclist [query]
         The same for the current window's location list.
 
+        Refine either list without changing the original or its history.
+        CTRL-A marks all rows matching the current query. If all are
+        marked, it unmarks those rows. Marks outside the filter survive.
+        CTRL-D hides the focused row and removes its mark. The row stays
+        hidden across queries. CTRL-R restores the last hidden row and its
+        mark, if any. Repeat to undo more exclusions. Closing the panel or
+        resuming it clears these exclusions and marks.
+
         CTRL-Q and CTRL-L export filtered or marked entries with their original
         severity, range, module, text and user_data. Exports append after the
         newest list, even from |:colder| or |:lolder|. A successful export
@@ -405,6 +413,17 @@ bytes, more than 64 matches per line, empty matches and missing spans
 cancel the whole selection. Rebuild the local daemon with ./install.sh
 and restart Vim after upgrading. Virtual remote buffers require rg JSON
 output. Basic navigation also works with older backends.
+
+Grep, IGrep and GrepBuffers exports include every complete match on a
+line in user_data.matches, as zero-based byte pairs with an exclusive end.
+Complete disk results require a backend with spans and at most 512 bytes
+per line. For live buffers the export uses the full line up to 4096 bytes.
+Empty matches, over 64 hits per line and incomplete ranges permit jumps
+only. For capped searches, explicitly mark the desired rows before export.
+Use :SimpleFinderQuickfix or :SimpleFinderLoclist to narrow the list further.
+If SimpleMulti is installed, return to the source and run
+:SimpleMultiFromQuickfix for quickfix or :SimpleMultiFromQuickfix! for
+locations. The import checks the current buffer text before selecting.
 
 Marks use stable result identities, not screen indices. Query refinement,
 option changes, and asynchronous result reordering therefore cannot move a

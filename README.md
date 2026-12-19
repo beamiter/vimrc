@@ -121,12 +121,27 @@ xmap <leader>fg <Plug>(simplefinder-grep-visual)
 | `<C-y>{reg}` | 把寄存器粘到光标处(多行寄存器按空格拼接) |
 | `<C-f>` | 在命令行上编辑查询(带上所有输入法) |
 | `<C-Up>` / `<C-Down>` | 按来源回溯 / 前进查询历史 |
-| `<C-r>` | 在全文搜索中切换纯文本/正则 |
-| `<C-a>` | 循环大小写模式:smart `[sC]` → 忽略 `[aa]` → 敏感 `[Aa]` |
+| `<C-r>` | 全文搜索中切换纯文本/正则，结果列表筛选中恢复上次排除的条目 |
+| `<C-a>` | 全文搜索中循环大小写模式，结果列表筛选中切换当前筛选结果的全选状态 |
 | `<C-o>` | 切换隐藏文件 |
 | `<C-g>` | 切换是否遵循忽略文件 |
-| `<C-d>` | 缓冲区模式:关闭选中 buffer |
+| `<C-d>` | 缓冲区模式中关闭选中 buffer，结果列表筛选中排除当前条目 |
 | `<Esc>` | 关闭面板 |
+
+### 从搜索到批量修改
+
+1. 用 `:SimpleFinderIGrep TODO` 查项目，或用 `:SimpleFinderGrepBuffers! TODO` 查未保存的文本。按 Ctrl-Q 导出到 quickfix。
+2. 回到源文件，执行 `:SimpleFinderQuickfix`。输入文件名筛选，按 Ctrl-A 标记全部匹配项。清空查询后可继续标记其他文件。按 Ctrl-D 排除当前行，Ctrl-R 逐次恢复。
+3. 按 Ctrl-L 将标记项导出到当前窗口的位置列表。回到源码，执行 `:SimpleMultiFromQuickfix!` 选中本文件的匹配，核对后再替换。要直接导入 quickfix，去掉末尾的 `!`。
+
+`:SimpleFinderLoclist` 支持相同的筛选操作。排除条目不会改动原列表。切换查询后，
+排除状态继续生效，已标记的其他结果也会保留。关闭或恢复面板时清空这两种状态。
+未标记时导出当前筛选中未排除的所有结果。源列表变化后，请重新打开面板。
+
+每个匹配行只占一个条目，精确范围保存在 `user_data.matches` 中。磁盘搜索单行上限
+512 字节，缓冲区搜索导出的完整行上限 4096 字节，每行最多 64 处非空匹配。
+超限或缺少完整范围时仍可跳转。搜索结果达到上限时，请先用 Tab 标记需要导出的行。
+SimpleMulti 导入时会再次核对当前行文本。
 
 Location-list export captures both the launching window ID and buffer. If
 that split is closed, reused, or separated from the panel into another tab,
