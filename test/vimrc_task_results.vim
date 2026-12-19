@@ -134,8 +134,33 @@ assert_false(&modifiable)
 assert_match('Task #' .. FIRST .. ' diagnostics', getline(1))
 const LOG = win_getid()
 const ARCHIVE = bufnr()
+assert_match('本地文件', execute('VimrcTaskRerun ' .. FIRST))
+assert_equal([], getcompletion('VimrcTaskRerun ', 'cmdline'))
 win_gotoid(ORIGIN)
 Run('quiet')
+const QUIET = g:VimrcTaskState().id
+assert_equal([string(QUIET), string(SECOND), string(FIRST)],
+  getcompletion('VimrcTaskRerun ', 'cmdline'))
+assert_equal([string(FIRST)], getcompletion('VimrcTaskRerun ' .. FIRST, 'cmdline'))
+for malformed in ['0', '0' .. FIRST, '-' .. FIRST, string(FIRST) .. 'x', '9999']
+  assert_match('没有可重跑', execute('VimrcTaskRerun ' .. malformed))
+  assert_equal(QUIET, g:VimrcTaskState().id)
+endfor
+execute 'VimrcTaskRerun ' .. FIRST
+for attempt in range(500)
+  if !g:VimrcTaskState().running
+    break
+  endif
+  sleep 10m
+endfor
+assert_equal('done', g:VimrcTaskState().phase)
+assert_equal('diagnostics', g:VimrcTaskState().name)
+assert_true(g:VimrcTaskState().id > QUIET)
+assert_equal(ORIGIN, win_getid())
+assert_equal(POS, getpos('.'))
+assert_equal(ROWS, getloclist(0))
+assert_equal(ROWS, getqflist())
+assert_false(exists('g:injected'))
 assert_match('Task #' .. FIRST, getbufline(ARCHIVE, 1)[0])
 win_gotoid(LOG)
 normal Q
@@ -167,8 +192,21 @@ assert_equal(EXTERNAL, expand('%:p'))
 execute 'edit ' .. fnameescape(MAIN)
 g:simpleremote_workspace = {kind: 'ssh', root: '/workspace'}
 assert_false(g:VimrcTaskResults(false, string(FIRST)))
+assert_match('本地文件', execute('VimrcTaskRerun ' .. FIRST))
+assert_false(g:VimrcRerunFailedTask())
 unlet g:simpleremote_workspace
+g:vimrc_remote_workspace = {kind: 'ssh', root: ROOT}
+assert_match('本地文件', execute('VimrcTaskRerun ' .. FIRST))
+assert_equal([], getcompletion('VimrcTaskRerun ', 'cmdline'))
+unlet g:vimrc_remote_workspace
 assert_true(g:VimrcTaskState().has_history)
+# Equal text after joining with spaces does not mean equal argument lists.
+g:vimrc_tasks[ROOT].split = ['printf', '%s', 'A B', 'C']
+const SPLIT_ID = Run('split')
+g:vimrc_tasks[ROOT].split = ['printf', '%s', 'A', 'B C']
+assert_false(g:VimrcTaskState().can_rerun)
+assert_match('没有可重跑', execute('VimrcTaskRerun ' .. SPLIT_ID))
+assert_equal(SPLIT_ID, g:VimrcTaskState().id)
 # A loaded buffer reached via a symlink takes precedence over disk text.
 const LINK = ROOT .. '/alias.ts'
 const REAL = ROOT .. '/target.ts'
@@ -190,6 +228,8 @@ for i in range(8)
 endfor
 assert_equal(8, len(getcompletion('VimrcTaskLog ', 'cmdline')))
 assert_false(g:VimrcTaskResults(true, string(FIRST)), 'evicted IDs cannot alias new tasks')
+assert_match('没有可重跑', execute('VimrcTaskRerun ' .. FIRST))
+assert_equal(8, len(getcompletion('VimrcTaskRerun ', 'cmdline')))
 assert_equal(['first', 'second'], readfile(MAIN))
 delete(DIR, 'rf')
 if !empty(v:errors)

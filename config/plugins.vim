@@ -110,6 +110,9 @@ Default('simpleminimap_ignore_filetypes', [
 ])
 
 # SimpleTreeSitter 同时负责语义高亮、彩虹括号，并用 Vim 自带 matchit 做块匹配。
+if (g:VimrcNativeIde() || !empty(g:VimrcTerminalHost())) && get(g:, 'simpleline_show_breadcrumb', 1)
+  Default('simpletreesitter_breadcrumb', 1)
+endif
 Default('simpletreesitter_rainbow_brackets', 1)
 Default('simpletreesitter_match_words', 1)
 Default('simpletreesitter_outline_width', 40)

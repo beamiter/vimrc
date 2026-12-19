@@ -24,6 +24,12 @@ def Check(state: dict<any>)
   if Source() !=# state.source || !g:VimrcEditablePreview() || g:VimrcProjectRoot('', true) !=# state.root
     throw '文件、窗口或编辑选项已变化，请重新预览'
   endif
+  # A language server may replace its diagnostics without changing text.
+  # Revalidate after the tool reply, before drawing and again on accept.
+  if !empty(get(state, 'diagnostic', {})) && (!exists('*simplecc#DiagnosticCurrent')
+      || !call('simplecc#DiagnosticCurrent', [state.diagnostic, bufnr()]))
+    throw '诊断已变化，请重新选择问题'
+  endif
 enddef
 
 def StopTimer()
@@ -216,7 +222,7 @@ def Back(escape: bool)
     g:VimrcCloseDiskDiff()
   elseif escape && panel.armed && panel.kind !=# 'merge'
     Confirm(false)
-  elseif panel.kind ==# 'fix'
+  elseif panel.kind ==# 'fix' && empty(panel.diagnostic)
     panel.pair = 0
     panel.files = []
     panel.armed = false
@@ -453,6 +459,27 @@ def Popup()
   setwinvar(panel.id, 'vimrc_document', true)
 enddef
 
+# A focused diagnostic must never silently resolve to a neighbouring fix.
+# Ruff/ShellCheck report Unicode scalar columns, SimpleCC reports bytes.
+def MatchingFix(items: list<any>): dict<any>
+  var issue = panel.diagnostic
+  var code = toupper(issue.code)
+  var name = tolower(issue.source)
+  if panel.tool ==# 'shellcheck' && code =~# '^\d\+$'
+    code = 'SC' .. code
+  endif
+  if name !=# panel.tool || empty(code)
+    throw '诊断来源或规则不匹配，可用 :VimrcFixPreview 查看文件建议'
+  endif
+  var text = getline(issue.line)
+  var exact = filter(copy(items), (_, fix) => fix.lnum == issue.line && fix.code ==# code
+    && byteidxcomp(text, fix.col - 1) + 1 == issue.column)
+  if len(exact) != 1
+    throw '没有唯一对应的安全修复，可用 :VimrcFixPreview 查看文件建议'
+  endif
+  return exact[0]
+enddef
+
 def Receive(id: number, result: dict<any>)
   if get(panel, 'id', 0) != id || panel.stage !=# 'waiting'
     return
@@ -464,6 +491,11 @@ def Receive(id: number, result: dict<any>)
       throw panel.title .. '失败  ' .. result.error
     elseif panel.kind !=# 'fix'
       Plan(result.edits)
+      return
+    elseif !empty(panel.diagnostic)
+      var issue = MatchingFix(result.items)
+      panel.title ..= ' ' .. issue.code
+      Plan(issue.edits)
       return
     elseif empty(result.items)
       var tool = panel.tool
@@ -501,7 +533,8 @@ def Expire(timer: number)
   endif
 enddef
 
-def g:VimrcDocumentPreview(kind: string, first: number = 0, last: number = 0): bool
+def g:VimrcDocumentPreview(kind: string, first: number = 0, last: number = 0,
+    diagnostic: dict<any> = {}): bool
   if !g:VimrcCanDocumentPreview(kind)
     g:VimrcWarn(kind ==# 'fix' ? '请关闭已有预览，并确认 Python 有 Ruff 或 Shell 有 ShellCheck'
       : '请关闭已有预览，在 SimpleCC 已就绪的本地可编辑源码中操作')
@@ -517,7 +550,7 @@ def g:VimrcDocumentPreview(kind: string, first: number = 0, last: number = 0): b
   endif
   g:VimrcClosePeek()
   panel = {source: Source(), root: root, line: line('.'), column: charidx(getline('.'), col('.') - 1, true) + 1,
-    stage: 'waiting', kind: kind,
+    stage: 'waiting', kind: kind, diagnostic: deepcopy(diagnostic),
     title: TITLES[kind], tool: g:VimrcFixTool(), id: 0, pair: 0, timer: -1, armed: false}
   try
     Popup()

@@ -586,6 +586,8 @@ ID。还可键入命令首字母，如 =sff= 查文件、=sfl= 查行、=sgs= �
 | =@main= | 用 SimpleTreeSitter 搜索当前文档符号 |
 | =#Parser= | 语言服务声明支持时使用 SimpleCC 实时工作区符号，否则使用 SimpleFinder 项目符号 |
 | =!TODO= | 在当前项目中实时搜索文本 |
+| =+TODO= | 在本地 Git 改动文件中搜索，包含未保存的缓冲区内容 |
+| ~=@ruff #F401~ | 查看 Ruff 发布的 F401 诊断，也可在问题面板中输入 =%= 限定当前文件 |
 | =%test= / ='readme= | 筛选打开的缓冲区或最近访问的文件 |
 
 也可直接执行 =:VimrcGo #Parser=、=:VimrcGo !TODO= 或 =:VimrcGo :42:8=。
@@ -607,6 +609,11 @@ Vimrc 优先返回该表中可用的动作，保留本地完整清单。交互�
 诊断、文件名与光标位置。可在 =~/.vimrc.before= 通过 =g:simpleline_sections_compact=
 自定义，或将它设为 ={}= 使用全宽布局。已有的全局布局保持优先。
 
+窗口够宽时，SimpleLine 在文件名后显示当前符号的层级路径。两个分屏即使打开
+同一文件，也会按各自的光标位置显示。渲染仅读取 SimpleTreeSitter 缓存。
+在 =~/.vimrc.before= 里设置 =g:simpleline_show_breadcrumb= 为 0 可关闭，
+或设置 =g:simpleline_breadcrumb_width= 调整最大宽度，默认 36 列。
+
 *** 多选和跨终端协作
 
 - =3Ctrl-N= 一次增加多处匹配。=Space xU= 撤销最近一次选区操作，最多记录 32 次。
@@ -619,8 +626,8 @@ Vimrc 优先返回该表中可用的动作，保留本地完整清单。交互�
   串行更新同一目录。SimpleRemote 在最终快照校验与文件替换时使用远端 =flock=；
   远端缺少该命令时沿用快照校验。遇到冲突可用 =:SimpleRemoteCompare= 对照。
   旧版代理或其他写入程序不受此锁约束。
-- 更新时需重新构建 SimpleCC、SimpleFinder 和 SimplePlug 后端。使用 Git 安装
-  的用户可在三个插件目录中分别执行 =./install.sh=，重启 Vim 并重新连接远端。
+- 从 v7 更新需重新构建 SimpleCC、SimpleGit 后端。从更早版本更新时还需
+  重新构建 SimpleFinder 和 SimplePlug。使用 Git 安装的用户可在相应插件目录分别执行 =./install.sh=，重启 Vim 并重新连接远端。
   通过 =:VimrcHealth!= 核实依赖。
 
 ** 四端原生命令面板与 simple*
@@ -1020,6 +1027,8 @@ Leader 为 =Space=，LocalLeader 为 =,=。
 | =<leader>fg= / =st= | 实时全文搜索 |
 | =<leader>fw= / =sw= | 搜索光标词或可视选择 |
 | =<leader>sq= / =sx= | 原生异步项目搜索 / 停止搜索 |
+| =<leader>sG= | 仅搜索 Git 改动文件，优先使用未保存的文本 |
+| =<leader>xg= / =xG= | 从 quickfix / 当前窗口的位置列表中多选本文件的匹配 |
 | =<leader>sr= / =sR= | 预览项目替换 / 用光标下的词查找并替换 |
 | 可视模式 =<leader>sr= | 使用单行选区作为查找词，保留寄存器 |
 | =<leader>sp= / =su= | 从源码返回替换预览 / 撤回最近一次批量编辑 |
@@ -1031,6 +1040,23 @@ Leader 为 =Space=，LocalLeader 为 =,=。
 也可以传入目录，如 =:VimrcRoot ~/src/project=。未命名 buffer 使用当前目录，
 新文件的父目录尚未创建时继续向上查找；Git worktree 的 =.git= 文件也能识别。
 =:QFToggle= / =:LLToggle= 默认保留编辑窗口焦点，加 =!= 则进入结果列表。
+
+*** 从搜索结果批量编辑
+
+在本地 Git 仓库按 =Space sG= 输入 Vim 正则，或直接执行
+=:SimpleGitGrepChanged! TODO= 搜索字面文本。已暂存、未暂存、未跟踪的文件都
+在搜索范围内，已跟踪的文件即使只在编辑区里修改过，也优先读取未保存内容。
+跳过忽略项、删除项、二进制和符号链接。需要新版 SimpleGit 后端。
+要查整个项目的磁盘文件，可用下节的 =:VimrcGrep=。
+
+回到想修改的源文件，按 =Space xg= 把 quickfix 中属于当前文件的命中转为多选。
+按 =Space xG= 从当前窗口的位置列表导入。可用 =:SimpleMultiReplace= 统一替换，
+或用 =:SimpleMultiTransform upper= 转大写。=Space xU= 撤回选区变化，=u= 撤回正文编辑。
+
+=:VimrcGrep= 和 =:SimpleGitGrepChanged= 虽然每个命中行只显示一条结果，
+仍会保留同一行内所有匹配范围。超过 4096 字节或 256 个匹配的行只可导航。
+原生 =:vimgrep /pattern/gj=、=:lvimgrep /pattern/gj= 的精确单行结果也可导入。
+当前文件的任一范围不完整、已截断、重叠、跨行或原文已变时，整次导入会保留原选区。
 
 *** 原生异步搜索
 
@@ -1350,7 +1376,9 @@ SimpleCC 正在运行。列表先定位到最靠近光标的建议，下方显�
 在代码文件中按 =Space lD=，输入文件名、路径片段或诊断内容。比如输入
 =api 类型=，用上下键查看各处源码，按 =Ctrl-A= 跳到选中的位置并请求代码操作。
 修复后用 =Ctrl-O= 回到之前的编辑位置。=Space lE= 直接查看错误，也可以用
-=:VimrcProblems warning= 单看警告。
+=:VimrcProblems warning= 单看警告。也可用 ~:VimrcGo =@ruff #F401~ 直接预填筛选条件。
+=@来源= 匹配来源名称的一部分，=#错误码= 精确匹配规则，单独的 =%= 只看当前缓冲区。
+筛选不区分大小写，可用空格连接多个条件。
 
 | 面板键位 | 功能 |
 |-
@@ -1359,7 +1387,10 @@ SimpleCC 正在运行。列表先定位到最靠近光标的建议，下方显�
 | =Ctrl-U= / =Ctrl-R= | 清空搜索并显示所有级别 / 立即重读缓存 |
 | =Enter= / =Ctrl-V= | 跳到诊断并展开折叠 / 在竖分屏中打开 |
 | =Ctrl-A= | 跳转，再按目标文件的可写状态和工作台设置请求 SimpleCC 代码操作 |
-| =Ctrl-X= | 跳到本地 Python 或 Shell 诊断位置，重新检查当前文件并预览附近的快速修复 |
+| =Ctrl-X= | 预览所选 Ruff 或 ShellCheck 诊断唯一对应的安全修复 |
+| =Ctrl-Y= | 复制诊断、位置和对应的未保存源码行，保持面板与原窗口 |
+| =Ctrl-Q= / =Ctrl-L= | 将筛选后的诊断追加到 quickfix / 当前窗口的位置列表历史 |
+| =PageUp= / =PageDown=、=Home= / =End= | 翻页、跳到第一条或最后一条 |
 | =Esc= | 取消并保留原视图 |
 
 面板只读取当前项目目录下已加载、列入缓冲区列表且未受大文件保护的文件。
@@ -1367,7 +1398,17 @@ SimpleCC 正在运行。列表先定位到最靠近光标的建议，下方显�
 SimpleCC 已发布的快照，每个文件最多 256 条，面板合计最多 1024 条，
 标题的 =+= 表示结果可能被截断。空面板也可能表示语言服务器尚未发布诊断。
 面板按发布事件合并刷新，跳转前再次核对目标文件和诊断。不会启动全项目扫描，
-也不会改写 quickfix 或位置列表。终端不足 18 行时隐藏源码预览。
+仅在显式导出时追加结果列表。终端不足 18 行时隐藏源码预览。
+
+新版 SimpleCC 保留诊断发布时的版本、来源与精确范围。=Ctrl-A= 只提交选中诊断。
+=Ctrl-X= 按来源、规则、行和字节位置匹配修复。没有唯一匹配时用
+=:VimrcFixPreview= 手动选择。差异视图按 =a= 再按回车才应用，仍需自行保存。
+若确认前诊断已变化，修改会被拒绝。旧版 SimpleCC 不提供精确身份时，
+两个快捷键保留原有按光标位置工作的行为。
+
+导出前会逐个核对结果，发现过期诊断时保留原列表。打开对应文件后可按
+=Space xg= 或 =Space xG= 导入具有精确单行范围的诊断，批量选择也会检查文本版本。
+=Ctrl-Y= 的首行位置使用 UTF-8 字节列，与 SimpleFinder 一致。
 
 ** 代码 buffer 的现代语义键位
 
@@ -1681,18 +1722,18 @@ SimpleRemote 联合测试已通过；默认检查和已有 =--full= 用法不变
 分别默认指向调用者的 =~/.cargo= 和 =~/.rustup=。
 这个入口不安装其他插件后端，不替代 =simpleremote= 的真正联合测试或原生验收。
 
-回归用固定组合见 [[file:test/snapshots/vim9-local-v7.json][Vim9 本地烟测快照 v7]]，涵盖快速导航、原生动作截断保护、
-多选历史与批量行操作、任务历史和诊断筛选。它列出 21 个精确提交，供在隔离
+回归用固定组合见 [[file:test/snapshots/vim9-local-v8.json][Vim9 本地烟测快照 v8]]，涵盖快速导航、精确诊断修复、
+搜索结果转多选、失败任务重跑和原生动作截断保护。它列出 21 个精确提交，供在隔离
 HOME 重跑上述烟测，不会改变日常安装或自动更新的版本。仍可通过
-[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]]、[[file:test/snapshots/vim9-local-v5.json][v5]]、[[file:test/snapshots/vim9-local-v6.json][v6]] 重现之前的组合。
+[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]]、[[file:test/snapshots/vim9-local-v5.json][v5]]、[[file:test/snapshots/vim9-local-v6.json][v6]]、[[file:test/snapshots/vim9-local-v7.json][v7]] 重现之前的组合。
 可以从快照的 =plugins= 字段逐个克隆 =url=，并以 detached HEAD 检出 =commit=；
 不要用已有的日常 HOME。
 
 #+begin_src sh
-./utils/check.sh --pinned-full test/snapshots/vim9-local-v7.json /path/to/private-test-home
+./utils/check.sh --pinned-full test/snapshots/vim9-local-v8.json /path/to/private-test-home
 #+end_src
 
-v7 已在 Vim 9.1.2141 下通过本地固定版本集成测试。默认 CI 只校验快照格式和
+v8 已在 Vim 9.1.2141 下通过本地固定版本集成测试。默认 CI 只校验快照格式和
 插件清单，不下载该组合。快照测试未覆盖
 SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
 
@@ -1705,7 +1746,7 @@ SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
 
 比较面板响应时，在两版配置上使用同一 Vim、插件目录和终端标识。在已装好插件的
 隔离 HOME 中，从 Vimrc 根目录运行以下命令。输出包含配置加载耗时、可用动作数和
-35 次预热后打开动作面板的中位数及第 95 百分位耗时，单位为毫秒。计时截至 Vim
+快速导航和动作面板分别预热后打开 35 次的中位数及第 95 百分位耗时，单位为毫秒。计时截至 Vim
 返回，不含图形界面绘制、首轮编译或用户键入耗时。
 
 #+begin_src sh
@@ -1817,7 +1858,8 @@ let g:vimrc_tasks[resolve(expand('~/src/my-app'))] = {
 | 快捷键 | 命令 | 用法 |
 |-
 | =Space tr= | =:VimrcTask= | 列出本项目任务，输入 0 取消 |
-| =Space tR= | =:VimrcTaskRerun= | 上次任务的根目录、名称和参数均相同时重跑 |
+| =Space tR= | =:VimrcTaskRerun [编号]= | 重跑上次任务或指定编号，Tab 补全本项目可重跑的编号 |
+| =Space tF= | =:VimrcTaskRerunFailed= | 重跑本项目最近一次失败或超时的任务，跳过手动取消的任务 |
 | =Space tL= | =:VimrcTaskLog= | 查看最近一次输出，停在末行时自动跟随，=q= 关闭 |
 | =Space tH= | =:VimrcTaskHistory= | 从当前项目已结束的任务中选择一次，查看独立的历史日志 |
 | =Space tQ= | =:VimrcTaskQuickfix= | 将最近一次任务中可定位的消息导入 quickfix |
@@ -1833,6 +1875,8 @@ Rust 的 =--> file:line:col=、Pyright 的 =file:line:col - error= 和 TypeScrip
 会话内按结束顺序保留最近 8 次任务的输出，历史面板只展示当前项目的记录。
 任务编号在本次会话内递增，其他任务不会改写已打开的历史日志。命令参数不写入历史，
 日志正文可能包含程序打印的敏感信息。退出 Vim 后清空任务记录。
+重跑会核对项目、名称和当前参数。若最近失败的任务已被删除或参数有变，
+=Space tF= 拒绝执行，也不会尝试更早的任务。
 
 例如先执行 =:VimrcTaskLog 3= 回看编号 3 的任务，按 =Q= 将这份日志导出到
 quickfix。也可以在项目文件中运行 =:VimrcTaskQuickfix 3= 或

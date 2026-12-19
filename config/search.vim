@@ -63,7 +63,7 @@ def Publish(phase: string)
           && win_id2tabwin(current.origin_win)[0] == tabpagenr()
           && getqflist({id: 0}).id == current.qfid
       var origin = win_getid()
-      execute 'botright copen ' .. min([10, max([1, current.count])])
+      execute 'silent botright copen ' .. min([10, max([1, current.count])])
       win_gotoid(origin)
     endif
   endif
@@ -99,6 +99,29 @@ def MaybeFinish(token: number)
   endif
 enddef
 
+# Quickfix has only one start and end per row. Keep the exact UTF-8
+# byte spans separately so SimpleMulti can promote every match on the
+# line after comparing the original line with the live buffer.
+def MatchData(text: string, matches: list<any>): dict<any>
+  var incomplete = {vimrc_grep: true, truncated: true}
+  if strlen(text) > 4096 || len(matches) > 256 || empty(matches) || text =~# '[\r\n]'
+    return incomplete
+  endif
+  var spans: list<list<number>> = []
+  var previous = 0
+  for hit in matches
+    if type(hit) != v:t_dict || type(get(hit, 'start', '')) != v:t_number
+        || type(get(hit, 'end', '')) != v:t_number || hit.start < previous
+        || hit.end <= hit.start || hit.end > strlen(text)
+        || get(get(hit, 'match', {}), 'text', '') !=# strpart(text, hit.start, hit.end - hit.start)
+      return incomplete
+    endif
+    add(spans, [hit.start, hit.end])
+    previous = hit.end
+  endfor
+  return {vimrc_grep: true, line: text, matches: spans}
+enddef
+
 def ReadRecord(record: string)
   if empty(record) || !empty(current.reason)
     return
@@ -124,10 +147,17 @@ def ReadRecord(record: string)
       path = current.root .. '/' .. path
     endif
     var first = get(data.submatches, 0, {start: 0})
-    add(current.items, {
+    var text = substitute(data.lines.text, '\r\=\n$', '', '')
+    var details = MatchData(text, data.submatches)
+    var item = {
       filename: path, lnum: data.line_number, col: first.start + 1,
-      text: strcharpart(substitute(data.lines.text, '[\r\n]\+$', '', ''), 0, 500),
-    })
+      text: strcharpart(text, 0, 500), user_data: details,
+    }
+    if !get(details, 'truncated', false)
+      item.end_lnum = item.lnum
+      item.end_col = first.end + 1
+    endif
+    add(current.items, item)
     current.count = len(current.items)
     if current.count >= current.limit
       StopProcess('result-limit')

@@ -40,6 +40,9 @@ enddef
 
 assert_equal([], Actions())
 assert_equal('idle', g:VimrcTaskState().phase)
+assert_false(g:VimrcTaskState().can_rerun_failed)
+assert_false(g:VimrcRerunFailedTask())
+assert_equal([], getcompletion('VimrcTaskRerun ', 'cmdline'))
 assert_match('尚未运行', execute('VimrcTaskLog'))
 assert_match('配置任务', execute('VimrcTask'))
 g:vimrc_tasks = []
@@ -73,6 +76,7 @@ assert_equal(CWD, getcwd())
 assert_equal(ORIGIN, win_getid())
 assert_true(&modified)
 assert_equal(['source'], readfile(SOURCE))
+const CHECK_ID = g:VimrcTaskState().id
 VimrcTaskLog
 assert_equal('nofile', &buftype)
 assert_false(&modifiable)
@@ -94,6 +98,8 @@ g:vimrc_tasks[PROJECT].check[2] = 'touch INJECTION'
 assert_false(g:VimrcTaskState().can_rerun)
 assert_false(g:VimrcStartTask(true))
 assert_match('没有可重跑', execute('VimrcTaskRerun'))
+assert_match('没有可重跑', execute('VimrcTaskRerun ' .. CHECK_ID))
+assert_equal([], getcompletion('VimrcTaskRerun ', 'cmdline'))
 assert_false(filereadable(PROJECT .. '/INJECTION'))
 execute 'edit ' .. fnameescape(OTHER .. '/other.c')
 assert_equal(['simple_task_log'], Actions())
@@ -119,6 +125,7 @@ assert_equal(['started'], getbufline(log_buf, 2))
 assert_equal(ORIGIN, win_getid())
 g:VimrcWorkbenchAction('simple_task_stop')
 assert_equal('cancelled', g:VimrcTaskState().phase)
+assert_false(g:VimrcTaskState().can_rerun_failed, 'manual stop is not a failure')
 assert_equal('', g:VimrcTaskStatusline())
 g:vimrc_tasks[PROJECT].fail = [
   'sh', '-c', 'printf "%s\n" "../other/other.c:1:2: error" "link/other.c:1:2: error" "源 file:one.c:2:4: error"; exit 7',
@@ -127,6 +134,8 @@ VimrcTask fail
 WaitForTask('failed')
 sleep 100m
 assert_equal(7, g:VimrcTaskState().exit_code)
+assert_true(g:VimrcTaskState().can_rerun_failed)
+const FAILED_ID = g:VimrcTaskState().id
 assert_equal(ORIGIN, win_getid())
 assert_match('failed 7', getbufline(log_buf, 1)[0])
 assert_equal(['../other/other.c:1:2: error', 'link/other.c:1:2: error', '源 file:one.c:2:4: error'],
@@ -160,6 +169,56 @@ for location in [2, 3]
   close
 endfor
 
+# A newer successful run must not redirect the failure shortcut. The log
+# remains untrusted text and the rerun leaves source and result lists alone.
+assert_equal('types', g:VimrcTaskState().name)
+assert_true(g:VimrcTaskState().can_rerun_failed)
+assert_true(index(Actions(), 'simple_task_rerun_failed') >= 0)
+feedkeys(g:mapleader .. 'tF', 'xt')
+WaitForTask('failed')
+assert_true(g:VimrcTaskState().id > FAILED_ID)
+assert_equal('fail', g:VimrcTaskState().name)
+assert_equal(7, g:VimrcTaskState().exit_code)
+assert_equal(QF, getqflist())
+assert_equal(LOC, getloclist(0))
+assert_equal(CWD, getcwd())
+assert_equal(ORIGIN, win_getid())
+assert_equal(['source'], readfile(SOURCE))
+
+# The newest failure is selected first, even if another older failure would
+# still be eligible. Reconfiguring its argv in place cannot run either one.
+g:vimrc_tasks[PROJECT].newfail = ['sh', '-c', 'exit 5']
+VimrcTask newfail
+WaitForTask('failed')
+const NEW_FAIL = g:VimrcTaskState().id
+g:vimrc_tasks[PROJECT].newfail[2] = 'touch INJECTION'
+assert_false(g:VimrcTaskState().can_rerun_failed)
+assert_equal(-1, index(Actions(), 'simple_task_rerun_failed'))
+assert_false(g:VimrcRerunFailedTask())
+assert_equal(NEW_FAIL, g:VimrcTaskState().id)
+assert_equal(-1, index(getcompletion('VimrcTaskRerun ', 'cmdline'), string(NEW_FAIL)))
+assert_true(index(getcompletion('VimrcTaskRerun ', 'cmdline'), string(FAILED_ID)) >= 0)
+remove(g:vimrc_tasks[PROJECT], 'newfail')
+assert_false(g:VimrcRerunFailedTask())
+assert_false(filereadable(PROJECT .. '/INJECTION'))
+g:vimrc_tasks[PROJECT].newfail = ['sh', '-c', 'exit 5']
+assert_true(g:VimrcTaskState().can_rerun_failed)
+execute 'edit ' .. fnameescape(OTHER .. '/other.c')
+g:vimrc_tasks[OTHER] = deepcopy(g:vimrc_tasks[PROJECT])
+assert_false(g:VimrcTaskState().can_rerun_failed)
+assert_false(g:VimrcRerunFailedTask())
+assert_equal([], getcompletion('VimrcTaskRerun ', 'cmdline'))
+assert_match('没有可重跑', execute('VimrcTaskRerun ' .. NEW_FAIL))
+VimrcTask fail
+WaitForTask('failed')
+execute 'edit ' .. fnameescape(SOURCE)
+assert_false(g:VimrcTaskState().can_rerun)
+assert_true(g:VimrcWorkbenchAction('simple_task_rerun_failed'))
+WaitForTask('failed')
+assert_equal('newfail', g:VimrcTaskState().name)
+assert_equal(PROJECT, g:VimrcTaskState().root)
+assert_equal(5, g:VimrcTaskState().exit_code)
+
 # Tail retention also works for a single coalesced callback, UTF-8 clipping
 # and an oversized final record without a newline.
 g:vimrc_tasks[PROJECT].many = [
@@ -178,8 +237,19 @@ normal q
 g:vimrc_task_timeout = 40
 VimrcTask slow
 WaitForTask('timeout')
+assert_true(g:VimrcTaskState().can_rerun_failed)
+const TIMED_OUT = g:VimrcTaskState().id
+VimrcTaskRerunFailed
+WaitForTask('timeout')
+assert_true(g:VimrcTaskState().id > TIMED_OUT)
+assert_equal('slow', g:VimrcTaskState().name)
 g:vimrc_task_timeout = 10000
 VimrcTask slow
+assert_false(g:VimrcTaskState().can_rerun_failed)
+assert_false(g:VimrcRerunFailedTask())
+assert_match('任务运行中', execute('VimrcTaskRerun ' .. TIMED_OUT))
+assert_equal([], getcompletion('VimrcTaskRerun ', 'cmdline'))
+assert_true(g:VimrcTaskState().running)
 execute 'source ' .. fnameescape(g:vimrc_root .. '/.vimrc')
 execute 'source ' .. fnameescape(g:vimrc_root .. '/.vimrc')
 sleep 100m

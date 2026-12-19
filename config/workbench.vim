@@ -76,6 +76,7 @@ const ACTIONS = [
   {id: 'simple_fix_preview', command: 'VimrcFixPreview', label: '选择并预览快速修复', title: 'Preview quick fixes with Ruff or ShellCheck', scope: 'document-fix'},
   {id: 'simple_task_run', command: 'VimrcTask', label: '选择项目任务', title: 'Run project task or test', scope: 'task-run'},
   {id: 'simple_task_rerun', command: 'VimrcTaskRerun', label: '重跑上次任务', title: 'Rerun last project task', scope: 'task-rerun'},
+  {id: 'simple_task_rerun_failed', command: 'VimrcTaskRerunFailed', label: '重跑最近失败的任务', title: 'Rerun last failed project task', scope: 'task-failed'},
   {id: 'simple_task_stop', command: 'VimrcTaskStop', label: '停止项目任务', title: 'Stop running project task', scope: 'task-stop'},
   {id: 'simple_task_log', command: 'VimrcTaskLog', label: '查看任务输出', title: 'Show project task output', scope: 'task-log'},
   {id: 'simple_task_history', command: 'VimrcTaskHistory', label: '查看本项目的任务历史', title: 'Browse recent task runs in this project', scope: 'task-history'},
@@ -232,6 +233,9 @@ const ACTIONS = [
   {id: 'simple_markdown_toggle_task', command: 'SimpleMarkdownToggleTask', label: '切换当前任务状态', title: 'Toggle Markdown task', scope: 'markdown-write'},
   {id: 'simple_minimap_quickfix', command: 'SimpleMinimapOverlay', label: '切换缩略图快速修复标记', title: 'Toggle minimap quickfix overlay', scope: 'text', argument: 'quickfix'},
   {id: 'simple_minimap_selections', command: 'SimpleMinimapOverlay', label: '切换缩略图多选标记', title: 'Toggle minimap selection overlay', scope: 'text', argument: 'selections'},
+  {id: 'simple_git_grep_changed', command: 'SimpleGitGrepChanged', label: '搜索 Git 改动文件', title: 'Search changed and untracked files', scope: 'git-grep'},
+  {id: 'simple_multi_from_quickfix', command: 'SimpleMultiFromQuickfix', label: '多选当前文件的搜索结果', title: 'Select quickfix matches in current file', scope: 'multi-qf'},
+  {id: 'simple_multi_from_locations', command: 'SimpleMultiFromQuickfix', bang: '!', label: '多选当前文件的位置列表结果', title: 'Select location matches in current file', scope: 'multi-ll'},
   {id: 'simple_quick_open', command: 'VimrcGo', label: '快速导航', title: 'Quick open files, symbols, lines and actions', scope: 'launcher'},
   {id: 'simple_copy_snippet', command: 'SimpleCopySnippet', label: '复制带位置的代码片段', title: 'Copy code snippet with source location', scope: 'file'},
   {id: 'simple_multi_undo', command: 'SimpleMultiUndo', label: '撤销上次选区变化', title: 'Undo last selection change', scope: 'undo-selection'},
@@ -473,6 +477,8 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     return cache.file && g:VimrcCanRenamePreview()
   elseif scope =~# '^document-'
     return cache.file && g:VimrcCanDocumentPreview(strpart(scope, strlen('document-')))
+  elseif scope ==# 'git-grep'
+    return cache.file && g:VimrcLocalSource(false) && !empty(get(get(roots, string(win_getid()), {}), 'git', ''))
   elseif scope ==# 'git-review'
     return g:VimrcCanReviewGit(get(get(roots, string(win_getid()), {}), 'git', ''))
   elseif scope ==# 'merge'
@@ -505,6 +511,8 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
       return cache.task.has_history
     elseif scope ==# 'task-results'
       return cache.task.can_export
+    elseif scope ==# 'task-failed'
+      return !cache.task.running && get(cache.task, 'can_rerun_failed', false)
     elseif scope ==# 'task-stop'
       return cache.task.running
     endif
@@ -601,6 +609,8 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     return true
   elseif scope ==# 'visible-diagnostics'
     return exists('*simplecc#DiagnosticEntries') == 1
+  elseif scope ==# 'multi-qf' || scope ==# 'multi-ll'
+    return writable && get(scope ==# 'multi-qf' ? getqflist({size: 0}) : getloclist(0, {size: 0}), 'size', 0) > 0
   elseif scope ==# 'motion-quickfix'
     return get(getqflist({size: 0}), 'size', 0) > 0
   elseif scope ==# 'motion-locations'
@@ -818,7 +828,26 @@ enddef
 
 # These hooks are the optional jterm_core contract. They also work in
 # ordinary Vim; an inherited JTERM_VIM9_ADDR alone never claims a connection.
-def g:VimrcWorkbenchCapabilities(): list<string>
+var by_id: dict<dict<string>> = {}
+
+# The bridge requests the whole catalog. The quick-open router needs only
+# a few IDs. Cache just the private definitions, never the result of an
+# availability check (which depends on the live buffer and providers).
+def g:VimrcWorkbenchCapabilities(only: list<string> = []): list<string>
+  if !empty(only)
+    if empty(by_id)
+      for entry in ACTIONS
+        by_id[entry.id] = entry
+      endfor
+    endif
+    var candidates: list<dict<string>> = []
+    for id in only
+      if has_key(by_id, id)
+        add(candidates, by_id[id])
+      endif
+    endfor
+    return mapnew(AvailableActions(candidates), (_, entry) => entry.id)
+  endif
   var offered = mapnew(AvailableActions(), (_, entry) => entry.id)
   if len(offered) <= 128
     return offered
@@ -858,7 +887,7 @@ def g:VimrcWorkbenchDiagnostics(): dict<any>
   endtry
 enddef
 
-def g:VimrcWorkbenchAction(action: string): bool
+def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
   for entry in ACTIONS
     if entry.id ==# action
       if empty(AvailableActions([entry]))
@@ -874,7 +903,21 @@ def g:VimrcWorkbenchAction(action: string): bool
           throw '[vimrc] The source changed during confirmation; reopen the action menu'
         endif
       endif
-      if has_key(entry, 'result')
+      if !empty(diagnostic)
+        if !exists('*simplecc#DiagnosticCurrent') || !call('simplecc#DiagnosticCurrent', [diagnostic, bufnr()])
+          throw '[vimrc] 诊断已变化，请重新打开问题面板'
+        elseif action ==# 'simple_code_action'
+          if !call('simplecc#CodeActionForDiagnostic', [diagnostic])
+            return false
+          endif
+        elseif action ==# 'simple_fix_preview'
+          if !g:VimrcDocumentPreview('fix', 0, 0, diagnostic)
+            return false
+          endif
+        else
+          throw '[vimrc] 此操作不接受诊断'
+        endif
+      elseif has_key(entry, 'result')
         if !g:VimrcResultAction(entry.stack ==# 'll', entry.result)
           return false
         endif
@@ -910,6 +953,14 @@ def g:VimrcWorkbenchAction(action: string): bool
           [g:VimrcCachedRoot(), g:VimrcSourceWorkspace(), getline('.')])
       elseif action ==# 'simple_task_run' || action ==# 'simple_task_rerun'
         if !g:VimrcStartTask(action ==# 'simple_task_rerun')
+          return false
+        endif
+      elseif entry.scope ==# 'task-failed'
+        if !g:VimrcRerunFailedTask()
+          return false
+        endif
+      elseif entry.scope ==# 'multi-qf' || entry.scope ==# 'multi-ll'
+        if !call('simplemulti#FromQuickfix', [entry.scope ==# 'multi-ll'])
           return false
         endif
       elseif entry.scope ==# 'task-history'
@@ -1030,7 +1081,7 @@ def g:VimrcWorkbenchReport()
     'Terminal: ' .. (empty(g:VimrcTerminalHost()) ? 'other / unspecified' : g:VimrcTerminalHost()),
     'Render protocol: ' .. (state.native && type(render_protocol) == v:t_number && render_protocol > 0
       ? string(render_protocol) : 'not negotiated'),
-    'Quick open: :VimrcGo  ·  : line   > actions   @ document   # project   ! text   % buffers   ? keys',
+    'Quick open: :VimrcGo  ·  : line   > actions   @ document   # project   = problems   + changes   ! text   % buffers   ? keys',
     'Editor: ' .. (state.native ? 'authenticated native Vim bridge' : 'ordinary Vim / bridge disconnected'),
     'Popups: ' .. (native_popups ? 'native text surfaces from opted-in plugins; complex popups use Vim compatibility'
       : 'Vim compatibility view'),

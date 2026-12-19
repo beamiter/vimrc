@@ -27,20 +27,41 @@ def Tasks(root: string): dict<any>
     && indexof(argv, (_, arg) => type(arg) != v:t_string) < 0)
 enddef
 
-def CanRepeat(root: string, tasks: dict<any>): bool
-  return current.phase !=# 'running' && current.root ==# root
-    && has_key(tasks, current.name) && tasks[current.name] ==# current.argv
+# A command's argument boundaries matter. Keep an identity for the exact
+# list, never an executable command or its arguments in a history entry.
+def Fingerprint(argv: list<any>): string
+  return sha256(string(argv))
+enddef
+
+def LastFailure(root: string): dict<any>
+  for item in history
+    if item.root ==# root && (item.phase ==# 'failed' || item.phase ==# 'timeout')
+      return item
+    endif
+  endfor
+  return {}
+enddef
+
+def CanRepeat(item: dict<any>, root: string, tasks: dict<any>): bool
+  return current.phase !=# 'running' && !empty(item) && item.root ==# root
+    && has_key(tasks, item.name) && item.fingerprint ==# Fingerprint(tasks[item.name])
+enddef
+
+def LocalSource(): bool
+  return g:VimrcLocalSource(false) && empty(get(g:, 'vimrc_remote_workspace', {}))
+    && empty(get(b:, 'vimrc_remote', {}))
 enddef
 
 def g:VimrcTaskState(): dict<any>
-  var root = (exists('g:vimrc_tasks') || !empty(history)) && g:VimrcLocalSource(false)
+  var root = (exists('g:vimrc_tasks') || !empty(history)) && LocalSource()
     ? g:VimrcCachedRoot() : ''
   var tasks = Tasks(root)
   return {
     has_history: !empty(root) && indexof(history, (_, item) => item.root ==# root) >= 0,
     can_export: !empty(root) && current.root ==# root && get(current, 'has_positions', false),
     id: get(current, 'id', 0), configured: !empty(tasks), running: current.phase ==# 'running',
-    has_log: current.phase !=# 'idle', can_rerun: CanRepeat(root, tasks),
+    has_log: current.phase !=# 'idle', can_rerun: CanRepeat(current, root, tasks),
+    can_rerun_failed: CanRepeat(LastFailure(root), root, tasks),
     phase: current.phase, root: current.root, name: current.name, exit_code: current.exit_code,
   }
 enddef
@@ -50,8 +71,7 @@ def g:VimrcTaskStatusline(): string
 enddef
 
 def Complete(prefix: string, _: string, _: number): list<string>
-  return g:VimrcLocalSource(false) ? filter(sort(keys(Tasks(g:VimrcProjectRoot()))),
-    (_, name) => stridx(name, prefix) == 0) : []
+  return filter(sort(keys(Tasks(SourceRoot()))), (_, name) => stridx(name, prefix) == 0)
 enddef
 
 # Jump only on explicit Enter. Output is never an Ex command, and the task
@@ -86,7 +106,7 @@ def RecordFor(id: number, root: string): dict<any>
 enddef
 
 def SourceRoot(): string
-  return g:VimrcLocalSource(false) ? g:VimrcProjectRoot() : ''
+  return LocalSource() ? g:VimrcProjectRoot('', true) : ''
 enddef
 
 def OutputRecord(number: string, from_log: bool): dict<any>
@@ -103,6 +123,13 @@ def CompleteRun(prefix: string, _: string, _: number): list<string>
   var root = SourceRoot()
   return mapnew(filter(copy(history), (_, item) => item.root ==# root
     && stridx(string(item.id), prefix) == 0), (_, item) => string(item.id))
+enddef
+
+def CompleteRerun(prefix: string, _: string, _: number): list<string>
+  var root = SourceRoot()
+  var tasks = Tasks(root)
+  return mapnew(filter(copy(history), (_, item) => stridx(string(item.id), prefix) == 0
+    && CanRepeat(item, root, tasks)), (_, item) => string(item.id))
 enddef
 
 def g:VimrcTaskResults(location: bool, number: string = ''): bool
@@ -219,7 +246,7 @@ def g:VimrcTaskHistory(): bool
   endif
   if exists(':SimpleFinderFiles') == 2 || exists('*simplefinder#Pick')
     simplefinder#Pick({title: '项目任务历史', items: rows, Accept: ChooseHistory,
-      hint: 'Enter 查看日志  Esc 取消'})
+      hint: 'Enter 查看日志  :VimrcTaskRerun 编号 重跑  Esc 取消'})
     return true
   endif
   var choice = inputlist(['选择任务日志（0 取消）']
@@ -312,10 +339,12 @@ def Finish(phase: string)
   endif
   sequence += 1
   current.phase = phase
+  current.fingerprint = Fingerprint(remove(current, 'argv'))
   current.has_positions = indexof(current.lines, (_, raw) => !empty(Results.Parse(raw))) >= 0
   # Retain only output and display metadata. Never keep a job, argv or
   # callback in the history. Each finished log is immutable after EOF.
   insert(history, {id: current.id, root: current.root, name: current.name, phase: phase,
+    fingerprint: current.fingerprint,
     lines: current.lines, clipped: current.clipped, exit_code: current.exit_code,
     elapsed: reltimefloat(reltime(current.started))})
   if len(history) > MAX_HISTORY
@@ -361,27 +390,34 @@ def Done(token: number, exit_code: any = v:null)
   endif
 enddef
 
-def Start(requested: string, repeat: bool = false): bool
+def Start(requested: string, mode: string = 'run'): bool
   if current.phase ==# 'running'
     g:VimrcWarn('任务运行中，可用 :VimrcTaskStop 停止')
     return false
-  elseif !g:VimrcLocalSource(false)
+  elseif !LocalSource()
     g:VimrcWarn('只支持在本地文件中启动任务')
     return false
   elseif !has('job') || !has('channel') || !has('timers')
     g:VimrcWarn('项目任务需要 Vim +job、+channel 和 +timers')
     return false
   endif
-  var root = g:VimrcProjectRoot()
+  var root = g:VimrcProjectRoot('', true)
   var tasks = Tasks(root)
-  if repeat && !CanRepeat(root, tasks)
-    g:VimrcWarn('当前项目没有可重跑的原任务，请用 :VimrcTask 重新选择')
-    return false
+  var name = requested
+  if mode !=# 'run'
+    # Select first, then validate. A changed or removed task must never
+    # silently fall through to a different, older command.
+    var item = mode ==# 'failed' ? LastFailure(root)
+      : empty(requested) ? current : OutputRecord(requested, false)
+    if !CanRepeat(item, root, tasks)
+      g:VimrcWarn('当前项目没有可重跑的原任务，请用 :VimrcTask 重新选择')
+      return false
+    endif
+    name = item.name
   elseif empty(tasks)
     g:VimrcWarn('请在 g:vimrc_tasks 中为当前项目配置任务')
     return false
   endif
-  var name = requested
   if empty(name)
     tasks = deepcopy(tasks)
     var names = sort(keys(tasks))
@@ -391,7 +427,7 @@ def Start(requested: string, repeat: bool = false): bool
       return false
     endif
     name = names[choice - 1]
-    if current.phase ==# 'running' || !g:VimrcLocalSource(false) || root !=# g:VimrcProjectRoot()
+    if current.phase ==# 'running' || root !=# SourceRoot()
           || tasks[name] !=# get(Tasks(root), name, [])
       g:VimrcWarn('项目或任务已变化，请重新选择')
       return false
@@ -437,11 +473,16 @@ enddef
 
 # Let action history distinguish a dispatched task from a cancelled picker.
 def g:VimrcStartTask(repeat: bool = false): bool
-  return Start(repeat ? current.name : '', repeat)
+  return Start('', repeat ? 'rerun' : 'run')
+enddef
+
+def g:VimrcRerunFailedTask(): bool
+  return Start('', 'failed')
 enddef
 
 command! -nargs=? -complete=customlist,Complete VimrcTask call Start(<q-args>)
-command! VimrcTaskRerun call g:VimrcStartTask(true)
+command! -nargs=? -complete=customlist,CompleteRerun VimrcTaskRerun call Start(<q-args>, 'rerun')
+command! VimrcTaskRerunFailed call g:VimrcRerunFailedTask()
 command! VimrcTaskStop call Stop()
 command! -nargs=? -complete=customlist,CompleteRun VimrcTaskLog call ShowLog(<q-args>)
 command! VimrcTaskHistory call g:VimrcTaskHistory()

@@ -10,6 +10,8 @@ const ROUTES = [
   ['@', '当前文件符号', 'simple_treesitter_pick', 'simpletreesitter#PickSymbol'],
   ['#', '工作区符号 · LSP', 'simple_workspace_symbols', 'simplecc#WorkspaceSymbolLive'],
   ['#', '项目符号', 'simple_finder_symbols', 'simplefinder#Symbols'],
+  ['+', '搜索 Git 改动文件', 'simple_git_grep_changed', 'simplegit#GrepChanged'],
+  ['=', '项目问题与诊断', 'simple_problems', 'problems'],
   ['!', '项目全文搜索', 'simple_grep', 'simplefinder#IGrep'],
   ['%', '已打开的缓冲区', 'simple_buffers', 'simplefinder#Buffers'],
   ["'", '最近文件', 'simple_recent', 'simplefinder#RecentFiles'],
@@ -17,7 +19,7 @@ const ROUTES = [
 ]
 
 def Choices(): list<list<string>>
-  var available = g:VimrcWorkbenchCapabilities()
+  var available = g:VimrcWorkbenchCapabilities(['simple_quick_open'] + mapnew(ROUTES, (_, route) => route[2]))
   var choices: list<list<string>> = []
   var lsp = false
   for route in ROUTES
@@ -31,7 +33,8 @@ def Choices(): list<list<string>>
         continue
       endif
       lsp = true
-    elseif (route[0] ==# '#' && lsp) || (route[0] ==# '>' && empty(available))
+    elseif (route[0] ==# '#' && lsp)
+        || (route[0] ==# '>' && empty(available) && empty(g:VimrcWorkbenchCapabilities()))
       continue
     endif
     add(choices, route)
@@ -129,6 +132,8 @@ def Dispatch(prefix: string, query: string)
     endif
     if route[3] ==# 'actions'
       g:VimrcOpenActions(query)
+    elseif route[3] ==# 'problems'
+      g:VimrcOpenProblems('all', query)
     elseif empty(query)
       g:VimrcWorkbenchAction(route[2])
     elseif index(['%', "'"], prefix) >= 0 && !get(g:, 'simplefinder_initial_query', 0)
@@ -184,7 +189,7 @@ def Select(menu: dict<any>, win: number, key: string): bool
     menu.line = true
     Preview(win, '')
     return true
-  elseif !enter && stridx(">@#!%'?", key) < 0
+  elseif !enter && stridx(">@#!=+%'?", key) < 0
     prefix = ''
     query = key
   endif
@@ -205,7 +210,7 @@ def Open(query: string)
   endif
   if !empty(query)
     var prefix = strcharpart(query, 0, 1)
-    if stridx(":>@#!%'?", prefix) < 0
+    if stridx(":>@#!=+%'?", prefix) < 0
       Dispatch('', query)
     else
       Dispatch(prefix, trim(strpart(query, 1), ' ', 1))

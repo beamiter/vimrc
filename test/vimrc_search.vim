@@ -87,6 +87,10 @@ assert_equal(SOURCE, fnamemodify(bufname(result.bufnr), ':p'))
 assert_equal(3, result.lnum)
 assert_equal(strlen('中文 café ') + 1, result.col)
 assert_equal('中文 café needle', result.text)
+assert_equal(result.lnum, result.end_lnum)
+assert_equal(result.col + 6, result.end_col)
+assert_equal({vimrc_grep: true, line: result.text, matches: [[result.col - 1, result.end_col - 1]]},
+  result.user_data)
 assert_equal(ORIGIN, win_getid(), 'background completion stole editing focus')
 assert_equal(CWD, getcwd(), 'search changed the user working directory')
 assert_true(getqflist({winid: 0}).winid > 0)
@@ -96,6 +100,19 @@ assert_equal('grep', context.vimrc)
 assert_equal(PROJECT, context.root)
 assert_equal('done', context.phase)
 
+# Keep all ranges on one quickfix row, using ripgrep's byte offsets.
+var spans = PROJECT .. '/span-test.txt'
+writefile(["零 α α\r", repeat('b', 4096) .. 'SPAN_TOO_LONG', repeat('SPANCOUNT', 257)], spans)
+Search('α', true)
+result = Results()[0]
+assert_equal({vimrc_grep: true, line: '零 α α', matches: [[4, 6], [7, 9]]}, result.user_data)
+for pattern in ['SPAN_TOO_LONG', 'SPANCOUNT']
+  Search(pattern, true)
+  result = Results()[0]
+  assert_equal({vimrc_grep: true, truncated: true}, result.user_data)
+  assert_equal(0, result.end_col)
+endfor
+delete(spans)
 silent! cclose
 VimrcGrep a.b
 WaitForSearch()

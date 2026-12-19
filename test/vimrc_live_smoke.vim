@@ -124,6 +124,74 @@ def CheckSuiteActions()
   assert_equal([], ErrorMessages())
 enddef
 
+def CheckSearchSelections()
+  if exists(':SimpleMultiFromQuickfix') != 2 || !executable('rg')
+      || !has('job') || !has('channel')
+    return
+  endif
+  var root = tempname()
+  var source = win_getid()
+  var original = ['开头😀猫x，猫x', '保留', '尾猫x']
+  var target = root .. '/当前文件.txt'
+  var open = g:vimrc_grep_open
+  mkdir(root .. '/.git', 'p')
+  try
+    # Under -V1, the automatic :copen message and asynchronous summary
+    # together trigger a hit-enter prompt on the noninteractive stdin.
+    g:vimrc_grep_open = 0
+    writefile(original, target)
+    writefile(['另一个猫x'], root .. '/other.txt')
+    execute 'silent hide edit ' .. fnameescape(target)
+    cursor(2, 1)
+    VimrcGrep! 猫x
+    for i in range(500)
+      if g:vimrc_grep_state.phase !=# 'running'
+        break
+      endif
+      sleep 10m
+    endfor
+    assert_equal('done', g:vimrc_grep_state.phase)
+    assert_equal(3, len(getqflist()), 'one project result per matching line')
+    assert_equal(source, win_getid())
+    feedkeys(g:mapleader .. 'xg', 'xt')
+    assert_equal(['猫x', '猫x', '猫x'], simplemulti#SelectionTexts())
+    assert_equal([1, 3], simplemulti#SelectionLines())
+    assert_equal([2, 1], getcurpos()[1 : 2])
+    VimrcAction simple_multi_upper
+    assert_equal(['开头😀猫X，猫X', '保留', '尾猫X'], getline(1, '$'))
+    silent undo
+    doautocmd <nomodeline> TextChanged
+    assert_equal(original, getline(1, '$'))
+
+    silent QFToLL
+    feedkeys(g:mapleader .. 'xG', 'xt')
+    assert_equal(['猫x', '猫x', '猫x'], simplemulti#SelectionTexts())
+    # The second result line still matches. Neither shortcut may silently
+    # install a partial selection when the first source line has changed.
+    setline(1, '开头😀猫x，已改')
+    SimpleMultiSearch 保留
+    var before = simplemulti#SelectionSnapshot()
+    for key in ['xg', 'xG']
+      feedkeys(g:mapleader .. key, 'xt')
+      assert_equal(before, simplemulti#SelectionSnapshot(), key)
+      assert_equal(['保留'], simplemulti#SelectionTexts())
+    endfor
+    assert_equal(source, win_getid())
+    assert_equal([], ErrorMessages())
+  finally
+    VimrcGrepStop
+    g:vimrc_grep_open = open
+    silent! lclose
+    silent! cclose
+    setloclist(0, [], 'f')
+    setqflist([], 'f')
+    if bufnr(target) > 0
+      execute 'silent bwipeout! ' .. bufnr(target)
+    endif
+    delete(root, 'rf')
+  endtry
+enddef
+
 def CheckTaskHistory()
   var root = tempname()
   mkdir(root .. '/.git', 'p')
@@ -289,6 +357,7 @@ def Run()
   CheckTaskHistory()
   CheckReviewKeys()
   CheckQuickOpen()
+  CheckSearchSelections()
 enddef
 
 def g:VimrcLiveSmoke()

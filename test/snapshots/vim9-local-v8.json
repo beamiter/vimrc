@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "plugins": {
+    "simplecc": {
+      "commit": "f9cf464c8cb9b9dd719a63f96f3705445547253d",
+      "url": "https://github.com/beamiter/simplecc.git"
+    },
+    "simpleclipboard": {
+      "commit": "5f0984a4ecd03165934d4048df6732fb3f57ac08",
+      "url": "https://github.com/beamiter/simpleclipboard.git"
+    },
+    "simplecomment": {
+      "commit": "fa546bfe47f1eaa23defff2c151168cda62c4be1",
+      "url": "https://github.com/beamiter/simplecomment.git"
+    },
+    "simpleedit": {
+      "commit": "4c5bd63f5837c9dd89f752a49a2b6baef039d6ab",
+      "url": "https://github.com/beamiter/simpleedit.git"
+    },
+    "simpleeditorconfig": {
+      "commit": "6ee97d542586994a19a6cede34368a7e680c70ca",
+      "url": "https://github.com/beamiter/simpleeditorconfig.git"
+    },
+    "simplefinder": {
+      "commit": "d434c4e43401260611fed6028f6b6a48c8ed355a",
+      "url": "https://github.com/beamiter/simplefinder.git"
+    },
+    "simplegit": {
+      "commit": "288f3b80cb8d8b1f76fa52b8e0cbd1dec232ef90",
+      "url": "https://github.com/beamiter/simplegit.git"
+    },
+    "simpleline": {
+      "commit": "e1d5b639040d6f4e3752c78f45b2be1e9cdf8b9c",
+      "url": "https://github.com/beamiter/simpleline.git"
+    },
+    "simplemarkdown": {
+      "commit": "5c7fddd1afaeff487409e5108eed52503e87ec9f",
+      "url": "https://github.com/beamiter/simplemarkdown.git"
+    },
+    "simpleminimap": {
+      "commit": "78322e0eca7d76b4bf6f7c75dd6a557e222dcdf9",
+      "url": "https://github.com/beamiter/simpleminimap.git"
+    },
+    "simplemotion": {
+      "commit": "0b56dbbccf49c23d2a990a8a94072feae934b31a",
+      "url": "https://github.com/beamiter/simplemotion.git"
+    },
+    "simplemulti": {
+      "commit": "d068a9a02eaf11a0fa94480fff31e025aba9225e",
+      "url": "https://github.com/beamiter/simplemulti.git"
+    },
+    "simplepairs": {
+      "commit": "ff456bb35dd041c2181296453ab3bcc8ba99723d",
+      "url": "https://github.com/beamiter/simplepairs.git"
+    },
+    "simpleplug": {
+      "commit": "a4600dc140ddc7a503d147a0401076f9a28d3c7c",
+      "url": "https://github.com/beamiter/simpleplug.git"
+    },
+    "simplepreview": {
+      "commit": "b393d5c96eee8e07fe68b6625ba12d6de22390b5",
+      "url": "https://github.com/beamiter/simplepreview.git"
+    },
+    "simpleremote": {
+      "commit": "f0baf9da8dbff0763463543fd34a4666719c5d16",
+      "url": "https://github.com/beamiter/simpleremote.git"
+    },
+    "simplestartify": {
+      "commit": "b0664a7e5f8610ea8a1ebb16ae641ad52463fd31",
+      "url": "https://github.com/beamiter/simplestartify.git"
+    },
+    "simpleterminal": {
+      "commit": "5a3a88975378781b26b3306e21f14b27ec23ac16",
+      "url": "https://github.com/beamiter/simpleterminal.git"
+    },
+    "simpletree": {
+      "commit": "8a0f4182a0a6d24a557e12ee5d090dfc5bb8e098",
+      "url": "https://github.com/beamiter/simpletree.git"
+    },
+    "simpletreesitter": {
+      "commit": "169cbd544a5a4c37214cb95987d89f03798a0e19",
+      "url": "https://github.com/beamiter/simpletreesitter.git"
+    },
+    "simplewhichkey": {
+      "commit": "07ddcbfb248417703a0d45dde47bc2656e3eaac9",
+      "url": "https://github.com/beamiter/simplewhichkey.git"
+    }
+  }
+}

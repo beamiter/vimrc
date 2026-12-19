@@ -105,7 +105,7 @@ feedkeys("\<Esc>", 'xt')
 # Providers receive plain arguments, even if a grep pattern contains Ex syntax.
 for [provider, functions] in items({
     simplefinder: ['Files', 'IGrep', 'Buffers', 'RecentFiles', 'Symbols'],
-    simpletreesitter: ['PickSymbol'], simplewhichkey: ['Search'], simplecc: ['WorkspaceSymbolLive']})
+    simplegit: ['GrepChanged'], simpletreesitter: ['PickSymbol'], simplewhichkey: ['Search'], simplecc: ['WorkspaceSymbolLive']})
   var fixture = ['vim9script']
   for name in functions
     extend(fixture, ['export def ' .. name .. '(query: string)',
@@ -141,6 +141,16 @@ assert_equal(['Files', '/tmp/汉 字:3:4'], g:called)
 VimrcGo ! 项目|let g:injected=1
 assert_equal(['IGrep', '项目|let g:injected=1'], g:called)
 assert_false(exists('g:injected'))
+# Changed-file queries are data and only available in a Git worktree.
+command! SimpleGitGrepChanged g:called = ['GrepChanged', '']
+var before_git = bufnr()
+mkdir(TMP .. '/.git', 'p')
+execute 'hide edit ' .. fnameescape(TMP .. '/hello.rs')
+setlocal filetype=rust
+VimrcGo +TODO|let g:injected=1
+assert_equal(['GrepChanged', 'TODO|let g:injected=1'], g:called)
+assert_false(exists('g:injected'))
+execute 'buffer ' .. before_git
 VimrcGo %buf
 assert_equal(['Buffers', 'buf'], g:called)
 VimrcGo 'recent file
