@@ -4,8 +4,11 @@ import base64
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 agent = Path(__file__).resolve().parent.parent / 'bin/simpleremote-agent.sh'
 
@@ -89,4 +92,76 @@ with tempfile.TemporaryDirectory(prefix='simpleremote-snapshot-') as tmp:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+def simultaneous_saves(root):
+    """Hold the first rename after its final check while four agents race it."""
+    import fcntl
+    path = root / 'same source'
+    path.write_bytes(b'original')
+    token = hashlib.sha256(b'original').hexdigest().encode()
+    helper = root / 'mv'
+    helper.write_text("""#!/bin/sh
+if [ "$CLIENT" = 0 ]; then
+    touch "$TMPDIR/committing"
+    while [ ! -e "$TMPDIR/release" ]; do sleep 0.02; done
+fi
+exec "$ORIGINAL_MV" "$@"
+""")
+    helper.chmod(0o700)
+    agents = []
+
+    def save(index):
+        body = os.fsencode(path) + b'\t' + token + b'\t' + base64.b64encode(str(index).encode())
+        return exchange(agents[index], index, 'write-checked', body)
+
+    try:
+        for i in range(5):
+            env = dict(os.environ, TMPDIR=str(root), CLIENT=str(i), ORIGINAL_MV=shutil.which('mv'),
+                       PATH=str(root) + os.pathsep + os.environ['PATH'])
+            agents.append(subprocess.Popen(['sh', str(agent)], env=env, stdin=subprocess.PIPE,
+                                           stdout=subprocess.PIPE))
+        with ThreadPoolExecutor(max_workers=5) as executor:
+            first = executor.submit(save, 0)
+            try:
+                for _ in range(500):
+                    if (root / 'committing').exists():
+                        break
+                    time.sleep(0.01)
+                assert (root / 'committing').exists()
+                # The directory, unlike the file being replaced, retains a
+                # stable inode while other writers open their descriptors.
+                directory = os.open(root, os.O_RDONLY)
+                try:
+                    try:
+                        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        pass
+                    else:
+                        raise AssertionError('rename ran outside the directory lock')
+                finally:
+                    os.close(directory)
+                others = [executor.submit(save, i) for i in range(1, 5)]
+            finally:
+                (root / 'release').touch()
+            assert first.result(timeout=8)[0] == b'ok'
+            for other in others:
+                status, error = other.result(timeout=8)
+                assert status == b'error' and (b'changed' in error or b'cannot lock' in error), error
+        assert path.read_bytes() == b'0'
+        assert not list(root.glob('.simpleremote.*'))
+        # Neither a rejected nor a successful save leaves the lock held.
+        token = hashlib.sha256(b'0').hexdigest().encode()
+        assert save(4)[0] == b'ok'
+        assert path.read_bytes() == b'4'
+    finally:
+        (root / 'release').touch()
+        for proc in agents:
+            proc.stdin.close()
+            proc.wait(timeout=5)
+
+
+if shutil.which('flock'):
+    with tempfile.TemporaryDirectory(prefix='simpleremote concurrent ') as directory:
+        simultaneous_saves(Path(directory))
+    print('concurrent checked saves: five agents, one commit')
 print('conditional_save: ok')

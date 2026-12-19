@@ -257,8 +257,15 @@ refused until the first acknowledgement arrives. If you keep typing during a
 save, the acknowledged snapshot becomes the new baseline while newer local
 edits remain modified.
 
-This is optimistic conflict detection, **not atomic compare-and-swap**: another
-process or connection may still write between the check and replacement.
+When the remote host provides `flock`, updated agents lock the parent directory
+for the final snapshot check and rename. If two terminals make different edits
+to the same revision, the later save detects the change and keeps your edits
+in Vim. Use `:SimpleRemoteCompare` to review both versions. A busy or unsupported
+lock reports an error before replacing the file. Retry after other saves finish.
+Reconnect each client after upgrading to load the current agent.
+
+Hosts without `flock` retain optimistic checks. External writers, older agents
+and explicit API writes can still change the file between check and replacement.
 Timeout/disconnect after a successful write can lose its acknowledgement; keep
 your local text, re-read remote contents separately, and merge before retrying.
 No automatic conflict resolution or forced overwrite is provided.

@@ -88,6 +88,32 @@ valid_token() {
   [ "${#1}" -eq 64 ] || return 1
   case "$1" in *[!0-9a-f]*) return 1;; esac
 }
+# Keep the lock on a stable directory inode: rename replaces the destination
+# inode. FD 9 is scoped to this function call and closes on every return,
+# including a failed check. Never wait indefinitely behind another transport.
+commit_snapshot() {
+  if [ "$1" = lock ]; then
+    # BusyBox may only support -n. If flock exists but cannot acquire the
+    # lock, fail closed rather than committing outside the critical section.
+    if ! flock -w 5 9 2>/dev/null && ! flock -n 9 2>/dev/null; then
+      return 2
+    fi
+  fi
+  if [ -L "$path" ] || [ ! -f "$path" ] || ! current=$(file_token "$path") || [ "$current" != "$expected" ]; then
+    return 3
+  fi
+  mv "$tmp" "$path" || return 1
+}
+
+save_snapshot() {
+  if command -v flock >/dev/null 2>&1; then
+    commit_snapshot lock 9<"$directory"
+  else
+    # On a host without flock preserve the previous optimistic save.
+    commit_snapshot optimistic
+  fi
+}
+
 list_directory() {
   list_root=$1
   list_meta=${2:-0}
@@ -297,21 +323,24 @@ while IFS="$tab" read -r id op payload; do
           reply "$id" error "cannot hash staged file"
           continue
         fi
-        # Optimistic check, not atomic CAS against other connections/processes.
-        if [ -L "$path" ] || [ ! -f "$path" ] || ! current=$(file_token "$path") || [ "$current" != "$expected" ]; then
+        if save_snapshot; then
+          tmp=
+          reply "$id" ok "$saved_token"
+        else
+          status=$?
           rm -f "$tmp"
           tmp=
-          reply "$id" error "remote file changed or disappeared; reload and merge before saving: $path"
-          continue
+          case "$status" in
+            2) reply "$id" error "cannot lock remote directory; retry after other saves finish: $path" ;;
+            3) reply "$id" error "remote file changed or disappeared; reload and merge before saving: $path" ;;
+            *) reply "$id" error "cannot replace: $path" ;;
+          esac
         fi
+        continue
       fi
       if mv "$tmp" "$path"; then
         tmp=
-        if [ "$op" = write-checked ]; then
-          reply "$id" ok "$saved_token"
-        else
-          reply "$id" ok "$path"
-        fi
+        reply "$id" ok "$path"
       else
         rm -f "$tmp"
         tmp=
