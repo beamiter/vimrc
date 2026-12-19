@@ -2510,6 +2510,13 @@ def WithTasks(Done: func(dict<any>))
     Done(cached)
     return
   endif
+  RequestTasks(buf, tick, getbufline(buf, 1, '$'), Done)
+enddef
+
+
+# The request can also belong to a hidden project document. Keep the
+# initiating window separate from the buffer whose index we are filling.
+def RequestTasks(buf: number, tick: number, lines: list<string>, Done: func(dict<any>), size: number = -1)
   if !EnsureBackend() || ProtocolMismatch() != 0
     Warn('the backend cannot list this document''s tasks.')
     return
@@ -2519,19 +2526,20 @@ def WithTasks(Done: func(dict<any>))
     Warn(rebuild)
     return
   endif
-  var winid = win_getid()
+  var origin = [win_getid(), bufnr(), b:changedtick]
   var pos = getcurpos()[1 : 3]
   var id = NextId()
   pending_action = id
   pending_position = pos
   var sent = simplemarkdown#core#Request({
-    type: 'outline', tasks: true, id: id, lines: getbufline(buf, 1, '$'),
+    type: 'outline', tasks: true, id: id, lines: lines,
   }, (reply) => {
     if pending_action != id
       return
     endif
     pending_action = 0
-    if win_getid() != winid || bufnr() != buf || b:changedtick != tick
+    if origin != [win_getid(), bufnr(), b:changedtick]
+        || !bufloaded(buf) || getbufvar(buf, 'changedtick', -1) != tick
         || pos != getcurpos()[1 : 3] || !IsMarkdownBuffer(buf)
         || index(['n', 'c', 'ce', 'cv'], mode(1)) < 0 || getcmdtype() !=# ''
       return
@@ -2544,8 +2552,9 @@ def WithTasks(Done: func(dict<any>))
       Warn(rebuild)
       return
     endif
-    b:simplemarkdown_tasks = {tick: tick, entries: reply.tasks, toc: get(reply, 'toc', [])}
-    Done(b:simplemarkdown_tasks)
+    var index = {tick: tick, bytes: size, entries: reply.tasks, toc: get(reply, 'toc', [])}
+    setbufvar(buf, 'simplemarkdown_tasks', index)
+    Done(index)
   }, RENDER_TIMEOUT_MS)
   if sent == 0
     pending_action = 0
@@ -2570,7 +2579,7 @@ def PublishLocations(winid: number, title: string, entries: list<dict<any>>): bo
 enddef
 
 
-def ShowTasks(index: dict<any>, query: string, include_done: bool, location: bool = false)
+def TaskRows(buf: number, index: dict<any>, include_done: bool, location: bool, project: bool = false): dict<any>
   var items: list<dict<any>> = []
   var current_heading = ''
   var heading = 0
@@ -2582,26 +2591,34 @@ def ShowTasks(index: dict<any>, query: string, include_done: bool, location: boo
       continue
     endif
     while heading < len(index.toc) && index.toc[heading].src <= task.src
-      current_heading = index.toc[heading].text
+      var title = index.toc[heading].text
+      current_heading = strtrans(project ? strcharpart(title, 0, 256) : title)
       heading += 1
     endwhile
-    var text = trim(strpart(getline(task.src), task.col + 2))
+    var text = trim(strpart(getbufline(buf, task.src)[0], task.col + 2))
     var label = (task.checked ? '[x] ' : '[ ] ') .. strtrans(text)
     if current_heading !=# ''
-      label ..= '  ' .. strtrans(current_heading)
+      label ..= '  ' .. current_heading
     endif
     if location
-      add(items, {text: label, bufnr: bufnr(), lnum: task.src, col: task.col})
+      add(items, {text: label, bufnr: buf, lnum: task.src, col: task.col})
     else
-      add(items, {display: label .. $'  L{task.src}', text: text, bufnr: bufnr(),
+      add(items, {display: label .. $'  L{task.src}', text: text, bufnr: buf,
         changedtick: index.tick, lnum: task.src, col: task.col})
     endif
   endfor
+  return {items: items, open: open}
+enddef
+
+
+def ShowTasks(index: dict<any>, query: string, include_done: bool, location: bool = false)
+  var rows = TaskRows(bufnr(), index, include_done, location)
+  var items = rows.items
   if empty(items)
     Say(empty(index.entries) ? 'no tasks in this document.' : 'all tasks complete.')
     return
   endif
-  var title = printf('Tasks · %d/%d open', open, len(index.entries))
+  var title = printf('Tasks · %d/%d open', rows.open, len(index.entries))
   if location
     var winid = win_getid()
     if PublishLocations(winid, 'SimpleMarkdown ' .. title, items) && win_getid() == winid
@@ -2631,6 +2648,159 @@ export def PickTask(query: string = '', include_done: bool = false)
     return
   endif
   WithTasks((index) => ShowTasks(index, query, include_done))
+enddef
+
+
+# Interactive requests share pending_action with section commands. Queue one
+# document at a time so changing context cancels the whole operation, without
+# leaving unrelated renders behind a flood of parser requests.
+def LocalWorkspace(): bool
+  return empty(get(g:, 'simpleremote_workspace', {}))
+      && empty(get(g:, 'vimrc_remote_workspace', {}))
+      && get(g:, 'simpleremote_status', '') !~# '^connecting '
+      && !(exists('*g:SimpleRemoteIsVirtual') && g:SimpleRemoteIsVirtual())
+enddef
+
+
+def LocalPath(buf: number): string
+  var name = bufname(buf)
+  if empty(name) || name =~# '^\a[[:alnum:]+.-]*://' || getbufvar(buf, '&buftype') !=# ''
+      || !empty(getbufvar(buf, 'simpleremote_workspace_id', 0))
+      || !empty(getbufvar(buf, 'simpleremote_path', ''))
+      || !empty(getbufvar(buf, 'vimrc_remote', {}))
+      || !empty(getbufvar(buf, 'vimrc_remote_read', {}))
+      || !empty(getbufvar(buf, 'vimrc_remote_deferred', {}))
+    return ''
+  endif
+  return resolve(fnamemodify(name, ':p'))
+enddef
+
+
+def TaskRoot(): string
+  var source = LocalPath(bufnr())
+  if empty(source) || !LocalWorkspace()
+    return ''
+  endif
+  if exists('*g:VimrcProjectRoot')
+    var root = g:VimrcProjectRoot('', true)
+    return isdirectory(root) ? fnamemodify(resolve(root), ':p') : ''
+  endif
+  var dir = fnamemodify(source, ':h')
+  var base = dir
+  while dir !=# fnamemodify(dir, ':h')
+    if isdirectory(dir .. '/.git') || filereadable(dir .. '/.git')
+      return fnamemodify(dir, ':p')
+    endif
+    dir = fnamemodify(dir, ':h')
+  endwhile
+  return isdirectory(base) ? fnamemodify(base, ':p') : ''
+enddef
+
+
+def ProjectDocument(buf: number): bool
+  return bufloaded(buf) && buflisted(buf) && IsMarkdownBuffer(buf)
+    && !getbufvar(buf, '&binary') && !getbufvar(buf, 'vimrc_large_file', false)
+enddef
+
+
+# SimpleFinder checks changedtick too. A rename, unlisting or a symlink
+# retarget can change the file behind the picker without changing its text.
+def CurrentTask(row: dict<any>): bool
+  return ProjectDocument(row.bufnr)
+    && getbufvar(row.bufnr, 'changedtick', -1) == row.changedtick
+    && LocalPath(row.bufnr) ==# row.path && LocalWorkspace()
+enddef
+
+
+def ProjectNext(state: dict<any>)
+  if state.source !=# LocalPath(bufnr()) || !LocalWorkspace()
+    return
+  endif
+  while state.next < len(state.docs)
+    var doc = state.docs[state.next]
+    if !CurrentTask(doc)
+      return
+    endif
+    var buf = doc.bufnr
+    var index = getbufvar(buf, 'simplemarkdown_tasks', {})
+    # Cached documents count toward the same budget on every invocation.
+    var fresh = get(index, 'tick', -1) == doc.changedtick
+    var size = fresh ? get(index, 'bytes', -1) : -1
+    var lines: list<string> = []
+    if size < 0
+      lines = getbufline(buf, 1, '$')
+      size = BoundedSourceBytes(lines, SOURCE_MAX_LINES, SOURCE_MAX_BYTES)
+    endif
+    if size < 0 || size > state.left
+      Warn('task indexing exceeds 2 MiB per document or 8 MiB per request.')
+      return
+    endif
+    if !fresh
+      RequestTasks(buf, doc.changedtick, lines, (_) => ProjectNext(state), size)
+      return
+    endif
+    index.bytes = size
+    state.left -= size
+    state.total += len(index.entries)
+    if state.total > 2000
+      Warn('more than 2000 tasks. Narrow the project or unload some documents.')
+      return
+    endif
+    var rows = TaskRows(buf, index, state.all, false, true)
+    state.open += rows.open
+    var relative = strtrans(strpart(doc.path, strlen(state.root)))
+    for row in rows.items
+      row.path = doc.path
+      row.display = relative .. '  ' .. row.display
+      add(state.items, row)
+    endfor
+    state.next += 1
+  endwhile
+  if TaskRoot() !=# state.root
+    return
+  endif
+  for doc in state.docs
+    if !CurrentTask(doc)
+      return
+    endif
+  endfor
+  if empty(state.items)
+    Say(state.total == 0 ? 'no tasks in loaded project documents.' : 'all project tasks complete.')
+    return
+  endif
+  simplefinder#Pick({title: printf('Project tasks · %d/%d open', state.open, state.total),
+    items: state.items, query: state.query, Validate: CurrentTask})
+enddef
+
+
+export def ProjectTasks(query: string = '', include_done: bool = false)
+  CancelOutlineAction()
+  if !get(g:, 'simplefinder_pick_validate', false)
+    Warn('SimpleMarkdownProjectTasks requires SimpleFinder with picker validation.')
+    return
+  endif
+  var root = TaskRoot()
+  if empty(root)
+    Warn('run this command from a named local project file.')
+    return
+  endif
+  var docs: list<dict<any>> = []
+  for info in getbufinfo({buflisted: 1, bufloaded: 1})
+    if !ProjectDocument(info.bufnr)
+      continue
+    endif
+    var path = LocalPath(info.bufnr)
+    if stridx(path, root) != 0
+      continue
+    endif
+    if len(docs) == 64 || info.linecount > SOURCE_MAX_LINES
+      Warn('project task limit exceeded (64 documents, 32768 lines each).')
+      return
+    endif
+    add(docs, {bufnr: info.bufnr, path: path, changedtick: info.changedtick})
+  endfor
+  ProjectNext({docs: docs, root: root, source: LocalPath(bufnr()), query: query, all: include_done,
+    next: 0, left: 8 * 1024 * 1024, total: 0, open: 0, items: []})
 enddef
 
 

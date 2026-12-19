@@ -6,6 +6,12 @@ All notable changes to this project are documented here.  The format follows
 
 ## [Unreleased]
 
+### Project tasks
+
+- Search unsaved checkboxes across loaded project documents with
+  `:SimpleMarkdownProjectTasks[!] [query]`. SimpleFinder checks the target
+  before jumping or exporting to quickfix or the location list.
+
 ### Section actions
 
 - Select or copy a parsed section and its descendants, display or copy the

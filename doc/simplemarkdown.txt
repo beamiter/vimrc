@@ -166,6 +166,27 @@ second one.
                         Rebuild the daemon after upgrading with ./install.sh
                         and run |:SimpleMarkdownRestart|.
 
+                                                *:SimpleMarkdownProjectTasks*
+:SimpleMarkdownProjectTasks[!] [query]
+                        Find open tasks across loaded, listed project
+                        Markdown buffers. Add ! for completed tasks too.
+                        Run from any named local file. Uses Vimrc's project
+                        root when available, otherwise the nearest Git root
+                        or the current file's directory. Follows symlinks to
+                        check membership. Skips remote buffers, binary files
+                        and files marked as large by Vimrc.
+
+                        Requires SimpleFinder with picker validation.
+                        Search by relative path, heading or task text.
+                        Enter jumps to the checkbox. CTRL-Q exports to
+                        quickfix and CTRL-L to the location list. If a
+                        target changes, rerun the command for fresh results.
+
+                        Includes hidden buffers and unsaved edits. Ignores
+                        code blocks. Stops without partial results above
+                        64 documents, 32768 lines or 2 MiB per document,
+                        8 MiB total or 2000 tasks including completed ones.
+
                                                    *:SimpleMarkdownCheckTask*
 :[range]SimpleMarkdownCheckTask[!]
                         Mark parsed tasks in the source range complete.
@@ -436,6 +457,7 @@ Plugs, for your own bindings: >
     <Plug>(simplemarkdown-prev-section)
     <Plug>(simplemarkdown-section-path)
     <Plug>(simplemarkdown-pick-task)
+    <Plug>(simplemarkdown-project-tasks)
     <Plug>(simplemarkdown-task-list)
     <Plug>(simplemarkdown-next-task)
     <Plug>(simplemarkdown-prev-task)

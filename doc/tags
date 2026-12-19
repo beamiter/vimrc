@@ -20,6 +20,7 @@
 :SimpleMarkdownPickTask	simplemarkdown.txt	/*:SimpleMarkdownPickTask*
 :SimpleMarkdownPrevSection	simplemarkdown.txt	/*:SimpleMarkdownPrevSection*
 :SimpleMarkdownPrevTask	simplemarkdown.txt	/*:SimpleMarkdownPrevTask*
+:SimpleMarkdownProjectTasks	simplemarkdown.txt	/*:SimpleMarkdownProjectTasks*
 :SimpleMarkdownPromote	simplemarkdown.txt	/*:SimpleMarkdownPromote*
 :SimpleMarkdownRefresh	simplemarkdown.txt	/*:SimpleMarkdownRefresh*
 :SimpleMarkdownRenumber	simplemarkdown.txt	/*:SimpleMarkdownRenumber*

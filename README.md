@@ -90,6 +90,8 @@ own documentation never replaces a working one.
 :SimpleMarkdownToc       " headings, in a popup
 :SimpleMarkdownPickTask  " search open tasks in the source with SimpleFinder
 :SimpleMarkdownPickTask! release  " include completed tasks, filter for release
+:SimpleMarkdownProjectTasks   " find open tasks in loaded project documents
+:SimpleMarkdownProjectTasks! launch  " search all project tasks for launch
 :SimpleMarkdownTaskList   " open the source window's list of unfinished tasks
 :SimpleMarkdownTaskList!  " include completed tasks
 :2SimpleMarkdownNextTask  " jump to the second open task below the cursor
@@ -194,7 +196,20 @@ Run `:SimpleMarkdownPickTask [query]` in a Markdown source buffer to search
 unfinished tasks by text or heading. Add `!` to include checked items. Press
 Enter to jump to the checkbox, then `:SimpleMarkdownToggleTask` to change it
 with one undo step. The index comes from the current buffer, so unsaved tasks
-appear and examples in code blocks stay out. Only the picker needs SimpleFinder.
+appear and examples in code blocks stay out.
+
+Run `:SimpleMarkdownProjectTasks [query]` from any named local project file,
+including source code, to search open checkboxes across loaded Markdown files.
+Add `!` to include completed tasks. Filter by relative path, heading or task
+text. Press Enter to jump, Ctrl-Q to export to quickfix or Ctrl-L to fill
+the location list. Rerun the command if a target changes. Both pickers use
+SimpleFinder. The project picker requires its row validation support.
+
+The project picker reads listed buffers, including hidden ones with unsaved
+edits. It uses Vimrc's project root when available, otherwise the nearest Git
+root or the current file's directory. It skips remote, binary and Vimrc
+large-file buffers. See `:help SimpleMarkdownProjectTasks` for size limits.
+
 Use `:SimpleMarkdownCheckTask` to mark the current task or a selected range
 done. Add `!` to clear completed tasks. Already matching markers keep their
 spelling, including `[X]`, and an unchanged range adds no undo step.

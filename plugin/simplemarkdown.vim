@@ -43,6 +43,7 @@ command! -count=1 SimpleMarkdownNextSection simplemarkdown#Section('next', <coun
 command! -count=1 SimpleMarkdownPrevSection simplemarkdown#Section('prev', <count>)
 command! -bang SimpleMarkdownSectionPath simplemarkdown#Section(<bang>0 ? 'copy-path' : 'path')
 command! -bang -nargs=* SimpleMarkdownPickTask simplemarkdown#PickTask(<q-args>, <bang>0 ? true : false)
+command! -bang -nargs=* SimpleMarkdownProjectTasks simplemarkdown#ProjectTasks(<q-args>, <bang>0 ? true : false)
 command! -bang SimpleMarkdownTaskList simplemarkdown#TaskList(<bang>0 ? true : false)
 command! -count=1 -bang SimpleMarkdownNextTask simplemarkdown#MoveTask(1, <count>, <bang>0 ? true : false)
 command! -count=1 -bang SimpleMarkdownPrevTask simplemarkdown#MoveTask(-1, <count>, <bang>0 ? true : false)
@@ -83,6 +84,7 @@ nnoremap <silent> <Plug>(simplemarkdown-next-section) <Cmd>call simplemarkdown#S
 nnoremap <silent> <Plug>(simplemarkdown-prev-section) <Cmd>call simplemarkdown#Section('prev', v:count1)<CR>
 nnoremap <silent> <Plug>(simplemarkdown-section-path) <Cmd>SimpleMarkdownSectionPath<CR>
 nnoremap <silent> <Plug>(simplemarkdown-pick-task) <Cmd>SimpleMarkdownPickTask<CR>
+nnoremap <silent> <Plug>(simplemarkdown-project-tasks) <Cmd>SimpleMarkdownProjectTasks<CR>
 nnoremap <silent> <Plug>(simplemarkdown-task-list) <Cmd>SimpleMarkdownTaskList<CR>
 nnoremap <silent> <Plug>(simplemarkdown-next-task) <Cmd>call simplemarkdown#MoveTask(1, v:count1)<CR>
 nnoremap <silent> <Plug>(simplemarkdown-prev-task) <Cmd>call simplemarkdown#MoveTask(-1, v:count1)<CR>
