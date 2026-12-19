@@ -1,6 +1,6 @@
 .PHONY: check defcompile test test-folds test-lifecycle
 
-check: defcompile test test-folds test-lifecycle diagnostics
+check: defcompile test test-folds test-lifecycle diagnostics bookmarks
 
 defcompile:
 	vim -N -u NONE -n -i NONE -es -S tests/defcompile.vim
@@ -37,3 +37,7 @@ diagnostics:
 .PHONY: vim-cc
 vim-cc:
 	vim -N -u NONE -n -i NONE -es -S tests/vim_cc.vim
+
+.PHONY: bookmarks
+bookmarks:
+	vim -N -u NONE -n -i NONE -es -S tests/bookmarks.vim

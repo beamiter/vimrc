@@ -3,6 +3,39 @@
 :SimpleMotion          Type two characters and jump across visible windows.
 :SimpleMotionDown      Jump to a visible line below the cursor.
 :SimpleMotionUp        Jump to a visible line above the cursor.
+                                                   *:SimpleMotionBookmark*
+:SimpleMotionBookmark                       *<Plug>(simplemotion-bookmark)*
+        Toggle the current line's bookmark. Requires +signs. Each bookmark
+        uses a B sign in group simplemotion_bookmarks at priority 5. Other
+        signs may take precedence. Vim moves signs as lines are inserted or
+        deleted. If several land on the same line, toggling clears them all.
+        Signs survive hiding the buffer and disappear when it is unloaded.
+
+                                               *:SimpleMotionBookmarkNext*
+:SimpleMotionBookmarkNext              *<Plug>(simplemotion-bookmark-next)*
+                                               *:SimpleMotionBookmarkPrev*
+:SimpleMotionBookmarkPrev              *<Plug>(simplemotion-bookmark-prev)*
+        Visit the next or previous bookmark in file path and line order,
+        wrapping at either end. Go to the first nonblank character and open
+        folds there. Reuse a split in this tab if available. Otherwise keep
+        the current buffer hidden and show the bookmarked one in its place.
+        A 'bufhidden' setting that would unload the source blocks this switch.
+
+                                                  *:SimpleMotionBookmarks*
+:SimpleMotionBookmarks[!]                  *<Plug>(simplemotion-bookmarks)*
+        Append a quickfix snapshot, or use ! to append to the invoking
+        window's location list. Keep focus and all earlier history entries
+        up to Vim's list limit. An empty result leaves both lists unchanged.
+        Publishing fires User SimpleResultsChanged. Browse with |:copen|
+        or |:lopen|. Text comes from loaded buffers, up to 500 characters
+        per line. Run again to refresh after editing.
+
+        All bookmark commands use named, listed, loaded local text buffers.
+        With Vimrc, the project root uses VimrcProjectRoot(). Otherwise use
+        the nearest ancestor with .git, .hg or .svn and fall back to each
+        file's own directory. Skip binary buffers, remote workspaces and
+        buffers protected by Vimrc's large-file mode.
+
                                                    *:SimpleMotionQuickfix*
 :SimpleMotionQuickfix                       *<Plug>(simplemotion-quickfix)*
         Label visible quickfix positions in this tab, in list order.

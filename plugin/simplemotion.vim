@@ -29,6 +29,17 @@ nnoremap <silent> <Plug>(simplemotion-diagnostics) <ScriptCmd>simplemotion#Jump(
 command! SimpleMotionSelections simplemotion#Jump('selections')
 command! SimpleMotionHealth simplemotion#Health()
 
+if has('signs')
+  command! SimpleMotionBookmark simplemotion#bookmarks#Toggle()
+  command! SimpleMotionBookmarkNext simplemotion#bookmarks#Move(false)
+  command! SimpleMotionBookmarkPrev simplemotion#bookmarks#Move(true)
+  command! -bang SimpleMotionBookmarks simplemotion#bookmarks#Export('<bang>' ==# '!')
+  nnoremap <silent> <Plug>(simplemotion-bookmark) <Cmd>SimpleMotionBookmark<CR>
+  nnoremap <silent> <Plug>(simplemotion-bookmark-next) <Cmd>SimpleMotionBookmarkNext<CR>
+  nnoremap <silent> <Plug>(simplemotion-bookmark-prev) <Cmd>SimpleMotionBookmarkPrev<CR>
+  nnoremap <silent> <Plug>(simplemotion-bookmarks) <Cmd>SimpleMotionBookmarks<CR>
+endif
+
 nnoremap <silent> <Plug>(simplemotion-overwin-f2) <ScriptCmd>simplemotion#Jump('f2')<CR>
 nnoremap <silent> <Plug>(simplemotion-down) <ScriptCmd>simplemotion#Jump('down')<CR>
 nnoremap <silent> <Plug>(simplemotion-up) <ScriptCmd>simplemotion#Jump('up')<CR>

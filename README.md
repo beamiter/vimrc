@@ -5,8 +5,35 @@ current tab, or visible lines above/below the cursor, with popup hints.
 
 The plugin exposes `<Plug>(simplemotion-overwin-f2)`,
 `<Plug>(simplemotion-down)` and `<Plug>(simplemotion-up)` and leaves user keys
-untouched. It operates on displayed Vim buffers, so local and SimpleRemote
-buffers behave identically.
+untouched. Visible-target motions work in both local and SimpleRemote
+document windows.
+
+## Project bookmarks
+
+Run `:SimpleMotionBookmark` on a line you want to revisit. Repeat on that
+line to remove the bookmark. The low-priority `B` sign follows edits without
+using Vim's letter marks or changing other plugins' signs.
+
+| Command | Action |
+| --- | --- |
+| `:SimpleMotionBookmarkNext` | Visit the next bookmarked line, wrapping across files |
+| `:SimpleMotionBookmarkPrev` | Visit the previous bookmarked line |
+| `:SimpleMotionBookmarks` | Append a snapshot to quickfix |
+| `:SimpleMotionBookmarks!` | Append a snapshot to this window's location list |
+
+Jumps follow file path and line order and open folds at the destination.
+They reuse an existing split in the current tab when possible. The snapshots
+include unsaved text and keep the source window focused. Try `:copen` or
+`:SimpleFinderQuickfix` to browse them. Export again after editing to
+refresh the snapshot.
+
+These commands require `+signs` and named, listed local text buffers.
+Bookmarks last until the buffer is unloaded. The project root comes from
+Vimrc when available. Standalone use picks the closest parent containing
+`.git`, `.hg` or `.svn`, falling back to the file's own directory. Remote
+workspaces and buffers under Vimrc's large-file protection are excluded.
+
+## Visible targets
 
 `:SimpleMotionQuickfix` labels visible quickfix results across the current
 tab. `:SimpleMotionLocations` uses the invoking window's location list.
@@ -34,7 +61,9 @@ across the current tab. Pick a label to make that range primary, then
 off-screen columns get no labels. Escape cancels. The mapping target is
 `<Plug>(simplemotion-selections)`.
 
-Configure it before the plugin loads:
+## Configuration
+
+Set these options before the plugin loads.
 
 ```vim
 let g:simplemotion_keys = 'asdfghjklqwertyuiopzxcvbnm'
