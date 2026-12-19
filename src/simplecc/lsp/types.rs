@@ -60,6 +60,28 @@ pub struct DiagnosticItem {
     pub source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// Private payload some servers (including Ruff) use to identify a fix.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
+}
+
+impl From<lsp_types::Diagnostic> for DiagnosticItem {
+    fn from(diagnostic: lsp_types::Diagnostic) -> Self {
+        Self {
+            line: diagnostic.range.start.line,
+            character: diagnostic.range.start.character,
+            end_line: diagnostic.range.end.line,
+            end_character: diagnostic.range.end.character,
+            severity: severity_to_u8(diagnostic.severity),
+            message: diagnostic.message,
+            source: diagnostic.source,
+            code: diagnostic.code.map(|code| match code {
+                lsp_types::NumberOrString::Number(n) => n.to_string(),
+                lsp_types::NumberOrString::String(s) => s,
+            }),
+            data: diagnostic.data,
+        }
+    }
 }
 
 /// Text edit.
@@ -582,6 +604,7 @@ struct FlatDiagnostic {
     /// Servers publish either shape; `DiagnosticItem` stringifies numbers on
     /// the way out, so accept both on the way back in.
     code: Option<serde_json::Value>,
+    data: Option<serde_json::Value>,
 }
 
 impl FlatDiagnostic {
@@ -615,6 +638,7 @@ impl FlatDiagnostic {
             }),
             source: self.source,
             message: self.message,
+            data: self.data,
             ..Default::default()
         }
     }
@@ -1017,6 +1041,21 @@ mod tests {
         let wire = serde_json::to_value(d).unwrap();
         assert_eq!(wire["range"]["start"]["line"], 2);
         assert_eq!(wire["range"]["end"]["character"], 9);
+    }
+
+    #[test]
+    fn round_trips_private_quickfix_data() {
+        let original: lsp_types::Diagnostic = serde_json::from_value(json!({
+            "range": {"start": {"line": 0, "character": 3},
+                      "end": {"line": 0, "character": 7}},
+            "severity": 2, "message": "unused", "code": "F401", "source": "Ruff",
+            "data": {"fix": {"edits": [{"content": "修正"}]}, "flags": [null, 42, false]}
+        }))
+        .unwrap();
+        let editor = super::DiagnosticItem::from(original.clone());
+        let (diagnostics, errors) = parse_context_diagnostics(&json!([editor]));
+        assert!(errors.is_empty());
+        assert_eq!(diagnostics, vec![original]);
     }
 
     #[test]

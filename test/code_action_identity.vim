@@ -226,6 +226,93 @@ call assert_equal([], popup_list())
 call s:Reply(s:a, 'closed context')
 call assert_equal([], popup_list())
 
+" Two visually identical diagnostics occupy the same UTF-16 range. The opaque
+" publication + original slot, never display text, chooses the server payload.
+call setline(1, '中😀abc')
+call cursor(1, 8)
+let s:d = {'line': 0, 'character': 3, 'end_line': 0, 'end_character': 4,
+      \ 'severity': 2, 'source': 'rustc', 'code': 123, 'message': "same\nmessage",
+      \ 'data': {'opaque': 71}}
+let s:dup = extend(copy(s:d), {'data': {'opaque': 72}})
+let s:next = extend(copy(s:d), {'character': 4, 'end_character': 5})
+let s:published = {'uri': s:a.uri, 'server': 'rust-analyzer', 'items': [s:d, s:dup, s:next]}
+call s:Call('OnDiagnostics', s:published)
+let s:rows = simplecc#DiagnosticSnapshot(0, v:true).items
+let s:row = s:rows[1]
+call assert_equal([1, 8, 1, 9], [s:row.line, s:row.column, s:row.end_line, s:row.end_column])
+call assert_equal(['rust-analyzer', 'rustc', '123'], [s:row.server, s:row.source, s:row.code])
+call assert_equal('same message', s:row.text)
+call assert_false(has_key(s:row, 'data'))
+call assert_notequal(s:rows[0].diagnostic_id, s:row.diagnostic_id)
+call assert_true(simplecc#DiagnosticCurrent(s:row))
+call assert_false(simplecc#DiagnosticCurrent(extend(copy(s:row), {'end_column': 10})))
+call assert_false(simplecc#CodeActionForDiagnostic(extend(copy(s:row), {'code': '124'})))
+" End-exclusive cursor matching, including an astral character before the span.
+call assert_equal([s:d, s:dup], s:Request().diagnostics)
+call cursor(1, 9)
+call assert_equal([s:next], s:Request().diagnostics)
+" A different publisher changing its diagnostics must not revoke this item.
+let s:other = {'uri': s:a.uri, 'server': 'other', 'items': [s:next]}
+call s:Call('OnDiagnostics', s:other)
+call assert_true(simplecc#DiagnosticCurrent(s:row))
+call s:Call('OnDiagnostics', extend(copy(s:other), {'items': []}))
+function! s:Target(item) abort
+  call writefile([], s:trace)
+  call assert_true(simplecc#CodeActionForDiagnostic(a:item))
+  return s:Traced('textDocument/codeAction')
+endfunction
+let s:a = s:Target(s:row)
+call assert_equal([s:dup], s:a.diagnostics)
+call assert_equal('rust-analyzer', s:a.diagnostic_server)
+call assert_equal([0, 3, 0, 4], [s:a.line, s:a.character, s:a.end_line, s:a.end_character])
+
+" Replacing a diagnostic's private data or withdrawing it invalidates its
+" token before the response, during the menu and before applying a late edit.
+let s:withdraw = extend(copy(s:published), {'items': []})
+call s:Call('OnDiagnostics', extend(copy(s:published), {'items': [s:dup, s:d, s:next]}))
+call assert_false(simplecc#DiagnosticCurrent(s:row))
+call s:Reply(s:a, 'late reply')
+call assert_equal([], popup_list())
+call s:Call('OnDiagnostics', s:published)
+call assert_false(simplecc#CodeActionForDiagnostic(s:row))
+let s:a = s:Target(simplecc#DiagnosticSnapshot(0, v:true).items[1])
+call s:Reply(s:a, 'withdraw after menu')
+call s:Call('OnDiagnostics', s:withdraw)
+call popup_close(popup_list()[0], 1)
+call s:NoExecute()
+call s:Call('OnDiagnostics', s:published)
+let s:a = s:Target(simplecc#DiagnosticSnapshot(0, v:true).items[1])
+call s:Reply(s:a, 'withdraw after execution')
+call popup_close(popup_list()[0], 1)
+let s:execution = s:Traced('textDocument/executeAction')
+call s:Call('OnDiagnostics', s:withdraw)
+call s:EditReply(s:execution, 'XX')
+call assert_equal('中😀abc', getline(1))
+
+" Invalid UTF-16 boundaries, reversed ranges and missing lines cannot
+" anchor fixes. Preserve valid zero-width and multiline anchors.
+let s:spans = [{'character': 2}, {'end_character': 2}, {'end_character': 99},
+      \ {'end_line': 3}, {'end_character': 3}, {'end_line': 1, 'end_character': 2}]
+let s:probe = extend(copy(s:published), {'items': map(s:spans, {_, d -> extend(copy(s:d), d)})})
+call s:Call('OnDiagnostics', s:probe)
+let s:rows = simplecc#DiagnosticSnapshot(0, v:true).items
+call assert_equal([v:false, v:false, v:false, v:false, v:true, v:true],
+      \ map(copy(s:rows), {_, d -> simplecc#DiagnosticCurrent(d)}))
+call assert_equal([2, 3], [s:rows[5].end_line, s:rows[5].end_column])
+call setline(1, '中😀abcx')
+call assert_false(simplecc#DiagnosticCurrent(s:rows[5]))
+call assert_false(simplecc#DiagnosticSnapshot(0, v:true).items[5].fresh)
+call assert_equal([], s:Request().diagnostics)
+call s:Call('OnDiagnostics', s:probe)
+call assert_true(simplecc#DiagnosticSnapshot(0, v:true).items[5].fresh)
+call assert_false(simplecc#DiagnosticCurrent(s:rows[5]), 'same payload at a new tick has a new token')
+
+let s:live = simplecc#DiagnosticSnapshot(0, v:true).items[5]
+call s:Call('OnServerStatus', {'server': 'rust-analyzer', 'status': 'stopped'})
+call assert_false(simplecc#DiagnosticCurrent(s:live), 'publishing server exited')
+call s:Call('OnDiagnostics', s:probe)
+call assert_false(simplecc#DiagnosticCurrent(s:live), 'publisher restarted in the same daemon')
+
 " Old daemons are rejected explicitly rather than trusting ignored JSON fields.
 call s:Call('OnBackendEvent', {'type': 'initialized'})
 call writefile([], s:trace)

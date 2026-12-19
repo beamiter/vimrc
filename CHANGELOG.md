@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `:SimpleCCAction` 按光标位置筛选当前诊断。新增 `simplecc#DiagnosticSnapshot(buf, v:true)`、`simplecc#DiagnosticCurrent()` 和 `simplecc#CodeActionForDiagnostic()`，支持按单条诊断请求修复。同一位置的多条告警各自保留标识，修改文件或撤回诊断后会拒绝旧操作。请重新构建 daemon，以便将 Ruff 等服务所需的修复数据返回原服务并筛选修复菜单。
+
 - `:SimpleCCWorkspaceSymbolLive [query]` 支持预填查询、中文输入、翻页和 Ctrl-R 重试。回车跳转后可用 Ctrl-O 返回，Ctrl-Q 和 Ctrl-L 分别将全部结果送到 quickfix 和位置列表。
 - 实时搜索、单次搜索和文档大纲会丢弃迟到的结果，保留列表历史。工作台可通过 `simplecc#WorkbenchSupports('workspace_symbol')` 判断当前主语言服务是否提供项目符号搜索。需重新构建 daemon 才能报告该能力。
 

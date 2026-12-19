@@ -191,6 +191,8 @@ enum Request {
         end_character: Option<u32>,
         #[serde(default)]
         diagnostics: Value,
+        #[serde(default)]
+        diagnostic_server: Option<String>,
     },
     #[serde(rename = "textDocument/organizeImports")]
     OrganizeImports {
@@ -1538,6 +1540,7 @@ async fn handle_request(
             end_line,
             end_character,
             diagnostics,
+            diagnostic_server,
         } => {
             let el = end_line.unwrap_or(line);
             let ec = end_character.unwrap_or(character);
@@ -1545,7 +1548,13 @@ async fn handle_request(
             if let Some(client) = primary_client_or_error(&registry, &out, id, &language_id).await {
                 let c = client;
                 match c
-                    .code_action(id, &uri, (line, character, el, ec), diagnostics)
+                    .code_action(
+                        id,
+                        &uri,
+                        (line, character, el, ec),
+                        diagnostics,
+                        diagnostic_server.as_deref(),
+                    )
                     .await
                 {
                     Ok(actions) => send_event!(

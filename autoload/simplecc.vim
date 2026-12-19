@@ -86,7 +86,7 @@ const s_plugin_root: string = expand('<sfile>:p:h:h')
 var s_diagnostics: dict<dict<list<dict<any>>>> = {}
 # Local project exports only include publications received while that
 # particular buffer was loaded, at its current changedtick, per server.
-var s_diag_published: dict<dict<list<number>>> = {}
+var s_diag_published: dict<dict<dict<any>>> = {}
 var s_diag_generation = 0
 var s_diag_path_generation: dict<number> = {}
 # Keep only the most recent bounded view; never retain one entry per buffer.
@@ -302,6 +302,7 @@ enddef
 # from the dead daemon has to go: an in-flight reply context now refers to a
 # request nobody will ever answer.
 def OnDaemonExit(code: number, restarting: bool)
+  s_daemon_generation += 1
   var manual_restart = s_restart_pending
   s_restart_pending = false
   s_initialized = false
@@ -582,6 +583,9 @@ def OnBackendEvent(ev: dict<any>)
     var action_key = string(id)
     if has_key(s_action_executions, action_key)
       remove(s_action_executions, action_key)
+    endif
+    if has_key(s_action_requests, action_key)
+      remove(s_action_requests, action_key)
     endif
     for kind in keys(s_popup_requests)
       if get(s_popup_requests[kind], 'id', 0) == id
@@ -2907,33 +2911,40 @@ def LineRange(line1: number, line2: number): dict<number>
   }
 enddef
 
-# Diagnostics intersecting the requested range, in the shape the daemon
-# forwards as `context.diagnostics`.  Quickfix actions — "add the missing
-# import", "remove this unused variable" — are bound to a diagnostic, so
-# sending the empty list this always sent is what made them unavailable.
-def RangeDiagnostics(range: dict<number>): list<dict<any>>
-  return filter(AllDiagnostics(BufDiagKey()),
-      (_, item) => get(item, 'end_line', get(item, 'line', 0)) >= range.line
-        && get(item, 'line', 0) <= range.end_line)
+# LSP end positions are exclusive. Empty diagnostics (e.g. insertion points)
+# still match their exact anchor. A line selection retains the full line scope.
+def AtDiagnostic(item: dict<any>, row: number, column: number): bool
+  var start = get(item, 'line', 0)
+  var col = get(item, 'character', 0)
+  var finish = get(item, 'end_line', start)
+  var endcol = get(item, 'end_character', col)
+  return (row == start && column == col)
+    || ((row > start || (row == start && column >= col))
+      && (row < finish || (row == finish && column < endcol)))
 enddef
 
-# Without a range this is the cursor position, exactly as before.  Over a
-# selection it sends the real range, which is the only way a server offers
-# refactor.extract — "extract function", "extract variable", TypeScript's
-# "move to a new file".
-export def CodeAction(range_given: bool = false, line1: number = 0, line2: number = 0)
+def RangeDiagnostics(range: dict<number>, range_given: bool): list<dict<any>>
+  return filter(AllDiagnostics(BufDiagKey(), bufnr()), (_, item) => range_given
+    ? get(item, 'end_line', get(item, 'line', 0)) >= range.line && get(item, 'line', 0) <= range.end_line
+    : AtDiagnostic(item, range.line, range.character))
+enddef
+
+def ActionReady(): bool
   if !s_initialized
     echom '[SimpleCC] not initialized'
-    return
+    return false
   endif
-
   if !s_action_identity
     echom '[SimpleCC] update simplecc-daemon for safe code actions'
+    return false
+  endif
+  return true
+enddef
+
+export def CodeAction(range_given: bool = false, line1: number = 0, line2: number = 0)
+  if !ActionReady()
     return
   endif
-
-  var id = NextId()
-  var ft = BufFt()
   var range: dict<number>
   if range_given
     range = LineRange(line1, line2)
@@ -2942,25 +2953,58 @@ export def CodeAction(range_given: bool = false, line1: number = 0, line2: numbe
     var cchar = CursorUtf16()
     range = {line: lnum, character: cchar, end_line: lnum, end_character: cchar}
   endif
+  RequestCodeAction(range, range_given, RangeDiagnostics(range, range_given))
+enddef
+
+# The selected row comes from DiagnosticSnapshot(buf, true). Resolve its
+# original diagnostic again rather than trusting coordinates or text supplied
+# by the caller. Server data never needs to reach a picker or preview buffer.
+export def CodeActionForDiagnostic(item: dict<any>): bool
+  if !ActionReady() || !DiagnosticCurrent(item) || !BufferServable()
+    return false
+  endif
+  var server = item.server
+  if server ==# '' || (!empty(s_server_primary_filetypes)
+      && index(get(s_server_primary_filetypes, server, []), BufFt()) < 0)
+    return false
+  endif
+  var raw = s_diagnostics[BufDiagKey()][server][item.diagnostic_id[2]]
+  var range = {line: raw.line, character: raw.character,
+    end_line: get(raw, 'end_line', raw.line), end_character: get(raw, 'end_character', raw.character)}
+  RequestCodeAction(range, false, [raw], item)
+  return true
+enddef
+
+def RequestCodeAction(range: dict<number>, range_given: bool, diagnostics: list<dict<any>>,
+    item: dict<any> = {})
   CloseActionMenu()
+  SyncDecorationDocument(bufnr())
+  var id = NextId()
+  var ft = BufFt()
+  var uri = BufUri()
   s_action_requests = {[string(id)]: {
-    ft: ft, bufnr: bufnr('%'), winid: win_getid(), uri: BufUri(),
+    ft: ft, bufnr: bufnr('%'), winid: win_getid(), uri: uri,
     tick: b:changedtick, position: getcurpos()[1 : 2], generation: id,
     epoch: s_daemon_generation,
     range: range, range_given: range_given,
     selection: [getpos("'<"), getpos("'>")],
+    diagnostic: deepcopy(item),
   }}
-  Send({
+  var req: dict<any> = {
     type: 'textDocument/codeAction',
     id: id,
-    uri: BufUri(),
+    uri: uri,
     languageId: ft,
     line: range.line,
     character: range.character,
     end_line: range.end_line,
     end_character: range.end_character,
-    diagnostics: RangeDiagnostics(range),
-  })
+    diagnostics: diagnostics,
+  }
+  if !empty(item)
+    req.diagnostic_server = item.server
+  endif
+  Send(req)
 enddef
 
 # Every menu owns its request context and immutable action snapshot. A newer
@@ -2979,6 +3023,7 @@ def ActionContextCurrent(context: dict<any>): bool
     && context.ft ==# BufFt()
     && context.tick == b:changedtick
     && context.position == getcurpos()[1 : 2]
+    && (empty(context.diagnostic) || DiagnosticCurrent(context.diagnostic))
     && (!context.range_given
       || context.selection == [getpos("'<"), getpos("'>")])
 enddef
@@ -3375,26 +3420,39 @@ def DiagSources(): list<string>
   return out
 enddef
 
+# Publication identity includes the daemon and the active remote connection.
+# A delayed report received before a buffer was loaded cannot anchor a fix.
+def DiagnosticStamp(bnr: number): list<any>
+  return bnr > 0 && bufloaded(bnr)
+    ? [bnr, getbufvar(bnr, 'changedtick'), getbufvar(bnr, '&filetype'),
+        s_daemon_generation, get(RemoteWorkspace(), 'id', -1)] : []
+enddef
+
 # Every diagnostic known for `path`, merged across the servers that published
 # them.  With more than one publisher the merged list is put back into
 # navigation order; a single publisher keeps the server's own order untouched.
-def AllDiagnostics(path: string, fresh_buf: number = 0): list<dict<any>>
+def AllDiagnostics(path: string, fresh_buf: number = 0, detailed: bool = false): list<dict<any>>
   var by_server = get(s_diagnostics, path, {})
   if empty(by_server)
     return []
   endif
   var sources = DiagSources()
-  var stamp = fresh_buf > 0 ? [fresh_buf, getbufvar(fresh_buf, 'changedtick')] : []
+  var stamp = DiagnosticStamp(fresh_buf)
   var merged: list<dict<any>> = []
   var publishers = 0
   for server in sort(keys(by_server))
-    if fresh_buf > 0 && get(get(s_diag_published, path, {}), server, []) != stamp
+    if fresh_buf > 0 && s_diag_published[path][server].stamp !=# stamp
       continue
     endif
     if !empty(sources) && index(sources, server) < 0
       continue
     endif
-    extend(merged, by_server[server])
+    if detailed
+      extend(merged, mapnew(by_server[server], (slot, item) =>
+        extendnew(item, {_server: server, _slot: slot})))
+    else
+      extend(merged, by_server[server])
+    endif
     publishers += 1
   endfor
   if publishers > 1
@@ -3422,10 +3480,13 @@ def OnDiagnostics(ev: dict<any>)
       changed = true
     endif
   else
-    changed = !has_key(by_server, server) || by_server[server] !=# items
+    var stamp = DiagnosticStamp(bnr)
+    changed = !has_key(by_server, server) || published[server].stamp !=# stamp
+      || by_server[server] !=# items
     by_server[server] = items
-    published[server] = bnr > 0 && bufloaded(bnr) && empty(RemoteWorkspace())
-      ? [bnr, getbufvar(bnr, 'changedtick')] : []
+    if changed
+      published[server] = {stamp: stamp, id: s_diag_generation + 1}
+    endif
   endif
   if empty(by_server)
     if has_key(s_diagnostics, path)
@@ -3575,36 +3636,88 @@ export def DiagCounts(bufnr: number = 0): dict<number>
   return CountDiagnostics(AllDiagnostics(BufDiagKey(bnr)))
 enddef
 
+# Resolve a detached diagnostic against its original publisher and slot. The
+# display text is truncated and sanitised, so comparing text alone is unsafe.
+def DetailedDiagnostic(row: dict<any>, item: dict<any>, bnr: number, path: string,
+    stamp: list<any>, first: string)
+  var server = item._server
+  var record = s_diag_published[path][server]
+  row.server = server
+  row.source = DiagnosticSource(item)
+  row.code = DiagnosticCode(item)
+  row.diagnostic_id = [bnr, record.id, item._slot]
+  row.end_line = row.line
+  row.end_column = row.column
+  row.fresh = false
+  if !has_key(item, 'line') || !has_key(item, 'character')
+    return
+  endif
+  var finish = get(item, 'end_line', item.line)
+  var offset = get(item, 'end_character', item.character)
+  if type(finish) != v:t_number || type(offset) != v:t_number || offset < 0
+      || finish < item.line || (finish == item.line && offset < item.character)
+      || ByteOffsetToUtf16(first, row.column - 1) != item.character
+    return
+  endif
+  var last = finish == item.line ? [first] : getbufline(bnr, finish + 1)
+  if empty(last)
+    return
+  endif
+  var end_byte = Utf16ToByteOffset(last[0], offset)
+  if ByteOffsetToUtf16(last[0], end_byte) == offset
+    row.end_line = finish + 1
+    row.end_column = end_byte + 1
+    row.fresh = record.stamp ==# stamp
+  endif
+enddef
+
+# Only the live store can supply the original message, UTF-16 range and any
+# server-private data. Never accept a reconstructed request from a UI row.
+export def DiagnosticCurrent(item: dict<any>, buffer: number = 0): bool
+  var bnr = buffer == 0 ? bufnr() : buffer
+  if !get(item, 'fresh', false) || bnr <= 0 || !bufloaded(bnr)
+    return false
+  endif
+  var rows = DiagnosticSnapshotView(bnr, true).items
+  return index(rows, item) >= 0
+enddef
+
 # A bounded, detached native-workbench view. Only loaded text and the existing
 # source-filtered store are read: no daemon request, disk read or list mutation.
-export def DiagnosticSnapshot(buffer: number = 0): dict<any>
+export def DiagnosticSnapshot(buffer: number = 0, detailed: bool = false): dict<any>
+  return deepcopy(DiagnosticSnapshotView(buffer, detailed))
+enddef
+
+# Keep the cached rows private. Validating a selection at each step should
+# not copy every row, and a publication in another file can reuse this view.
+def DiagnosticSnapshotView(buffer: number, detailed: bool): dict<any>
   var result: dict<any> = {items: [], total: 0}
   var bnr = buffer == 0 ? bufnr('%') : buffer
   if bnr <= 0 || !bufloaded(bnr)
     s_diag_snapshot_key = []
     s_diag_snapshot = result
-    return deepcopy(result)
+    return result
   endif
   var path = ''
   var key: list<any> = []
   try
     path = BufDiagKey(bnr)
-    key = [bnr, path, getbufvar(bnr, 'changedtick'), DiagSources(), s_diag_generation]
+    key = [bnr, path, DiagnosticStamp(bnr), DiagSources(), get(s_diag_path_generation, path, 0), detailed]
   catch
     s_diag_snapshot_key = []
     s_diag_snapshot = result
-    return deepcopy(result)
+    return result
   endtry
   if key ==# s_diag_snapshot_key
-    return deepcopy(s_diag_snapshot)
+    return s_diag_snapshot
   endif
   s_diag_snapshot_key = key
   s_diag_snapshot = result
   var diagnostics: list<dict<any>> = []
   try
-    diagnostics = AllDiagnostics(path)
+    diagnostics = AllDiagnostics(path, 0, detailed)
   catch
-    return deepcopy(result)
+    return result
   endtry
   for item in diagnostics
     var row = get(item, 'line', 0)
@@ -3631,8 +3744,11 @@ export def DiagnosticSnapshot(buffer: number = 0): dict<any>
       column: Utf16ToByteOffset(text[0], character) + 1,
       text: substitute(strcharpart(message, 0, 2048), '[[:cntrl:]]', ' ', 'g'),
       kind: kind})
+    if detailed
+      DetailedDiagnostic(result.items[-1], item, bnr, path, key[2], text[0])
+    endif
   endfor
-  return deepcopy(result)
+  return result
 enddef
 
 export def CompleteDiagnosticSeverity(arglead: string, _cmdline: string,
@@ -3845,7 +3961,7 @@ def ProjectDiagnosticRows(severity: string, picker: bool = false): dict<any>
     for row in rows
       row.filename = info.name
       if picker
-        row.changedtick = info.changedtick
+        row.stamp = DiagnosticStamp(info.bufnr)
         row.publication = s_diag_path_generation[info.name]
       endif
       add(items, row)
@@ -3874,7 +3990,7 @@ def DiagnosticStillCurrent(row: dict<any>): bool
   return bufloaded(row.bufnr) && buflisted(row.bufnr) && empty(RemoteWorkspace())
     && empty(getbufvar(row.bufnr, 'vimrc_remote', {}))
     && getbufvar(row.bufnr, '&buftype') ==# ''
-    && getbufvar(row.bufnr, 'changedtick') == row.changedtick
+    && DiagnosticStamp(row.bufnr) ==# row.stamp
     && fnamemodify(bufname(row.bufnr), ':p') ==# row.filename
     && get(s_diag_path_generation, row.filename, -1) == row.publication
     && DiagSources() ==# row.sources
@@ -4165,6 +4281,15 @@ def OnServerStatus(ev: dict<any>)
     echom printf('[SimpleCC] %s: %s', server, msg)
     echohl None
   elseif status ==# 'stopped'
+    # The daemon can restart one crashed language server in place. Keep its
+    # signs visible while refusing old fixes, even after a fast reconnect.
+    for [path, published] in items(s_diag_published)
+      if has_key(published, server)
+        published[server].stamp = []
+        s_diag_generation += 1
+        s_diag_path_generation[path] = s_diag_generation
+      endif
+    endfor
     g:simplecc_status = ''
     if has_key(s_server_caps, server)
       remove(s_server_caps, server)

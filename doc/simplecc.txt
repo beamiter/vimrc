@@ -229,10 +229,10 @@ Editing and language features ~
 *:SimpleCCFormat*                Format the current buffer. Accepts a range:
                                 over a selection it uses
                                 textDocument/rangeFormatting.
-*:SimpleCCAction*                Select and execute a code action. Accepts a
-                                range: over a selection it sends that range
-                                and the diagnostics inside it, which is what
-                                makes the extract refactorings reachable.
+*:SimpleCCAction*                Select and execute a code action. The cursor
+                                request includes fresh diagnostics at the
+                                cursor. A range sends the selected lines and
+                                their diagnostics for actions such as extract.
 *:SimpleCCSignatureHelp*         Show signature help.
 *:SimpleCCInlayHints*            Toggle inlay hints.
 *:SimpleCCSelExpand*             Expand selection using selection ranges.
@@ -337,7 +337,8 @@ Over a selection, |:SimpleCCAction| sends the real range and the diagnostics
 that intersect it, which is what makes "extract function", "extract variable",
 "move to a new file" and diagnostic-bound quickfix actions available at all;
 |:SimpleCCFormat| uses textDocument/rangeFormatting and formats only those
-lines. Without a range both behave exactly as before.
+lines. At the cursor, a diagnostic covers its start but excludes its end.
+A zero-length diagnostic matches only its exact anchor.
 
 Optional mapping targets. Every command worth a key has one, so taking control
 with |g:simplecc_no_default_maps| does not mean typing command names in full:
@@ -691,7 +692,7 @@ simplecc#DiagCounts([{bufnr}])
         as a dictionary with the keys error, warning, info, and hint.
 
                                            *simplecc#DiagnosticSnapshot()*
-simplecc#DiagnosticSnapshot([{bufnr}])
+simplecc#DiagnosticSnapshot([{bufnr} [, {detailed}]])
         Read existing diagnostics for a loaded buffer without daemon requests,
         disk reads, quickfix changes or buffer loading. Returns {items, total}.
         items contains at most 256 detached dictionaries {line, column, text,
@@ -702,6 +703,38 @@ simplecc#DiagnosticSnapshot([{bufnr}])
         snapshot. The source filter applies; display severity filtering does not.
         Repeated reads reuse one bounded snapshot until text, source filtering,
         buffer identity or diagnostic publication changes. Results are copies.
+
+        With {detailed} set to v:true each row also has source, server and
+        code (strings, empty when absent), end_line, end_column, fresh and
+        diagnostic_id. Both endpoints use one-based lines and byte columns.
+        The end is exclusive. Only use the range if fresh is true. Invalid
+        UTF-16 boundaries, reversed ranges and outdated publications have
+        fresh set to false. Keep diagnostic_id opaque and retain the whole
+        row. Two diagnostics may have the same text, code and position.
+
+                                           *simplecc#DiagnosticCurrent()*
+simplecc#DiagnosticCurrent({item} [, {bufnr}])
+        Check an unmodified detailed row against the loaded buffer (default
+        current). Checks the source filter, document revision, filetype,
+        daemon, remote connection, publisher and original slot. A different
+        publisher updating its own diagnostics does not revoke the row.
+        This is read-only and does not start the daemon.
+
+                                      *simplecc#CodeActionForDiagnostic()*
+simplecc#CodeActionForDiagnostic({item})
+        Request a quickfix menu for one detailed row in the current buffer.
+        Returns true when dispatched. A result still depends on the active
+        primary language server. Its original diagnostic and private data
+        travel back to that provider with the exact UTF-16 range. The menu
+        and edit callbacks recheck the row. Moving the cursor or changing
+        windows also invalidates the pending action. Rebuild the daemon
+        after upgrading for diagnostic data and quickfix filtering.
+>
+        let rows = simplecc#DiagnosticSnapshot(0, v:true).items
+        if !empty(rows) && simplecc#DiagnosticCurrent(rows[0])
+          call simplecc#CodeActionForDiagnostic(rows[0])
+        endif
+<
 
                                            *simplecc#DiagnosticLocations()*
 simplecc#DiagnosticLocations({bufnr}, {lines} [, {severity}])

@@ -15,6 +15,11 @@ clippy:
 test:
 	cargo test --locked
 
+.PHONY: vim-ruff
+vim-ruff:
+	cargo build --locked --bin simplecc-daemon
+	vim -Nu NONE -n -i NONE -es -S test/ruff_diagnostic.vim
+
 .PHONY: vim-pyright workbench
 vim-pyright:
 	cargo build --locked --bin simplecc-daemon

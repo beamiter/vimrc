@@ -1401,7 +1401,11 @@ impl LspClient {
         uri: &str,
         range: (u32, u32, u32, u32),
         diag_json: Value,
+        diagnostic_server: Option<&str>,
     ) -> Result<Vec<types::CodeAction>> {
+        if diagnostic_server.is_some_and(|server| server != self.server_name) {
+            bail!("diagnostic publisher is not the active code-action provider");
+        }
         if !self.cached_actions.lock().await.begin(generation, uri) {
             bail!("stale code action request identity");
         }
@@ -1411,11 +1415,41 @@ impl LspClient {
         // diagnostic-bound quickfix actions reachable at all. The failure is
         // never swallowed — a silently emptied context is indistinguishable
         // from a server that has nothing to offer.
-        let (diagnostics, problems) = types::parse_context_diagnostics(&diag_json);
+        let (mut diagnostics, problems) = types::parse_context_diagnostics(&diag_json);
         for problem in &problems {
             eprintln!("[simplecc] unreadable code-action context diagnostic: {problem}");
         }
 
+        let target = if diagnostic_server.is_some() {
+            if !problems.is_empty() {
+                bail!("malformed targeted diagnostic");
+            }
+            let [diagnostic] = diagnostics.as_slice() else {
+                bail!("expected exactly one diagnostic");
+            };
+            let span = diagnostic.range;
+            if (
+                span.start.line,
+                span.start.character,
+                span.end.line,
+                span.end.character,
+            ) != range
+            {
+                bail!("diagnostic does not match the requested range");
+            }
+            Some(diagnostic)
+        } else {
+            // General range requests can merge multiple publishers. Never
+            // forward private payloads to an unverified provider.
+            for diagnostic in &mut diagnostics {
+                diagnostic.data = None;
+            }
+            None
+        };
+        let mut context = json!({ "diagnostics": diagnostics });
+        if target.is_some() {
+            context["only"] = json!(["quickfix"]);
+        }
         let result = self
             .request(
                 "textDocument/codeAction",
@@ -1425,16 +1459,38 @@ impl LspClient {
                         "start": { "line": line, "character": character },
                         "end": { "line": end_line, "character": end_character },
                     },
-                    "context": { "diagnostics": diagnostics },
+                    "context": context,
                 }),
             )
             .await?;
 
-        let cached: Vec<lsp_types::CodeActionOrCommand> = if result.is_null() {
+        let mut cached: Vec<lsp_types::CodeActionOrCommand> = if result.is_null() {
             vec![]
         } else {
             serde_json::from_value(result)?
         };
+        if let Some(target) = target {
+            // Servers may return unrelated actions even for an exact range.
+            // Filter before assigning indices so the menu and cache agree.
+            cached.retain(|entry| {
+                let lsp_types::CodeActionOrCommand::CodeAction(action) = entry else {
+                    return false;
+                };
+                action.disabled.is_none()
+                    && action.kind.as_ref().is_none_or(|kind| {
+                        kind.as_str() == "quickfix" || kind.as_str().starts_with("quickfix.")
+                    })
+                    && action.diagnostics.as_ref().is_none_or(|entries| {
+                        entries.is_empty()
+                            || entries.iter().any(|d| {
+                                d.range == target.range
+                                    && d.code == target.code
+                                    && d.source == target.source
+                                    && d.message == target.message
+                            })
+                    })
+            });
+        }
         let actions = cached
             .iter()
             .enumerate()
@@ -2842,22 +2898,7 @@ impl LspClient {
         let items_val = result.get("items").cloned().unwrap_or(Value::Array(vec![]));
         if let Ok(diags) = serde_json::from_value::<Vec<lsp_types::Diagnostic>>(items_val) {
             return Ok(Some(
-                diags
-                    .iter()
-                    .map(|d| types::DiagnosticItem {
-                        line: d.range.start.line,
-                        character: d.range.start.character,
-                        end_line: d.range.end.line,
-                        end_character: d.range.end.character,
-                        severity: types::severity_to_u8(d.severity),
-                        message: d.message.clone(),
-                        source: d.source.clone(),
-                        code: d.code.as_ref().map(|c| match c {
-                            NumberOrString::Number(n) => n.to_string(),
-                            NumberOrString::String(s) => s.clone(),
-                        }),
-                    })
-                    .collect(),
+                diags.into_iter().map(types::DiagnosticItem::from).collect(),
             ));
         }
         Ok(Some(vec![]))
@@ -4160,20 +4201,8 @@ async fn handle_server_notification(
             if let Ok(pd) = serde_json::from_value::<PublishDiagnosticsParams>(params) {
                 let items: Vec<types::DiagnosticItem> = pd
                     .diagnostics
-                    .iter()
-                    .map(|d| types::DiagnosticItem {
-                        line: d.range.start.line,
-                        character: d.range.start.character,
-                        end_line: d.range.end.line,
-                        end_character: d.range.end.character,
-                        severity: types::severity_to_u8(d.severity),
-                        message: d.message.clone(),
-                        source: d.source.clone(),
-                        code: d.code.as_ref().map(|c| match c {
-                            NumberOrString::Number(n) => n.to_string(),
-                            NumberOrString::String(s) => s.clone(),
-                        }),
-                    })
+                    .into_iter()
+                    .map(types::DiagnosticItem::from)
                     .collect();
                 let _ = event_tx
                     .send(ServerEvent::Diagnostics {
@@ -4314,6 +4343,7 @@ fn client_capabilities() -> ClientCapabilities {
             }),
             publish_diagnostics: Some(PublishDiagnosticsClientCapabilities {
                 related_information: Some(true),
+                data_support: Some(true),
                 ..Default::default()
             }),
             synchronization: Some(TextDocumentSyncClientCapabilities {
@@ -4900,6 +4930,19 @@ while True:
             pending=m;send(dict(method='window/logMessage',params={'type':3,'message':'pending'}))
         elif line==2: send(dict(id=m['id'],result=None))
         elif line==3: send(dict(id=m['id'],error={'code':-32603,'message':'test error'}))
+        elif line==4:
+            d,=p['context']['diagnostics']
+            assert p['context']['only']==['quickfix'] and d['data']=={'opaque':17}
+            assert p['range']==d['range']
+            send(dict(id=m['id'],result=[
+                {'title':'Wrong action','kind':'refactor'},
+                {'title':'Wrong diagnostic','kind':'quickfix','diagnostics':[dict(d,code='F402')]},
+                {'title':'Unavailable','kind':'quickfix','disabled':{'reason':'stale'}},
+                {'title':'Legacy','command':'do.stuff'},
+                {'title':'Fix selected','kind':'quickfix.test','diagnostics':[d]}]))
+        elif line==5:
+            assert 'data' not in p['context']['diagnostics'][0]
+            send(dict(id=m['id'],result=[]))
         else: send(dict(id=m['id'],result=[{'title':'Fresh','kind':'quickfix','data':{'uri':p['textDocument']['uri']}}]))
     elif method=='codeAction/resolve':
         pending=m;send(dict(method='window/logMessage',params={'type':3,'message':'pending'}))
@@ -4931,7 +4974,7 @@ while True:
         let old_client = client.clone();
         let old = tokio::spawn(async move {
             old_client
-                .code_action(1, uri, (0, 0, 0, 0), json!([]))
+                .code_action(1, uri, (0, 0, 0, 0), json!([]), None)
                 .await
         });
         tokio::time::timeout(Duration::from_secs(5), events.recv())
@@ -4939,7 +4982,7 @@ while True:
             .unwrap()
             .unwrap();
         let fresh = client
-            .code_action(2, "file:///tmp/other.rs", (1, 0, 1, 0), json!([]))
+            .code_action(2, "file:///tmp/other.rs", (1, 0, 1, 0), json!([]), None)
             .await
             .unwrap();
         assert_eq!(fresh[0].title, "Fresh");
@@ -4949,7 +4992,7 @@ while True:
         assert!(client.execute_code_action(2, uri, 0).await.is_err());
         assert!(
             client
-                .code_action(3, uri, (2, 0, 2, 0), json!([]))
+                .code_action(3, uri, (2, 0, 2, 0), json!([]), None)
                 .await
                 .unwrap()
                 .is_empty()
@@ -4962,7 +5005,7 @@ while True:
         );
         assert!(
             client
-                .code_action(4, uri, (3, 0, 3, 0), json!([]))
+                .code_action(4, uri, (3, 0, 3, 0), json!([]), None)
                 .await
                 .is_err()
         );
@@ -4973,7 +5016,7 @@ while True:
         {
             let generation = offset as u64 + 5;
             client
-                .code_action(generation, uri, (1, 0, 1, 0), json!([]))
+                .code_action(generation, uri, (1, 0, 1, 0), json!([]), None)
                 .await
                 .unwrap();
             let executing = client.clone();
@@ -5004,6 +5047,33 @@ while True:
             client.request("test/executions", json!({})).await.unwrap(),
             json!(0)
         );
+        let diag = json!([{"line":4, "character":1, "end_line":4, "end_character":2,
+            "message":"unused", "source":"test", "code":"F401", "severity":2, "data":{"opaque":17}}]);
+        let span = (4, 1, 4, 2);
+        let publisher = Some("action-test");
+        assert!(
+            client
+                .code_action(9, uri, span, diag.clone(), Some("other"))
+                .await
+                .is_err()
+        );
+        assert!(
+            client
+                .code_action(10, uri, (4, 0, 4, 2), diag.clone(), publisher)
+                .await
+                .is_err()
+        );
+        let actions = client
+            .code_action(11, uri, span, diag.clone(), publisher)
+            .await
+            .unwrap();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].title, "Fix selected");
+        assert_eq!(actions[0].index, 0);
+        client
+            .code_action(12, uri, (5, 0, 5, 0), diag, None)
+            .await
+            .unwrap();
         // A document change while the command is waiting for a busy
         // transport must win before any execution bytes are written.
         {

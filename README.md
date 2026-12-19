@@ -393,6 +393,15 @@ and jumping leave both lists alone. If a file changes or its server withdraws
 diagnostics, open a fresh picker. This also applies after `:SimpleFinderResume`.
 The picker requires SimpleFinder with row validation and has no default key.
 
+`:SimpleCCAction` passes fresh diagnostics covering the cursor. To request
+a fix for one specific problem, a picker can keep the original row from
+`simplecc#DiagnosticSnapshot(bufnr(), v:true).items` and pass it unchanged to
+`simplecc#CodeActionForDiagnostic(row)` in that buffer. Even identical entries
+on one line retain their own identity. The menu and edit callbacks reject
+withdrawn diagnostics and changed text. Rebuild the daemon to pass private
+fix data back to the publishing server and filter the menu to quickfixes.
+With Ruff on PATH, `make vim-ruff` exercises two unused imports on one line.
+
 `:SimpleCCDiagnostics` opens a location list owned by the current split.
 `:SimpleCCDiagnostics!` gathers every diagnostic snapshot currently known to
 SimpleCC into the global quickfix list. The optional severity is one of
