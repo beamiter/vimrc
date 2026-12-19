@@ -8,6 +8,17 @@ applied as one undo block.
 Vertical cursors keep their display column across tabs and short lines, while
 edits on a short line clamp safely to its end.
 
+Use a count to select several places in one step. For example, `3<C-n>`
+selects the word at the cursor and the next three matches. `4<C-Down>`
+adds four insertion cursors below. Changing direction skips existing
+cursors, so you can extend the set above its first line too.
+
+`:SimpleMultiUndo` restores the previous selections, primary and cursor,
+including after an accidental skip, filter, removal or clear. A counted
+gesture is one step. Each buffer keeps up to 32 steps until its next text
+change. Use Vim's `u` to undo a text edit. The optional Normal mapping is
+`nmap <leader>xU <Plug>(simplemulti-undo)`.
+
 `g:simplemulti_max_selections` caps a scan at 1000 selections by default;
 non-positive or non-numeric values fall back to that safe default.
 
@@ -121,6 +132,10 @@ is a single undo step.
 With SimpleEdit installed, `:SimpleEditUnicode! rightarrow` replaces each
 selection with → or inserts it at each vertical cursor. Omit the name to
 choose a symbol through SimpleFinder.
+
+Use `:SimpleEditDuplicateDown!` to copy all selected lines, then
+`:SimpleMultiReplace` to edit just the new copies. `:SimpleEditMoveUp! 2`
+moves the selected blocks together, retaining every selection.
 
 With SimpleComment installed, `:SimpleCommentSelections` toggles comments
 only on the lines with selections. Multiple hits on one line count once.

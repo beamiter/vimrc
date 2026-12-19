@@ -16,6 +16,18 @@
 *:SimpleMultiDelete*           Delete all selections.
 *:SimpleMultiRemove*           Remove the primary selection.
 *:SimpleMultiClear*            Clear selections.
+*:SimpleMultiUndo*             Undo the last change to the selection set.
+
+The Normal-mode next/above/below mappings accept a count. For example,
+3 CTRL-N adds three matches after the current word or primary selection.
+:4SimpleMultiBelow adds up to four cursors. Reversing direction skips
+existing cursors. A counted action refreshes the set once.
+
+Use :SimpleMultiUndo or <Plug>(simplemulti-undo) to restore the previous
+set and cursor after an addition, skip, removal, clear or refinement.
+Cycling focus alone does not use an undo step. The last 32 steps belong
+to the current buffer. Editing text or unloading the buffer discards them.
+Use |u| for edits. Native undo cannot bring old selection history back.
 
 Replace, Insert and Append prompt when no text is supplied. Escape or an
 empty answer cancels without changing text or clearing selections. To erase
@@ -147,6 +159,19 @@ selection when supported. Clipboard reads may be asynchronous. Replacing
 the selection or editing the buffer cancels a late paste.
 
                                                            *simplemulti-api*
+simplemulti#CanUndoSelection([buf])
+    Return whether selection undo is available for this buffer.
+simplemulti#UndoSelection()
+    Restore one selection step and return true, or return false if none
+    is available. Does not modify text, registers or the text undo tree.
+simplemulti#EditLines({ShiftRows})
+    Call a synchronous function with the selected line numbers in ascending
+    order, with duplicates removed. Return their new positions in the same
+    order from {ShiftRows}, or [] on cancellation. The caller owns the
+    line edit and undo grouping. Reattach selections only if all destination
+    lines have the original text and the selection revision still matches.
+    Return true when reattached. Used by SimpleEdit to move or copy lines.
+
 simplemulti#SelectionTexts()
     Return a detached list of the selected strings in file order. Any empty
     cursor or stale selection returns an empty list. No register is written.

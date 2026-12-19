@@ -1,6 +1,6 @@
-.PHONY: check defcompile test regressions mappings prompt-changes selections loclist transform
+.PHONY: check defcompile test regressions mappings prompt-changes selections loclist transform history
 
-check: defcompile test regressions mappings selections prompt-changes filter loclist transform
+check: defcompile test regressions mappings selections prompt-changes filter loclist transform history
 
 # Capture otherwise silent Vim9 errors without changing 'verbose', which
 # can turn an empty expand('<cword>') into E348. Each suite ends with qa!
@@ -49,3 +49,6 @@ loclist:
 
 transform:
 	$(call run_ex,tests/transform.vim)
+
+history:
+	$(call run_ex,tests/history.vim)

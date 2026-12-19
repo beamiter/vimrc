@@ -18,6 +18,11 @@ var s_paste_id = 0
 # time, and keying on bufnr() means switching buffers cannot serve a stale list.
 var s_cache: dict<any> = {}
 
+# Selection changes have no text undo entries. Keep a bounded stack per
+# buffer, and never carry byte positions across a change of the text.
+var s_history: dict<list<dict<any>>> = {}
+const HISTORY_LIMIT = 32
+
 # `keys` is the Key() set of `items`, carried alongside so that AddItem() can
 # reject a duplicate with a hash lookup.  It used to rebuild the whole key list
 # with index(mapnew(...)) on every add, which made a run of selections
@@ -109,6 +114,55 @@ enddef
 export def SelectionLines(buf: number = 0): list<number>
   var state = LiveState(buf == 0 ? bufnr() : buf)
   return empty(state) ? [] : uniq(sort(mapnew(state.items, (_, item) => item.lnum), 'n'))
+enddef
+
+# Synchronous row-only operations (move/copy) can keep every byte span
+# and insertion cursor, provided the destination lines are unchanged.
+# Check the complete mapping before repainting any part of the session.
+export def EditLines(ShiftRows: func(list<number>): list<number>): bool
+  var origin = bufnr()
+  var window = win_getid()
+  var state = LiveState(origin)
+  if empty(state) || !&l:modifiable || &l:readonly || len(state.items) > MaximumSelections()
+    return false
+  endif
+  var revision = get(b:, 'simplemulti_revision', 0)
+  var rows = SelectionLines()
+  var before = mapnew(rows, (_, row) => getline(row))
+  try
+    var moved = ShiftRows(copy(rows))
+    if bufnr() != origin || win_getid() != window || b:changedtick == state.changedtick
+        || revision != get(b:, 'simplemulti_revision', 0) || len(moved) != len(rows)
+      return false
+    endif
+    var positions: dict<number> = {}
+    var last = 0
+    for i in range(len(rows))
+      if moved[i] <= last || moved[i] > line('$') || getline(moved[i]) !=# before[i]
+        return false
+      endif
+      positions[rows[i]] = moved[i]
+      last = moved[i]
+    endfor
+    var items = mapnew(state.items, (_, item) => extendnew(item, {lnum: positions[item.lnum]}))
+    var updated = EmptyState()
+    updated.kind = state.kind ==# 'vertical' ? 'vertical' : 'ranges'
+    if updated.kind ==# 'ranges'
+      # Freeze the new selection so :SimpleMultiAll won't add originals
+      # back after duplicating only a subset of the matches.
+      updated.ranges = FileOrder(items)
+    endif
+    ForgetHistory(origin)
+    b:simplemulti_state = updated
+    var primary = items[state.primary]
+    cursor(primary.lnum, primary.col)
+    ReplaceSelections(updated, items, state.primary)
+  finally
+    if bufnr() == origin && b:changedtick != state.changedtick && State() is state
+      Invalidate()
+    endif
+  endtry
+  return true
 enddef
 
 # Position-based navigation needs the actual spans, but must never edit our
@@ -218,6 +272,57 @@ def MaximumSelections(): number
   # len(out) >= 0), or make a comparison throw halfway through a keypress.
   var configured: any = get(g:, 'simplemulti_max_selections', 1000)
   return type(configured) == v:t_number && configured > 0 ? configured : 1000
+enddef
+
+def ForgetHistory(buf: number)
+  if has_key(s_history, buf)
+    remove(s_history, buf)
+  endif
+enddef
+
+def Remember()
+  var buf = bufnr()
+  var history = get(s_history, buf, [])
+  if empty(history) || history[-1].changedtick != b:changedtick
+    history = []
+    s_history[buf] = history
+  endif
+  var state = LiveState(buf)
+  # Item dictionaries and provider ranges are immutable. Only the list
+  # of active items changes in place. Rebuild the key set on restore.
+  var entry = empty(state) ? EmptyState() : copy(state)
+  entry.items = copy(entry.items)
+  entry.keys = {}
+  entry.cursor = getpos('.')
+  add(history, entry)
+  if len(history) > HISTORY_LIMIT
+    remove(history, 0)
+  endif
+enddef
+
+export def CanUndoSelection(buf: number = 0): bool
+  var source = buf == 0 ? bufnr() : buf
+  var history = get(s_history, source, [])
+  return !empty(history) && history[-1].changedtick == getbufvar(source, 'changedtick', -1)
+    && len(history[-1].items) <= MaximumSelections()
+enddef
+
+export def UndoSelection(): bool
+  if !CanUndoSelection()
+    return false
+  endif
+  var entry = remove(s_history[bufnr()], -1)
+  setpos('.', remove(entry, 'cursor'))
+  # Sweep the current paint, including items that we are about to drop.
+  var state = State()
+  entry.painted = state.painted
+  entry.painted_tick = state.painted_tick
+  for item in entry.items
+    entry.keys[Key(item)] = true
+  endfor
+  b:simplemulti_state = entry
+  Refresh()
+  return true
 enddef
 
 # This used to walk the line run by run from column 1 -- match(text, '\k\+',
@@ -399,8 +504,7 @@ def CachedOccurrences(word: string, first: list<number> = [1, 0],
   return items
 enddef
 
-def AddItem(item: dict<any>): bool
-  var state = State()
+def AddItem(state: dict<any>, item: dict<any>): bool
   var key = Key(item)
   if has_key(state.keys, key) || len(state.items) >= MaximumSelections()
     return false
@@ -413,21 +517,36 @@ def AddItem(item: dict<any>): bool
   state.primary = len(state.items) - 1
   state.changedtick = b:changedtick
   cursor(item.lnum, item.col)
-  Refresh()
   return true
 enddef
 
-def NextCandidate(state: dict<any>, occurrences: list<dict<any>>): dict<any>
-  # Occurrences come back in buffer order, so the wrapped search this wants is
-  # just the first unselected one past the primary, falling back to the first
-  # unselected one overall.  This used to split all thousand of them into two
-  # lists and concatenate those into a third, to read one item out of the
-  # front.  state.keys is already the selected set, so the skip test is a hash
-  # lookup instead of the key list AddItem() rebuilt for the same purpose.
-  var primary = state.items[state.primary]
-  var after: dict<any> = {}
-  var before: dict<any> = {}
-  for item in occurrences
+# Cached matches are in file order. Start at the primary using a binary
+# search, so a counted gesture need not rescan every earlier hit for each
+# addition. Comparing dicts with index() here was particularly expensive.
+def LowerBound(items: list<dict<any>>, primary: dict<any>): number
+  var lo = 0
+  var hi = len(items)
+  while lo < hi
+    var mid = (lo + hi) / 2
+    if ComparePosition(items[mid], primary) < 0
+      lo = mid + 1
+    else
+      hi = mid
+    endif
+  endwhile
+  return lo
+enddef
+
+def NextCandidate(state: dict<any>, occurrences: list<dict<any>>, start: number): dict<any>
+  var i = start
+  var remaining = len(occurrences)
+  while remaining > 0
+    if i == len(occurrences)
+      i = 0
+    endif
+    var item = occurrences[i]
+    i += 1
+    remaining -= 1
     if has_key(state.keys, Key(item))
       continue
     endif
@@ -438,14 +557,9 @@ def NextCandidate(state: dict<any>, occurrences: list<dict<any>>): dict<any>
         && point.col < item.col + item.length) >= 0
       continue
     endif
-    if item.lnum > primary.lnum || (item.lnum == primary.lnum && item.col > primary.col)
-      after = item
-      break
-    elseif empty(before)
-      before = item
-    endif
-  endfor
-  return empty(after) ? before : after
+    return item
+  endwhile
+  return {}
 enddef
 
 def Candidates(state: dict<any>): list<dict<any>>
@@ -460,20 +574,21 @@ enddef
 def Following(state: dict<any>): dict<any>
   var source = Candidates(state)
   var primary = state.items[state.primary]
-  var candidate = NextCandidate(state, source)
+  var at = LowerBound(source, primary)
+  var candidate = NextCandidate(state, source, at)
   # A word scan starts at the first selected item. If that item is
   # primary, an earlier candidate already proves this page reached EOF.
   if state.kind ==# 'ranges' || len(source) < MaximumSelections()
       || (state.kind ==# 'word' && state.primary == 0 && !empty(candidate))
       || (!empty(candidate) && ComparePosition(candidate, primary) > 0
-      && index(source, primary) >= 0)
+      && at < len(source) && ComparePosition(source[at], primary) == 0)
     return candidate
   endif
   # A full page can hide hits beyond the primary. Rotate the page instead
   # of jumping to an earlier skipped match or treating the cap as EOF.
   var first = [primary.lnum, primary.col - 1 + primary.length]
   var page = CachedOccurrences(state.word, first, state.kind ==# 'literal')
-  var next = NextCandidate(state, page)
+  var next = NextCandidate(state, page, LowerBound(page, primary))
   if state.kind ==# 'literal' && !empty(next)
     # A rotated scan of repeated text (e.g. "aa" in "aaaaa") can intersect
     # the original anchor after wrapping. Keep only disjoint ranges.
@@ -487,27 +602,80 @@ def Following(state: dict<any>): dict<any>
   return next
 enddef
 
-export def SelectNext()
-  if !&l:modifiable || &l:readonly
+# One keystroke (including its count) produces one history entry, one
+# repaint and one notification. AddItem() never publishes a partial set.
+def ExtendMatches(state: dict<any>, amount: number, seeded: bool)
+  var changed = seeded
+  var remaining = amount
+  var cap = MaximumSelections()
+  if remaining > 1 && len(state.items) < cap && !get(state, 'mixed', false)
+    # A new scan starts at its seed and may include a wrapped prefix.
+    # For a full page of a running session let Following() handle the
+    # wrap. Literal matches on rotated pages need its overlap checks.
+    var items = Candidates(state)
+    var primary = state.items[state.primary]
+    var at = LowerBound(items, primary)
+    var complete = seeded || state.kind ==# 'ranges' || len(items) < cap
+    if at < len(items) && ComparePosition(items[at], primary) == 0
+        && (state.kind !=# 'literal' || complete)
+      var limit = complete ? len(items) - 1 : len(items) - at - 1
+      for step in range(1, limit)
+        var item = items[(at + step) % len(items)]
+        if !changed
+          if has_key(state.keys, Key(item))
+            continue
+          endif
+          Remember()
+        endif
+        if !AddItem(state, item)
+          continue
+        endif
+        changed = true
+        remaining -= 1
+        if remaining == 0 || len(state.items) == cap
+          break
+        endif
+      endfor
+    endif
+  endif
+  while remaining > 0 && len(state.items) < cap
+    var candidate = Following(state)
+    if empty(candidate)
+      break
+    endif
+    if !changed
+      Remember()
+    endif
+    if !AddItem(state, candidate)
+      break
+    endif
+    changed = true
+    remaining -= 1
+  endwhile
+  if changed
+    Refresh()
+  endif
+enddef
+
+export def SelectNext(amount: number = 1)
+  if !&l:modifiable || &l:readonly || amount < 1
     return
   endif
   var state = ActionState()
-  if empty(state.items)
+  var seeded = empty(state.items)
+  if seeded
     var first = WordAtCursor()
     if empty(first)
       return
     endif
+    Remember()
     state.kind = 'word'
     state.word = first.word
-    AddItem({lnum: first.lnum, col: first.col, length: first.length})
-  endif
-  if len(state.items) >= MaximumSelections() || state.kind ==# 'vertical'
+    AddItem(state, {lnum: first.lnum, col: first.col, length: first.length})
+  elseif state.kind ==# 'vertical'
     return
   endif
-  var candidate = Following(state)
-  if !empty(candidate)
-    AddItem(candidate)
-  endif
+  ExtendMatches(state, amount, seeded)
 enddef
 
 def Focus(state: dict<any>)
@@ -551,6 +719,7 @@ export def Skip()
   var previous = state.items[state.primary]
   var candidate = Following(state)
   if !empty(candidate)
+    Remember()
     remove(state.keys, Key(previous))
     state.items[state.primary] = candidate
     state.keys[Key(candidate)] = true
@@ -575,7 +744,11 @@ export def SelectAll()
   if !empty(state.items) && state.kind !=# 'word'
     if state.kind !=# 'vertical'
       var source = Candidates(state)
-      ReplaceSelections(state, source[: MaximumSelections() - 1])
+      var items = source[: MaximumSelections() - 1]
+      if items !=# state.items
+        Remember()
+        ReplaceSelections(state, items)
+      endif
     endif
     return
   endif
@@ -597,7 +770,11 @@ export def SelectAll()
   # copy(): CachedOccurrences() hands back the list it is holding onto, and
   # AddItem() and RemoveCurrent() mutate state.items in place.  Without the
   # copy a later <C-n> or <C-x> would edit the cache from under the next press.
-  ReplaceSelections(state, CachedOccurrences(state.word))
+  var items = CachedOccurrences(state.word)
+  if items !=# state.items
+    Remember()
+    ReplaceSelections(state, items)
+  endif
 enddef
 
 # A column inside a multi-byte character (or between its base and a
@@ -846,6 +1023,7 @@ def InstallRanges(ranges: list<any>, preferred: dict<any>): bool
       primary = i
     endif
   endfor
+  Remember()
   var state = EmptyState()
   state.kind = 'ranges'
   state.ranges = source
@@ -880,6 +1058,7 @@ export def SelectVisual(all: bool)
   if live
     execute "normal! \<Esc>"
   endif
+  Remember()
   var state = EmptyState()
   state.kind = 'literal'
   state.word = strpart(text, start, stop - start)
@@ -891,21 +1070,23 @@ export def SelectVisual(all: bool)
     cursor(seed.lnum, seed.col)
     ReplaceSelections(state, source, max([0, index(source, seed)]))
   else
-    AddItem(seed)
-    SelectNext()
+    AddItem(state, seed)
+    ExtendMatches(state, 1, true)
   endif
 enddef
 
-export def Vertical(delta: number)
-  if delta != 1 && delta != -1
+export def Vertical(delta: number, amount: number = 1)
+  if (delta != 1 && delta != -1) || amount < 1 || !&l:modifiable || &l:readonly
     return
   endif
   var state = ActionState()
   var target_vcol: number
-  if empty(state.items)
+  var changed: bool = empty(state.items)
+  if changed
+    Remember()
     state.kind = 'vertical'
     target_vcol = virtcol('.', true)[0]
-    AddItem({lnum: line('.'), col: min([col('.'), strlen(getline('.')) + 1]),
+    AddItem(state, {lnum: line('.'), col: min([col('.'), strlen(getline('.')) + 1]),
       length: 0, vcol: target_vcol})
   elseif state.kind ==# 'ranges'
     return
@@ -913,27 +1094,32 @@ export def Vertical(delta: number)
   var primary = state.items[state.primary]
   target_vcol = get(primary, 'vcol', virtcol([primary.lnum, primary.col], true)[0])
   var target_line = primary.lnum + delta
-  if target_line < 1 || target_line > line('$')
-    return
-  endif
-  var text = getline(target_line)
   # Keep the screen column as the session walks across tabs and short lines.
   # Clamping a short row's byte column into the next primary used to collapse
   # every later cursor to that row's end, and a tab's one byte was mistaken for
   # one screen cell.  Edits still clamp to the actual end of a short row; vcol
   # only remembers where a later, longer row should land.
-  var target_col = target_vcol >= virtcol([target_line, '$'])
-    ? strlen(text) + 1 : virtcol2col(0, target_line, target_vcol)
-  if state.kind !=# 'vertical'
-    for selected in state.items
-      if selected.lnum == target_line && target_col >= selected.col
-          && target_col < selected.col + selected.length
-        return
+  var remaining = amount
+  while remaining > 0 && len(state.items) < MaximumSelections()
+      && target_line >= 1 && target_line <= line('$')
+    var target_col = target_vcol >= virtcol([target_line, '$'])
+      ? strlen(getline(target_line)) + 1 : virtcol2col(0, target_line, target_vcol)
+    var item = {lnum: target_line, col: max([1, target_col]), length: 0, vcol: target_vcol}
+    if !has_key(state.keys, Key(item)) && (state.kind ==# 'vertical'
+        || indexof(state.items, (_, other) => other.lnum == target_line
+          && target_col >= other.col && target_col < other.col + other.length) < 0)
+      if !changed
+        Remember()
       endif
-    endfor
+      AddItem(state, item)
+      remaining -= 1
+      changed = true
+    endif
+    target_line += delta
+  endwhile
+  if changed
+    Refresh()
   endif
-  AddItem({lnum: target_line, col: max([1, target_col]), length: 0,
-    vcol: target_vcol})
 enddef
 
 export def RemoveCurrent()
@@ -941,11 +1127,12 @@ export def RemoveCurrent()
   if state.primary < 0 || state.primary >= len(state.items)
     return
   endif
-  remove(state.keys, Key(state.items[state.primary]))
-  remove(state.items, state.primary)
-  if empty(state.items)
+  if len(state.items) == 1
     Clear()
   else
+    Remember()
+    remove(state.keys, Key(state.items[state.primary]))
+    remove(state.items, state.primary)
     state.primary = min([state.primary, len(state.items) - 1])
     Focus(state)
   endif
@@ -1313,6 +1500,11 @@ export def Clear()
   var retired_properties = false
   if exists('b:simplemulti_state')
     var previous = State()
+    if previous.changedtick != b:changedtick
+      ForgetHistory(bufnr())
+    elseif !empty(previous.items)
+      Remember()
+    endif
     retired_properties = !empty(previous.items) || previous.painted[0] > 0
     b:simplemulti_state = EmptyState()
   endif
@@ -1345,6 +1537,7 @@ export def Invalidate()
   if state.changedtick == b:changedtick
     return
   endif
+  ForgetHistory(bufnr())
   if !empty(state.items)
     Clear()
     return
@@ -1372,6 +1565,7 @@ export def GetState(): dict<any>
 enddef
 
 export def OnWipe(buf: number)
+  ForgetHistory(buf)
   if get(s_cache, 'bufnr', -1) == buf
     s_cache = {}
   endif

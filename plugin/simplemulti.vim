@@ -45,10 +45,11 @@ command! -range=% -nargs=* SimpleMultiSearch simplemulti#Search(<line1>, <line2>
 command! SimpleMultiSkip simplemulti#Skip()
 command! -count=1 SimpleMultiFocusNext simplemulti#Cycle(<count>)
 command! -count=1 SimpleMultiFocusPrev simplemulti#Cycle(-<count>)
-command! SimpleMultiAbove simplemulti#Vertical(-1)
-command! SimpleMultiBelow simplemulti#Vertical(1)
+command! -count=1 SimpleMultiAbove simplemulti#Vertical(-1, <count>)
+command! -count=1 SimpleMultiBelow simplemulti#Vertical(1, <count>)
 command! SimpleMultiRemove simplemulti#RemoveCurrent()
 command! SimpleMultiClear simplemulti#Clear()
+command! SimpleMultiUndo simplemulti#UndoSelection()
 command! -nargs=* SimpleMultiReplace simplemulti#Edit('replace', <q-args>)
 command! -nargs=* SimpleMultiInsert simplemulti#Edit('insert', <q-args>)
 command! -nargs=* SimpleMultiAppend simplemulti#Edit('append', <q-args>)
@@ -57,7 +58,7 @@ command! -nargs=? SimpleMultiYank simplemulti#Yank(<q-args>)
 command! -nargs=? SimpleMultiPaste simplemulti#Paste(<q-args>)
 command! SimpleMultiHealth simplemulti#Health()
 
-nnoremap <silent> <Plug>(simplemulti-next) <ScriptCmd>simplemulti#SelectNext()<CR>
+nnoremap <silent> <Plug>(simplemulti-next) <ScriptCmd>simplemulti#SelectNext(v:count1)<CR>
 nnoremap <silent> <Plug>(simplemulti-all) <ScriptCmd>simplemulti#SelectAll()<CR>
 nnoremap <silent> <Plug>(simplemulti-search) <Cmd>SimpleMultiSearch<CR>
 xnoremap <silent> <Plug>(simplemulti-search) <ScriptCmd>simplemulti#SearchVisual()<CR>
@@ -77,9 +78,10 @@ nnoremap <silent> <Plug>(simplemulti-append) <Cmd>SimpleMultiAppend<CR>
 nnoremap <silent> <Plug>(simplemulti-delete) <Cmd>SimpleMultiDelete<CR>
 nnoremap <silent> <Plug>(simplemulti-yank) <ScriptCmd>simplemulti#Yank(v:register)<CR>
 nnoremap <silent> <Plug>(simplemulti-paste) <ScriptCmd>simplemulti#Paste(v:register)<CR>
-nnoremap <silent> <Plug>(simplemulti-above) <ScriptCmd>simplemulti#Vertical(-1)<CR>
-nnoremap <silent> <Plug>(simplemulti-below) <ScriptCmd>simplemulti#Vertical(1)<CR>
+nnoremap <silent> <Plug>(simplemulti-above) <ScriptCmd>simplemulti#Vertical(-1, v:count1)<CR>
+nnoremap <silent> <Plug>(simplemulti-below) <ScriptCmd>simplemulti#Vertical(1, v:count1)<CR>
 nnoremap <silent> <Plug>(simplemulti-clear) <ScriptCmd>simplemulti#Clear()<CR>
+nnoremap <silent> <Plug>(simplemulti-undo) <Cmd>SimpleMultiUndo<CR>
 
 # A default key is installed only into a slot that is still free, and only when
 # the user has not already routed this <Plug> target somewhere of their own.
@@ -108,6 +110,6 @@ simplemulti#Setup()
 augroup SimpleMulti
   autocmd!
   autocmd TextChanged,TextChangedI * simplemulti#Invalidate()
-  autocmd BufWipeout * simplemulti#OnWipe(str2nr(expand('<abuf>')))
+  autocmd BufUnload,BufWipeout * simplemulti#OnWipe(str2nr(expand('<abuf>')))
   autocmd ColorScheme * call simplemulti#SetupHighlights()
 augroup END
