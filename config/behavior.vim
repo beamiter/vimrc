@@ -130,7 +130,7 @@ def FilePasteMenu(): string
 enddef
 
 if has('menu') && has('clipboard') && !has('gui_running')
-    && (g:VimrcNativeIde() || $TERM_PROGRAM =~? '^\%(anvil\|forge\|ember\|frost\|aether\)\%(-kitty\)\?$')
+    && (g:VimrcNativeIde() || !empty(g:VimrcTerminalHost()))
   nnoremenu ]VimrcPaste.粘贴 "+p
   xnoremenu ]VimrcPaste.粘贴 "+P
   # Terminal :popup checks the Insert entry but can execute its Normal RHS

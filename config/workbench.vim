@@ -232,12 +232,48 @@ const ACTIONS = [
   {id: 'simple_markdown_toggle_task', command: 'SimpleMarkdownToggleTask', label: '切换当前任务状态', title: 'Toggle Markdown task', scope: 'markdown-write'},
   {id: 'simple_minimap_quickfix', command: 'SimpleMinimapOverlay', label: '切换缩略图快速修复标记', title: 'Toggle minimap quickfix overlay', scope: 'text', argument: 'quickfix'},
   {id: 'simple_minimap_selections', command: 'SimpleMinimapOverlay', label: '切换缩略图多选标记', title: 'Toggle minimap selection overlay', scope: 'text', argument: 'selections'},
+  {id: 'simple_quick_open', command: 'VimrcGo', label: '快速导航', title: 'Quick open files, symbols, lines and actions', scope: 'launcher'},
+  {id: 'simple_copy_snippet', command: 'SimpleCopySnippet', label: '复制带位置的代码片段', title: 'Copy code snippet with source location', scope: 'file'},
+  {id: 'simple_multi_undo', command: 'SimpleMultiUndo', label: '撤销上次选区变化', title: 'Undo last selection change', scope: 'undo-selection'},
+  {id: 'simple_multi_move_up', command: 'SimpleEditMoveUp', bang: '!', label: '多选行上移', title: 'Move selected lines up', scope: 'selection-shift'},
+  {id: 'simple_multi_move_down', command: 'SimpleEditMoveDown', bang: '!', label: '多选行下移', title: 'Move selected lines down', scope: 'selection-shift'},
+  {id: 'simple_multi_duplicate_up', command: 'SimpleEditDuplicateUp', bang: '!', label: '多选行向上复制', title: 'Duplicate selected lines above', scope: 'selection-shift'},
+  {id: 'simple_multi_duplicate_down', command: 'SimpleEditDuplicateDown', bang: '!', label: '多选行向下复制', title: 'Duplicate selected lines below', scope: 'selection-shift'},
   {id: 'simple_workbench', command: 'VimrcWorkbench', label: '查看工作台集成状态', title: 'Inspect workbench integration', scope: 'any'},
   {id: 'definition', command: 'SimpleCCDefinition', label: '跳转到定义', title: 'Go to definition', scope: 'code'},
   {id: 'hover', command: 'SimpleCCHover', label: '查看悬浮文档', title: 'Show symbol documentation', scope: 'code'},
   {id: 'references', command: 'SimpleCCReferences', label: '查找引用', title: 'Find symbol references', scope: 'code'},
   {id: 'format', command: 'SimpleCCFormat', label: '格式化当前文件', title: 'Format current buffer', scope: 'write'},
 ]
+
+# jterm_core 439052a reads only provided[:127] before applying its own
+# allowlist (runtime/vim9/bridge.vim, WORKBENCH_ACTIONS and SEMANTICS).
+# These IDs affect ordering only. Nothing here can enable a missing action.
+const BRIDGE_IDS = {
+  simple_files: 1, simple_buffers: 1, simple_grep: 1,
+  simple_doc_pin: 1, simple_outline: 1, simple_rename: 1,
+  simple_code_action: 1, simple_git_status: 1, simple_git_diff: 1,
+  simple_git_hunk: 1, simple_markdown_preview: 1, simple_keys: 1,
+  simple_workbench: 1, simple_diagnostics: 1, simple_next_diagnostic: 1,
+  simple_previous_diagnostic: 1, simple_recent: 1, simple_tree_toggle: 1,
+  simple_tree_reveal: 1, simple_terminal_toggle: 1, simple_terminal_new: 1,
+  simple_terminal_next: 1, simple_terminal_previous: 1, simple_code_lens: 1,
+  simple_code_lens_run: 1, simple_inlay_hints: 1, simple_implementation: 1,
+  simple_type_definition: 1, simple_workspace_symbols: 1, simple_incoming_calls: 1,
+  simple_outgoing_calls: 1, simple_supertypes: 1, simple_subtypes: 1,
+  simple_signature_help: 1, simple_git_next_hunk: 1, simple_git_previous_hunk: 1,
+  simple_git_stage_hunk: 1, simple_git_undo_hunk: 1, simple_git_blame: 1,
+  simple_git_blame_line: 1, simple_git_history: 1, simple_plugin_status: 1,
+  simple_plugin_check: 1, simple_plugin_install: 1, simple_plugin_update: 1,
+  simple_plugin_stop: 1, simple_plugin_diff: 1, simple_plugin_profile: 1,
+  simple_plugin_health: 1, simple_lsp_status: 1, simple_lsp_restart: 1,
+  simple_lsp_log: 1, simple_tree_refresh: 1, simple_statusline_toggle: 1,
+  simple_statusline_health: 1, simple_diagnostics_errors: 1, simple_next_error: 1,
+  simple_previous_error: 1, simple_refresh_diagnostics: 1, simple_highlight_symbol: 1,
+  simple_clear_highlights: 1, simple_terminal_send_line: 1, simple_terminal_list: 1,
+  simple_terminal_health: 1, definition: 1, hover: 1,
+  references: 1, format: 1,
+}
 
 var roots: dict<dict<string>> = {}
 
@@ -424,7 +460,9 @@ enddef
 
 def InScope(entry: dict<string>, cache: dict<any>): bool
   var scope = entry.scope
-  if scope ==# 'keys'
+  if scope ==# 'launcher'
+    return has('popupwin')
+  elseif scope ==# 'keys'
     return Flag('simplewhichkey_enable')
   elseif scope ==# 'problems'
     return cache.file && has('popupwin') && exists('*simplecc#DiagnosticSnapshot')
@@ -567,6 +605,8 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     return get(getqflist({size: 0}), 'size', 0) > 0
   elseif scope ==# 'motion-locations'
     return get(getloclist(0, {size: 0}), 'size', 0) > 0
+  elseif scope ==# 'undo-selection'
+    return Boolean(Cached('simplemulti#CanUndoSelection'))
   elseif scope ==# 'selection-restore'
     return writable && RestorableSelections()
   elseif scope ==# 'project-diagnostics'
@@ -593,6 +633,10 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     endif
     if empty(cache.selections)
       return false
+    endif
+    if scope ==# 'selection-shift'
+      return writable && exists('*simplemulti#EditLines')
+        && !empty(maparg('<Plug>(simpleedit-move-selections-up)', 'n'))
     endif
     if scope ==# 'selection-order'
       if !writable || get(cache.selections, 'kind', '') ==# 'vertical'
@@ -775,14 +819,23 @@ enddef
 # These hooks are the optional jterm_core contract. They also work in
 # ordinary Vim; an inherited JTERM_VIM9_ADDR alone never claims a connection.
 def g:VimrcWorkbenchCapabilities(): list<string>
-  return mapnew(AvailableActions(), (_, entry) => entry.id)
+  var offered = mapnew(AvailableActions(), (_, entry) => entry.id)
+  if len(offered) <= 128
+    return offered
+  endif
+  var bridge: list<string> = []
+  var local: list<string> = []
+  for id in offered
+    add(has_key(BRIDGE_IDS, id) ? bridge : local, id)
+  endfor
+  return extend(bridge, local)
 enddef
 
 # Return presentation data only. Callers must dispatch via the ID, which is
 # resolved again against the private catalog and the current editing context.
 def g:VimrcWorkbenchActions(): list<dict<string>>
   return mapnew(AvailableActions(), (_, entry) => ({
-    id: entry.id, label: entry.label, title: entry.title, command: entry.command,
+    id: entry.id, label: entry.label, title: entry.title, command: entry.command .. get(entry, 'bang', ''),
     argument: get(entry, 'argument', ''),
   }))
 enddef
@@ -908,7 +961,7 @@ def g:VimrcWorkbenchAction(action: string): bool
           return false
         endif
       else
-        execute ActionCommand(entry) .. (has_key(entry, 'argument') ? ' ' .. entry.argument : '')
+        execute ActionCommand(entry) .. get(entry, 'bang', '') .. (has_key(entry, 'argument') ? ' ' .. entry.argument : '')
       endif
       # In particular, a SimpleLine toggle has no provider event of its own.
       # Tell native hosts to refresh once; do not add a polling timer.
@@ -929,6 +982,28 @@ def CompleteAction(lead: string, _line: string, _position: number): list<string>
   return filter(g:VimrcWorkbenchCapabilities(), (_, action) => stridx(action, lead) == 0)
 enddef
 
+# The native "simple_workbench" entry can reach the whole local catalog.
+# A report is a separate scratch window. Never search or run a provider
+# against that buffer, or against a source window reused for another file.
+def FromReport(quick: bool)
+  var source = get(b:, 'vimrc_workbench_source', 0)
+  var buffer = get(b:, 'vimrc_workbench_buffer', -1)
+  var report = win_getid()
+  if source <= 0 || win_id2win(source) == 0 || winbufnr(source) != buffer
+    g:VimrcWarn('源窗口已关闭或切换文件，请重新打开工作台')
+    return
+  endif
+  close
+  if win_getid() == report || !win_gotoid(source) || bufnr() != buffer
+    return
+  endif
+  if quick
+    VimrcGo
+  else
+    g:VimrcOpenActions('')
+  endif
+enddef
+
 def g:VimrcWorkbenchReport()
   var source = get(b:, 'vimrc_workbench_source', 0)
   if source > 0 && win_id2win(source) > 0
@@ -947,10 +1022,15 @@ def g:VimrcWorkbenchReport()
   var native_wrap = state.native && type(render_protocol) == v:t_number && render_protocol >= 9
   var available = AvailableActions(ACTIONS, {plugins: state.plugins})
   var origin = win_getid()
+  var source_buffer = bufnr()
   var lines = [
-    'Simple Workbench — q closes this report',
+    'Simple Workbench — f quick open  ·  > actions  ·  q closes this report',
     '',
     'Integration: ' .. (Flag('vimrc_workbench_enable') ? 'enabled' : 'disabled'),
+    'Terminal: ' .. (empty(g:VimrcTerminalHost()) ? 'other / unspecified' : g:VimrcTerminalHost()),
+    'Render protocol: ' .. (state.native && type(render_protocol) == v:t_number && render_protocol > 0
+      ? string(render_protocol) : 'not negotiated'),
+    'Quick open: :VimrcGo  ·  : line   > actions   @ document   # project   ! text   % buffers   ? keys',
     'Editor: ' .. (state.native ? 'authenticated native Vim bridge' : 'ordinary Vim / bridge disconnected'),
     'Popups: ' .. (native_popups ? 'native text surfaces from opted-in plugins; complex popups use Vim compatibility'
       : 'Vim compatibility view'),
@@ -1029,6 +1109,7 @@ def g:VimrcWorkbenchReport()
     b:vimrc_workbench_report = true
   endif
   b:vimrc_workbench_source = origin
+  b:vimrc_workbench_buffer = source_buffer
   setlocal modifiable
   silent! :%delete _
   setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted
@@ -1037,6 +1118,8 @@ def g:VimrcWorkbenchReport()
   setline(1, lines)
   setlocal nomodified nomodifiable
   nnoremap <buffer> <silent> q <Cmd>close<CR>
+  nnoremap <buffer> <silent> f <ScriptCmd>FromReport(true)<CR>
+  nnoremap <buffer> <silent> > <ScriptCmd>FromReport(false)<CR>
 enddef
 
 command! VimrcWorkbench call g:VimrcWorkbenchReport()

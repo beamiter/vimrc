@@ -176,6 +176,7 @@ for module in [
   'timeline_undo.vim',
   'timeline.vim',
   'palette.vim',
+  'quick_open.vim',
   'mappings.vim',
   'update.vim',
 ]

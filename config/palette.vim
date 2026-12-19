@@ -1,6 +1,9 @@
 vim9script
 
 var recent: list<string> = []
+# The private catalog is finite. Retain one presentation per ID, never a
+# source window, action availability, current ranking or plugin state.
+var presentations: dict<dict<any>> = {}
 
 # Keep the picker out of the window layout and out of SimpleFinder's search
 # history. Filter a fixed snapshot locally, then dispatch by ID in the source.
@@ -20,10 +23,18 @@ enddef
 
 # Read direct Normal mappings once per opening, including local overrides.
 # Never evaluate an expression or guess what an arbitrary <Plug> chain does.
-def Shortcuts(): dict<string>
+def Shortcuts(actions: list<dict<string>>): dict<string>
+  var wanted: dict<bool> = {}
+  for entry in actions
+    wanted['<Cmd>VimrcAction ' .. entry.id .. '<CR>'] = true
+    if entry.id !=# 'simple_terminal_send_line'
+      wanted['<Cmd>' .. trim(entry.command .. ' ' .. entry.argument) .. '<CR>'] = true
+    endif
+  endfor
   var hints: dict<string> = {}
   for m in maplist()
-    if m.expr || !and(m.mode_bits, 1) || m.lhs =~? '^<\%(Plug\|SNR\)>' || m.rhs !~# '^<Cmd>.*<CR>$'
+    if m.expr || !and(m.mode_bits, 1) || !has_key(wanted, m.rhs)
+        || m.lhs =~? '^<\%(Plug\|SNR\)>'
       continue
     endif
     var active = maparg(m.lhs, 'n', false, true)
@@ -37,6 +48,33 @@ def Shortcuts(): dict<string>
     endif
   endfor
   return hints
+enddef
+
+def Presentation(entry: dict<string>, hints: dict<string>): dict<any>
+  var command = trim(entry.command .. ' ' .. entry.argument)
+  var hint = get(hints, '<Cmd>VimrcAction ' .. entry.id .. '<CR>', '')
+  if empty(hint) && entry.id !=# 'simple_terminal_send_line'
+    hint = get(hints, '<Cmd>' .. command .. '<CR>', '')
+  endif
+  var saved = get(presentations, entry.id, {})
+  # Remote-aware commands can change after connection, and buffer-local
+  # mappings take effect immediately. Recompute those rows on demand.
+  if empty(saved) || saved.hint !=# hint || saved.fields[3] !=# command
+    var fields = [entry.id, entry.label, entry.title, command]
+    var initials = [tolower(substitute(entry.command, '\C[^A-Z]', '', 'g'))]
+    if entry.command =~# '^Simple'
+      add(initials, initials[0][1 :])
+    endif
+    saved = {
+      id: entry.id, command: tolower(command), fields: fields, initials: initials,
+      provider: substitute(tolower(entry.command), '^simple', '', ''),
+      hint: hint, search: tolower(join(fields + initials + [hint])),
+      display: trim(printf('  %-28S  %-30S  %s', entry.label, command, hint), ' ', 2),
+    }
+    presentations[entry.id] = saved
+  endif
+  # Fuzzy scoring and recent markers must remain local to this invocation.
+  return copy(saved)
 enddef
 
 def Remember(action: string)
@@ -161,7 +199,7 @@ def HandleKey(menu: dict<any>, id: number, key: string): bool
   return true
 enddef
 
-def OpenPalette(query: string)
+def g:VimrcOpenActions(query: string)
   if !has('popupwin')
     g:VimrcWarn('当前 Vim 不支持弹窗，请使用 :VimrcAction 和 Tab 补全')
     return
@@ -172,30 +210,23 @@ def OpenPalette(query: string)
     g:VimrcWarn('当前没有可用的工作台动作')
     return
   endif
-  var hints = Shortcuts()
+  var hints = Shortcuts(actions)
   var rows: list<dict<any>> = []
+  var pinned: dict<dict<any>> = {}
   for entry in actions
-    var command = trim(entry.command .. ' ' .. entry.argument)
-    var hint = get(hints, '<Cmd>VimrcAction ' .. entry.id .. '<CR>', '')
-    # Sending requires the workbench's workspace-aware terminal routing.
-    if empty(hint) && entry.id !=# 'simple_terminal_send_line'
-      hint = get(hints, '<Cmd>' .. command .. '<CR>', '')
+    var row = Presentation(entry, hints)
+    if index(recent, entry.id) >= 0
+      row.display = '*' .. strpart(row.display, 1)
+      pinned[entry.id] = row
+    else
+      add(rows, row)
     endif
-    var fields = [entry.id, entry.label, entry.title, command]
-    var initials = [tolower(substitute(entry.command, '\C[^A-Z]', '', 'g'))]
-    if entry.command =~# '^Simple'
-      add(initials, initials[0][1 :])
-    endif
-    var rank = index(recent, entry.id)
-    add(rows, {
-      id: entry.id, command: tolower(command), fields: fields, initials: initials,
-      provider: substitute(tolower(entry.command), '^simple', '', ''),
-      hint: hint, search: tolower(join(fields + initials + [hint])),
-      priority: rank < 0 ? len(recent) : rank,
-      display: trim(printf('%s %-28S  %-30S  %s', rank < 0 ? ' ' : '*', entry.label, command, hint), ' ', 2),
-    })
   endfor
-  sort(rows, (a, b) => a.priority - b.priority)
+  for action in reverse(copy(recent))
+    if has_key(pinned, action)
+      insert(rows, pinned[action])
+    endif
+  endfor
   var menu = {
     all: rows, source: Source(), rows: [],
     query: substitute(strcharpart(query, 0, 80), '[[:cntrl:]]', ' ', 'g'),
@@ -211,4 +242,4 @@ enddef
 
 # A pending popup must not retain a filter from the old script after reload.
 ClosePalette()
-command! -nargs=* VimrcActions call OpenPalette(<q-args>)
+command! -nargs=* VimrcActions call g:VimrcOpenActions(<q-args>)

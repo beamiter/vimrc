@@ -55,6 +55,7 @@
     ├── format_request.vim  SimpleCC 全文及选区格式化、整理导入的异步请求
     ├── fix_request.vim  从 Ruff 和 ShellCheck 获取本地修复建议
     ├── document_preview.vim  修复建议选择、文档差异与应用确认
+    ├── quick_open.vim  五终端快速导航、行列预览和查询路由
     ├── palette.vim    中英文动作搜索、快捷键和最近使用记录
     ├── mappings.vim   所有真实键位与 SimpleWhichKey 描述
     └── update.vim     配置仓库更新检查（只读 fetch，拉取需显式执行）
@@ -570,7 +571,59 @@ ID。还可键入命令首字母，如 =sff= 查文件、=sfl= 查行、=sgs= �
 =g:VimrcWorkbenchAction(id)= 执行，保留参数、确认流程和实时检查。
 外部终端的原生命令面板只显示对应桥接版本支持的动作。
 
-** 四终端与 simple* 的共同工作台
+** 五终端快速导航
+
+在 Anvil、Forge、Ember、Frost 和 Aether 的 Vim9 工作台或普通 Vim 中，
+按 =Space fj= 打开快速导航。直接输入首字符就会进入对应面板，也可用上下键
+选择入口并按回车。按 =Esc= 取消。入口按当前窗口和插件动态显示，保持
+=Ctrl-P= 及各终端已有的快捷键。已绑定的 =Space fj= 仍归用户所有。
+
+| 输入示例 | 效果 |
+|-
+| =src/main.rs:24:5= | 在文件搜索中定位行和字节列。可以粘贴项目内绝对路径 |
+| =:42:8= / =:+5= / =:-3= | 预览当前缓冲区内的目标位置，按回车跳转，用 =Ctrl-O= 返回 |
+| =>git= / =?paste= | 搜索可用动作或实际快捷键 |
+| =@main= | 用 SimpleTreeSitter 搜索当前文档符号 |
+| =#Parser= | 语言服务声明支持时使用 SimpleCC 实时工作区符号，否则使用 SimpleFinder 项目符号 |
+| =!TODO= | 在当前项目中实时搜索文本 |
+| =%test= / ='readme= | 筛选打开的缓冲区或最近访问的文件 |
+
+也可直接执行 =:VimrcGo #Parser=、=:VimrcGo !TODO= 或 =:VimrcGo :42:8=。
+直接给出行列时立即跳转。行和列均从 1 开始，列按 UTF-8 字节计算，落在多字节
+字符中间时回到该字符开头。预览读取尚未保存的正文，取消时保持光标位置。
+路径首字符与导航前缀相同时加 =./=。文件名本身以数字位置结尾时，
+例如要跳到文件 =guide:42= 的第 2 行第 5 列，输入 =guide::42:2:5=。
+SimpleCC 工作区符号面板可用 =Ctrl-R= 刷新，=Ctrl-Q= 导出到 quickfix，
+=Ctrl-L= 导出到当前窗口的位置列表。
+
+按 =Space vw= 查看终端名称、认证状态和渲染协议。报告中按 =f= 从原文件
+打开快速导航，按 =>= 搜索全部可用动作，按 =q= 关闭。已切换文件的源窗口
+不会接收旧报告中的请求。仅有 =TERM_PROGRAM= 或 =-kitty= 后缀不代表认证完成。
+五端共同使用的 =jterm_core= 版本 =439052a= 只检查前 128 项并应用固定动作表。
+Vimrc 优先返回该表中可用的动作，保留本地完整清单。交互弹窗由 Vim 接收输入，
+关闭后可恢复原生渲染。Aether 的项目工具与下节所列四端菜单布局不同。
+
+在窄于 88 列的五端分屏中，SimpleLine 默认保留模式、远端身份、录制、多选、
+诊断、文件名与光标位置。可在 =~/.vimrc.before= 通过 =g:simpleline_sections_compact=
+自定义，或将它设为 ={}= 使用全宽布局。已有的全局布局保持优先。
+
+*** 多选和跨终端协作
+
+- =3Ctrl-N= 一次增加多处匹配。=Space xU= 撤销最近一次选区操作，最多记录 32 次。
+  正文变化会使这份记录失效。撤销正文仍用 =u=。
+- =Space xK= / =Space xJ= 将多选所在行向上或向下移动。
+  =Space xH= / =Space xD= 向上或向下复制，选区跟随新副本。
+- =Space cy= 复制带文件位置和 Markdown 代码围栏的片段。普通模式取当前行，
+  可视模式保留选区。运行 =:SimpleCopySnippet!= 使用绝对路径。
+- 多个 Vim 共用插件目录时，SimplePlug 在支持文件锁的 Unix 文件系统上
+  串行更新同一目录。SimpleRemote 在最终快照校验与文件替换时使用远端 =flock=；
+  远端缺少该命令时沿用快照校验。遇到冲突可用 =:SimpleRemoteCompare= 对照。
+  旧版代理或其他写入程序不受此锁约束。
+- 更新时需重新构建 SimpleCC、SimpleFinder 和 SimplePlug 后端。使用 Git 安装
+  的用户可在三个插件目录中分别执行 =./install.sh=，重启 Vim 并重新连接远端。
+  通过 =:VimrcHealth!= 核实依赖。
+
+** 四端原生命令面板与 simple*
 
 Anvil / Forge / Ember / Frost 的原生命令面板现在能直接调用这份配置里的
 =simple*= 工作流。在更新共享核心与终端后，打开 =Ctrl+Shift+P=，输入 =>simple=
@@ -936,6 +989,7 @@ Leader 为 =Space=，LocalLeader 为 =,=。
 | =<leader>vH= / =vp= | 打开健康报告 / 配置加载耗时 |
 | =<leader>vw= / =va= | 工作台上下文报告 / 输入可补全的工作台动作 |
 | =<leader>vA= | 搜索当前窗口可执行的动作 |
+| =<leader>fj= | 快速导航文件、行列、符号、搜索和动作 |
 | =<leader>tr= / =tR= | 选择本地项目任务 / 重跑上次任务 |
 | =<leader>tL= / =tX= | 查看任务日志 / 停止任务 |
 | =<leader>vc= / =vu= | 检查配置更新 / 拉取配置更新 |
@@ -1627,20 +1681,38 @@ SimpleRemote 联合测试已通过；默认检查和已有 =--full= 用法不变
 分别默认指向调用者的 =~/.cargo= 和 =~/.rustup=。
 这个入口不安装其他插件后端，不替代 =simpleremote= 的真正联合测试或原生验收。
 
-回归用固定组合见 [[file:test/snapshots/vim9-local-v6.json][Vim9 本地烟测快照 v6]]，涵盖任务历史、诊断筛选与导出、
-章节选择、批量编辑、插件失败报告和远程会话恢复。它列出 21 个精确提交，供在隔离
+回归用固定组合见 [[file:test/snapshots/vim9-local-v7.json][Vim9 本地烟测快照 v7]]，涵盖快速导航、原生动作截断保护、
+多选历史与批量行操作、任务历史和诊断筛选。它列出 21 个精确提交，供在隔离
 HOME 重跑上述烟测，不会改变日常安装或自动更新的版本。仍可通过
-[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]]、[[file:test/snapshots/vim9-local-v5.json][v5]] 重现之前的组合。
+[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]]、[[file:test/snapshots/vim9-local-v5.json][v5]]、[[file:test/snapshots/vim9-local-v6.json][v6]] 重现之前的组合。
 可以从快照的 =plugins= 字段逐个克隆 =url=，并以 detached HEAD 检出 =commit=；
 不要用已有的日常 HOME。
 
 #+begin_src sh
-./utils/check.sh --pinned-full test/snapshots/vim9-local-v6.json /path/to/private-test-home
+./utils/check.sh --pinned-full test/snapshots/vim9-local-v7.json /path/to/private-test-home
 #+end_src
 
-v6 已在 Vim 9.1.2141 下通过本地固定版本集成测试。默认 CI 只校验快照格式和
+v7 已在 Vim 9.1.2141 下通过本地固定版本集成测试。默认 CI 只校验快照格式和
 插件清单，不下载该组合。快照测试未覆盖
 SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
+
+另一项可选的五端回归使用 =jterm_core/runtime/vim9= 的真实认证桥和伪终端。
+将 =jterm_core=、=simplecc=、=simplegit=、=simplewhichkey= 与本仓库放在同一父目录，
+在 Vimrc 根目录执行 =python3 -B test/terminal_bridge.py=。可通过 =JTERM_CORE_ROOT=
+指定共享核心目录。基线为 =439052a=。测试覆盖五种终端标识、渲染协议 1 和 9、
+协议 9 的 =-kitty= 别名，以及从工作台报告回到源码、预览、跳转、筛选动作和继续编辑。
+测试未启动各宿主图形界面。
+
+比较面板响应时，在两版配置上使用同一 Vim、插件目录和终端标识。在已装好插件的
+隔离 HOME 中，从 Vimrc 根目录运行以下命令。输出包含配置加载耗时、可用动作数和
+35 次预热后打开动作面板的中位数及第 95 百分位耗时，单位为毫秒。计时截至 Vim
+返回，不含图形界面绘制、首轮编译或用户键入耗时。
+
+#+begin_src sh
+VIMRC_SKIP_UPDATE_CHECK=1 vim -Nu .vimrc -n -i NONE -es \
+  --cmd 'let g:simpleplug_auto_install = 0 | let g:vimrc_simpleplug_auto_bootstrap = 0' \
+  -S test/workbench_benchmark.vim
+#+end_src
 
 检查内容包括：
 

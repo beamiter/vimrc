@@ -36,7 +36,7 @@ assert_equal('<Cmd>VimrcWorkbench<CR>', maparg(g:mapleader .. 'vw', 'n'))
 assert_equal(':VimrcAction ', maparg(g:mapleader .. 'va', 'n'))
 assert_equal('<Cmd>VimrcAction simple_plugin_status<CR>', maparg(g:mapleader .. 'Ps', 'n'))
 assert_equal('<Cmd>VimrcAction simple_plugin_stop<CR>', maparg(g:mapleader .. 'Px', 'n'))
-assert_equal(['simple_workbench'], g:VimrcWorkbenchCapabilities())
+assert_equal(['simple_quick_open', 'simple_workbench'], g:VimrcWorkbenchCapabilities())
 assert_match('unavailable', Act('simple_files'))
 
 # Loading an old native bridge or inheriting its startup environment does
@@ -139,7 +139,7 @@ command! SimpleMarkdown call Called('markdown')
 command! SimpleWhichKey call Called('keys')
 
 var capabilities = g:VimrcWorkbenchCapabilities()
-assert_equal(49, len(capabilities), 'named source in a Git repository')
+assert_equal(50, len(capabilities), 'named source in a Git repository')
 assert_true(index(capabilities, 'simple_restore_index') >= 0)
 assert_true(index(capabilities, 'simple_restore_head') >= 0)
 assert_equal(-1, index(capabilities, 'simple_restore_disk'))

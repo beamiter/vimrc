@@ -62,6 +62,14 @@ Default('simpleline_separator', 'arrow')
 Default('simpleline_nerdfont', 1)
 Default('simpleline_git_interval', 0)
 Default('simpleline_compact_width', 88)
+# Keep remote identity and editing indicators in narrow IDE splits. Don't
+# mask a user's custom global layout with our compact defaults.
+if !exists('g:simpleline_sections') && (g:VimrcNativeIde() || !empty(g:VimrcTerminalHost()))
+  Default('simpleline_sections_compact', {
+    left: ['mode', 'remote', 'recording', 'selections', 'diagnostics', 'filename'],
+    right: ['position'],
+  })
+endif
 Default('simpletabline_path_mode', 'abbr')
 
 # A partially built installation must not retry a missing SimpleLine daemon

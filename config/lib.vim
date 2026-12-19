@@ -14,6 +14,13 @@ def g:VimrcNativeIde(): bool
         || (!empty($JTERM_VIM9_ADDR) && !empty($JTERM_VIM9_TOKEN))
 enddef
 
+# An inherited TERM_PROGRAM is a presentation hint, never proof of an
+# authenticated bridge. Report only known names, not arbitrary environment data.
+def g:VimrcTerminalHost(): string
+  const hosts = {anvil: 'Anvil', forge: 'Forge', ember: 'Ember', frost: 'Frost', aether: 'Aether'}
+  return get(hosts, substitute(tolower($TERM_PROGRAM), '-kitty$', '', ''), '')
+enddef
+
 def g:VimrcWarn(message: string)
   echohl WarningMsg
   echomsg '[vimrc] ' .. message

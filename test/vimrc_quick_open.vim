@@ -1,0 +1,174 @@
+vim9script
+
+set nomore
+const TMP = tempname()
+mkdir(TMP .. '/autoload', 'p')
+execute 'set runtimepath^=' .. fnameescape(TMP)
+const ROOT = g:vimrc_root
+
+def Panel(): number
+  var panels = filter(popup_list(), (_, id) => getwinvar(id, 'vimrc_go', false))
+  assert_equal(1, len(panels))
+  return panels[0]
+enddef
+
+def Lines(): string
+  return join(getbufline(winbufnr(Panel()), 1, '$'))
+enddef
+
+enew!
+file quick-open.rs
+setlocal filetype=rust
+setline(1, ['first', '中文 two', 'third', 'four', 'last'])
+cursor(4, 2)
+setreg('"', 'keep')
+@/ = 'untouched'
+redraw
+var view = winsaveview()
+var original = getline(1, '$')
+var source = win_getid()
+var original_buffer = bufnr()
+VimrcWorkbench
+feedkeys('f', 'xt')
+assert_equal(source, win_getid())
+assert_match('跳到行列', Lines())
+feedkeys("\<Esc>", 'xt')
+VimrcWorkbench
+feedkeys('>', 'xt')
+assert_equal(source, win_getid())
+assert_true(getwinvar(popup_list()[0], 'vimrc_actions', false))
+feedkeys("\<Esc>", 'xt')
+VimrcWorkbench
+var report = win_getid()
+win_gotoid(source)
+hide enew
+win_gotoid(report)
+feedkeys('f', 'xt')
+assert_equal(report, win_getid())
+assert_equal([], popup_list())
+close
+execute "buffer " .. original_buffer
+cursor(4, 2)
+redraw
+view = winsaveview()
+assert_equal('<Cmd>VimrcGo<CR>', maparg(g:mapleader .. 'fj', 'n'))
+feedkeys(g:mapleader .. 'fj:2:2', 'xt')
+assert_match('>\s*2  中文 two', Lines())
+var marks = prop_list(2, {bufnr: winbufnr(Panel()), types: ['VimrcGoTarget']})
+assert_equal(1, len(marks))
+assert_equal(3, marks[0].length, 'preview highlights the full UTF-8 character')
+assert_equal(view, winsaveview(), 'preview never changes the source')
+feedkeys("\<Esc>", 'xt')
+assert_equal([], popup_list())
+assert_equal(view, winsaveview())
+VimrcGo :2:2
+assert_equal([2, 1], getcurpos()[1 : 2])
+feedkeys("\<C-O>", 'xt')
+assert_equal([4, 2], getcurpos()[1 : 2])
+VimrcAction simple_quick_open
+feedkeys(":-2:4\<CR>", 'xt')
+assert_equal([2, 4], getcurpos()[1 : 2])
+VimrcGo :+3
+assert_equal([5, 1], getcurpos()[1 : 2])
+for bad in [':0', ':6', ':2:0', ':1:2:3', ':-9', ':99999999999', ':2|let g:injected=1']
+  execute 'VimrcGo ' .. bad
+  assert_equal([5, 1], getcurpos()[1 : 2], bad)
+endfor
+assert_false(exists('g:injected'))
+VimrcGo
+feedkeys(":0\<CR>", 'xt')
+assert_match('1–5', Lines())
+feedkeys("\<C-U>31\<BS>\<CR>", 'xt')
+assert_equal([3, 1], getcurpos()[1 : 2])
+assert_equal('untouched', @/)
+assert_equal('keep', getreg('"'))
+assert_equal(original, getline(1, '$'))
+setline(1, repeat('远', 80) .. "e\u0301nd")
+VimrcGo
+feedkeys(':1:242', 'xt')
+assert_match("…远*e\u0301nd", Lines())
+marks = prop_list(1, {bufnr: winbufnr(Panel()), types: ['VimrcGoTarget']})
+assert_equal(1, len(marks))
+assert_equal(3, marks[0].length, 'combining mark stays with its base')
+feedkeys("\<Esc>", 'xt')
+VimrcGo
+feedkeys(':2', 'xt')
+setline(1, 'changed')
+feedkeys("\<CR>", 'xt')
+assert_equal([], popup_list())
+assert_equal(3, line('.'))
+VimrcGo
+feedkeys('>', 'xt')
+assert_true(getwinvar(popup_list()[0], 'vimrc_actions', false))
+feedkeys("\<Esc>", 'xt')
+
+# Providers receive plain arguments, even if a grep pattern contains Ex syntax.
+for [provider, functions] in items({
+    simplefinder: ['Files', 'IGrep', 'Buffers', 'RecentFiles', 'Symbols'],
+    simpletreesitter: ['PickSymbol'], simplewhichkey: ['Search'], simplecc: ['WorkspaceSymbolLive']})
+  var fixture = ['vim9script']
+  for name in functions
+    extend(fixture, ['export def ' .. name .. '(query: string)',
+      "  g:called = ['" .. name .. "', query]", 'enddef'])
+  endfor
+  if provider ==# 'simplecc'
+    extend(fixture, ['export def WorkbenchSupports(name: string): bool',
+      "  return name ==# 'workspace_symbol' && get(g:, 'supports_symbols', false)", 'enddef'])
+  endif
+  var path = TMP .. '/autoload/' .. provider .. '.vim'
+  writefile(fixture, path)
+  execute 'source ' .. fnameescape(path)
+endfor
+g:simpletreesitter_auto_enable_filetypes = ['rust']
+command! SimpleFinderFiles g:called = ['Files', '']
+command! SimpleFinderIGrep g:called = ['IGrep', '']
+command! SimpleFinderBuffers g:called = ['Buffers', '']
+command! SimpleFinderRecent g:called = ['RecentFiles', '']
+command! SimpleFinderSymbols g:called = ['Symbols', '']
+command! SimpleCCWorkspaceSymbolLive g:called = ['WorkspaceSymbolLive', '']
+command! TsHlPickSymbol g:called = ['PickSymbol', '']
+command! SimpleWhichKeySearch g:called = ['Search', '']
+g:simplefinder_initial_query = 1
+g:simplecc_workspace_symbol_live_query = 1
+VimrcGo
+feedkeys('中', 'xt')
+assert_equal(['Files', '中'], g:called)
+VimrcGo
+feedkeys("\<CR>", 'xt')
+assert_equal(['Files', ''], g:called)
+VimrcGo /tmp/汉 字:3:4
+assert_equal(['Files', '/tmp/汉 字:3:4'], g:called)
+VimrcGo ! 项目|let g:injected=1
+assert_equal(['IGrep', '项目|let g:injected=1'], g:called)
+assert_false(exists('g:injected'))
+VimrcGo %buf
+assert_equal(['Buffers', 'buf'], g:called)
+VimrcGo 'recent file
+assert_equal(['RecentFiles', 'recent file'], g:called)
+VimrcGo ? paste
+assert_equal(['Search', 'paste'], g:called)
+VimrcGo @函数
+assert_equal(['PickSymbol', '函数'], g:called)
+VimrcGo #类
+assert_equal(['Symbols', '类'], g:called)
+g:supports_symbols = true
+VimrcGo #类
+assert_equal(['WorkspaceSymbolLive', '类'], g:called)
+VimrcGo
+g:vimrc_workbench_disabled_actions = ['simple_grep']
+feedkeys('!', 'xt')
+assert_equal(['WorkspaceSymbolLive', '类'], g:called)
+assert_equal([], popup_list())
+VimrcGo
+assert_notmatch('项目全文搜索', Lines())
+nnoremap <leader>fj <Nop>
+execute 'source ' .. fnameescape(ROOT .. '/.vimrc')
+assert_equal([], popup_list(), 'reload closes old filters')
+assert_equal('<Nop>', maparg(g:mapleader .. 'fj', 'n'))
+delete(TMP, 'rf')
+
+if !empty(v:errors)
+  writefile(v:errors, '/dev/stderr')
+  cquit 1
+endif
+qall!

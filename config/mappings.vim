@@ -23,6 +23,7 @@ if empty(maparg(g:mapleader .. 'vA', 'n'))
   nnoremap <silent> <leader>vA <Cmd>VimrcActions<CR>
 endif
 const LOCAL_KEYS = [
+  ['fj', 'VimrcGo', 'quick-open'],
   ['qt', 'QFToLL', 'quickfix-transfer'],
   ['qa', 'QFNew', 'quickfix-delta'],
   ['qr', 'QFSource', 'quickfix-source'],
@@ -678,6 +679,12 @@ if get(C, 'plugins_ready', false)
     ['fl', 'simple_finder_lines', 'find-buffer-lines'],
     ['fq', 'simple_finder_quickfix', 'filter-quickfix'],
     ['fL', 'simple_finder_loclist', 'filter-location-list'],
+    ['cy', 'simple_copy_snippet', 'copy-code-snippet'],
+    ['xU', 'simple_multi_undo', 'undo-selection'],
+    ['xK', 'simple_multi_move_up', 'move-selected-lines-up'],
+    ['xJ', 'simple_multi_move_down', 'move-selected-lines-down'],
+    ['xH', 'simple_multi_duplicate_up', 'duplicate-selected-lines-above'],
+    ['xD', 'simple_multi_duplicate_down', 'duplicate-selected-lines-below'],
     ['cp', 'simple_copy_path', 'copy-file-path'],
     ['cP', 'simple_copy_location', 'copy-file-location'],
     ['lD', 'simple_problems', 'workspace-problems'],
@@ -697,7 +704,7 @@ if get(C, 'plugins_ready', false)
   # until the provider consumes them and leave personal mappings alone.
   for [key, target] in items({vA: 'simplewhichkey-search', pt: 'simplemarkdown-toggle-task',
       'c+': 'simplecomment-add', 'c-': 'simplecomment-remove',
-      cW: 'simplepairs-surround-lines',
+      cW: 'simplepairs-surround-lines', cy: 'SimpleCopySnippet',
       xa: 'simplemulti-all', xs: 'simplemulti-search', cS: 'simplepairs-surround'})
     if empty(maparg(g:mapleader .. key, 'x'))
       execute 'xmap <silent> <leader>' .. key .. ' <Plug>(' .. target .. ')'

@@ -71,6 +71,16 @@ def CheckSuiteActions()
     assert_equal([1, 2], simplemulti#SelectionLines())
     feedkeys(g:mapleader .. "xftwo\<CR>", 'xt')
     assert_equal([2], simplemulti#SelectionLines())
+    if exists(':SimpleMultiUndo') == 2 && !empty(maparg('<Plug>(simpleedit-move-selections-up)', 'n'))
+      feedkeys(g:mapleader .. 'xU', 'xt')
+      assert_equal([1, 2], simplemulti#SelectionLines())
+      feedkeys(g:mapleader .. 'xJ', 'xt')
+      assert_equal(['three', 'one', 'two'], getline(1, 3))
+      assert_equal([2, 3], simplemulti#SelectionLines())
+      feedkeys(g:mapleader .. 'xK', 'xt')
+      assert_equal(['one', 'two', 'three'], getline(1, 3))
+      assert_equal([1, 2], simplemulti#SelectionLines())
+    endif
     SimpleMultiClear
     if exists(':SimpleMultiUnique') == 2 && exists(':SimpleMultiLines') == 2
       setline(1, ['  item 1', 'item 1', 'item 2'])
@@ -146,6 +156,68 @@ def CheckTaskHistory()
   endtry
 enddef
 
+def CheckQuickOpen()
+  # Older pinned SimpleFinder versions do not accept prefilled buffer queries.
+  if !get(g:, 'simplefinder_initial_query', 0)
+    return
+  endif
+  var root = tempname()
+  mkdir(root, 'p')
+  var original_root = g:simplefinder_root
+  var saved = getreginfo('a')
+  try
+    var first = root .. '/quick-origin.txt'
+    var second = root .. '/guide 中文:42'
+    writefile(['first', 'second', '中 origin'], first)
+    writefile(['first', '中 target'], second)
+    g:simplefinder_root = root
+    execute 'silent hide edit ' .. fnameescape(first)
+    var source = win_getid()
+
+    # Start cold to exercise the request queued during daemon negotiation.
+    # The pinned offline gate builds only SimplePlug. Its buffer picker
+    # still exercises opening a split directly from the popup filter.
+    SimpleFinderStop
+    if empty(simplefinder#core#FindExe())
+      execute 'silent hide edit ' .. fnameescape(second)
+    else
+      VimrcGo
+      feedkeys('g', 'xt')
+      assert_equal('SimpleFinder', bufname(), 'file key opens a Finder split')
+      if bufname() !=# 'SimpleFinder'
+        return
+      endif
+      assert_match('> g', getline(2))
+      setreg('a', 'uide 中文::42:2:5')
+      feedkeys("\<C-y>a\<CR>", 'xt')
+      for i in range(300)
+        if bufname() !=# 'SimpleFinder'
+          break
+        endif
+        sleep 10m
+      endfor
+      assert_equal([source, second, 2, 5], [win_getid(), expand('%:p'), line('.'), col('.')])
+      if bufname() ==# 'SimpleFinder'
+        feedkeys("\<Esc>", 'xt')
+        return
+      endif
+    endif
+
+    VimrcGo
+    feedkeys("%quick-origin:3:5\<CR>", 'xt')
+    assert_equal([source, first, 3, 5], [win_getid(), expand('%:p'), line('.'), col('.')])
+    VimrcGo %guide 中文::42:2:5
+    assert_match('guide 中文:42:2:5', getline(4))
+    feedkeys("\<CR>", 'xt')
+    assert_equal([source, second, 2, 5], [win_getid(), expand('%:p'), line('.'), col('.')])
+    assert_equal([], ErrorMessages())
+  finally
+    setreg('a', saved)
+    g:simplefinder_root = original_root
+    delete(root, 'rf')
+  endtry
+enddef
+
 def Run()
   assert_equal(1, v:vim_did_enter)
   assert_equal(1, get(g:, 'vimrc_plugins_ready', 0))
@@ -216,6 +288,7 @@ def Run()
   assert_notmatch('TablineClick', drawn)
   CheckTaskHistory()
   CheckReviewKeys()
+  CheckQuickOpen()
 enddef
 
 def g:VimrcLiveSmoke()

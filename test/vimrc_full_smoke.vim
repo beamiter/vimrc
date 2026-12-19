@@ -61,6 +61,25 @@ for [name, row] in items(g:VimrcPluginHealth())
   assert_equal(2, exists(':' .. row.command), name .. ': ' .. row.command)
   assert_true(index(['ready', 'backend'], row.reason) >= 0, name .. ': ' .. row.detail)
 endfor
+# Exercise the bridge's 128-item input limit in a real plugin environment.
+# Older pinned snapshots may expose fewer than 128 commands.
+var original_ft = &filetype
+setlocal filetype=markdown
+var issue = {bufnr: bufnr(), lnum: 1, text: 'match'}
+setqflist([issue])
+setloclist(0, [issue])
+var catalog = mapnew(g:VimrcWorkbenchActions(), (_, entry) => entry.id)
+var advertised = g:VimrcWorkbenchCapabilities()
+assert_equal(sort(copy(catalog)), sort(copy(advertised)), 'no local actions are dropped')
+for id in ['simple_workbench', 'definition', 'hover', 'references', 'format']
+  assert_true(index(advertised[: 127], id) >= 0, 'missing bridge action ' .. id)
+endfor
+if get(g:, 'simplefinder_initial_query', 0) == 1
+  assert_true(len(advertised) > 128, 'fixture must exercise the bridge limit')
+endif
+setloclist(0, [], 'f')
+setqflist([], 'f')
+&l:filetype = original_ft
 var actions = g:VimrcWorkbenchCapabilities()
 assert_equal(len(actions), len(uniq(sort(copy(actions)))))
 for action in ['simple_finder_lines', 'simple_finder_resume', 'simple_finder_help',
@@ -72,6 +91,11 @@ for action in ['simple_finder_lines', 'simple_finder_resume', 'simple_finder_hel
   assert_true(index(actions, action) >= 0, action)
 endfor
 assert_equal(-1, index(actions, 'simple_preview_stop'))
+assert_equal('quick-open', g:simplewhichkey_map.f.j)
+assert_equal('<Cmd>VimrcGo<CR>', maparg('<Space>fj', 'n'))
+assert_equal('<Cmd>VimrcAction simple_copy_snippet<CR>', maparg('<Space>cy', 'n'))
+assert_equal('<Plug>(SimpleCopySnippet)', maparg('<Space>cy', 'x'))
+assert_equal('<Cmd>VimrcAction simple_multi_undo<CR>', maparg('<Space>xU', 'n'))
 assert_equal('idle', simplepreview#Status().state)
 assert_equal('<Cmd>VimrcActions<CR>', maparg('<Space>vA', 'n'))
 assert_equal('<Cmd>VimrcAction simple_finder_lines<CR>', maparg('<Space>fl', 'n'))

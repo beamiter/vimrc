@@ -40,7 +40,7 @@ nnoremap <leader>fJ <Cmd>VimrcAction simple_finder_jumps<CR>
 nnoremap <leader>fl <Cmd>SimpleFinderLines<CR>
 nnoremap <buffer> <expr> <leader>fl g:unreadable_mapping
 VimrcActions
-assert_equal(10, len(Lines()))
+assert_equal(11, len(Lines()))
 assert_match('VimrcTimeline\s\+Space gT', join(Lines()))
 assert_match('VimrcTimeline undo\s\+Space fU', join(Lines()))
 assert_notmatch('VimrcRestore', join(Lines()), 'unsaved new files have no disk version')
@@ -49,6 +49,14 @@ assert_match('VimrcDiff\s\+Space fD', join(Lines()))
 assert_match('VimrcReplace\s\+Space sr', join(Lines()))
 assert_match('SimpleFinderFiles\s\+Space ff$', Lines()[0])
 assert_notmatch('Space fl', join(Lines()), 'shadowed mapping must not be suggested')
+feedkeys("\<Esc>", 'xt')
+nunmap <buffer> <leader>fl
+VimrcActions
+assert_match('Space fl', join(Lines()), 'cached presentation observes a removed override')
+feedkeys("\<Esc>", 'xt')
+nnoremap <buffer> <expr> <leader>fl g:unreadable_mapping
+VimrcActions
+assert_notmatch('Space fl', join(Lines()), 'the new expression must never be evaluated')
 assert_match('SimpleFinderJumps\s\+Space fJ$', Lines()[2])
 feedkeys("git 状态", 'xt')
 assert_equal(1, len(Lines()))

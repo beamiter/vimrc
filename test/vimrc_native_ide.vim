@@ -29,6 +29,17 @@ enddef
 # The normal shell profile remains unchanged, even with a stale inherited
 # address from an outer editor. A complete handshake is required at startup.
 assert_false(g:VimrcNativeIde())
+var program = $TERM_PROGRAM
+for terminal in ['Anvil', 'Forge', 'Ember', 'Frost', 'Aether']
+  for suffix in ['', '-kitty']
+    $TERM_PROGRAM = tolower(terminal) .. suffix
+    assert_equal(terminal, g:VimrcTerminalHost())
+    assert_false(g:VimrcNativeIde(), 'terminal identity is not authentication')
+  endfor
+endfor
+$TERM_PROGRAM = 'fake-aether'
+assert_equal('', g:VimrcTerminalHost())
+$TERM_PROGRAM = program
 $JTERM_VIM9_ADDR = '127.0.0.1:12345'
 $JTERM_VIM9_TOKEN = ''
 assert_false(g:VimrcNativeIde())
