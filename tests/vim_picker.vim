@@ -44,7 +44,8 @@ try
     let g:simplegit_daemon_path = s:root .. '/tests/simplegit_fake_daemon.py'
     let $SIMPLEGIT_FAKE_LOG = s:repo .. '/requests'
     let $SIMPLEGIT_FAKE_STATUS_ROOT = s:repo
-    let $SIMPLEGIT_FAKE_STATUS_DELAYS = '0,0,150,0,150,0'
+    let $SIMPLEGIT_FAKE_CAPS = 'repository_file_ops,changed_search'
+    let $SIMPLEGIT_FAKE_STATUS_DELAYS = '0,0,150,0,150,0,150,150,150'
     let $SIMPLEGIT_FAKE_STATUS_ENTRIES = json_encode([[
           \ {'xy': 'M.', 'path': 'sample.txt'}, {'xy': 'uUU', 'path': 'conflict.txt'},
           \ {'xy': '??', 'path': 'untracked.txt'}]])
@@ -127,6 +128,21 @@ try
     call assert_match('fake-6', getline(1), 'refresh invalidated a pending picker')
     close
     let g:received = {}
+    SimpleGitGrepChanged unsaved
+    call setqflist([], ' ', {'title': 'newer', 'items': []})
+    let s:latest = getqflist({'id': 0, 'changedtick': 0})
+    sleep 250m
+    call assert_equal(s:latest, getqflist({'id': 0, 'changedtick': 0}))
+    SimpleGitGrepChanged unsaved
+    call setline(2, 'unsaved change')
+    sleep 250m
+    call assert_equal(s:latest, getqflist({'id': 0, 'changedtick': 0}))
+    call setline(2, 'unsaved 中文')
+    SimpleGitGrepChanged unsaved
+    split
+    sleep 250m
+    call assert_equal(s:latest, getqflist({'id': 0, 'changedtick': 0}))
+    close
   endif
   SimpleGitPickHunk unsaved
   call s:Wait()

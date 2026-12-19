@@ -43,6 +43,7 @@ const CAP_BRANCH_SUMMARY: &str = "branch_summary";
 const CAP_BLAME_LINE: &str = "blame_line";
 const CAP_HUNK_RANGE: &str = "hunk_range";
 const CAP_REPO_WATCH: &str = "repo_watch";
+const CAP_CHANGED_SEARCH: &str = "changed_search";
 /// Requests may carry an `exec` argv prefix and an explicit `cwd`, so git can
 /// run on another machine (see [`GitTarget`]).  A client gates on this rather
 /// than sending a prefix an older daemon would silently ignore -- which would
@@ -150,6 +151,10 @@ enum Request {
     Status {
         id: u64,
         path: String,
+        /// Some requests need individual untracked files and tracked buffers
+        /// whose only modifications are in Vim. Ordinary status stays cheap.
+        #[serde(default)]
+        grep_buffers: Option<Vec<String>>,
         #[serde(default)]
         exec: Vec<String>,
         #[serde(default)]
@@ -601,6 +606,7 @@ fn protocol_capabilities() -> HashMap<&'static str, bool> {
         (CAP_BLAME_LINE, true),
         (CAP_HUNK_RANGE, true),
         (CAP_REPO_WATCH, true),
+        (CAP_CHANGED_SEARCH, true),
         (CAP_REMOTE_EXEC, true),
     ])
 }
@@ -1310,9 +1316,50 @@ fn parse_status(stdout: &[u8]) -> StatusResult {
     result
 }
 
+// Verify the editor's modified paths against the index. Literal, top-level
+// pathspecs work from a subdirectory and never expand a name such as [a].rs.
+async fn add_modified_buffers(
+    target: &GitTarget,
+    paths: &[String],
+    status: &mut StatusResult,
+) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    if !target.exec.is_empty() || paths.len() > 256 {
+        return Err("changed search requires at most 256 local buffers".into());
+    }
+    let mut specs = Vec::new();
+    for path in paths {
+        if path.len() > MAX_REQUEST_PATH_BYTES
+            || path.contains('\0')
+            || path.split('/').any(|part| matches!(part, "" | "." | ".."))
+        {
+            return Err("invalid repository-relative search path".into());
+        }
+        specs.push(format!(":(top,literal){path}"));
+    }
+    let mut args = vec!["ls-files", "--cached", "--full-name", "-z", "--"];
+    args.extend(specs.iter().map(String::as_str));
+    let tracked = run_git_bytes(target, &args).await?;
+    for name in tracked.split(|byte| *byte == 0) {
+        if let Some(path) = paths.iter().find(|path| path.as_bytes() == name)
+            && !status.entries.iter().any(|entry| entry.path == *path)
+        {
+            status.entries.push(StatusEntry {
+                xy: "buffer".into(),
+                path: path.clone(),
+                orig: None,
+            });
+        }
+    }
+    Ok(())
+}
+
 async fn handle_status(
     id: u64,
     path: String,
+    grep_buffers: Option<Vec<String>>,
     target: GitTarget,
     tx: EventTx,
     _permit: OwnedSemaphorePermit,
@@ -1323,14 +1370,31 @@ async fn handle_status(
             "status",
             "--porcelain=v2",
             "--branch",
-            "--untracked-files=normal",
+            if grep_buffers.is_some() {
+                "--untracked-files=all"
+            } else {
+                "--untracked-files=normal"
+            },
             "-z",
         ],
     )
     .await;
     match result {
         Ok(stdout) => {
-            let status = parse_status(&stdout);
+            let mut status = parse_status(&stdout);
+            if let Some(paths) = grep_buffers {
+                // Lossy path conversion can silently redirect a search to a
+                // different file on disk. Refuse the whole ambiguous set.
+                if std::str::from_utf8(&stdout).is_err() || status.entries.len() > 256 {
+                    let message = "changed search requires at most 256 UTF-8 paths".to_string();
+                    send_event(&tx, &Event::Error { id, message }).await;
+                    return;
+                }
+                if let Err(message) = add_modified_buffers(&target, &paths, &mut status).await {
+                    send_event(&tx, &Event::Error { id, message }).await;
+                    return;
+                }
+            }
             // The entries are repository-relative, so a client that wants to
             // open one needs the root.  It used to run its own `git rev-parse`
             // for that, which cannot work when the repository is elsewhere;
@@ -2375,6 +2439,7 @@ fn request_id_and_path(req: &Request) -> (u64, Option<Located<'_>>) {
             path,
             exec,
             cwd,
+            ..
         } => target!(id, path, exec, cwd),
         Request::Branch {
             id,
@@ -2698,11 +2763,16 @@ where
                     })
                     .await;
             }
-            Request::Status { id, path, .. } => {
+            Request::Status {
+                id,
+                path,
+                grep_buffers,
+                ..
+            } => {
                 let tx = out_tx.clone();
                 pools
                     .spawn(&mut requests, id, remote, tx.clone(), move |permit| {
-                        handle_status(id, path, target, tx, permit)
+                        handle_status(id, path, grep_buffers, target, tx, permit)
                     })
                     .await;
             }
@@ -4040,6 +4110,45 @@ u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict.rs\0\
         let reply: serde_json::Value = serde_json::from_str(response.trim()).unwrap();
         assert_ne!(reply["type"], "error", "{request}: {reply}");
         reply
+    }
+
+    #[tokio::test]
+    async fn changed_search_expands_untracked_dirs_and_checks_buffer_paths_literally() {
+        let repo = pathspec_repo();
+        let sub = repo.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let live = ":(glob)*";
+        for name in [live, "clean", "sub/other", "sub/changed"] {
+            std::fs::write(repo.join(name), "before\n").unwrap();
+        }
+        std::fs::write(repo.join(".gitignore"), "ignored\n").unwrap();
+        pathspec_git(&repo, &["add", "--all"]);
+        pathspec_git(&repo, &["commit", "-qm", "initial"]);
+        std::fs::create_dir(repo.join("new")).unwrap();
+        for name in ["ignored", "new/中 文", "sub/changed"] {
+            std::fs::write(repo.join(name), "after\n").unwrap();
+        }
+        let request = serde_json::json!({"type":"status", "path":sub,
+            "grep_buffers":[live, "sub/changed", "ignored"]});
+        let reply = pathspec_request(request, &sub, false).await;
+        let mut paths: Vec<_> = reply["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["path"].as_str().unwrap())
+            .collect();
+        paths.sort_unstable();
+        assert_eq!(paths, [live, "new/中 文", "sub/changed"]);
+        assert!(
+            add_modified_buffers(
+                &GitTarget::local(repo.clone()),
+                &["../outside".into()],
+                &mut StatusResult::default(),
+            )
+            .await
+            .is_err()
+        );
+        std::fs::remove_dir_all(repo).unwrap();
     }
 
     #[tokio::test]

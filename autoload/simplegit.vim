@@ -91,6 +91,7 @@ const CAP_BRANCH_SUMMARY = 'branch_summary'
 const CAP_BLAME_LINE = 'blame_line'
 const CAP_HUNK_RANGE = 'hunk_range'
 const CAP_REPO_WATCH = 'repo_watch'
+const CAP_CHANGED_SEARCH = 'changed_search'
 const CAP_REMOTE_EXEC = 'remote_exec'
 # How SimpleRemote names a file that lives in a remote workspace, and how this
 # plugin spells every path it hands around for one: `remote:///abs/path`.  A
@@ -578,6 +579,10 @@ def Dispatch(req: dict<any>, ctx: dict<any>): bool
   var required = get(ctx, 'requires_capability', '')
   if type(required) == v:t_string && required !=# ''
         && !simplegit#core#HasCap(required)
+    if required ==# CAP_CHANGED_SEARCH
+      OnRequestError(ctx, 'changed-file search requires a newer daemon. Rerun ./install.sh')
+      return true
+    endif
     var message = required ==# CAP_REPOSITORY_FILE_OPS
       ? 'whole-repository stage/unstage requires a newer daemon; rerun ./install.sh'
       : 'daemon capability unavailable: ' .. required
@@ -2666,6 +2671,11 @@ def FinishHunkPicker(buf: number, ctx: dict<any>, request: dict<any>)
     Warn('could not update location list')
     return
   endif
+  NotifyResults()
+  echo printf('[SimpleGit] %d unstaged hunks in the location list', len(items))
+enddef
+
+def NotifyResults()
   if exists('#User#SimpleResultsChanged')
     try
       silent doautocmd <nomodeline> User SimpleResultsChanged
@@ -2673,7 +2683,6 @@ def FinishHunkPicker(buf: number, ctx: dict<any>, request: dict<any>)
       DebugLog('result observer failed: ' .. v:exception)
     endtry
   endif
-  echo printf('[SimpleGit] %d unstaged hunks in the location list', len(items))
 enddef
 
 export def HunkList()
@@ -3212,6 +3221,12 @@ def OnStatus(ctx: dict<any>, ev: dict<any>)
   var root = get(ev, 'root', '')
   if type(root) != v:t_string
     root = ''
+  endif
+  if has_key(ctx, 'grep_pattern')
+    if ConsumeStatusRequest(ctx)
+      FinishChangedSearch(ctx, root, entries)
+    endif
+    return
   endif
   if has_key(ctx, 'pick_query')
     # Skip constructing a second, unused copy of every status row and keep
@@ -3782,13 +3797,80 @@ def ShowStatusPicker(entries: list<any>, root: string, query: string)
     Accept: (row, verb) => OpenWorktreeFile(row.path, verb)})
 enddef
 
+def StatusDir(): string
+  return bufname() ==# STATUS_BUF ? get(b:, 'simplegit_dir', '') : CurrentBufferDir()
+enddef
+
+export def GrepChanged(pattern: string = '', literal: bool = false)
+  var dir = StatusDir()
+  if IsRemotePath(dir)
+    Warn('changed-file search requires a local worktree')
+    return
+  endif
+  var query = pattern ==# '' ? input(literal ? 'Changed files (literal): ' : 'Changed files (pattern): ') : pattern
+  if query ==# ''
+    return
+  endif
+  try
+    if !literal
+      match('', query)
+    endif
+    var modified = simplegit#grep#Modified(RepoToken(dir))
+    var ctx = InitialStatusContext(dir, true)
+    ctx.requires_capability = CAP_CHANGED_SEARCH
+    ctx.grep_pattern = query
+    ctx.grep_literal = literal
+    ctx.grep_modified = modified
+    ctx.grep_list = getqflist({id: 0, changedtick: 0})
+    if !Dispatch({type: 'status', path: dir, grep_buffers: keys(modified)}, ctx)
+      Warn('daemon unavailable. Run ./install.sh')
+    endif
+  catch
+    Warn('changed-file search failed: ' .. v:exception)
+  endtry
+enddef
+
+def FinishChangedSearch(ctx: dict<any>, root: string, entries: list<any>)
+  var repo = ctx.repo_token
+  if empty(root) || !isdirectory(root) || fnamemodify(resolve(root), ':p') !=# repo
+      || RepoToken(StatusDir()) !=# repo
+    Warn('repository changed while searching. Retry the search')
+    return
+  endif
+  if ctx.grep_list !=# getqflist({id: 0, changedtick: 0})
+    Warn('quickfix changed while searching. Keeping the newer list')
+    return
+  endif
+  try
+    if ctx.grep_modified !=# simplegit#grep#Modified(repo)
+      Warn('modified buffers changed while searching. Retry the search')
+      return
+    endif
+    var result = simplegit#grep#Collect(repo, entries, ctx.grep_pattern, ctx.grep_literal)
+    if empty(result.items)
+      echomsg printf('[SimpleGit] No matching lines in changed files (%d skipped)', result.skipped)
+      return
+    endif
+    var title = 'SimpleGit changed: ' .. strtrans(strcharpart(ctx.grep_pattern, 0, 120))
+    var context = {simplegit: 'changed', root: root, pattern: ctx.grep_pattern, literal: ctx.grep_literal}
+    if setqflist([], ' ', {nr: '$', items: result.items, title: title, context: context}) != 0
+      Warn('could not update quickfix')
+      return
+    endif
+    NotifyResults()
+    echomsg printf('[SimpleGit] %d matching lines in quickfix (%d skipped)', len(result.items), result.skipped)
+  catch
+    Warn('changed-file search failed: ' .. v:exception)
+  endtry
+enddef
+
 export def PickStatus(query: string = '')
   if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
     Warn('SimpleGitPickStatus requires SimpleFinder')
     return
   endif
   # The scratch window may be showing a different worktree from getcwd().
-  var dir = bufname() ==# STATUS_BUF ? get(b:, 'simplegit_dir', '') : CurrentBufferDir()
+  var dir = StatusDir()
   if IsRemotePath(dir)
     Warn('use :SimpleGitStatus for remote repositories')
     return

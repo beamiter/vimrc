@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add `:SimpleGitGrepChanged[!] [pattern]` to search changed files and
+  tracked buffers edited only in Vim. Quickfix preserves exact ranges for
+  SimpleMulti. Run `./install.sh` to update the daemon.
+
 - Open local Git status rows in the existing buffer when available. Keep a
   modified source visible in a split if switching would abandon its edits.
 - Reject stale hunk jumps and exports after a refresh when SimpleFinder

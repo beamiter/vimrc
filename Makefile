@@ -1,6 +1,6 @@
 .PHONY: check fmt clippy test vim-test vim-integration vim-commit vim-file-ops vim-statusline vim-blame vim-views vim-hunks vim-queue vim-watch vim-remote vim-reload vim-core defcompile core-verify doc-tags
 
-check: core-verify doc-tags fmt clippy test vim-test vim-integration vim-commit vim-file-ops vim-statusline vim-blame vim-views vim-hunks vim-queue vim-watch vim-remote vim-reload defcompile vim-core
+check: core-verify doc-tags fmt clippy test vim-test vim-integration vim-commit vim-file-ops vim-statusline vim-blame vim-views vim-hunks vim-grep-changed vim-queue vim-watch vim-remote vim-reload defcompile vim-core
 
 doc-tags:
 	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' 0; \
@@ -79,9 +79,14 @@ vim-hunks:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_hunks.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_picker.vim
 
-.PHONY: vim-finder
+.PHONY: vim-grep-changed vim-finder
+vim-grep-changed:
+	cargo build --locked
+	vim -Nu NONE -n -i NONE -es -S tests/vim_grep_changed.vim
+
 vim-finder:
 	SIMPLEGIT_TEST_FINDER=1 vim -Nu NONE -n -i NONE -es -S tests/vim_picker.vim
+	SIMPLEGIT_TEST_FINDER=1 vim -Nu NONE -n -i NONE -es -S tests/vim_grep_changed.vim
 
 vim-queue:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_queue.vim

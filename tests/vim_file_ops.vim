@@ -76,6 +76,9 @@ WaitFor(() => simplegit#core#Ready(), 'old daemon handshake')
 sleep 100m
 assert_equal(0, len(Requests('file_op')), 'missing capability must fail closed')
 assert_match('whole-repository stage/unstage requires a newer daemon', execute('messages'))
+simplegit#GrepChanged('needle')
+assert_match('changed-file search requires a newer daemon', execute('messages'))
+assert_equal(0, len(Requests('status')), 'old status cannot enumerate untracked directories')
 simplegit#Stop()
 WaitFor(() => !simplegit#core#IsRunning(), 'old daemon stops')
 

@@ -147,6 +147,35 @@ COMMANDS                                                   *simplegit-commands*
         Each entry includes the status label and any original rename path.
         Use :SimpleGitStatus for remote repositories.
 
+                                                   *:SimpleGitGrepChanged*
+:SimpleGitGrepChanged[!] [pattern]           *<Plug>(simplegit-grep-changed)*
+  Search changed files in the current local worktree. In a status window,
+  use its repository. Supply a Vim regular expression or use ! for literal,
+  case-sensitive text. Omit the pattern for a prompt. For example: >
+    :SimpleGitGrepChanged! TODO
+    :copen
+<
+  Git lists staged, unstaged and untracked files asynchronously, including
+  files in untracked directories. A tracked buffer edited only in Vim also
+  qualifies. Search reads each file in full from the working tree or its
+  loaded buffer, including hidden edits. A rename contributes its new path.
+  Deleted files, symlinks, special files and files with NUL bytes are skipped.
+  Rebuild the daemon with ./install.sh for the changed_search capability.
+
+  Each matching line goes to a new quickfix list with its first byte range.
+  The list is appended after the latest entry. Success fires User
+  SimpleResultsChanged and keeps focus in the source window. No results, an
+  invalid pattern or an exceeded limit preserves the current list. So does
+  changing the list, window, repository or modified buffers while Git runs.
+  Search accepts up to 256 changed paths, 16 MiB, 500000 lines and 2000
+  matching lines. Paths must be UTF-8.
+
+  With SimpleMulti, run :SimpleMultiFromQuickfix in a source buffer to
+  select all matches on its result lines. The user_data field includes
+  the original line and zero-based, half-open byte ranges. Zero-width
+  matches, more than 256 hits on a line or a line longer than 4096 bytes
+  mark that result as truncated and unavailable for batch selection.
+
                                                          *:SimpleGitHunkList*
 :SimpleGitHunkList                            *<Plug>(simplegit-hunk-list)*
   Compare the current file against the Git index and append a new location

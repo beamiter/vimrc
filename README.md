@@ -54,6 +54,7 @@ The installer performs a locked release build, atomically installs `lib/simplegi
 | `:SimpleGitDiff [rev]` | Diff file against `rev` (default `HEAD`) |
 | `:SimpleGitShow [rev]` | Show a commit |
 | `:SimpleGitPickStatus [query]` | Search local changes with SimpleFinder by path or status, e.g. `staged` or `conflict`. Works in a status window while it refreshes. |
+| `:SimpleGitGrepChanged[!] [pattern]` | Search the full text of changed files in the local worktree. Use a Vim regex or add `!` for literal text. Omit the pattern to enter it at a prompt. |
 | `:SimpleGitStatus` | Repository status window |
 | `:SimpleGitStageAll` / `:SimpleGitUnstageAll` | Stage / unstage the whole repository |
 | `:SimpleGitToggleLineBlame` | Toggle the inline annotation |
@@ -66,6 +67,20 @@ The installer performs a locked release build, atomically installs `lib/simplegi
 | `:[range]SimpleGitHunkUndo` | Revert the hunk under the cursor, or every hunk the range touches |
 | `:SimpleGitToggleSigns` | Toggle the sign-column markers |
 | `:SimpleGitHealth` | Diagnostics |
+
+### Search changed files
+
+Run `:SimpleGitGrepChanged! TODO` and use `:copen` or `:cnext` to review
+the matches. Git enumerates staged, unstaged and untracked files, including
+files in new directories. Search reads the current working text, including
+hidden edits and tracked buffers changed only in Vim. It follows renames to
+their destination. Deleted files, symlinks and binary files are skipped.
+
+Each matching line appears once. With the companion plugins you can filter
+the list using `:SimpleFinderQuickfix`, import the files into an open tree
+with `:SimpleTreeMarkQuickfix`, or select matches in the current file with
+`:SimpleMultiFromQuickfix`. Rebuild SimpleGit with `./install.sh` after
+updating. See `:help :SimpleGitGrepChanged` for the search limits.
 
 ### Selected lines: review and optional staging (Linux x86-64)
 

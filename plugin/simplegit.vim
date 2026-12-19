@@ -119,6 +119,8 @@ command! SimpleGitToggleLineBlame simplegit#ToggleLineBlame()
 command! SimpleGitHistory simplegit#History()
 command! SimpleGitLog simplegit#Log()
 command! -nargs=* SimpleGitPickStatus simplegit#PickStatus(<q-args>)
+command! -bang -nargs=* SimpleGitGrepChanged simplegit#GrepChanged(<q-args>, <bang>0)
+nnoremap <silent> <Plug>(simplegit-grep-changed) <Cmd>SimpleGitGrepChanged<CR>
 nnoremap <silent> <Plug>(simplegit-pick-status) <Cmd>SimpleGitPickStatus<CR>
 command! SimpleGitStatus simplegit#Status()
 command! SimpleGitStageAll simplegit#StageAll()
