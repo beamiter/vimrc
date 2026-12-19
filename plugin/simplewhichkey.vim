@@ -151,10 +151,13 @@ xnoremap <silent> <Plug>(simplewhichkey-search) <Esc><ScriptCmd>simplewhichkey#S
 command! -nargs=* SimpleWhichKeySearch simplewhichkey#Search(<q-args>)
 command! SimpleWhichKeyConflicts simplewhichkey#Report()
 command! -nargs=? -complete=customlist,simplewhichkey#CompleteOverrideMode
+      \ SimpleWhichKeyPrefixes simplewhichkey#ShowPrefixes(<q-args>)
+command! -nargs=? -complete=customlist,simplewhichkey#CompleteOverrideMode
       \ SimpleWhichKeyOverrides simplewhichkey#ShowOverrides(<q-args>)
 
 nnoremap <silent> <Plug>(simplewhichkey-toggle) <Cmd>SimpleWhichKeyToggle<CR>
 nnoremap <silent> <Plug>(simplewhichkey-search) <Cmd>SimpleWhichKeySearch<CR>
+nnoremap <silent> <Plug>(simplewhichkey-prefixes) <Cmd>SimpleWhichKeyPrefixes<CR>
 nnoremap <silent> <Plug>(simplewhichkey-overrides) <Cmd>SimpleWhichKeyOverrides<CR>
 
 simplewhichkey#SetupHighlights()

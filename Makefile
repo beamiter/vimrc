@@ -31,11 +31,13 @@ test-vim:
 	vim -N -u NONE -n -i NONE -es -S tests/vim_smoke.vim
 	vim -N -u NONE -n -i NONE -es -S tests/vim_search.vim
 	vim -N -u NONE -n -i NONE -es -S tests/vim_overrides.vim
+	vim -N -u NONE -n -i NONE -es -S tests/vim_prefixes.vim
 
 .PHONY: vim-finder workbench
 vim-finder:
 	SIMPLEWHICHKEY_TEST_FINDER=1 vim -N -u NONE -n -i NONE -es -S tests/vim_search.vim
 	SIMPLEWHICHKEY_TEST_FINDER=1 vim -N -u NONE -n -i NONE -es -S tests/vim_overrides.vim
+	SIMPLEWHICHKEY_TEST_FINDER=1 vim -N -u NONE -n -i NONE -es -S tests/vim_prefixes.vim
 
 # Optional discovery and replay test with every sibling installed.
 workbench:

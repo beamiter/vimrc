@@ -1625,8 +1625,8 @@ enddef
 # Reporting
 # ---------------------------------------------------------------------------
 
-# Every distinct user mapping in a mode, raw, with the plugin's own hooks left
-# out.  Both reports below start from this one sweep.
+# Description lookups need both raw encodings of each user mapping.
+# Exclude the plugin's own hooks.
 def UserMappings(mode: string): list<string>
   var seen: dict<bool> = {}
   for entry in Mappings()
@@ -1677,11 +1677,10 @@ def Definition(binding: dict<any>, scripts: dict<string>): dict<any>
   var path = get(scripts, binding.sid, '')
   var lnum = get(binding, 'lnum', 0)
   return {path: path, lnum: lnum, label: path !=# '' && lnum > 0
-    ? path .. ':' .. lnum : '(source unavailable)'}
+    ? strtrans(path) .. ':' .. lnum : '(source unavailable)'}
 enddef
 
-def OpenOverride(row: dict<any>, openmode: string)
-  var source = openmode ==# 'vsplit' ? row.hidden : row.active
+def OpenDefinition(source: dict<any>, openmode: string)
   if source.lnum < 1 || empty(source.path) || !filereadable(source.path)
     Notify('this mapping has no readable source file')
     return
@@ -1692,6 +1691,10 @@ def OpenOverride(row: dict<any>, openmode: string)
     cursor(source.lnum, 1)
     normal! zv
   endif
+enddef
+
+def OpenOverride(row: dict<any>, openmode: string)
+  OpenDefinition(openmode ==# 'vsplit' ? row.hidden : row.active, openmode)
 enddef
 
 export def CompleteOverrideMode(lead: string, _: string, _2: number): list<string>
@@ -1812,16 +1815,11 @@ export def Search(query: string = '')
   SearchMappings(query, 'n')
 enddef
 
-# Snapshot the effective bindings once. A plug target already
-# exposed by a shortcut is searchable on that shortcut's row. Include the
-# suite's remaining targets so new commands need no new default bindings.
-def SearchMappings(query: string, layer: string)
-  if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
-    Notify('search requires SimpleFinder. Use :SimpleWhichKeyList to browse')
-    return
-  endif
+# Resolve local precedence and alternate encodings once per operation.
+def EffectiveMappings(layer: string): dict<dict<any>>
   var effective: dict<dict<any>> = {}
   for entry in Mappings()
+    iterations += 1
     if get(entry, 'abbr', 0) || !ModeMatches(get(entry, 'mode', ''), layer)
       continue
     endif
@@ -1830,6 +1828,18 @@ def SearchMappings(query: string, layer: string)
       effective[raw] = entry
     endif
   endfor
+  return effective
+enddef
+
+# Snapshot the effective bindings once. A plug target already
+# exposed by a shortcut is searchable on that shortcut's row. Include the
+# suite's remaining targets so new commands need no new default bindings.
+def SearchMappings(query: string, layer: string)
+  if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
+    Notify('search requires SimpleFinder. Use :SimpleWhichKeyList to browse')
+    return
+  endif
+  var effective = EffectiveMappings(layer)
   # A shortcut may invoke the same command directly. Only recognize an
   # identical, unambiguous <Cmd>Name<CR> or <Cmd>Name!<CR> pair. Script-local
   # calls, expressions, command arguments and sequences keep their own rows.
@@ -1928,28 +1938,97 @@ def SearchMappings(query: string, layer: string)
     hint: '⏎ run  ^v source  ^f edit  ^e preview  esc', items: rows, Accept: RunMapping})
 enddef
 
-# Pairs where one mapping continues another.  Vim cannot dispatch the shorter
-# one until 'timeoutlen' has passed, which is the usual answer to "why does
-# this key feel slow" -- and the panel is built on exactly that pause, so the
-# plugin already knows which keys pay it.
-export def Conflicts(mode: string = 'n'): list<dict<string>>
-  var raws = UserMappings(mode)
-  var out: list<dict<string>> = []
-  # Sorting puts every continuation of a sequence directly after it, so a
-  # forward scan that stops at the first non-continuation sees them all
-  # without an all-pairs comparison.
-  for index in range(len(raws))
-    for follower in range(index + 1, len(raws) - 1)
-      if !simplewhichkey#keys#StartsWith(raws[follower], raws[index])
-        break
+# Sorted raw LHS values make continuations adjacent. Indexing by the
+# effective binding also collapses control-key aliases and hidden globals.
+def PrefixPairs(mode: string, limit: number = 0): list<dict<any>>
+  var bindings = EffectiveMappings(mode)
+  var raws = sort(filter(keys(bindings), (_, raw) => bindings[raw].rhs !~# HOOK_MARKER))
+  var pairs: list<dict<any>> = []
+  for i in range(len(raws))
+    var j = i + 1
+    while j < len(raws) && simplewhichkey#keys#StartsWith(raws[j], raws[i])
+      add(pairs, {short: simplewhichkey#keys#Label(raws[i]), long: simplewhichkey#keys#Label(raws[j]),
+        first: bindings[raws[i]], second: bindings[raws[j]]})
+      if limit > 0 && len(pairs) >= limit
+        return pairs
       endif
-      add(out, {
-        short: simplewhichkey#keys#Label(raws[index]),
-        long: simplewhichkey#keys#Label(raws[follower]),
-      })
-    endfor
+      j += 1
+    endwhile
   endfor
-  return out
+  return pairs
+enddef
+
+export def Conflicts(mode: string = 'n'): list<dict<string>>
+  return mapnew(PrefixPairs(mode), (_, pair) => ({short: pair.short, long: pair.long}))
+enddef
+
+def OpenPrefix(row: dict<any>, openmode: string)
+  if row.origin !=# [win_getid(), bufnr()] || !SameMapping(row.first, row.layer)
+        || !SameMapping(row.second, row.layer)
+    Notify('mapping or source window changed. Run :SimpleWhichKeyPrefixes again')
+    return
+  endif
+  OpenDefinition(openmode ==# 'vsplit' ? row.extended : row.prefix, openmode)
+enddef
+
+def Scope(binding: dict<any>): string
+  return (binding.buffer ? 'Buffer' : 'Global') .. (binding.nowait ? ' <nowait>' : '')
+enddef
+
+# One short binding can occur in thousands of rows. Bound copies of its
+# right-hand side in both the Finder search text and preview.
+def PrefixRhs(rhs: string): string
+  var head = strcharpart(rhs, 0, 512)
+  return strtrans(head) .. (len(head) < len(rhs) ? '…' : '')
+enddef
+
+# Keep potentially sensitive RHS text in the interactive preview only.
+# A <nowait> flag by itself cannot predict the order of Vim's matches.
+export def ShowPrefixes(argument: string = '')
+  var mode = empty(argument) ? 'n' : argument
+  if index(['n', 'x', 'o', 'i', 'c'], mode) < 0
+    Notify('unknown mode: ' .. mode .. ' (use n, x, o, i or c)')
+    return
+  endif
+  const LIMIT = 2048
+  var pairs = PrefixPairs(mode, LIMIT + 1)
+  if empty(pairs)
+    echo '[SimpleWhichKey] no shared mapping prefixes in mode ' .. mode
+    return
+  endif
+  var title = printf('Mapping prefixes (%s, %s)', mode, &timeout ? &timeoutlen .. ' ms' : 'notimeout')
+  if len(pairs) > LIMIT
+    remove(pairs, -1)
+    title ..= ' [first ' .. LIMIT .. ']'
+  endif
+  var scripts: dict<string> = {}
+  for script in getscriptinfo()
+    scripts[script.sid] = script.name
+  endfor
+  var finder = exists(':SimpleFinderFiles') == 2 || exists('*simplefinder#Pick')
+  var origin = [win_getid(), bufnr()]
+  var rows: list<dict<any>> = []
+  var report = ['[SimpleWhichKey] ' .. title]
+  for pair in pairs
+    var prefix = Definition(pair.first, scripts)
+    var extended = Definition(pair.second, scripts)
+    var display = pair.short .. ' → ' .. pair.long .. '  ' .. Scope(pair.first) .. ' / ' .. Scope(pair.second)
+    if !finder
+      add(report, display .. '  ' .. prefix.label .. '  ' .. extended.label)
+      continue
+    endif
+    var preview = [pair.short .. '  ' .. Scope(pair.first), prefix.label, PrefixRhs(pair.first.rhs),
+      '', pair.long .. '  ' .. Scope(pair.second), extended.label, PrefixRhs(pair.second.rhs)]
+    add(rows, {display: display, search: join(preview, ' '), preview_lines: preview,
+      preview_title: 'Mapping definitions', prefix: prefix, extended: extended, layer: mode,
+      first: pair.first, second: pair.second, origin: origin})
+  endfor
+  if !finder
+    echo join(report, "\n")
+    return
+  endif
+  simplefinder#Pick({title: title, key: 'search', items: rows, Accept: OpenPrefix,
+    hint: '⏎ short source  ^v long source  ^f filter  ^e preview  esc'})
 enddef
 
 # The first sorted key that is at least the requested sequence is either an
@@ -2002,10 +2081,10 @@ export def Report()
     add(lines, printf('  mode %s', mode))
     var conflicts = Conflicts(mode)
     if empty(conflicts)
-      add(lines, '    no mapping waits for a longer one')
+      add(lines, '    no shared mapping prefixes')
     endif
     for pair in conflicts
-      add(lines, printf('    %-16s waits for %s', pair.short, pair.long))
+      add(lines, printf('    %-16s also starts %s', pair.short, pair.long))
     endfor
     for pair in Overrides(mode)
       add(lines, printf('    %-16s buffer overrides global (:SimpleWhichKeyOverrides %s)',

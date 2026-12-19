@@ -531,6 +531,24 @@ keeps its own semantics whether it is <silent>, <buffer>, <Cmd> or <Plug>.
                             (|simplewhichkey#DescribePlug()|).  Ends with a
                             one line summary of |:SimpleWhichKeyConflicts|.
 
+                                                      *:SimpleWhichKeyPrefixes*
+                                              *<Plug>(simplewhichkey-prefixes)*
+:SimpleWhichKeyPrefixes [mode]
+        Inspect effective mappings continued by longer mappings. Mode is n
+        by default. Other choices are x, o, i and c. Check 'timeoutlen'
+        or 'notimeout' in the title and |map-<nowait>| on each binding.
+        Actual dispatch depends on mapping order and queued input.
+
+        With SimpleFinder, search by keys, scope, file or the first 512
+        characters of each right-hand side. A trailing … marks truncation.
+        Enter opens the shorter mapping's source in a split. CTRL-V opens
+        the longer one's source in a vertical split. If either mapping or
+        the source window or buffer changes, run the command again.
+        Interactive definitions may have no source. Without SimpleFinder,
+        print keys, flags and locations. Neither view executes a binding.
+        Both show up to 2048 pairs. See |simplewhichkey#Conflicts()| for
+        all pairs.
+
                                                     *:SimpleWhichKeyOverrides*
                                             *<Plug>(simplewhichkey-overrides)*
 :SimpleWhichKeyOverrides [mode]
@@ -550,10 +568,8 @@ keeps its own semantics whether it is <silent>, <buffer>, <Cmd> or <Plug>.
 
                             - which buffer mappings hide global bindings
                               (see |:SimpleWhichKeyOverrides|).
-                            - which mappings cannot dispatch until
-                              'timeoutlen' has passed, because a longer
-                              mapping continues them.  This is the usual
-                              answer to "why does this key feel slow".
+                            - which mappings start longer ones and may
+                              cause a delay (see |:SimpleWhichKeyPrefixes|).
                             - which registered descriptions name a sequence
                               nothing is mapped to -- how a typo in
                               |simplewhichkey#Describe()| shows, since a
@@ -619,8 +635,8 @@ simplewhichkey#Iterations()                      *simplewhichkey#Iterations()*
 
 simplewhichkey#Conflicts([{mode}])                *simplewhichkey#Conflicts()*
         Every pair {short, long} of your mappings where the long one continues
-        the short one, as |keytrans()| labels.  The short one waits a full
-        'timeoutlen' before Vim can dispatch it.
+        the short one, as |keytrans()| labels. Hidden global mappings and
+        duplicate key encodings are omitted. See |:SimpleWhichKeyPrefixes|.
 
 simplewhichkey#Overrides([{mode}])                *simplewhichkey#Overrides()*
         Return a list of {keys, mode, local, global} dictionaries for the

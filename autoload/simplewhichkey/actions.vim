@@ -221,6 +221,22 @@ const TERMS: dict<string> = {
   'simpletreesitter-select-shrink': '缩小语法选区',
   'simpletreesitter-next-symbol': '下一个符号',
   'simpletreesitter-prev-symbol': '上一个符号',
+  'simplefinder-changes': '最近编辑位置 项目改动历史',
+  'simplegit-grep-changed': '在改动文件中搜索文本',
+  'simpletreesitter-pick-scope': '查找作用域',
+  'simplemotion-bookmark': '切换书签',
+  'simplemotion-bookmarks': '查找书签',
+  'simplemotion-bookmark-next': '下一处书签',
+  'simplemotion-bookmark-prev': '上一处书签',
+  'simplemarkdown-project-tasks': '项目待办清单',
+  'simpleedit-unique': '删除重复行',
+  'simpleedit-sort-desc': '降序排列行',
+  'simpleedit-sort': '升序排列行',
+  'simplegit-project-hunks': '项目未暂存改动块',
+  'simpleterminal-project': '返回本项目终端',
+  'simplemulti-from-quickfix': '多选快速修复结果',
+  'simplemulti-from-location': '多选位置列表结果',
+  'simplewhichkey-prefixes': '检查快捷键前缀 映射冲突 按键延迟',
   'simplewhichkey-toggle': '切换按键提示',
   'simplewhichkey-overrides': '查看局部快捷键覆盖 查找被遮蔽的映射',
 }
@@ -228,6 +244,7 @@ const TERMS: dict<string> = {
 # Only an exact, existing shortcut gets an alias. There is no command
 # registration or execution here and no matching of mappings with arguments.
 const COMMAND_TERMS = {
+  VimrcTodos: '代码待办 搜索待办标记',
   VimrcGo: '快速导航 快速打开文件、符号和动作',
   QFHistory: '快速修复列表历史',
   LLHistory: '窗口位置列表历史',
@@ -241,6 +258,7 @@ const COMMAND_TERMS = {
   LLNew: '查看新增位置列表项',
   QFSource: '返回快速修复列表来源',
   LLSource: '返回位置列表来源',
+  VimrcTaskFind: '搜索项目任务日志',
   VimrcTaskHistory: '查看项目任务历史',
   VimrcTaskQuickfix: '将任务诊断导入快速修复列表',
   VimrcTaskLocations: '将任务诊断导入位置列表',

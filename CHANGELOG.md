@@ -4,6 +4,10 @@ All notable changes to SimpleWhichKey are documented here.
 
 ## Unreleased
 
+- Inspect shared prefixes and jump to either mapping definition with
+  `:SimpleWhichKeyPrefixes [mode]`. Conflict checks now collapse key
+  aliases and skip hidden globals. Added Chinese aliases for suite actions.
+
 - Search Visual actions with `:SimpleWhichKeySearchVisual` and restore the
   original selection before replay. Added Chinese names for new suite actions.
 - `:SimpleWhichKeySearch` searches current Normal mappings and unbound

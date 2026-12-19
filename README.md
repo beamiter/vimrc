@@ -287,7 +287,8 @@ its own semantics whether it is `<silent>`, `<buffer>`, `<Cmd>` or `<Plug>`.
 | `:SimpleWhichKeyRefresh` | re-take the prefixes, e.g. after changing the leader |
 | `:SimpleWhichKeyToggle` | hints on/off |
 | `:SimpleWhichKeyHealth` | which prefixes are hooked, what they hold, what they wait |
-| `:SimpleWhichKeyConflicts` | which mappings wait for a longer one, and which descriptions name nothing |
+| `:SimpleWhichKeyConflicts` | which mappings share prefixes and which descriptions name nothing |
+| `:SimpleWhichKeyPrefixes [mode]` | compare a shortcut and its longer continuations and jump to either definition |
 | `:SimpleWhichKeyOverrides [mode]` | inspect buffer-local mappings that take precedence over global mappings on the same keys |
 
 Try `:SimpleWhichKeySearch git hunk`. Search by key, description or action.
@@ -328,6 +329,15 @@ configuring, because a popup cannot be searched:
 
 `:SimpleWhichKeyConflicts` reports ambiguous prefixes, buffer-local overrides,
 unused descriptions and empty hooked prefixes.
+
+If a shortcut feels slow, run `:SimpleWhichKeyPrefixes` for Normal mode
+or `:SimpleWhichKeyPrefixes i` for Insert mode. Check the timeout in the
+title and each binding’s scope and `<nowait>` flag. With SimpleFinder,
+filter by keys, source path or right-hand side. Enter opens the shorter
+mapping’s definition in a split. Ctrl-V opens the longer one in a vertical
+split. If the window, buffer or either binding changes, run the command
+again. Without SimpleFinder you get a text report. Both views show the
+first 2048 pairs and never execute a binding.
 
 If a shortcut changes in one filetype, run `:SimpleWhichKeyOverrides` in that
 buffer. Normal mode is the default. Pass `x`, `o`, `i` or `c` for Visual,

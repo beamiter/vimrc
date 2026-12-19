@@ -147,6 +147,12 @@ CTRL-Q 可导出位置到 quickfix，CTRL-L 可导出到当前窗口的位置列
 Ctrl-V 打开被遮蔽的全局定义。两个操作都会分屏保留原文，不执行映射。
 同一作用域中已被改写的历史定义无法从 Vim 当前映射表还原。
 
+按键响应慢时，运行 |:SimpleWhichKeyPrefixes| 检查普通模式，或加 i 检查插入模式。
+标题显示超时设置，每组列出短键和长键的作用范围、<nowait> 标记。有 SimpleFinder
+时可按键名、定义文件或映射内容筛选。回车分屏定位短键，CTRL-V 垂直分屏定位长键。
+窗口、缓冲区或映射变动后需重新查询。没有 SimpleFinder 时直接列出按键和位置。
+两种视图均只显示前 2048 对，不会执行映射。实际等待时间还取决于匹配顺序和输入。
+
 可选映射。先用 :verbose nmap 检查自己的按键，按需复制到 vimrc。 >
     nmap <silent> <leader>pa <Plug>(simplewhichkey-search)
     xmap <silent> <leader>pa <Plug>(simplewhichkey-search)
