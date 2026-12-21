@@ -198,6 +198,23 @@ keys. Example for copying distinct matching lines to register a >
     A successful edit clears the selections. Unchanged text, insertion
     cursors and read-only buffers leave the selections intact.
 
+                                                     *:SimpleMultiNumber*
+:SimpleMultiNumber [start [step [width]]]
+    Replace selections in file order. At vertical cursors insert a number
+    at each cursor. The default sequence starts at 1 and increases by 1.
+    All arguments are decimal integers. A negative step counts down and
+    zero repeats the starting value. Width pads with leading zeros up to
+    a minimum digit count (0 to 64, default 0). A minus sign is separate.
+    For example, to replace the question marks in "id=?, id=?, id=?" with
+    01, 00 and -01, run >
+        :.SimpleMultiSearch id=\zs?
+        :SimpleMultiNumber 1 -1 2
+<
+    A single |u| restores the text. Requires an editable buffer with undo
+    enabled. Unchanged values, invalid arguments and overflow beyond
+    |v:numbermin| or |v:numbermax| keep both text and selections intact.
+    The Normal-mode target <Plug>(simplemulti-number) uses the defaults.
+
 Yank and Paste default to the unnamed register. Paste broadcasts one line,
 or assigns exactly one register line per selection in file order even after
 a wrapped search. Other sizes are rejected. Vertical cursors accept Paste
@@ -211,6 +228,9 @@ selection when supported. Clipboard reads may be asynchronous. Replacing
 the selection or editing the buffer cancels a late paste.
 
                                                            *simplemulti-api*
+simplemulti#Number([{args}])
+    Accept the argument string of |:SimpleMultiNumber|, e.g. '10 5 3'.
+    Return true if the command changed the buffer.
 simplemulti#CanUndoSelection([buf])
     Return whether selection undo is available for this buffer.
 simplemulti#UndoSelection()

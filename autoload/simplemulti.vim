@@ -1193,7 +1193,10 @@ def Plan(items: list<dict<any>>, kind: string, values: list<string>): list<dict<
 enddef
 
 def Apply(state: dict<any>, kind: string, values: list<string>)
-  var rows = Plan(FileOrder(state.items), kind, values)
+  ApplyRows(Plan(FileOrder(state.items), kind, values))
+enddef
+
+def ApplyRows(rows: list<dict<any>>)
   s_applying = true
   try
     var first = true
@@ -1208,6 +1211,63 @@ def Apply(state: dict<any>, kind: string, values: list<string>)
     s_applying = false
   endtry
   Clear()
+enddef
+
+def NumberArgs(args: string): list<number>
+  var fields = split(args, '\m[ \t]\+')
+  if len(fields) > 3
+    return []
+  endif
+  var values = [1, 1, 0]
+  for [i, field] in items(fields)
+    if field !~# '\m^[+-]\=\d\+$'
+      return []
+    endif
+    # str2nr() clamps out-of-range values, including the magnitude of
+    # v:numbermin. Round-trip normalized decimal text before using it.
+    var digits = trim(field, '+-0', 1)
+    var decimal = empty(digits) ? '0' : (field[0] ==# '-' ? '-' : '') .. digits
+    var value = decimal ==# string(v:numbermin) ? v:numbermin : str2nr(decimal, 10)
+    if string(value) !=# decimal
+      return []
+    endif
+    values[i] = value
+  endfor
+  return values[2] >= 0 && values[2] <= 64 ? values : []
+enddef
+
+export def Number(args: string = ''): bool
+  var state = LiveState(bufnr())
+  if empty(state) || !&l:modifiable || &l:readonly || &undolevels < 0
+      || len(state.items) > MaximumSelections()
+    return false
+  endif
+  var fields = NumberArgs(args)
+  if empty(fields)
+    echo '[SimpleMulti] Expected decimal start, step and digit width (0 to 64)'
+    return false
+  endif
+  var [current, step, width] = fields
+  var values: list<string> = []
+  for i in range(len(state.items))
+    if i > 0
+      # Check before adding. Multiplying step by i can overflow even
+      # when each term of a sequence crossing zero is representable.
+      if (step > 0 && current > v:numbermax - step)
+          || (step < 0 && current < v:numbermin - step)
+        echo '[SimpleMulti] Number sequence exceeds the Vim integer range'
+        return false
+      endif
+      current += step
+    endif
+    add(values, printf('%0*d', width + (current < 0 ? 1 : 0), current))
+  endfor
+  var rows = Plan(FileOrder(state.items), 'replace', values)
+  if empty(rows)
+    return false
+  endif
+  ApplyRows(rows)
+  return true
 enddef
 
 def Register(name: string): string

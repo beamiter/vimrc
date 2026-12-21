@@ -149,6 +149,26 @@ indentation and other unselected text in place, even across lines. Every
 transform uses one undo step and preserves your registers. A conversion
 that changes nothing keeps the selection active.
 
+### Number selections or cursors
+
+To turn `id=?, id=?, id=?` into `id=010, id=015, id=020`, use these commands.
+
+```vim
+:.SimpleMultiSearch id=\zs?
+:SimpleMultiNumber 10 5 3
+```
+
+`:SimpleMultiNumber [start [step [width]]]` replaces selections in file
+order, even if the search wrapped. At vertical cursors it inserts numbers
+without removing text. The defaults count upward from `1`. Use
+`:SimpleMultiNumber 1 -1 2` to count down through `01`, `00`, `-01`.
+The width is a minimum of 0 to 64 digits, excluding any minus sign.
+Numbers are decimal. A zero step repeats the starting value.
+
+One `u` undoes the entire edit. Invalid input, integer overflow and a
+sequence identical to the selected text leave all selections intact.
+Map `<Plug>(simplemulti-number)` in Normal mode for the default sequence.
+
 ### More editing operations
 
 Select a fragment such as `http://` or part of an identifier in characterwise
