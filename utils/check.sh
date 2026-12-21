@@ -115,7 +115,7 @@ printf 'vimrc core smoke: OK\n'
 for suite in editing workflow search replace_scan replace_edit replace \
     rename_plan rename_apply rename_preview rename_keys \
     format_request format_plan document_preview fix_request fix_preview fix_keys \
-    changes diskdiff selected_save git_status git_diff git_review merge_plan merge merge_keys \
+    changes diskdiff compare selected_save git_status git_diff git_review merge_plan merge merge_keys \
     timeline_git timeline_undo timeline timeline_keys hunk_plan restore_git restore restore_keys \
     update plughelp reports native_ide workbench \
     workbench_services suite_actions list_history refine_results result_actions palette quick_open problems todos diagnostic_actions peek_request peek_target peek tasks task_results \

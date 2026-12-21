@@ -12,7 +12,7 @@ def g:VimrcChangesState(): dict<bool>
     project: local && (empty(review) || (here && !review.batch)),
     batch: local && (empty(review) ? g:VimrcHasReplacementChanges(g:VimrcCachedRoot())
       : here && review.batch),
-    diff: local && &modified && !get(b:, 'vimrc_large_file', 0),
+    diff: &modified && g:VimrcLocalProjectSource() && index(['', 'utf-8'], &fileencoding) >= 0,
   }
 enddef
 

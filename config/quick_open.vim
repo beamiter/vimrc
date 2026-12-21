@@ -10,6 +10,8 @@ const ROUTES = [
   ['@', '当前文件符号', 'simple_treesitter_pick', 'simpletreesitter#PickSymbol'],
   ['#', '工作区符号 · LSP', 'simple_workspace_symbols', 'simplecc#WorkspaceSymbolLive'],
   ['#', '项目符号', 'simple_finder_symbols', 'simplefinder#Symbols'],
+  ['*', '配套测试、实现与头文件', 'simple_finder_related', 'simplefinder#Related'],
+  ['$', '项目提交历史', 'simple_git_pick_log', 'simplegit#PickLog'],
   [',', '最近编辑位置', 'simple_finder_changes', 'simplefinder#Changes'],
   ['^', '项目代码待办', 'simple_todos', 'VimrcTodos'],
   ['+', '搜索 Git 改动文件', 'simple_git_grep_changed', 'simplegit#GrepChanged'],

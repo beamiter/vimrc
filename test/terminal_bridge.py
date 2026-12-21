@@ -116,6 +116,19 @@ class TerminalBridge(unittest.TestCase):
         result = fixture.capture(editor, "[getline(2), &modified, len(popup_list()), win_getid()]")
         self.assertEqual(result, ["// TODO(test): unsaved-marker", 1, 0, initial["window"]])
         self.assertTrue(editor.gui_frame()["supported"])
+        # A Visual pin belongs to this tab, and comparing must never put
+        # either the host's source window or its live buffer in diff mode.
+        editor.keys("V fM")
+        editor.keys("ggV fV")
+        editor.state_where(lambda state: state["filetype"] == "vimrcdiskdiff")
+        result = fixture.capture(editor, "[getbufline(winbufnr(1), 1, '$'), getline(1, '$'), &diff, &modifiable]")
+        self.assertEqual(result, [["// TODO(test): unsaved-marker"], ["original line!"], 1, 0])
+        editor.keys("q")
+        editor.state_where(lambda state: state["window"] == initial["window"])
+        editor.keys(" fX")
+        result = fixture.capture(editor, "[exists('t:vimrc_compare_left'), &diff, &modified, bufnr()]")
+        self.assertEqual(result, [0, 0, 1, initial["buffer"]])
+        self.assertTrue(editor.gui_frame()["supported"])
         print(f"{host + suffix} render protocol {protocol} OK", flush=True)
 
 

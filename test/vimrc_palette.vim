@@ -40,7 +40,7 @@ nnoremap <leader>fJ <Cmd>VimrcAction simple_finder_jumps<CR>
 nnoremap <leader>fl <Cmd>SimpleFinderLines<CR>
 nnoremap <buffer> <expr> <leader>fl g:unreadable_mapping
 VimrcActions
-assert_equal(12, len(Lines()))
+assert_equal(13, len(Lines()))
 assert_match('VimrcTodos', join(Lines()))
 assert_match('VimrcTimeline\s\+Space gT', join(Lines()))
 assert_match('VimrcTimeline undo\s\+Space fU', join(Lines()))

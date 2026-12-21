@@ -63,8 +63,8 @@ def g:VimrcProjectBuffer(buf: number): bool
     && empty(getbufvar(buf, 'vimrc_remote_deferred', {}))
 enddef
 
-def g:VimrcLocalProjectSource(): bool
-  return g:VimrcLocalSource() && empty(get(g:, 'vimrc_remote_workspace', {}))
+def g:VimrcLocalProjectSource(named: bool = true): bool
+  return g:VimrcLocalSource(named) && empty(get(g:, 'vimrc_remote_workspace', {}))
     && get(g:, 'simpleremote_status', '') !~# '^connecting '
     && g:VimrcProjectBuffer(bufnr())
 enddef

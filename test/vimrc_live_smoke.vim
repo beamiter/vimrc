@@ -132,6 +132,35 @@ def CheckSuiteActions()
   assert_equal([], ErrorMessages())
 enddef
 
+def CheckNumberedDiff()
+  if exists(':SimpleMultiNumber') != 2 || exists(':SimpleEditAlign') != 2
+    return
+  endif
+  silent hide enew
+  var original = ['id=?', 'identifier=?', 'type=?']
+  setline(1, original)
+  var source = [win_getid(), bufnr()]
+  feedkeys(g:mapleader .. 'fM', 'xt')
+  SimpleMultiSearch ?
+  feedkeys(g:mapleader .. 'xN', 'xt')
+  assert_equal(['id=1', 'identifier=2', 'type=3'], getline(1, '$'))
+  feedkeys('ggV2j' .. g:mapleader .. 'cE', 'xt')
+  var aligned = ['id        =1', 'identifier=2', 'type      =3']
+  assert_equal(aligned, getline(1, '$'))
+  feedkeys(g:mapleader .. 'fV', 'xt')
+  assert_equal('vimrcdiskdiff', &filetype)
+  if &filetype ==# 'vimrcdiskdiff'
+    assert_equal(original, getbufline(winbufnr(1), 1, '$'))
+    assert_equal(aligned, getline(1, '$'))
+    feedkeys('q', 'xt')
+  endif
+  assert_equal(source, [win_getid(), bufnr()])
+  feedkeys(g:mapleader .. 'fX', 'xt')
+  assert_false(exists('t:vimrc_compare_left'))
+  assert_equal(aligned, getline(1, '$'))
+  assert_equal([], ErrorMessages())
+enddef
+
 def CheckSearchSelections()
   if exists(':SimpleMultiFromQuickfix') != 2 || !executable('rg')
       || !has('job') || !has('channel')
@@ -366,6 +395,7 @@ def Run()
   CheckReviewKeys()
   CheckQuickOpen()
   CheckSearchSelections()
+  CheckNumberedDiff()
 enddef
 
 def g:VimrcLiveSmoke()

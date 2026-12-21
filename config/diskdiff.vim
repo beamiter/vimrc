@@ -97,7 +97,7 @@ enddef
 def Snapshot(data: dict<any>, origin: dict<any>, pair: number)
   setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted nomodeline undolevels=-1
   setlocal filetype=vimrcdiskdiff number norelativenumber nolist signcolumn=no nowrap
-  &l:tabstop = origin.tabstop
+  &l:tabstop = get(data, 'tabstop', origin.tabstop)
   if setline(1, data.text) != 0
     throw '无法创建对比快照'
   endif
@@ -176,7 +176,8 @@ enddef
 
 # Both disk and Git comparisons open the same independent pair. Callers
 # supply decoded snapshots, never an Ex command or an editable file buffer.
-def g:VimrcShowDiff(left: dict<any>, right: dict<any>, tabstop: number = &tabstop): bool
+def g:VimrcShowDiff(left: dict<any>, right: dict<any>, tabstop: number = &tabstop,
+    vertical: bool = true): bool
   var origin = {win: win_getid(), buf: bufnr(), tick: b:changedtick, view: winsaveview(),
     tabstop: tabstop}
   if &buftype ==# 'nofile' && exists('b:vimrc_diff_list')
@@ -190,7 +191,11 @@ def g:VimrcShowDiff(left: dict<any>, right: dict<any>, tabstop: number = &tabsto
     created = true
     var pair = win_getid()
     noautocmd Snapshot(left, origin, pair)
-    noautocmd keepalt keepjumps rightbelow vertical new
+    if vertical
+      noautocmd keepalt keepjumps rightbelow vertical new
+    else
+      noautocmd keepalt keepjumps rightbelow new
+    endif
     noautocmd Snapshot(right, origin, pair)
     diffupdate
     # User diff options may collapse whitespace-only or case-only edits.
@@ -217,8 +222,9 @@ def g:VimrcDiskDiff(buf: number = bufnr()): bool
   var info = get(getbufinfo(buf), 0, {})
   if empty(info) || !info.loaded || empty(info.name) || getbufvar(buf, '&buftype') !=# ''
       || bufname(buf) =~# '^\a[[:alnum:]+.-]*://' || !empty(get(g:, 'simpleremote_workspace', {}))
-      || getbufvar(buf, 'vimrc_large_file', 0) || info.linecount >= MAX_LINES
-      || getbufvar(buf, '&binary') || index(['', 'utf-8'], getbufvar(buf, '&fileencoding')) < 0
+      || !empty(get(g:, 'vimrc_remote_workspace', {})) || get(g:, 'simpleremote_status', '') =~# '^connecting '
+      || !g:VimrcProjectBuffer(buf) || info.linecount >= MAX_LINES
+      || index(['', 'utf-8'], getbufvar(buf, '&fileencoding')) < 0
     g:VimrcWarn('磁盘对比需要未受大文件保护的本地 UTF-8 普通文件')
     return false
   endif

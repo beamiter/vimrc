@@ -104,8 +104,8 @@ feedkeys("\<Esc>", 'xt')
 
 # Providers receive plain arguments, even if a grep pattern contains Ex syntax.
 for [provider, functions] in items({
-    simplefinder: ['Files', 'IGrep', 'Buffers', 'RecentFiles', 'Symbols', 'Changes'],
-    simplegit: ['GrepChanged'], simpletreesitter: ['PickSymbol'], simplewhichkey: ['Search'], simplecc: ['WorkspaceSymbolLive']})
+    simplefinder: ['Files', 'IGrep', 'Buffers', 'RecentFiles', 'Symbols', 'Changes', 'Related'],
+    simplegit: ['GrepChanged', 'PickLog'], simpletreesitter: ['PickSymbol'], simplewhichkey: ['Search'], simplecc: ['WorkspaceSymbolLive']})
   var fixture = ['vim9script']
   for name in functions
     extend(fixture, ['export def ' .. name .. '(query: string)',
@@ -127,6 +127,7 @@ command! SimpleFinderFiles g:called = ['Files', '']
 command! SimpleFinderIGrep g:called = ['IGrep', '']
 command! SimpleFinderBuffers g:called = ['Buffers', '']
 command! SimpleFinderRecent g:called = ['RecentFiles', '']
+command! SimpleFinderRelated g:called = ['Related', '']
 command! SimpleFinderChanges g:called = ['Changes', '']
 command! SimpleFinderSymbols g:called = ['Symbols', '']
 command! SimpleCCWorkspaceSymbolLive g:called = ['WorkspaceSymbolLive', '']
@@ -146,11 +147,21 @@ VimrcGo ! 项目|let g:injected=1
 assert_equal(['IGrep', '项目|let g:injected=1'], g:called)
 assert_false(exists('g:injected'))
 # Changed-file queries are data and only available in a Git worktree.
+command! SimpleGitPickLog g:called = ['PickLog', '']
 command! SimpleGitGrepChanged g:called = ['GrepChanged', '']
 var before_git = bufnr()
 mkdir(TMP .. '/.git', 'p')
+writefile(['fn main() {}'], TMP .. '/hello.rs')
 execute 'hide edit ' .. fnameescape(TMP .. '/hello.rs')
 setlocal filetype=rust
+VimrcGo *测试|let g:injected=1
+assert_equal(['Related', '测试|let g:injected=1'], g:called)
+g:simplefinder_pick_validate = 1
+VimrcGo $修复|let g:injected=1
+assert_equal(['PickLog', '修复|let g:injected=1'], g:called)
+g:simpleremote_status = 'connecting project'
+assert_equal([], g:VimrcWorkbenchCapabilities(['simple_finder_related', 'simple_git_pick_log']))
+unlet g:simpleremote_status
 VimrcGo ,刚编辑|let g:injected=1
 assert_equal(['Changes', '刚编辑|let g:injected=1'], g:called)
 VimrcGo +TODO|let g:injected=1

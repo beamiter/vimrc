@@ -42,6 +42,9 @@ if empty(maparg(g:mapleader .. 'vA', 'n'))
   nnoremap <silent> <leader>vA <Cmd>VimrcActions<CR>
 endif
 const LOCAL_KEYS = [
+  ['fM', 'VimrcCompareSelect', 'select-for-compare'],
+  ['fV', 'VimrcCompare', 'compare-with-selection'],
+  ['fX', 'VimrcCompareClear', 'clear-comparison'],
   ['sT', 'VimrcTodos', 'project-todos'],
   ['fj', 'VimrcGo', 'quick-open'],
   ['vF', 'VimrcActions +', 'favorite-actions'],
@@ -95,6 +98,12 @@ for [key, cmd, _] in LOCAL_KEYS
     execute 'nnoremap <silent> <leader>' .. key .. ' <Cmd>' .. cmd .. '<CR>'
   endif
 endfor
+if empty(maparg(g:mapleader .. 'fM', 'x'))
+  xnoremap <silent> <leader>fM <Cmd>call g:VimrcCompareVisual(v:true)<CR>
+endif
+if empty(maparg(g:mapleader .. 'fV', 'x'))
+  xnoremap <silent> <leader>fV <Cmd>call g:VimrcCompareVisual(v:false)<CR>
+endif
 if empty(maparg(g:mapleader .. 'sr', 'x'))
   xnoremap <silent> <leader>sr <Cmd>call g:VimrcReplaceVisual()<CR>
 endif
@@ -631,6 +640,15 @@ if get(C, 'plugins_ready', false)
 
   # 只描述本配置拥有的键位。与动作面板共用可用性检查，兼容插件延迟加载。
   for [keys, action, label] in [
+    ['fA', 'simple_finder_related', 'related-files'],
+    ['gK', 'simple_git_pick_log', 'find-commits'],
+    ['gJ', 'simple_git_pick_file_log', 'find-file-commits'],
+    ['qg', 'simple_tree_filter_git', 'tree-git-changes'],
+    ['qG', 'simple_tree_filter_staged', 'tree-staged-files'],
+    ['l]', 'simple_next_project_diagnostic', 'next-project-diagnostic'],
+    ['l[', 'simple_prev_project_diagnostic', 'previous-project-diagnostic'],
+    ['xN', 'simple_multi_number', 'number-selections'],
+    ['cE', 'simple_edit_align', 'align-lines'],
     ['fC', 'simple_finder_changes', 'edit-history'],
     ['tC', 'simple_treesitter_scope', 'enclosing-scope'],
     ['cA', 'simple_edit_sort', 'sort-lines'],
@@ -749,7 +767,7 @@ if get(C, 'plugins_ready', false)
 
   # Plugin entries may load after the vimrc. Keep Visual selections intact
   # until the provider consumes them and leave personal mappings alone.
-  for [key, target] in items({cA: 'simpleedit-sort', cD: 'simpleedit-sort-desc',
+  for [key, target] in items({cE: 'simpleedit-align', cA: 'simpleedit-sort', cD: 'simpleedit-sort-desc',
       cZ: 'simpleedit-unique', vA: 'simplewhichkey-search', pt: 'simplemarkdown-toggle-task',
       'c+': 'simplecomment-add', 'c-': 'simplecomment-remove',
       cW: 'simplepairs-surround-lines', cy: 'SimpleCopySnippet',

@@ -44,6 +44,9 @@ const ACTIONS = [
   {id: 'simple_replace_undo', command: 'VimrcReplaceUndo', label: '撤回上次批量编辑', title: 'Undo last batch edit', scope: 'replace-undo'},
   {id: 'simple_changes', command: 'VimrcChanges', label: '审阅项目改动并选择保存', title: 'Review and save unsaved project files', scope: 'changes-project'},
   {id: 'simple_changes_replace', command: 'VimrcReplaceChanges', label: '审阅并保存批量编辑结果', title: 'Review and save last batch edit', scope: 'changes-batch'},
+  {id: 'simple_compare_select', command: 'VimrcCompareSelect', label: '选定对比基准', title: 'Select current text for comparison', scope: 'compare-select'},
+  {id: 'simple_compare_show', command: 'VimrcCompare', label: '与选定基准对比', title: 'Compare current text with selected snapshot', scope: 'compare-show'},
+  {id: 'simple_compare_clear', command: 'VimrcCompareClear', label: '清除对比基准', title: 'Clear comparison snapshot', scope: 'compare-clear'},
   {id: 'simple_disk_diff', command: 'VimrcDiff', label: '对比缓冲区与磁盘文件', title: 'Compare unsaved file with disk', scope: 'changes-diff'},
   {id: 'simple_start', command: 'SimpleStartify', label: '打开启动页与会话', title: 'Open start page and sessions', scope: 'any'},
   {id: 'simple_minimap', command: 'SimpleMinimap', label: '切换代码缩略图', title: 'Toggle code minimap', scope: 'text'},
@@ -248,6 +251,17 @@ const ACTIONS = [
   {id: 'simple_git_grep_changed', command: 'SimpleGitGrepChanged', label: '搜索 Git 改动文件', title: 'Search changed and untracked files', scope: 'git-grep'},
   {id: 'simple_multi_from_quickfix', command: 'SimpleMultiFromQuickfix', label: '多选当前文件的搜索结果', title: 'Select quickfix matches in current file', scope: 'multi-qf'},
   {id: 'simple_multi_from_locations', command: 'SimpleMultiFromQuickfix', bang: '!', label: '多选当前文件的位置列表结果', title: 'Select location matches in current file', scope: 'multi-ll'},
+  {id: 'simple_finder_related', command: 'SimpleFinderRelated', label: '查找配套测试与实现文件', title: 'Find related tests, source and header files', scope: 'local-project'},
+  {id: 'simple_git_pick_log', command: 'SimpleGitPickLog', label: '搜索项目提交历史', title: 'Search Git commits in this repository', scope: 'git-local', requires: 'validated-picker'},
+  {id: 'simple_git_pick_file_log', command: 'SimpleGitPickLog', label: '搜索当前文件的提交历史', title: 'Search Git commits for this file', scope: 'git-local', bang: '!', requires: 'validated-picker'},
+  {id: 'simple_tree_filter_git', command: 'SimpleTreeFilterGit', label: '在文件树中只看 Git 改动', title: 'Filter tree to Git changes', scope: 'tree-git'},
+  {id: 'simple_tree_filter_staged', command: 'SimpleTreeFilterGit', label: '在文件树中只看暂存文件', title: 'Filter tree to staged files', scope: 'tree-git', bang: '!'},
+  {id: 'simple_next_project_diagnostic', command: 'SimpleCCNextProjectDiag', label: '跳到下一条项目诊断', title: 'Next diagnostic in project', scope: 'project-diagnostics'},
+  {id: 'simple_prev_project_diagnostic', command: 'SimpleCCPrevProjectDiag', label: '跳到上一条项目诊断', title: 'Previous diagnostic in project', scope: 'project-diagnostics'},
+  {id: 'simple_next_project_error', command: 'SimpleCCNextProjectDiag', label: '跳到下一个项目错误', title: 'Next error in project', scope: 'project-diagnostics', bang: '!'},
+  {id: 'simple_prev_project_error', command: 'SimpleCCPrevProjectDiag', label: '跳到上一个项目错误', title: 'Previous error in project', scope: 'project-diagnostics', bang: '!'},
+  {id: 'simple_multi_number', command: 'SimpleMultiNumber', label: '为多选区域连续编号', title: 'Number selections in document order', scope: 'selection-write'},
+  {id: 'simple_edit_align', command: 'SimpleEditAlign', label: '按等号对齐多行', title: 'Align lines at the equals sign', scope: 'edit'},
   {id: 'simple_finder_changes', command: 'SimpleFinderChanges', label: '搜索项目编辑位置', title: 'Find recent project edit locations', scope: 'local-project'},
   {id: 'simple_treesitter_scope', command: 'TsHlPickScope', label: '选择当前作用域', title: 'Pick an enclosing scope', scope: 'treesitter', requires: 'finder'},
   {id: 'simple_edit_sort', command: 'SimpleEditSort', label: '自然排序所选行', title: 'Natural sort lines', scope: 'edit'},
@@ -504,6 +518,11 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     endif
     return cache.local_project && (scope !=# 'bookmarks' || has('signs'))
       && (scope !=# 'todos' || has('popupwin'))
+  elseif stridx(scope, 'compare-') == 0
+    if !has_key(cache, 'compare')
+      cache.compare = g:VimrcCompareState()
+    endif
+    return cache.compare[strpart(scope, strlen('compare-'))]
   elseif scope ==# 'problems'
     return cache.file && has('popupwin') && exists('*simplecc#DiagnosticSnapshot')
       && !get(g:VimrcSourceWorkspace(), 'invalid', false)
@@ -513,6 +532,10 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     return cache.file && g:VimrcCanRenamePreview()
   elseif stridx(scope, 'document-') == 0
     return cache.file && g:VimrcCanDocumentPreview(strpart(scope, strlen('document-')))
+  elseif scope ==# 'git-local'
+    var state = get(roots, string(win_getid()), {})
+    return cache.file && g:VimrcLocalProjectSource() && !empty(get(state, 'git', ''))
+      && get(state, 'existing', '') ==# expand('%:p')
   elseif scope ==# 'git-grep'
     return cache.file && g:VimrcLocalSource(false) && !empty(get(get(roots, string(win_getid()), {}), 'git', ''))
   elseif scope ==# 'git-review'
@@ -585,8 +608,13 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     return TreeVisible()
   elseif scope ==# 'tree-quickfix' || scope ==# 'tree-locations'
     return get(scope ==# 'tree-quickfix' ? getqflist({size: 0}) : getloclist(0, {size: 0}), 'size', 0) > 0 && TreeVisible()
+  elseif scope ==# 'tree-git'
+    return TreeVisible() && empty(get(g:, 'simpleremote_workspace', {}))
+      && empty(get(g:, 'vimrc_remote_workspace', {})) && g:VimrcProjectBuffer(bufnr())
+      && get(g:, 'simpleremote_status', '') !~# '^connecting '
   elseif scope ==# 'tree-filtered'
-    return TreeVisible() && !empty(Cached('simpletree#FilterSource'))
+    return TreeVisible() && (!empty(Cached('simpletree#FilterSource'))
+      || Boolean(Cached('simpletree#GitFilterPending')))
   elseif scope ==# 'terminal-project'
     return Boolean(Cached('simpleterminal#HasProject', [TerminalRoot(), g:VimrcSourceWorkspace()]))
   elseif scope ==# 'plugin-retry'
@@ -660,8 +688,7 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
   elseif scope ==# 'selection-restore'
     return writable && RestorableSelections()
   elseif scope ==# 'project-diagnostics'
-    return g:VimrcLocalSource() && empty(get(b:, 'vimrc_remote', {}))
-      && empty(get(g:, 'vimrc_remote_workspace', {}))
+    return g:VimrcLocalProjectSource()
   elseif scope ==# 'git-hunk-list'
     var existing = get(get(roots, string(win_getid()), {}), 'existing', '')
     return !empty(existing) && existing ==# expand('%:p')
@@ -1063,6 +1090,10 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
         if !g:VimrcOpenChanges(action ==# 'simple_changes_replace')
           return false
         endif
+      elseif action ==# 'simple_compare_select' || action ==# 'simple_compare_show'
+        if !g:VimrcCompare(action ==# 'simple_compare_select')
+          return false
+        endif
       elseif action ==# 'simple_disk_diff'
         if !g:VimrcDiskDiff()
           return false
@@ -1165,7 +1196,7 @@ def g:VimrcWorkbenchReport()
     'Terminal: ' .. (empty(g:VimrcTerminalHost()) ? 'other / unspecified' : g:VimrcTerminalHost()),
     'Render protocol: ' .. (state.native && type(render_protocol) == v:t_number && render_protocol > 0
       ? string(render_protocol) : 'not negotiated'),
-    'Quick open: :VimrcGo  ·  : line   > actions   @ document   # project   = problems   + changes   & results   ^ TODO   , edits   ; tasks   ! text   % buffers   ? keys',
+    'Quick open: :VimrcGo  ·  : line   > actions   @ document   # project   = problems   + changes   & results   ^ TODO   , edits   * related   $ commits   ; tasks   ! text   % buffers   ? keys',
     'Editor: ' .. (state.native ? 'authenticated native Vim bridge' : 'ordinary Vim / bridge disconnected'),
     'Popups: ' .. (native_popups ? 'native text surfaces from opted-in plugins; complex popups use Vim compatibility'
       : 'Vim compatibility view'),

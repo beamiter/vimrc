@@ -176,6 +176,13 @@ setlocal nobinary
 g:simpleremote_workspace = {kind: 'ssh', target: 'test'}
 assert_false(g:VimrcDiskDiff())
 unlet g:simpleremote_workspace
+b:vimrc_remote_read = {pending: true}
+assert_false(g:VimrcDiskDiff())
+assert_false(g:VimrcChangesState().diff)
+unlet b:vimrc_remote_read
+g:simpleremote_status = 'connecting project'
+assert_false(g:VimrcDiskDiff())
+unlet g:simpleremote_status
 writefile(["binary\nNUL"], UNWRITTEN)
 assert_false(g:VimrcDiskDiff())
 writefile(["bad\xff"], UNWRITTEN)

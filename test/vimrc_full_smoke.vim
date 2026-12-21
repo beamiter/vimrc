@@ -96,10 +96,20 @@ assert_equal('<Cmd>VimrcActions +<CR>', maparg('<Space>vF', 'n'))
 assert_equal('<Cmd>VimrcTaskFind<CR>', maparg('<Space>tO', 'n'))
 assert_equal('<Cmd>VimrcActions @multi SimpleMultiTransform<CR>', maparg('<Space>xT', 'n'))
 assert_equal('<Cmd>VimrcTodos<CR>', maparg('<Space>sT', 'n'))
-for [key, name] in items({cA: 'sort', cD: 'sort-desc', cZ: 'unique'})
+for [key, name] in items({cE: 'align', cA: 'sort', cD: 'sort-desc', cZ: 'unique'})
   assert_equal('<Plug>(simpleedit-' .. name .. ')', maparg('<Space>' .. key, 'x'))
 endfor
-for [key, name] in items({fC: 'finder_changes', tC: 'treesitter_scope',
+for [key, name] in items({
+    'fA': 'finder_related',
+    'gK': 'git_pick_log',
+    'gJ': 'git_pick_file_log',
+    'qg': 'tree_filter_git',
+    'qG': 'tree_filter_staged',
+    'l]': 'next_project_diagnostic',
+    'l[': 'prev_project_diagnostic',
+    'xN': 'multi_number',
+    'cE': 'edit_align',
+    fC: 'finder_changes', tC: 'treesitter_scope',
     cA: 'edit_sort', cD: 'edit_sort_desc', cZ: 'edit_unique',
     pA: 'markdown_project_tasks', vP: 'key_prefixes',
     jb: 'motion_bookmark', jn: 'motion_bookmark_next', jp: 'motion_bookmark_prev',

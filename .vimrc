@@ -145,6 +145,7 @@ for module in [
   'save.vim',
   'selected_save.vim',
   'diskdiff.vim',
+  'compare.vim',
   'git_status.vim',
   'git_diff.vim',
   'git_review.vim',
