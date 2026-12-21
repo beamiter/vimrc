@@ -22,14 +22,15 @@ def Source(): list<any>
 enddef
 
 # Cache only candidate keys. A Normal-mode listing changes with global or
-# buffer-local remaps. Never parse its presentation or retain the RHS text.
+# buffer-local remaps. Only index targets from the fixed action catalog.
 # Resolve each active binding again, in particular the expression flag which
 # is invisible in a listing. Fall back to a full read on older builds.
 var mapping_stamp = ''
 var targets: dict<bool> = {}
-var direct_keys: list<list<string>> = []
+var direct_keys: dict<list<list<string>>> = {}
+var display_widths: list<any> = []
 
-def DirectKeys(): list<list<string>>
+def RefreshKeys()
   var stamp = ''
   if exists('*sha256') && empty(&verbosefile) && &verbose == 0
     stamp = sha256(execute('silent nmap'))
@@ -38,42 +39,50 @@ def DirectKeys(): list<list<string>>
     if empty(targets)
       targets = g:VimrcShortcutTargets()
     endif
-    var candidates: list<list<string>> = []
+    var candidates: dict<list<list<string>>> = {}
     for m in maplist()
       if has_key(targets, m.rhs) && and(m.mode_bits, 1) && m.lhs !~? '^<\%(Plug\|SNR\)>'
         # The displayed spelling only depends on the key. Width depends on
         # the live display options and is checked again when the menu opens.
-        add(candidates, [m.lhs, trim(substitute(m.lhs, '<Space>', 'Space ', 'g'))])
+        if !has_key(candidates, m.rhs)
+          candidates[m.rhs] = []
+        endif
+        var lhs = stridx(m.lhs, '<Space>') == 0 ? ' ' .. strpart(m.lhs, 7) : m.lhs
+        add(candidates[m.rhs], [lhs, trim(substitute(m.lhs, '<Space>', 'Space ', 'g'))])
       endif
     endfor
     direct_keys = candidates
     mapping_stamp = stamp
   endif
-  return direct_keys
 enddef
 
-# Read direct Normal mappings once per opening, including local overrides.
-# Never evaluate an expression or guess what an arbitrary <Plug> chain does.
-def Shortcuts(): dict<string>
-  var hints: dict<string> = {}
-  for [lhs, key] in DirectKeys()
-    var m = maparg(lhs, 'n', false, true)
-    if empty(m) || m.expr || !has_key(targets, m.rhs)
+# Resolve only visible actions. A global candidate may be shadowed by a
+# local binding, including an expression with exactly the same RHS.
+def Shortcut(target: string): string
+  if !has_key(direct_keys, target)
+    return ''
+  endif
+  var best = ''
+  var limit = 12
+  for [lhs, key] in direct_keys[target]
+    var width = strdisplaywidth(key)
+    if width >= limit
       continue
     endif
-    var width = strdisplaywidth(key)
-    if width <= 11 && (!has_key(hints, m.rhs) || width < strdisplaywidth(hints[m.rhs]))
-      hints[m.rhs] = key
+    var m = maparg(lhs, 'n', false, true)
+    if !empty(m) && !m.expr && m.rhs ==# target
+      best = key
+      limit = width
     endif
   endfor
-  return hints
+  return best
 enddef
 
-def Presentation(entry: dict<string>, hints: dict<string>): dict<any>
-  var command = trim(entry.command .. ' ' .. entry.argument)
-  var hint = get(hints, '<Cmd>VimrcAction ' .. entry.id .. '<CR>', '')
+def Presentation(entry: dict<string>): dict<any>
+  var command = empty(entry.argument) ? entry.command : entry.command .. ' ' .. entry.argument
+  var hint = Shortcut('<Cmd>VimrcAction ' .. entry.id .. '<CR>')
   if empty(hint) && entry.id !=# 'simple_terminal_send_line'
-    hint = get(hints, '<Cmd>' .. command .. '<CR>', '')
+    hint = Shortcut('<Cmd>' .. command .. '<CR>')
   endif
   var saved = get(presentations, entry.id, {})
   # Remote-aware commands can change after connection, and buffer-local
@@ -300,9 +309,20 @@ def g:VimrcOpenActions(query: string)
     g:VimrcWarn('当前没有可用的工作台动作')
     return
   endif
-  var hints = Shortcuts()
+  RefreshKeys()
+  # Display widths determine padding as well as shortcut length. They can
+  # change without any new mappings (for example via setcellwidths()).
+  var widths = [&ambiwidth, exists('*getcellwidths') ? getcellwidths() : []]
+  if widths != display_widths
+    presentations = {}
+    display_widths = widths
+  endif
+  var catalog: list<dict<any>> = []
+  for entry in actions
+    add(catalog, Presentation(entry))
+  endfor
   var menu = {
-    catalog: mapnew(actions, (_, entry) => Presentation(entry, hints)),
+    catalog: catalog,
     all: [], source: Source(), rows: [],
     query: substitute(strcharpart(query, 0, 80), '[[:cntrl:]]', ' ', 'g'),
   }

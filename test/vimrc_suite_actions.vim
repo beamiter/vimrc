@@ -24,6 +24,8 @@ command! SimpleMarkdownPickTask echo 'tasks'
 command! SimpleMarkdownToggleTask echo 'toggle'
 command! SimplePairsChange echo 'change'
 command! SimpleEditUnicode echo 'symbol'
+command! SimpleEditAlign g:aligned = true
+command! SimpleMultiNumber echo 'number'
 command! SimpleCopyPaste echo 'paste'
 command! SimpleFinderGrepBuffers echo 'grep'
 command! SimpleMultiFilter echo 'filter'
@@ -127,8 +129,27 @@ assert_true(Has('multi_references'))
 VimrcAction simple_multi_writes
 assert_equal('write', g:reference_kind)
 assert_false(Has('multi_filter'))
+assert_false(Has('multi_number'))
 b:selections = {count: 2, kind: 'vertical'}
 assert_true(Has('multi_lines'))
+assert_true(Has('multi_number'))
+assert_true(Has('edit_align'))
+# Keep sibling actions available when undo is disabled.
+var saved_undo = &l:undolevels
+setlocal undolevels=-1
+assert_false(Has('multi_number'))
+assert_false(Has('edit_align'))
+assert_true(Has('multi_lines'))
+assert_true(Has('edit_unicode'))
+try
+  VimrcAction simple_edit_align
+  assert_report('alignment must not run with undo disabled')
+catch /Workbench action is unavailable/
+endtry
+assert_false(exists('g:aligned'))
+&l:undolevels = saved_undo
+assert_true(Has('multi_number'))
+assert_true(Has('edit_align'))
 for name in ['multi_filter', 'multi_unique', 'multi_loclist', 'multi_upper', 'multi_swapcase']
   assert_false(Has(name), name)
 endfor
@@ -197,12 +218,33 @@ unlet b:vimrc_large_file
 # Filter actions require an actual tree in this tab and a nonempty source.
 command! -bang SimpleTreeFilterQuickfix g:filter_source = <bang>0 ? 'location' : 'quickfix'
 command! SimpleTreeClearFilter g:filter_source = ''
+command! -bang SimpleTreeFilterGit g:filter_source = <bang>0 ? 'staged' : 'git'
 assert_false(Has('tree_filter_quickfix'))
+assert_false(Has('tree_filter_git'))
 var edit_window = win_getid()
 new
 setlocal buftype=nofile filetype=simpletree
 var tree_window = win_getid()
+# Both a local source and the tree itself can request a Git filter.
+assert_true(Has('tree_filter_git'))
+VimrcAction simple_tree_filter_git
+assert_equal('git', g:filter_source)
 win_gotoid(edit_window)
+VimrcAction simple_tree_filter_staged
+assert_equal('staged', g:filter_source)
+VimrcAction simple_tree_clear_filter
+g:simpleremote_status = 'connecting host'
+assert_false(Has('tree_filter_git'))
+unlet g:simpleremote_status
+b:vimrc_remote_read = {generation: 1}
+assert_false(Has('tree_filter_staged'))
+unlet b:vimrc_remote_read
+noautocmd new
+noautocmd file test+ssh://host/a.md
+assert_false(Has('tree_filter_git'))
+assert_false(Has('tree_filter_staged'))
+noautocmd bwipeout!
+assert_true(Has('tree_filter_staged'))
 setqflist([], 'f')
 setloclist(0, [], 'f')
 assert_false(Has('tree_filter_quickfix'))
@@ -221,6 +263,7 @@ assert_equal('', g:filter_source)
 win_execute(tree_window, 'close')
 assert_false(Has('tree_filter_locations'))
 assert_false(Has('tree_filter_quickfix'))
+assert_false(Has('tree_filter_staged'))
 
 # Global remote state is not enough to identify a local file's project.
 mkdir(TMP .. '/.git', 'p')

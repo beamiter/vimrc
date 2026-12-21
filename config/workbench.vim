@@ -260,8 +260,8 @@ const ACTIONS = [
   {id: 'simple_prev_project_diagnostic', command: 'SimpleCCPrevProjectDiag', label: '跳到上一条项目诊断', title: 'Previous diagnostic in project', scope: 'project-diagnostics'},
   {id: 'simple_next_project_error', command: 'SimpleCCNextProjectDiag', label: '跳到下一个项目错误', title: 'Next error in project', scope: 'project-diagnostics', bang: '!'},
   {id: 'simple_prev_project_error', command: 'SimpleCCPrevProjectDiag', label: '跳到上一个项目错误', title: 'Previous error in project', scope: 'project-diagnostics', bang: '!'},
-  {id: 'simple_multi_number', command: 'SimpleMultiNumber', label: '为多选区域连续编号', title: 'Number selections in document order', scope: 'selection-write'},
-  {id: 'simple_edit_align', command: 'SimpleEditAlign', label: '按等号对齐多行', title: 'Align lines at the equals sign', scope: 'edit'},
+  {id: 'simple_multi_number', command: 'SimpleMultiNumber', label: '为多选区域连续编号', title: 'Number selections in document order', scope: 'selection-write', requires: 'undo'},
+  {id: 'simple_edit_align', command: 'SimpleEditAlign', label: '按等号对齐多行', title: 'Align lines at the equals sign', scope: 'edit', requires: 'undo'},
   {id: 'simple_finder_changes', command: 'SimpleFinderChanges', label: '搜索项目编辑位置', title: 'Find recent project edit locations', scope: 'local-project'},
   {id: 'simple_treesitter_scope', command: 'TsHlPickScope', label: '选择当前作用域', title: 'Pick an enclosing scope', scope: 'treesitter', requires: 'finder'},
   {id: 'simple_edit_sort', command: 'SimpleEditSort', label: '自然排序所选行', title: 'Natural sort lines', scope: 'edit'},
@@ -609,7 +609,9 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
   elseif scope ==# 'tree-quickfix' || scope ==# 'tree-locations'
     return get(scope ==# 'tree-quickfix' ? getqflist({size: 0}) : getloclist(0, {size: 0}), 'size', 0) > 0 && TreeVisible()
   elseif scope ==# 'tree-git'
-    return TreeVisible() && empty(get(g:, 'simpleremote_workspace', {}))
+    # SimpleTree checks the Git executable and root on explicit invocation.
+    return has('job') && has('channel') && bufname() !~# '^\a[[:alnum:]+.-]*://'
+      && TreeVisible() && empty(get(g:, 'simpleremote_workspace', {}))
       && empty(get(g:, 'vimrc_remote_workspace', {})) && g:VimrcProjectBuffer(bufnr())
       && get(g:, 'simpleremote_status', '') !~# '^connecting '
   elseif scope ==# 'tree-filtered'
@@ -795,7 +797,8 @@ def AvailableActions(entries: list<dict<string>> = ACTIONS, cache: dict<any> = {
       continue
     endif
     var requires = get(entry, 'requires', '')
-    if (!finder && requires ==# 'finder')
+    if (requires ==# 'undo' && &undolevels < 0)
+        || (!finder && requires ==# 'finder')
         || (requires ==# 'validated-picker' && (!finder || !Flag('simplefinder_pick_validate', false)))
         || (requires ==# 'clipboard' && !exists('*simpleclipboard#CopyToSystemClipboard')
           && exists(':SimpleCopyYank') != 2)

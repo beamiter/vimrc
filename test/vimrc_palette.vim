@@ -254,6 +254,42 @@ assert_match(' ;$', Lines()[0])
 feedkeys("\<Esc>", 'xt')
 nunmap <buffer> ;
 
+# A local override must not hide a later global change in another buffer.
+nnoremap ; <Cmd>SimpleFinderJumps<CR>
+nnoremap <buffer> ; <Cmd>SimpleFinderLines<CR>
+VimrcActions simple_finder_lines
+assert_match(' ;$', Lines()[0])
+feedkeys("\<Esc>", 'xt')
+nnoremap ; <Cmd>SimpleFinderFiles<CR>
+noautocmd new
+VimrcActions simple_files
+assert_match(' ;$', Lines()[0])
+feedkeys("\<Esc>", 'xt')
+noautocmd bwipeout!
+VimrcActions simple_files
+assert_notmatch(' ;$', Lines()[0])
+feedkeys("\<Esc>", 'xt')
+nunmap <buffer> ;
+VimrcActions simple_files
+assert_match(' ;$', Lines()[0])
+feedkeys("\<Esc>", 'xt')
+nunmap ;
+
+# Changing only the width of the Chinese label must reflow cached rows.
+if exists('*getcellwidths') && exists('*setcellwidths')
+  var original_widths = getcellwidths()
+  try
+    for width in [1, 2]
+      setcellwidths([[0x4e00, 0x9fff, width]])
+      VimrcActions simple_files
+      assert_equal(32, strdisplaywidth(matchstr(Lines()[0], '^.\{-}\zeSimpleFinderFiles')))
+      feedkeys("\<Esc>", 'xt')
+    endfor
+  finally
+    setcellwidths(original_widths)
+  endtry
+endif
+
 # A command can appear after the map listing has already been indexed.
 # Local overrides and command availability are still resolved on every open.
 nnoremap <leader>fq <Cmd>SimpleFinderQuickfix<CR>
