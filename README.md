@@ -102,7 +102,8 @@ git clone https://github.com/beamiter/simpletree.git \
 | `:SimpleTreeMarkedQuickfix` | 将已标记的可读文件按路径排序放入新的 quickfix 列表，保留标记 |
 | `:SimpleTreeMarkQuickfix[!]` | 将 quickfix 中的可读文件追加到当前标签页的树标记。加 `!` 使用当前窗口的位置列表。自动去重，跳过目录、符号链接和工作区外的路径 |
 | `:SimpleTreeFilterQuickfix[!]` | 在当前标签页已打开的树里只看 quickfix 中的文件和上级目录。加 `!` 读取执行命令的窗口位置列表 |
-| `:SimpleTreeClearFilter` | 清除结果列表或名称过滤，恢复手动展开的目录 |
+| `:SimpleTreeFilterGit[!]` | 异步查看树根下已改动和未跟踪的文件，加 `!` 只看已暂存文件 |
+| `:SimpleTreeClearFilter` | 取消正在运行的过滤，恢复手动展开的目录 |
 | `:SimpleTreeGrepMarked[!] [pattern]` | 仅搜索已标记文件，优先读取未保存的缓冲区。默认用 Vim 正则，加 `!` 按原文搜索。quickfix 每行显示一次，保留各处命中的字节范围，无结果或超限时保留原列表和标记 |
 | `:SimpleTreePickBookmark [关键词]` | 用 SimpleFinder 按名称和父目录筛选书签，预览文件，保留现有 quickfix 和失效书签 |
 | `:SimpleTreeBookmarks` | 清理已失效的书签，把可用书签送入 quickfix |
@@ -137,6 +138,12 @@ hit/miss、epoch 失效次数和被丢弃切片数。
 1. 用 `:SimpleTree` 打开项目树。用 `:vimgrep`、`:SimpleTreeGrepMarked` 或问题面板生成 quickfix 列表。
 2. 在树里按 `gQ`，或从编辑窗口执行 `:SimpleTreeFilterQuickfix`。要看当前编辑窗口的位置列表，在该窗口执行 `:SimpleTreeFilterQuickfix!`。
 3. 命中文件的上级目录会临时展开。按 `gF` 或执行 `:SimpleTreeClearFilter` 恢复。过滤不会修改结果列表、打开文件或改变原有标记。批量操作仍会使用全部标记，包括被过滤隐藏的标记。
+
+要审查工作区改动，按 `gG` 聚焦本地 Git 文件。在树外也可执行 `:SimpleTreeFilterGit`。
+按 `gS` 或执行 `:SimpleTreeFilterGit!` 只看已暂存文件，部分暂存的文件也会显示。
+按 `gF` 随时取消或清除。查询按当前树根调用本地 Git，范围可小于仓库。只读取磁盘状态，
+不含尚未保存的编辑、已删除路径或子模块内的变化。远程工作区和设置了 `git: false` 的树禁用此功能。
+超过 10 秒、Git 输出超过 4 MiB 或查询失败时保留原视图。暂存或修改文件后重新按键更新。
 
 同一棵树在多个标签页中共用过滤状态。按 `R` 刷新目录时保留这次读取的路径集合，列表变化后重新执行过滤命令。目录、失效项、符号链接文件、根目录外的路径和不能读取的文件会被跳过。结果仍遵循隐藏文件与忽略规则。没有可用文件或去重后超过 `g:simpletree_filter_max_results` 时保留原视图。
 
@@ -179,6 +186,7 @@ hit/miss、epoch 失效次数和被丢弃切片数。
 | `gx` | 用系统默认程序打开 |
 | `z` | 折叠根节点下所有目录；可配置 |
 | `F` | 按名称过滤，输入空串清除过滤 |
+| `gG` / `gS` | 只看 Git 改动（含未跟踪） / 只看暂存文件 |
 | `gQ` / `gF` | 只看 quickfix 文件及上级目录 / 清除过滤 |
 | `/` | 按名称查找并跳转 |
 | `]f` / `[f` | 跳到下一个 / 上一个查找匹配 |
@@ -282,7 +290,7 @@ SimpleTree 不会覆盖已存在的 `<leader>e` 映射。树缓冲区内全部�
 | `g:simpletree_git_status_symbols` | `{}` | 覆盖状态符号，键为 `M/S/U/C/D` |
 | `g:simpletree_use_watcher` | `1` | 使用后台文件系统 watch 推送刷新；`0` 回到 mtime 轮询。提供方可通过 `simpletree#ExternalSetRoot()` 的 opts 只对某个根关掉 |
 | `g:simpletree_filter_mode` | `'auto'` | `F` 过滤的数据来源：`auto`（有 `search` 能力就用后台）/ `daemon` / `loaded`（只看已展开部分，历史行为）|
-| `g:simpletree_filter_max_results` | `500` | 名称搜索的命中上限和结果列表过滤的文件数上限 |
+| `g:simpletree_filter_max_results` | `500` | 名称搜索的命中上限和结果列表、Git 过滤的文件数上限 |
 | `g:simpletree_columns` | `[]` | 名字右侧的明细列：`size` / `mtime` / `symlink`；开启会让列表请求带 metadata |
 | `g:simpletree_column_time_format` | `'%m-%d %H:%M'` | mtime 列的 `strftime()` 格式 |
 | `g:simpletree_column_sep` | `'  '` | 两个明细列之间的分隔 |

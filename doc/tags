@@ -3,6 +3,7 @@
 :SimpleTreeClose	simpletree.txt	/*:SimpleTreeClose*
 :SimpleTreeColumns	simpletree.txt	/*:SimpleTreeColumns*
 :SimpleTreeDebug	simpletree.txt	/*:SimpleTreeDebug*
+:SimpleTreeFilterGit	simpletree.txt	/*:SimpleTreeFilterGit*
 :SimpleTreeFilterQuickfix	simpletree.txt	/*:SimpleTreeFilterQuickfix*
 :SimpleTreeGrepMarked	simpletree.txt	/*:SimpleTreeGrepMarked*
 :SimpleTreeHealth	simpletree.txt	/*:SimpleTreeHealth*

@@ -219,7 +219,8 @@ var s_git_last_ok: number = 0
 # 按名称或结果列表过滤树，目录展开状态单独维护。
 var s_filter_query: string = ''
 var s_filter_memo: dict<bool> = {}       # dir -> 已加载后代中是否有匹配（'loaded' 模式）
-var s_filter_source = ''                # loaded / daemon / quickfix / location
+var s_filter_source = ''                # loaded / daemon / quickfix / location / git / staged
+var s_git_filter: dict<any> = {}
 var s_filter_hits: dict<bool> = {}       # 匹配到的路径
 var s_filter_ancestors: dict<bool> = {}  # 匹配路径到根之间的每一级目录
 var s_filter_search_id: number = 0
@@ -1635,6 +1636,7 @@ def BEnsureBackend(cmd: string = ''): bool
 enddef
 
 def BStop(): void
+  CancelGitFilter()
   SetupCore()
   FailPendingFsOps('backend stopped; the operation did not finish')
   simpletree#core#Stop()
@@ -1803,6 +1805,7 @@ def CancelFrontendWork()
 enddef
 
 def EndFrontendSession()
+  CancelGitFilter()
   if s_open
     # 关树是"这棵树今天长成什么样"最后一次还说得清的时刻：UnwatchAllDirs()
     # 之后展开集合还在，但会话已经不是会话了。
@@ -2921,6 +2924,10 @@ export def FilterSource(): string
   return s_filter_source
 enddef
 
+export def GitFilterPending(): bool
+  return !empty(s_git_filter)
+enddef
+
 def FilterActive(): bool
   return s_filter_source !=# ''
 enddef
@@ -2956,7 +2963,7 @@ def FilterAllowsEntry(e: dict<any>): bool
     return true
   endif
   if s_filter_source !=# 'loaded'
-    # Both daemon searches and imported lists provide explicit paths.
+    # Daemon searches, result lists and Git snapshots provide explicit paths.
     return has_key(s_filter_hits, e.path)
       || (e.is_dir && has_key(s_filter_ancestors, e.path))
   endif
@@ -3005,6 +3012,7 @@ def CancelFilterSearch()
 enddef
 
 def ClearFilterHits()
+  CancelGitFilter()
   CancelFilterSearch()
   s_filter_hits = {}
   s_filter_ancestors = {}
@@ -3097,6 +3105,14 @@ def ApplyFilter(query: string, source: string = '', files: dict<bool> = {})
       for path in keys(files)
         RecordFilterAncestors(path)
       endfor
+      if source ==# 'git' || source ==# 'staged'
+        # Newly created files can predate the watcher's next refresh.
+        for dir in keys(s_filter_ancestors)
+          if has_key(s_cache, dir) || has_key(s_loading, dir)
+            ScanDirAsync(dir, true)
+          endif
+        endfor
+      endif
     endif
   endif
   BumpRenderEpoch()
@@ -3105,7 +3121,11 @@ def ApplyFilter(query: string, source: string = '', files: dict<bool> = {})
 enddef
 
 export def ClearFilter()
-  if WinValid() && FilterActive()
+  if !WinValid()
+    return
+  endif
+  CancelGitFilter()
+  if FilterActive()
     ApplyFilter('')
   endif
 enddef
@@ -3567,6 +3587,8 @@ const KEY_ACTIONS: dict<string> = {
   system_open: 'OnSystemOpen',
   filter: 'OnFilter',
   filter_quickfix: 'FilterQuickfix',
+  filter_git: 'FilterGit',
+  filter_staged: 'FilterStaged',
   clear_filter: 'ClearFilter',
   find: 'OnFind',
   find_next: 'OnFindNext',
@@ -3631,6 +3653,8 @@ const DEFAULT_KEYS: dict<string> = {
   'gx': 'system_open',
   'F': 'filter',
   'gQ': 'filter_quickfix',
+  'gG': 'filter_git',
+  'gS': 'filter_staged',
   'gF': 'clear_filter',
   '/': 'find',
   ']f': 'find_next',
@@ -5670,6 +5694,8 @@ def BuildHelpLines(): list<string>
     ca_key .. '     一键折叠根下所有目录',
     'F     按名称过滤文件树（空串清除）',
     'gQ    仅显示 quickfix 文件及上级目录',
+    'gG    仅显示 Git 改动和未跟踪文件',
+    'gS    仅显示已暂存的文件',
     'gF    清除过滤',
     '/     按名称查找并跳转；]f/[f 下一个/上一个匹配',
     '<Space> 标记/取消标记当前节点（可视模式下按整段选区标记）',
@@ -7071,6 +7097,167 @@ def ResultFiles(location: bool, limit: number = 0): dict<bool>
   return paths
 enddef
 
+# Git's existing decorations are directory aggregates and cannot distinguish a
+# partly staged file. Ask for one fresh snapshot without locking the index.
+def LocalGitTree(buf: number): bool
+  return s_root_opts.git && empty(get(g:, 'simpleremote_workspace', {}))
+    && empty(get(g:, 'vimrc_remote_workspace', {}))
+    && get(g:, 'simpleremote_status', '') !~# '^connecting '
+    && bufname(buf) !~# '^\a[[:alnum:]+.-]*://'
+    && empty(getbufvar(buf, 'simpleremote_workspace_id', 0))
+    && empty(getbufvar(buf, 'simpleremote_path', ''))
+    && empty(getbufvar(buf, 'vimrc_remote', {}))
+    && empty(getbufvar(buf, 'vimrc_remote_read', {}))
+    && empty(getbufvar(buf, 'vimrc_remote_deferred', {}))
+enddef
+
+def CancelGitFilter()
+  if empty(s_git_filter)
+    return
+  endif
+  var old = s_git_filter
+  s_git_filter = {}
+  if old.timer >= 0
+    timer_stop(old.timer)
+  endif
+  if type(old.job) == v:t_job && job_status(old.job) ==# 'run'
+    job_stop(old.job, 'kill')
+  endif
+enddef
+
+# A connect/disconnect round trip can restore the same global values while
+# an old process is still draining its stdout.
+augroup SimpleTreeGitFilter
+  autocmd!
+  autocmd User SimpleRemoteConnecting,SimpleRemoteConnected,SimpleRemoteWorkspaceChanged,SimpleRemoteDisconnected CancelGitFilter()
+augroup END
+
+def GitFilterLine(request: dict<any>, line: string)
+  if request isnot s_git_filter
+    return
+  endif
+  request.bytes += strlen(line) + 1
+  if request.bytes > 4 * 1024 * 1024
+    CancelGitFilter()
+    echo '[SimpleTree] Git output exceeded 4 MiB. Narrow the tree root'
+    return
+  endif
+  # --short, --no-renames and core.quotePath=false give exactly one name
+  # per line. Git still C-quotes special characters and literal backslashes.
+  if strlen(line) < 4 || strpart(line, 2, 1) !=# ' '
+      || (request.staged && line !~# '^[AMT][ MT] ')
+    return
+  endif
+  var name = strpart(line, 3)
+  if name[0] ==# '"'
+    try
+      name = json_decode(name)
+    catch
+      return
+    endtry
+  endif
+  if empty(name) || name =~# '[[:cntrl:]]' || name =~# '^/\|\%(^\|/\)\.\.\=\%(/\|$\)'
+    return
+  endif
+  var path = PathJoin(request.root, name)
+  if getftype(path) !=# 'file' || !filereadable(path)
+    return
+  endif
+  request.files[path] = true
+  if len(request.files) > request.limit
+    CancelGitFilter()
+    echo printf('[SimpleTree] more than %d Git files. Narrow the tree root', request.limit)
+  endif
+enddef
+
+# exit_cb and close_cb may arrive in either order. Never publish a partial
+# snapshot or switch a different tab to an old root's results.
+def FinishGitFilter(request: dict<any>)
+  if request isnot s_git_filter || !request.closed || !has_key(request, 'status')
+    return
+  endif
+  CancelGitFilter()
+  if !s_open || s_session_generation != request.generation || s_root !=# request.root
+      || TreeWin() != request.tree || win_id2win(request.owner) <= 0
+      || winbufnr(request.owner) != request.buf || !LocalGitTree(request.buf)
+    return
+  endif
+  if request.status != 0
+    echo '[SimpleTree] Git status failed. Open a local Git worktree'
+    return
+  endif
+  var parents: dict<bool> = {}
+  var paths: dict<bool> = {}
+  for path in keys(request.files)
+    var parent = fnamemodify(path, ':h')
+    if !has_key(parents, parent)
+      parents[parent] = RevealPathIsContained(parent)
+    endif
+    if parents[parent] && getftype(path) ==# 'file' && filereadable(path)
+      paths[path] = true
+    endif
+  endfor
+  if empty(paths)
+    echo '[SimpleTree] no readable Git changes in this tree'
+    return
+  endif
+  ApplyFilter('', request.staged ? 'staged' : 'git', paths)
+enddef
+
+export def FilterGit(staged: bool = false)
+  if s_root ==# '' || !WinValid()
+    echo '[SimpleTree] open the tree in this tab first'
+    return
+  endif
+  CancelGitFilter()
+  if !LocalGitTree(bufnr()) || !executable('git') || !has('job') || !has('channel')
+    echo '[SimpleTree] requires a local Git tree and Vim jobs'
+    return
+  endif
+  # --short (unlike --porcelain) makes names relative to this directory.
+  # Explicitly disable color, branch text and rename pairs even on machines
+  # where the user enabled them. Deleted paths have no node in a live tree.
+  var argv = ['git', '--no-optional-locks', '-c', 'core.fsmonitor=false',
+    '-c', 'core.quotePath=false', '-c', 'color.status=false', '-c', 'status.relativePaths=true',
+    '-c', 'status.showStash=false', 'status', '--short', '--no-branch', '--no-renames',
+    '--ignore-submodules=all', staged ? '--untracked-files=no' : '--untracked-files=all', '--', '.']
+  var request: dict<any> = {tree: s_winid, owner: win_getid(), buf: bufnr(), root: s_root,
+    generation: s_session_generation, files: {}, limit: FilterMaxResults(), bytes: 0,
+    staged: staged, closed: false, timer: -1, job: v:null}
+  s_git_filter = request
+  try
+    request.job = job_start(argv, {cwd: request.root, in_io: 'null', err_io: 'null',
+      out_mode: 'nl',
+      out_cb: (_, line) => GitFilterLine(request, line),
+      close_cb: (_) => {
+        request.closed = true
+        FinishGitFilter(request)
+      },
+      exit_cb: (_, status) => {
+        request.status = status
+        FinishGitFilter(request)
+      }})
+    if job_status(request.job) ==# 'fail'
+      throw 'Git unavailable'
+    endif
+    if request is s_git_filter
+      request.timer = timer_start(10000, (_) => {
+        if request is s_git_filter
+          CancelGitFilter()
+          echo '[SimpleTree] Git status timed out'
+        endif
+      })
+    endif
+  catch
+    CancelGitFilter()
+    echo '[SimpleTree] cannot start Git status'
+  endtry
+enddef
+
+export def FilterStaged()
+  FilterGit(true)
+enddef
+
 export def FilterQuickfix(location: bool = false)
   if s_root ==# '' || !WinValid()
     echo '[SimpleTree] open the tree in this tab first'
@@ -7432,6 +7619,9 @@ export def StatusLine(): string
   endif
   if !s_hide_dotfiles
     flags->add('hidden:on')
+  endif
+  if GitFilterPending()
+    flags->add('git…')
   endif
   if FilterActive()
     # 后端过滤是流式到达的，"没有更多结果了"和"结果还在路上"看起来一模一样；

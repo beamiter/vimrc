@@ -406,6 +406,7 @@ nnoremap <silent> <Plug>(simpletree-grep-marked) <Cmd>SimpleTreeGrepMarked<CR>
 command! SimpleTreeMarkedQuickfix call simpletree#MarkedQuickfix()
 command! -bang SimpleTreeMarkQuickfix call simpletree#MarkQuickfix(<bang>0)
 command! -bang SimpleTreeFilterQuickfix call simpletree#FilterQuickfix(<bang>0)
+command! -bang SimpleTreeFilterGit call simpletree#FilterGit(<bang>0)
 command! SimpleTreeClearFilter call simpletree#ClearFilter()
 nnoremap <silent> <Plug>(simpletree-mark-quickfix) <Cmd>SimpleTreeMarkQuickfix<CR>
 nnoremap <silent> <Plug>(simpletree-marked-quickfix) <Cmd>SimpleTreeMarkedQuickfix<CR>

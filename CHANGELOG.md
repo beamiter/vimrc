@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- 新增 `:SimpleTreeFilterGit[!]`。在树中按 `gG` 查看本地 Git 改动及未跟踪文件，按 `gS` 只看已暂存文件。按 `gF` 清除过滤或取消查询。
+
 - 树内按 `gQ` 仅看 quickfix 结果文件，按 `gF` 清除过滤。新增 `:SimpleTreeFilterQuickfix[!]` 和 `:SimpleTreeClearFilter`，支持编辑窗口的位置列表。刷新不会将临时展开的目录写入会话。光标停在点文件上按 `H` 可以正常隐藏该文件。
 - `:SimpleTreeGrepMarked` 为 SimpleMulti 保留同一行的多处匹配，截断或空匹配仍可跳转并拒绝批量导入。
 
