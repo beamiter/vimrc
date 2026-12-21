@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 在本地文件、缓冲区、最近文件和窗口面板内按 `Shift+←/→` 循环切换来源，保留查询、输入位置、预览开关和原项目根目录。
+
 - 新增 `:SimpleFinderWindows [query]`。在所有标签页按路径、分屏编号或光标行搜索窗口，支持预览未保存内容、切回原分屏及批量导出位置。
 
 - 新增 `:SimpleFinderRelated [query]` 与 `<Plug>(simplefinder-related)`。在本地项目的实现、测试与头文件间跳转，支持未保存的新文件和多选导出。

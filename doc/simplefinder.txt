@@ -488,8 +488,17 @@ Query editing~
   <Home> <End>    move to the start / end of the query
   <C-y>{reg}      paste a register into the query at the cursor
   <C-f>           edit the query on Vim's command line
+  <S-Left>        previous local source
+  <S-Right>       next local source
   <C-Up>          recall an older query for this source
   <C-Down>        walk back towards the query you were editing
+
+From a local editing window, <S-Right> cycles through |:SimpleFinderFiles|,
+|:SimpleFinderBuffers|, |:SimpleFinderRecent| and |:SimpleFinderWindows|.
+<S-Left> reverses direction. The same panel keeps the query, insertion point,
+preview setting and project root. Each source starts with a fresh selection.
+<Esc> returns to the original window. Other pickers and remote sessions keep
+their usual mappings.
 
 The block glyph in the prompt line is the query cursor: typing, <BS> and <C-w>
 all act there, so a typo in the middle of a long pattern no longer costs

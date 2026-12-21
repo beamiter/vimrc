@@ -1410,6 +1410,33 @@ enddef
 # Panel UI
 # =============================================================
 
+const LOCAL_SOURCES = ['files', 'buffers', 'recent', 'windows']
+var s_source_index = -1
+
+def LocalSourceOwner(): bool
+  return LocalProject() && win_id2win(s_source_winid) > 0
+    && winbufnr(s_source_winid) == s_source_bufnr && LocalTextBuffer(s_source_bufnr)
+enddef
+
+def CycleSource(delta: number)
+  if s_source_index < 0 || !LocalSourceOwner() || !empty(s_remote_workspace)
+    s_notice = 'Original local window unavailable'
+    PanelRender()
+    return
+  endif
+  var count = len(LOCAL_SOURCES)
+  var next = LOCAL_SOURCES[(s_source_index + delta + count) % count]
+  if next ==# 'files'
+    Files(s_query)
+  elseif next ==# 'buffers'
+    Buffers(s_query)
+  elseif next ==# 'recent'
+    RecentFiles(s_query)
+  else
+    Windows(s_query)
+  endif
+enddef
+
 def PanelOpen(mode: string, initial_query: string = '', keep_options: bool = false)
   CancelRelated()
   CancelActiveSearch()
@@ -1434,8 +1461,22 @@ def PanelOpen(mode: string, initial_query: string = '', keep_options: bool = fal
     s_source_bufnr = bufnr('%')
   endif
 
+  # Only the built-in Windows picker joins this group. Other list pickers
+  # may have custom actions, validation and their own query syntax.
+  var windows = mode ==# 'list' && get(get(s_list_hooks, '_result_source', {}), 'windows', false)
+  var source_index = index(LOCAL_SOURCES, windows ? 'windows' : mode)
+  if source_index >= 0 && !LocalSourceOwner()
+    source_index = -1
+  endif
+  var cycling = source_index >= 0 && s_source_index >= 0 && source_index != s_source_index
+    && win_getid() == s_panel_winid && bufnr() == s_panel_bufnr && initial_query ==# s_query
+  s_source_index = source_index
+  var insertion = s_query_cursor
   s_mode = mode
   SetQuery(initial_query)
+  if cycling
+    s_query_cursor = insertion
+  endif
   s_history_idx = -1
   s_items = []
   s_cursor_idx = 0
@@ -1454,7 +1495,7 @@ def PanelOpen(mode: string, initial_query: string = '', keep_options: bool = fal
   s_omitted = {}
   s_omit_history = []
   s_has_session = true
-  if !keep_options
+  if !keep_options && !cycling
     s_regex = ConfigFlag('regex', false)
     if ConfigFlag('ignore_case', false)
       s_case_mode = 'ignore'
@@ -1465,20 +1506,25 @@ def PanelOpen(mode: string, initial_query: string = '', keep_options: bool = fal
     endif
     s_hidden = ConfigFlag('hidden', false)
     s_no_ignore = ConfigFlag('no_ignore', false)
+  endif
+  if !keep_options
     SnapshotPathGlobs(mode)
   endif
   if s_glob_error !=# ''
     s_error = s_glob_error
   endif
-  s_preview_on = ConfigFlag('preview', true)
   s_preview_key = ''
   s_preview_scroll = 0
-  s_remote_workspace = CurrentRemoteWorkspace()
-  s_project_root = FindProjectRoot()
   s_local_search_root = ''
-
-  EnsurePanel()
-  SetupSyntax()
+  if !cycling
+    # Cycling keeps the original project. A new root inferred from the
+    # scratch buffer can point to an entirely different working directory.
+    s_preview_on = ConfigFlag('preview', true)
+    s_remote_workspace = CurrentRemoteWorkspace()
+    s_project_root = FindProjectRoot()
+    EnsurePanel()
+    SetupSyntax()
+  endif
   PanelRender()
   # After the render, not before it: a message echoed first is painted over by
   # the panel and the user never sees the one thing that explains why their
@@ -1824,6 +1870,9 @@ def PanelRender()
       .. ' ^f edit  ^r regex  ^a case  ^o hidden  ^g ignores  ^q qf  ^l loc'
   elseif s_mode ==# 'buffers'
     help = " \u23ce open  \u21e5 mark  ^f edit  ^d bdelete  ^q qf  ^l loc  esc"
+  endif
+  if s_source_index >= 0 && s_notice ==# '' && s_error ==# ''
+    help = ' Shift+←/→ source ' .. help
   endif
   add(lines, TruncDisplay(help, width))
 
@@ -2586,6 +2635,17 @@ def PanelHandleChar(code: number)
   PanelHandleKey(0, nr2char(code))
 enddef
 
+def RemoveSourceKeys()
+  if s_panel_winid > 0 && winbufnr(s_panel_winid) == s_panel_bufnr
+      && getbufvar(s_panel_bufnr, 'simplefinder_source_keys', false)
+    win_execute(s_panel_winid, [
+      'silent! nunmap <buffer> <S-Left>',
+      'silent! nunmap <buffer> <S-Right>',
+      'unlet! b:simplefinder_source_keys',
+    ])
+  endif
+enddef
+
 def SetupMappings()
   nnoremap <silent><buffer> <CR> <ScriptCmd>PanelHandleKey(0, '<lt>CR>')<CR>
   nnoremap <silent><buffer> <Esc> <ScriptCmd>PanelHandleKey(0, '<lt>Esc>')<CR>
@@ -2625,6 +2685,14 @@ def SetupMappings()
   nnoremap <silent><buffer> <C-Down> <ScriptCmd>PanelHandleKey(0, '<lt>C-Down>')<CR>
   nnoremap <silent><buffer> <PageUp> <ScriptCmd>PanelHandleKey(0, '<lt>PageUp>')<CR>
   nnoremap <silent><buffer> <PageDown> <ScriptCmd>PanelHandleKey(0, '<lt>PageDown>')<CR>
+
+  if s_source_index >= 0
+    nnoremap <silent><buffer> <S-Left> <ScriptCmd>PanelHandleKey(0, '<lt>S-Left>')<CR>
+    nnoremap <silent><buffer> <S-Right> <ScriptCmd>PanelHandleKey(0, '<lt>S-Right>')<CR>
+    b:simplefinder_source_keys = true
+  else
+    RemoveSourceKeys()
+  endif
 
   # Map the complete printable ASCII range, including regex punctuation.
   for code in range(32, 126)
@@ -2707,6 +2775,8 @@ def PanelHandleKey(winid: number, key: string): bool
     '<End>': "\<End>",
     '<C-Up>': "\<C-Up>",
     '<C-Down>': "\<C-Down>",
+    '<S-Left>': "\<S-Left>",
+    '<S-Right>': "\<S-Right>",
     '<PageUp>': "\<PageUp>",
     '<PageDown>': "\<PageDown>",
   }
@@ -2716,6 +2786,11 @@ def PanelHandleKey(winid: number, key: string): bool
 
   if k ==# "\<Esc>" || k ==# "\<C-c>"
     PanelClose()
+    return true
+  endif
+
+  if k ==# "\<S-Left>" || k ==# "\<S-Right>"
+    CycleSource(k ==# "\<S-Right>" ? 1 : -1)
     return true
   endif
 
@@ -6635,6 +6710,15 @@ export def OnRemoteWorkspace()
   endif
   var previous = s_remote_workspace
   var current = ActiveRemoteWorkspace()
+  if s_source_index >= 0 && !empty(current)
+    # The remote transport may replace the project root. A disconnect must
+    # never make that path available to a subsequent local Files search.
+    s_source_index = -1
+    RemoveSourceKeys()
+    if s_panel_winid > 0 && winbufnr(s_panel_winid) == s_panel_bufnr && !PanelSearchesRemote()
+      PanelRender()
+    endif
+  endif
 
   # A workspace switch is Disconnected(reason 'reconnect'), Connecting,
   # Connected, with g:simpleremote_workspace gone in between.  Read literally,
