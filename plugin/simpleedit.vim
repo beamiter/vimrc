@@ -26,6 +26,10 @@ command! -range -bang -nargs=? SimpleEditMoveDown simpleedit#lines#Shift(1, fals
 command! -range -bang SimpleEditDuplicateUp simpleedit#lines#Shift(-1, true, <range> == 0 ? 0 : <line1>, <line2>, <q-args>, '<bang>' ==# '!')
 command! -range -bang SimpleEditDuplicateDown simpleedit#lines#Shift(1, true, <range> == 0 ? 0 : <line1>, <line2>, <q-args>, '<bang>' ==# '!')
 
+command! -range -nargs=? SimpleEditAlign simpleedit#lines#Align(<range> == 0 ? 0 : <line1>, <line2>, <q-args>)
+nnoremap <silent> <Plug>(simpleedit-align) <ScriptCmd>simpleedit#lines#Align()<CR>
+xnoremap <silent> <Plug>(simpleedit-align) <ScriptCmd>simpleedit#lines#Align()<CR>
+
 command! -range -bang -nargs=? SimpleEditSort simpleedit#lines#Order('<bang>' ==# '!' ? 'desc' : 'sort', <range> == 0 ? 0 : <line1>, <line2>, <q-args>)
 command! -range -nargs=? SimpleEditUnique simpleedit#lines#Order('unique', <range> == 0 ? 0 : <line1>, <line2>, <q-args>)
 nnoremap <silent> <Plug>(simpleedit-sort) <ScriptCmd>simpleedit#lines#Order('sort')<CR>

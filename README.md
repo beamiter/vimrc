@@ -3,8 +3,8 @@
 Small editing primitives shared by the Simple workbench:
 
 - asynchronous yank highlighting using text properties;
-- moving, duplicating, naturally sorting and deduplicating lines with one
-  undo step per change;
+- moving, duplicating, aligning, naturally sorting and deduplicating lines
+  with one undo step per change;
 - Julia-compatible LaTeX/emoji Unicode expansion through
   `simpleedit#UnicodeTab()`;
 - completion data exposed without taking ownership of insert-mode mappings.
@@ -116,3 +116,44 @@ choose the exact lines, e.g. `:3,11SimpleEditSort i` or
 Each change takes one undo step and leaves registers alone. In Normal mode
 the cursor follows its line, or the first surviving copy of a duplicate.
 A read-only or unmodifiable buffer is left alone.
+
+## Align assignments, fields and comments
+
+Run `:SimpleEditAlign` on a group of assignments. Vim measures the prefix in
+display cells, accounting for tabs, wide characters and combining marks.
+For example, these two lines
+
+```text
+x = 1
+项目 = 2
+```
+
+become
+
+```text
+x    = 1
+项目 = 2
+```
+
+The default range stops at a blank line, a closed fold, a different indent
+or a line without a matching field. Use a range or a Visual selection to
+span gaps. Examples for literal delimiters include
+
+```vim
+:3,8SimpleEditAlign :
+:'<,'>SimpleEditAlign //
+:%SimpleEditAlign <Tab>
+```
+
+Only the first occurrence on each line counts, including inside a string.
+The command pads with spaces immediately before the delimiter. It preserves
+indentation, skips rows without a left field and keeps existing whitespace.
+One `u` undoes the change. For optional keys in both modes use
+
+```vim
+nmap <leader>cE <Plug>(simpleedit-align)
+xmap <leader>cE <Plug>(simpleedit-align)
+```
+
+The Visual mapping keeps the touched lines selected in the same direction.
+See `:help :SimpleEditAlign` for limits.

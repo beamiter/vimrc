@@ -175,28 +175,64 @@ def Plan(rows: list<string>, operation: string, insensitive: bool,
   return [mapnew(indices, (_, i) => rows[i]), target]
 enddef
 
+# Skip indentation and comment-only lines when aligning trailing comments.
+# Positions are byte offsets, while padding is measured in display cells.
+def Field(text: string, delimiter: string, start: number = match(text, '\S')): number
+  if start == -1
+    return -1
+  endif
+  var at = stridx(text, delimiter, start)
+  return at > start ? at : -1
+enddef
+
+const ALIGN_ROWS = 10000
+const ALIGN_BYTES = 1024 * 1024
+
+def TooLarge(top: number, bottom: number): bool
+  if bottom - top + 1 > ALIGN_ROWS || line2byte(bottom + 1) - line2byte(top) > ALIGN_BYTES
+    echo '[SimpleEdit] Choose at most 10000 lines and 1 MiB to align'
+    return true
+  endif
+  return false
+enddef
+
 # Default to the visible run with the same exact leading whitespace. Never
 # infer a range across a blank line, a closed fold, or a change of indent.
-def Run(row: number): list<number>
-  var text = getline(row)
-  if text =~# '^\s*$' || foldclosed(row) >= 0
+def Run(row: number, delimiter: string = ''): list<number>
+  var aligning = !empty(delimiter)
+  if aligning && TooLarge(row, row)
     return []
   endif
-  var indent = matchstr(text, '^\s*')
+  var text = getline(row)
+  var start = match(text, '\S')
+  if start < 0 || foldclosed(row) >= 0 || (aligning && Field(text, delimiter, start) < 0)
+    return []
+  endif
+  var indent = strpart(text, 0, start)
   var ends: list<number> = []
   var limit = line('$')
   for step in [-1, 1]
     var at = row + step
     while at > 0 && at <= limit && foldclosed(at) < 0
+      if aligning && TooLarge(at, at)
+        return []
+      endif
       var next = getline(at)
-      if next =~# '^\s*$' || matchstr(next, '^\s*') !=# indent
+      if match(next, '\S') != start || strpart(next, 0, start) !=# indent
+          || (aligning && Field(next, delimiter, start) < 0)
         break
+      endif
+      # Check the growing run only after its edge has matched. A non-peer
+      # next to a full 10000-line run must not push it over the limit.
+      if aligning && (step < 0 ? TooLarge(at, row) : TooLarge(ends[0], at))
+        return []
       endif
       at += step
     endwhile
     # The last peer may introduce a nested block. Do not detach that
     # header from its body when inferring a range in Normal mode.
-    if step == 1 && at <= limit && indent(at) > indent(row) && getline(at) !~# '^\s*$'
+    if !aligning && step == 1 && at <= limit
+        && indent(at) > indent(row) && getline(at) !~# '^\s*$'
       at -= 1
       if at == row
         return []
@@ -205,6 +241,38 @@ def Run(row: number): list<number>
     add(ends, at - step)
   endfor
   return ends
+enddef
+
+def Bounds(first: number, last: number, live: bool, current: number,
+    delimiter: string = ''): list<number>
+  var anchor = live ? line('v') : current
+  var top = first
+  var bottom = last
+  if live
+    top = min([anchor, current])
+    bottom = max([anchor, current])
+  elseif first == 0
+    var run = Run(current, delimiter)
+    if empty(run)
+      return []
+    endif
+    [top, bottom] = run
+  endif
+  if top < 1 || bottom <= top || bottom > line('$')
+    return []
+  endif
+  if !empty(delimiter) && TooLarge(top, bottom)
+    return []
+  endif
+  if first != 0 || live
+    for row in range(top, bottom)
+      if foldclosed(row) >= 0
+        echo '[SimpleEdit] Open the folds in this range first'
+        return []
+      endif
+    endfor
+  endif
+  return [top, bottom]
 enddef
 
 export def Order(operation: string, first: number = 0, last: number = 0,
@@ -219,31 +287,12 @@ export def Order(operation: string, first: number = 0, last: number = 0,
   var origin = [win_getid(), bufnr(), b:changedtick]
   var view = winsaveview()
   var live = first == 0 && index(['v', 'V', "\<C-v>"], mode()) >= 0
-  var anchor = live ? line('v') : view.lnum
-  var backwards = anchor > view.lnum
-  var top = first
-  var bottom = last
-  if live
-    top = min([anchor, view.lnum])
-    bottom = max([anchor, view.lnum])
-  elseif first == 0
-    var run = Run(view.lnum)
-    if empty(run)
-      return false
-    endif
-    [top, bottom] = run
-  endif
-  if top < 1 || bottom <= top || bottom > line('$')
+  var bounds = Bounds(first, last, live, view.lnum)
+  if empty(bounds)
     return false
   endif
-  if first != 0 || live
-    for row in range(top, bottom)
-      if foldclosed(row) >= 0
-        echo '[SimpleEdit] Open the folds in this range first'
-        return false
-      endif
-    endfor
-  endif
+  var [top, bottom] = bounds
+  var backwards = live && line('v') > view.lnum
   var before = getline(top, bottom)
   var [after, target] = Plan(before, operation, option ==# 'i', view.lnum - top)
   if after ==# before
@@ -282,6 +331,80 @@ export def Order(operation: string, first: number = 0, last: number = 0,
     cursor(backwards ? end : top, 1)
     normal! V
     view.lnum = backwards ? top : end
+  endif
+  winrestview(view)
+  return true
+enddef
+
+export def Align(first: number = 0, last: number = 0, argument: string = ''): bool
+  if !&l:modifiable || &l:readonly || &undolevels < 0
+    return false
+  endif
+  var delimiter = argument ==# '' ? '=' : argument ==# '<Tab>' ? "\t" : argument
+  if strlen(delimiter) > 128 || (delimiter !=# "\t" && delimiter =~# '\m[[:space:][:cntrl:]]')
+    echo '[SimpleEdit] Use a literal delimiter up to 128 bytes or <Tab>'
+    return false
+  endif
+  var origin = [win_getid(), bufnr(), b:changedtick]
+  var view = winsaveview()
+  var live = first == 0 && index(['v', 'V', "\<C-v>"], mode()) >= 0
+  var bounds = Bounds(first, last, live, view.lnum, delimiter)
+  if empty(bounds)
+    return false
+  endif
+  var [top, bottom] = bounds
+  var backwards = live && line('v') > view.lnum
+  var fields: list<list<number>> = []
+  var target = 0
+  var total = 0
+  for row in range(top, bottom)
+    var text = getline(row)
+    var at = Field(text, delimiter)
+    if at >= 0
+      var width = strdisplaywidth(strpart(text, 0, at))
+      add(fields, [row, at, width])
+      target = max([target, width])
+      total += width
+    endif
+  endfor
+  var padding = len(fields) * target - total
+  if padding == 0
+    return false
+  endif
+  if target > 4096 || padding > ALIGN_BYTES
+    echo '[SimpleEdit] Alignment exceeds 4096 columns or 1 MiB of padding'
+    return false
+  endif
+  if live
+    execute "normal! \<Esc>"
+  endif
+  if origin !=# [win_getid(), bufnr(), b:changedtick]
+      || !&l:modifiable || &l:readonly || &undolevels < 0
+    return false
+  endif
+  # Only touch rows that need padding. Skipped rows keep text properties.
+  var joined = false
+  for [row, at, width] in fields
+    var extra = target - width
+    if extra == 0
+      continue
+    endif
+    var text = getline(row)
+    if joined
+      undojoin
+    endif
+    if setline(row, strpart(text, 0, at) .. repeat(' ', extra) .. strpart(text, at)) != 0
+      return false
+    endif
+    joined = true
+    if row == view.lnum && view.col >= at
+      view.col += extra
+      view.curswant = min([v:maxcol, view.curswant + extra])
+    endif
+  endfor
+  if live
+    cursor(backwards ? bottom : top, 1)
+    normal! V
   endif
   winrestview(view)
   return true

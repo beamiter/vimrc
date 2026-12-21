@@ -101,6 +101,33 @@ Optional mappings for Normal and Visual mode:
         <Plug>(simpleedit-sort-desc)                    Descending
         <Plug>(simpleedit-unique)                       Keep first
 
+                                                       *:SimpleEditAlign*
+:[range]SimpleEditAlign [delimiter]              *<Plug>(simpleedit-align)*
+        Align the first literal delimiter on each line to the rightmost
+        such position, using Vim display widths. The default is =. Give
+        <Tab> for a tab or a token up to 128 bytes without whitespace or
+        control characters. Matching is case sensitive. Strings and
+        comments receive no special parsing.
+
+        Spaces are inserted immediately before the delimiter. Existing
+        whitespace and indentation are kept. Skip lines without a match
+        or with no text before the first match. Examples >
+            :SimpleEditAlign
+            :3,8SimpleEditAlign :
+            :'<,'>SimpleEditAlign //
+            :%SimpleEditAlign <Tab>
+<
+        By default, use consecutive visible lines with the same leading
+        whitespace as the cursor line and a matching field. A range or
+        Visual selection may span gaps. Open closed folds first. Both
+        Normal and Visual mappings use =. A changed selection remains
+        active linewise with the original direction.
+
+        One |u| restores the whole change. Requires editable text with
+        undo enabled. Limits are 10000 lines, 1 MiB of input, 4096 cells
+        before the delimiter, and 1 MiB of added spaces. Exceeding a
+        limit leaves all rows untouched.
+
                                              *simpleedit#UnicodeTab()*
 simpleedit#UnicodeTab() returns an expression-mapping expansion for a complete
 LaTeX or emoji token before the cursor, or an empty string when it did not

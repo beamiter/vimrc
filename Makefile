@@ -6,6 +6,7 @@ check: defcompile test regressions visual unicode lines symbols
 lines:
 	vim -N -u NONE -n -i NONE --not-a-term -S tests/lines.vim -c cquit </dev/null >/dev/null 2>&1
 	vim -N -u NONE -n -i NONE --not-a-term -S tests/order.vim -c cquit </dev/null >/dev/null 2>&1
+	vim -N -u NONE -n -i NONE --not-a-term -S tests/align.vim -c cquit </dev/null >/dev/null 2>&1
 
 defcompile:
 	vim -N -u NONE -n -i NONE -es -S tests/defcompile.vim
