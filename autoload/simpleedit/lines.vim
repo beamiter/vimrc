@@ -142,12 +142,15 @@ enddef
 # Sort only distinct keys in Vim's native sort(). Within each key preserve
 # original order even when sorting downwards (e.g. v02, v2, v002).
 def Plan(rows: list<string>, operation: string, insensitive: bool,
-    cursor: number): list<any>
+    cursor: number, keys: list<string>): list<any>
   var buckets: dict<list<number>> = {}
   var order: list<string> = []
   var selected = cursor
   for [i, row] in items(rows)
-    var key = insensitive ? tolower(row) : row
+    var key = empty(keys) ? row : keys[i]
+    if insensitive
+      key = tolower(key)
+    endif
     if operation !=# 'unique'
       key = substitute(key, '\m[0-9]\+', Digits, 'g')
     endif
@@ -172,7 +175,7 @@ def Plan(rows: list<string>, operation: string, insensitive: bool,
   endfor
   var target = cursor < 0 ? cursor : cursor >= len(rows)
     ? cursor + len(indices) - len(rows) : index(indices, selected)
-  return [mapnew(indices, (_, i) => rows[i]), target]
+  return [mapnew(indices, (_, i) => rows[i]), target, indices]
 enddef
 
 # Skip indentation and comment-only lines when aligning trailing comments.
@@ -185,12 +188,12 @@ def Field(text: string, delimiter: string, start: number = match(text, '\S')): n
   return at > start ? at : -1
 enddef
 
-const ALIGN_ROWS = 10000
-const ALIGN_BYTES = 1024 * 1024
+const MAX_ROWS = 10000
+const MAX_BYTES = 1024 * 1024
 
 def TooLarge(top: number, bottom: number): bool
-  if bottom - top + 1 > ALIGN_ROWS || line2byte(bottom + 1) - line2byte(top) > ALIGN_BYTES
-    echo '[SimpleEdit] Choose at most 10000 lines and 1 MiB to align'
+  if bottom - top + 1 > MAX_ROWS || line2byte(bottom + 1) - line2byte(top) > MAX_BYTES
+    echo '[SimpleEdit] Choose at most 10000 lines and 1 MiB'
     return true
   endif
   return false
@@ -198,9 +201,9 @@ enddef
 
 # Default to the visible run with the same exact leading whitespace. Never
 # infer a range across a blank line, a closed fold, or a change of indent.
-def Run(row: number, delimiter: string = ''): list<number>
+def Run(row: number, delimiter: string, bounded: bool): list<number>
   var aligning = !empty(delimiter)
-  if aligning && TooLarge(row, row)
+  if bounded && TooLarge(row, row)
     return []
   endif
   var text = getline(row)
@@ -214,7 +217,7 @@ def Run(row: number, delimiter: string = ''): list<number>
   for step in [-1, 1]
     var at = row + step
     while at > 0 && at <= limit && foldclosed(at) < 0
-      if aligning && TooLarge(at, at)
+      if bounded && TooLarge(at, at)
         return []
       endif
       var next = getline(at)
@@ -224,7 +227,7 @@ def Run(row: number, delimiter: string = ''): list<number>
       endif
       # Check the growing run only after its edge has matched. A non-peer
       # next to a full 10000-line run must not push it over the limit.
-      if aligning && (step < 0 ? TooLarge(at, row) : TooLarge(ends[0], at))
+      if bounded && (step < 0 ? TooLarge(at, row) : TooLarge(ends[0], at))
         return []
       endif
       at += step
@@ -244,7 +247,8 @@ def Run(row: number, delimiter: string = ''): list<number>
 enddef
 
 def Bounds(first: number, last: number, live: bool, current: number,
-    delimiter: string = ''): list<number>
+    delimiter: string = '', by_field: bool = false): list<number>
+  var bounded = by_field || !empty(delimiter)
   var anchor = live ? line('v') : current
   var top = first
   var bottom = last
@@ -252,7 +256,7 @@ def Bounds(first: number, last: number, live: bool, current: number,
     top = min([anchor, current])
     bottom = max([anchor, current])
   elseif first == 0
-    var run = Run(current, delimiter)
+    var run = Run(current, delimiter, bounded)
     if empty(run)
       return []
     endif
@@ -261,7 +265,7 @@ def Bounds(first: number, last: number, live: bool, current: number,
   if top < 1 || bottom <= top || bottom > line('$')
     return []
   endif
-  if !empty(delimiter) && TooLarge(top, bottom)
+  if bounded && TooLarge(top, bottom)
     return []
   endif
   if first != 0 || live
@@ -275,26 +279,105 @@ def Bounds(first: number, last: number, live: bool, current: number,
   return [top, bottom]
 enddef
 
+# Read the same one-based field on every line. A literal separator preserves
+# empty cells. The default collapses whitespace and ignores indentation.
+def FieldKeys(rows: list<string>, option: string, row: number, col: number): list<string>
+  var args = split(option, '\m\s\+')
+  var column = 0
+  if empty(args)
+    if row < 0 || row >= len(rows) || match(rows[row], '\S', col) != col
+      echo '[SimpleEdit] Place the cursor on a field or specify its number'
+      return []
+    endif
+    # col is a byte offset. Include the entire word, even on its first byte.
+    var prefix = strpart(rows[row], 0, matchend(rows[row], '\m\S\+', col))
+    column = len(split(prefix, '\m\s\+'))
+  elseif len(args) > 2 || args[0] !~# '^[1-9]\d*$'
+    echo '[SimpleEdit] Use a positive field number and an optional delimiter'
+    return []
+  else
+    column = str2nr(args[0])
+  endif
+  var delimiter = get(args, 1, '')
+  if strlen(delimiter) > 128 || delimiter =~# '\m[[:cntrl:]]'
+    echo '[SimpleEdit] Use a literal delimiter up to 128 bytes or <Tab>'
+    return []
+  endif
+  if delimiter ==# '<Tab>'
+    delimiter = "\t"
+  endif
+  if column > MAX_BYTES + 1
+    echo '[SimpleEdit] Field number exceeds the input size'
+    return []
+  endif
+  var keys: list<string> = []
+  for text in rows
+    # Locate the requested field without allocating a list of every cell
+    # on long lines. A literal separator advances by its full byte length.
+    if empty(delimiter)
+      var word = matchstr(text, '\m\%(^\|\s\)\zs\S\+', 0, column)
+      if !empty(word)
+        add(keys, word)
+        continue
+      endif
+    elseif column > 32
+      # stridx() checks the full string length on every call. Split once
+      # for distant literal fields to avoid quadratic scans on dense rows.
+      var fields = split(text, '\C\V' .. escape(delimiter, '\'), true)
+      if len(fields) >= column
+        add(keys, fields[column - 1])
+        continue
+      endif
+    else
+      var start = 0
+      var field = 1
+      while field < column
+        var at = stridx(text, delimiter, start)
+        if at < 0
+          break
+        endif
+        start = at + strlen(delimiter)
+        field += 1
+      endwhile
+      if field == column
+        var stop = stridx(text, delimiter, start)
+        add(keys, stop < 0 ? strpart(text, start) : strpart(text, start, stop - start))
+        continue
+      endif
+    endif
+    echo $'[SimpleEdit] Missing field {column} on one or more lines'
+    return []
+  endfor
+  return keys
+enddef
+
 export def Order(operation: string, first: number = 0, last: number = 0,
     option: string = ''): bool
-  if !&l:modifiable || &l:readonly || index(['sort', 'desc', 'unique'], operation) < 0
+  var by_field = operation ==# 'field' || operation ==# 'field-desc'
+  if !&l:modifiable || &l:readonly || (by_field ? &undolevels < 0
+      : index(['sort', 'desc', 'unique'], operation) < 0)
     return false
   endif
-  if option !=# '' && option !=# 'i'
+  if !by_field && option !=# '' && option !=# 'i'
     echo '[SimpleEdit] Use i to ignore case or omit the argument'
     return false
   endif
   var origin = [win_getid(), bufnr(), b:changedtick]
   var view = winsaveview()
   var live = first == 0 && index(['v', 'V', "\<C-v>"], mode()) >= 0
-  var bounds = Bounds(first, last, live, view.lnum)
+  var bounds = Bounds(first, last, live, view.lnum, '', by_field)
   if empty(bounds)
     return false
   endif
   var [top, bottom] = bounds
   var backwards = live && line('v') > view.lnum
   var before = getline(top, bottom)
-  var [after, target] = Plan(before, operation, option ==# 'i', view.lnum - top)
+  var keys = by_field ? FieldKeys(before, option, view.lnum - top, view.col) : []
+  if by_field && empty(keys)
+    return false
+  endif
+  var action = operation ==# 'field-desc' ? 'desc' : operation
+  var [after, target, indices] = Plan(before, action, option ==# 'i', view.lnum - top, keys)
   if after ==# before
     return false
   endif
@@ -302,8 +385,13 @@ export def Order(operation: string, first: number = 0, last: number = 0,
     execute "normal! \<Esc>"
   endif
   if origin !=# [win_getid(), bufnr(), b:changedtick] || !&l:modifiable || &l:readonly
+      || (by_field && &undolevels < 0)
     return false
   endif
+  # Local named marks participate in Vim undo. Keep them with the same
+  # record across the permutation, including ties. Global marks do not
+  # participate in undo, so leave those anchored at their prior positions.
+  var marks = by_field ? getmarklist(bufnr()) : []
   var end = top + len(after) - 1
   # Leave matching edges untouched so marks and text properties on
   # those rows survive. A pure deletion needs no preceding rewrite.
@@ -324,6 +412,13 @@ export def Order(operation: string, first: number = 0, last: number = 0,
     endif
     deletebufline(bufnr(), top + stop, top + stop + bottom - end - 1)
   endif
+  for mark in marks
+    var pos = mark.pos
+    if mark.mark =~# "^'[a-z]$" && pos[1] >= top && pos[1] <= bottom
+      pos[1] = top + index(indices, pos[1] - top)
+      setpos(mark.mark, pos)
+    endif
+  endfor
   # Follow the original occurrence, or the first surviving copy. A live
   # selection still covers the entire result, with its active end intact.
   view.lnum = top + target
@@ -371,7 +466,7 @@ export def Align(first: number = 0, last: number = 0, argument: string = ''): bo
   if padding == 0
     return false
   endif
-  if target > 4096 || padding > ALIGN_BYTES
+  if target > 4096 || padding > MAX_BYTES
     echo '[SimpleEdit] Alignment exceeds 4096 columns or 1 MiB of padding'
     return false
   endif

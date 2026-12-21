@@ -30,6 +30,12 @@ command! -range -nargs=? SimpleEditAlign simpleedit#lines#Align(<range> == 0 ? 0
 nnoremap <silent> <Plug>(simpleedit-align) <ScriptCmd>simpleedit#lines#Align()<CR>
 xnoremap <silent> <Plug>(simpleedit-align) <ScriptCmd>simpleedit#lines#Align()<CR>
 
+command! -range -bang -nargs=* SimpleEditSortField simpleedit#lines#Order('<bang>' ==# '!' ? 'field-desc' : 'field', <range> == 0 ? 0 : <line1>, <line2>, <q-args>)
+nnoremap <silent> <Plug>(simpleedit-sort-field) <ScriptCmd>simpleedit#lines#Order('field')<CR>
+nnoremap <silent> <Plug>(simpleedit-sort-field-desc) <ScriptCmd>simpleedit#lines#Order('field-desc')<CR>
+xnoremap <silent> <Plug>(simpleedit-sort-field) <ScriptCmd>simpleedit#lines#Order('field')<CR>
+xnoremap <silent> <Plug>(simpleedit-sort-field-desc) <ScriptCmd>simpleedit#lines#Order('field-desc')<CR>
+
 command! -range -bang -nargs=? SimpleEditSort simpleedit#lines#Order('<bang>' ==# '!' ? 'desc' : 'sort', <range> == 0 ? 0 : <line1>, <line2>, <q-args>)
 command! -range -nargs=? SimpleEditUnique simpleedit#lines#Order('unique', <range> == 0 ? 0 : <line1>, <line2>, <q-args>)
 nnoremap <silent> <Plug>(simpleedit-sort) <ScriptCmd>simpleedit#lines#Order('sort')<CR>

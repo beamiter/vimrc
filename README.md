@@ -117,6 +117,51 @@ Each change takes one undo step and leaves registers alone. In Normal mode
 the cursor follows its line, or the first surviving copy of a duplicate.
 A read-only or unmodifiable buffer is left alone.
 
+## Sort records by a field
+
+Put the cursor on a whitespace-separated field and run
+`:SimpleEditSortField`. For example, put the cursor on `item10` in
+the following records to sort by the second field.
+
+```text
+alice   item10  ready
+béa     item2   active
+小明    item02  ready
+```
+
+The order becomes béa, 小明, alice. The tied keys `item2` and `item02`
+also retain their order when sorting downwards with `:SimpleEditSortField!`.
+The cursor and local letter marks follow their records. A single `u` restores
+the prior order.
+
+Give a one-based field number to sort without moving the cursor. The
+following commands sort the current block by its second word, sort lines
+2 through 20 by their third comma-separated field in descending order,
+and sort all lines by the second tab-separated field, respectively.
+
+```vim
+:SimpleEditSortField 2
+:2,20SimpleEditSortField! 3 ,
+:%SimpleEditSortField 2 <Tab>
+```
+
+By default, runs of spaces and tabs form one separator and indentation
+is ignored. A literal separator such as `,`, `::` or `<Tab>` keeps empty
+fields and surrounding spaces. Quoted text has no special treatment.
+A missing field on any row cancels the entire sort. The same range and
+fold rules as `:SimpleEditSort` apply. Use editable text with undo enabled
+and select at most 10,000 lines and 1 MiB.
+
+Optional mappings for Normal and Visual mode use the field at the active
+cursor. The Visual selection keeps its direction and covers whole rows.
+
+```vim
+nmap <leader>cF <Plug>(simpleedit-sort-field)
+nmap <leader>cG <Plug>(simpleedit-sort-field-desc)
+xmap <leader>cF <Plug>(simpleedit-sort-field)
+xmap <leader>cG <Plug>(simpleedit-sort-field-desc)
+```
+
 ## Align assignments, fields and comments
 
 Run `:SimpleEditAlign` on a group of assignments. Vim measures the prefix in

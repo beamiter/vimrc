@@ -101,6 +101,31 @@ Optional mappings for Normal and Visual mode:
         <Plug>(simpleedit-sort-desc)                    Descending
         <Plug>(simpleedit-unique)                       Keep first
 
+                                                   *:SimpleEditSortField*
+:[range]SimpleEditSortField[!] [number] [delimiter]
+        Sort whole records by the specified one-based field, or by the
+        field under the cursor. The default separates fields with runs
+        of spaces and tabs, skipping leading whitespace. The cursor must
+        be inside a field in the range when no number is given.
+
+        With a number, optionally give a case-sensitive literal delimiter
+        up to 128 bytes without whitespace or control characters. Use
+        <Tab> for a literal tab. Keep empty fields and surrounding spaces
+        when a delimiter is given. No special handling of quotes or escapes.
+        A missing field in any row cancels the sort. Examples >
+            :SimpleEditSortField
+            :2,20SimpleEditSortField! 3 ,
+            :%SimpleEditSortField 2 <Tab>
+<
+        The natural order, range and fold rules of |:SimpleEditSort| apply.
+        Add ! for descending order. Ties keep their original order in
+        both directions. Local letter marks follow the matching record.
+        Undo must be enabled. Maximum input is 10000 lines and 1 MiB.
+
+        Normal and Visual mappings use the field at the active cursor.
+        <Plug>(simpleedit-sort-field)                    Ascending
+        <Plug>(simpleedit-sort-field-desc)               Descending
+
                                                        *:SimpleEditAlign*
 :[range]SimpleEditAlign [delimiter]              *<Plug>(simpleedit-align)*
         Align the first literal delimiter on each line to the rightmost
