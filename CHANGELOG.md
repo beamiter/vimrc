@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 新增 `:SimpleFinderRelated [query]` 与 `<Plug>(simplefinder-related)`。在本地项目的实现、测试与头文件间跳转，支持未保存的新文件和多选导出。
+
 - 新增 `:SimpleFinderChanges [query]`，可预览本地项目中已加载文件的最近编辑位置，按路径或行内文本筛选，跳转或批量导出。跳转和导出前重新核对缓冲区与路径。
 - 修复 `:SimpleFinderHealth` 在守护进程退出早于版本输出到达时偶发误报探测失败的问题。
 - Quickfix 与位置列表筛选中，Ctrl-A 切换当前筛选结果的全选，Ctrl-D 排除当前条目，Ctrl-R 撤回排除。筛选过程保留原列表及历史。

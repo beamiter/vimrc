@@ -80,6 +80,7 @@ command! -nargs=? SimpleFinderGitFiles simplefinder#GitFiles(<q-args>)
 command! -nargs=? SimpleFinderSymbols simplefinder#Symbols(<q-args>)
 command! SimpleFinderMarks          simplefinder#Marks()
 command! SimpleFinderJumps          simplefinder#Jumps()
+command! -nargs=* SimpleFinderRelated simplefinder#Related(<q-args>)
 command! -nargs=* SimpleFinderChanges simplefinder#Changes(<q-args>)
 command! -nargs=* SimpleFinderQuickfix simplefinder#QuickfixList(false, <q-args>)
 command! -nargs=* SimpleFinderLoclist simplefinder#QuickfixList(true, <q-args>)
@@ -107,6 +108,7 @@ nnoremap <silent> <Plug>(simplefinder-help)       <Cmd>SimpleFinderHelp<CR>
 nnoremap <silent> <Plug>(simplefinder-symbols)    <Cmd>SimpleFinderSymbols<CR>
 nnoremap <silent> <Plug>(simplefinder-marks)      <Cmd>SimpleFinderMarks<CR>
 nnoremap <silent> <Plug>(simplefinder-jumps)      <Cmd>SimpleFinderJumps<CR>
+nnoremap <silent> <Plug>(simplefinder-related)    <Cmd>SimpleFinderRelated<CR>
 nnoremap <silent> <Plug>(simplefinder-changes)    <Cmd>SimpleFinderChanges<CR>
 nnoremap <silent> <Plug>(simplefinder-quickfix)   <Cmd>SimpleFinderQuickfix<CR>
 nnoremap <silent> <Plug>(simplefinder-loclist)    <Cmd>SimpleFinderLoclist<CR>

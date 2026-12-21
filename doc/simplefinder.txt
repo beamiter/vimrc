@@ -188,6 +188,26 @@ daemon with ./install.sh to enable this ranking.
                                                           *:SimpleFinderJumps*
 :SimpleFinderJumps           Fuzzy-find the jump list, most recent first.
 
+                                                        *:SimpleFinderRelated*
+:SimpleFinderRelated [query]
+        Find a source file's matching tests, implementation, header or
+        same-stem companion. Accepts e.g. foo.py and test_foo.py, foo_test.go,
+        foo.spec.ts, FooTest.java and tests/ subdirectories. Same-extension
+        source/test pairs rank first, followed by C/C++ header pairs, other
+        source/test pairs and companions. Ties favor the same directory.
+
+        Only local project files participate. Includes listed, loaded files
+        even before the first write. Also runs rg --files in the background
+        or, without rg, git ls-files for tracked and non-ignored new files.
+        Without either executable only loaded files are available. Skips
+        symlinks and control-character paths. Limit 256 rows, 4 MiB output
+        and five seconds. The panel title indicates incomplete searches.
+
+        Filter by path, press <CR> to open or CTRL-V to split, <Tab> to mark,
+        CTRL-Q or CTRL-L to export. |:SimpleFinderResume| refreshes the list
+        from the original source file. Map <Plug>(simplefinder-related) or
+        call simplefinder#Related(query) for programmatic use.
+
                                                         *:SimpleFinderChanges*
 :SimpleFinderChanges [query]
         From a local project file, search edit positions by path or current

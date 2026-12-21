@@ -304,6 +304,7 @@ def OnDaemonEvent(ev: dict<any>)
 enddef
 
 export def Stop()
+  CancelRelated()
   s_pending_key = ''
   CancelTreeRefresh()
   SetupCore()
@@ -1410,6 +1411,7 @@ enddef
 # =============================================================
 
 def PanelOpen(mode: string, initial_query: string = '', keep_options: bool = false)
+  CancelRelated()
   CancelActiveSearch()
   s_deferred = false
   s_notice = ''
@@ -1528,6 +1530,7 @@ def EnsurePanel()
 enddef
 
 def PanelClose()
+  CancelRelated()
   s_pending_key = ''
   CancelTreeRefresh()
   RecordHistory()
@@ -2393,8 +2396,8 @@ def PreviewUpdate()
     return
   endif
   var item = Located(s_items[s_cursor_idx])
-  if s_mode ==# 'list' && has_key(get(s_list_hooks, '_result_source', {}), 'change_root')
-      && !ValidChange(item)
+  if s_mode ==# 'list' && has_key(get(s_list_hooks, '_result_source', {}), 'local_root')
+      && !s_list_hooks.Validate(item)
     PreviewClose()
     return
   endif
@@ -4265,8 +4268,8 @@ def CurrentResultSource(): bool
     return true
   endif
   var source = s_list_hooks._result_source
-  if has_key(source, 'change_root')
-    if CurrentChangeSource(source)
+  if has_key(source, 'local_root')
+    if CurrentLocalSource(source)
       return true
     endif
     s_notice = 'Project or source changed. Reopen the picker to refresh.'
@@ -4733,9 +4736,13 @@ export def Resume()
   endif
   if mode ==# 'list'
     var source = get(s_list_hooks, '_result_source', {})
-    if has_key(source, 'change_root')
+    if has_key(source, 'local_root')
       # Never resurrect a different project's locations or old source text.
-      Changes(query, source.change_root)
+      if get(source, 'related', false)
+        Related(query, source)
+      else
+        Changes(query, source.local_root)
+      endif
       return
     endif
     # A picker's rows were collected once by whoever called Pick(); resuming
@@ -5600,14 +5607,14 @@ enddef
 
 # ─────────────────── Recent edit positions ───────────────────
 
-def LocalChanges(): bool
+def LocalProject(): bool
   return empty(get(g:, 'simpleremote_workspace', {}))
     && empty(get(g:, 'vimrc_remote_workspace', {}))
     && get(g:, 'simpleremote_status', '') !~# '^connecting '
     && !RemoteSwitchInProgress()
 enddef
 
-def ChangePath(buf: number): string
+def LocalPath(buf: number): string
   var name = bufname(buf)
   if empty(name) || name =~# '^\a[[:alnum:]+.-]*://' || !bufloaded(buf) || !buflisted(buf)
       || getbufvar(buf, '&buftype') !=# '' || getbufvar(buf, '&binary')
@@ -5622,19 +5629,19 @@ def ChangePath(buf: number): string
   return resolve(fnamemodify(name, ':p'))
 enddef
 
-def CurrentChangeSource(source: dict<any>): bool
-  return LocalChanges() && win_id2win(source.owner) > 0 && winbufnr(source.owner) == source.buf
+def CurrentLocalSource(source: dict<any>): bool
+  return LocalProject() && win_id2win(source.owner) > 0 && winbufnr(source.owner) == source.buf
     && getcwd(source.owner) ==# source.cwd && ConfigString('root', '') ==# source.pinned
-    && ChangePath(source.buf) ==# source.origin
+    && LocalPath(source.buf) ==# source.origin
 enddef
 
 def ValidChange(item: dict<any>): bool
-  return LocalChanges() && getbufvar(item.bufnr, 'changedtick', -1) == item.changedtick
-    && ChangePath(item.bufnr) ==# item.path
+  return LocalProject() && getbufvar(item.bufnr, 'changedtick', -1) == item.changedtick
+    && LocalPath(item.bufnr) ==# item.path
 enddef
 
 def OpenChange(source: dict<any>, item: dict<any>, mode: string)
-  if win_getid() != source.owner || !CurrentChangeSource(source) || !ValidChange(item)
+  if win_getid() != source.owner || !CurrentLocalSource(source) || !ValidChange(item)
     echo '[SimpleFinder] Edit position expired. Reopen the picker.'
     return
   endif
@@ -5656,7 +5663,7 @@ enddef
 # Vim exposes locations in file-local edit order only. Group buffers by
 # their last observed change, falling back to visit order for older entries.
 export def Changes(query: string = '', previous_root: string = '')
-  var origin = LocalChanges() ? ChangePath(bufnr()) : ''
+  var origin = LocalProject() ? LocalPath(bufnr()) : ''
   if empty(origin)
     echo '[SimpleFinder] Edit positions require a local project file'
     return
@@ -5666,7 +5673,7 @@ export def Changes(query: string = '', previous_root: string = '')
     echo '[SimpleFinder] Project changed. Open :SimpleFinderChanges in a project file.'
     return
   endif
-  var source = {owner: win_getid(), buf: bufnr(), origin: origin, change_root: root,
+  var source = {owner: win_getid(), buf: bufnr(), origin: origin, local_root: root,
     pinned: ConfigString('root', ''), cwd: getcwd(), context: {simplefinder: 'changes', root: root}}
   var buffers = getbufinfo({bufloaded: 1, buflisted: 1})
   for info in buffers
@@ -5681,7 +5688,7 @@ export def Changes(query: string = '', previous_root: string = '')
     if empty(changes)
       continue
     endif
-    var path = ChangePath(buf)
+    var path = LocalPath(buf)
     if empty(path) || stridx(path, root) != 0
       continue
     endif
@@ -5720,6 +5727,233 @@ export def Changes(query: string = '', previous_root: string = '')
   Pick({title: len(rows) == limit ? 'Edits (first 1000)' : 'Edits', items: rows, query: query,
     _result_source: source, Validate: ValidChange, Accept: function(OpenChange, [source]),
     hint: 'Tab mark · ^A all · ^D omit · ^R restore · ^Q quickfix · ^L locations'})
+enddef
+
+# ─────────────────── Related project files ───────────────────
+
+# Strip a single conventional test affix, never the "test" in "contest".
+def Family(path: string): dict<any>
+  var stem = fnamemodify(path, ':t:r')
+  var name = substitute(stem, '\m\c^\%(test\|spec\)[_.-]\|[_.-]\%(tests\=\|spec\)$', '', '')
+  if name ==# stem
+    name = substitute(stem, '\m\C^Test\ze[A-Z]\|\%(.\)\@<=\%(Tests\=\|Spec\)$', '', '')
+  endif
+  return {stem: tolower(empty(name) ? stem : name), ext: tolower(fnamemodify(path, ':e')),
+    test: name !=# stem || path =~? '\m\%(^\|/\)\%(tests\=\|spec\|__tests__\)/'}
+enddef
+
+def RelatedRank(base: dict<any>, target: dict<any>, same_dir: bool): number
+  const headers = ['h', 'hh', 'hpp', 'hxx']
+  const impl = ['c', 'cc', 'cpp', 'cxx', 'm', 'mm']
+  var pair = (index(headers, base.ext) >= 0 && index(impl, target.ext) >= 0)
+    || (index(headers, target.ext) >= 0 && index(impl, base.ext) >= 0)
+  var rank = base.test != target.test ? (base.ext ==# target.ext ? 0 : 2)
+    : pair ? 1 : 3
+  return rank * 2 + (same_dir ? 0 : 1)
+enddef
+
+def ValidRelated(item: dict<any>): bool
+  if !LocalProject()
+    return false
+  endif
+  if item.bufnr > 0
+    return ValidChange(item)
+  endif
+  return getftype(item.path) ==# 'file' && resolve(item.path) ==# item.path
+    && getfsize(item.path) == item.size && getftime(item.path) == item.mtime
+    && !bufloaded(item.path) && filereadable(item.path)
+enddef
+
+def OpenRelated(source: dict<any>, item: dict<any>, mode: string)
+  if win_getid() != source.owner || !CurrentLocalSource(source) || !ValidRelated(item)
+    echo '[SimpleFinder] Related file expired. Reopen the picker.'
+    return
+  endif
+  if mode !=# 'edit'
+    execute mode
+  elseif index(['', 'hide'], &bufhidden) < 0
+    split
+  endif
+  if item.bufnr > 0
+    execute 'hide buffer ' .. item.bufnr
+  else
+    execute 'hide edit ' .. fnameescape(item.path)
+  endif
+enddef
+
+def AddRelated(scan: dict<any>, path: string, buf: number)
+  var source = scan.source
+  var root = source.local_root
+  if stridx(path, root) != 0 || has_key(scan.seen, path) || path =~# '[[:cntrl:]]'
+      || stridx(tolower(fnamemodify(path, ':t')), scan.base.stem) < 0
+    return
+  endif
+  var rel = strpart(path, strlen(root))
+  var other = Family(rel)
+  if other.stem !=# scan.base.stem || resolve(path) !=# path
+    return
+  endif
+  scan.seen[path] = true
+  var item: dict<any> = {path: path, bufnr: buf, lnum: 1, col: 1, text: rel,
+    display: rel, rank: RelatedRank(scan.base, other, fnamemodify(path, ':h') ==# scan.dir)}
+  if buf > 0
+    if LocalPath(buf) !=# path
+      return
+    endif
+    item.changedtick = getbufvar(buf, 'changedtick')
+  else
+    item.size = getfsize(path)
+    item.mtime = getftime(path)
+    if !ValidRelated(item)
+      return
+    endif
+  endif
+  add(scan.rows, item)
+enddef
+
+# Only one local enumeration may own the panel. Cancel before signalling the
+# child, since checking its status can deliver an exit callback synchronously.
+var s_related: dict<any> = {}
+
+def CancelRelated()
+  if empty(s_related)
+    return
+  endif
+  var scan = s_related
+  s_related = {}
+  s_loading = false
+  if scan.timer >= 0
+    timer_stop(scan.timer)
+  endif
+  if type(scan.job) == v:t_job && job_status(scan.job) ==# 'run'
+    job_stop(scan.job, 'kill')
+  endif
+enddef
+
+def FinishRelated(scan: dict<any>, reason: string = '')
+  if scan isnot s_related || (empty(reason) && (!scan.closed || !has_key(scan, 'code')))
+    return
+  endif
+  CancelRelated()
+  if s_mode !=# 'list' || winbufnr(s_panel_winid) != s_panel_bufnr
+      || get(s_list_hooks, '_result_source', {}) isnot scan.source
+    return
+  endif
+  if !CurrentLocalSource(scan.source)
+    s_pending_key = ''
+    s_error = 'Project or source changed. Reopen the picker.'
+    PanelRender()
+    return
+  endif
+  if reason !=# '' || scan.code != 0
+    s_list_title = 'Related (' .. (empty(reason) ? 'scan failed' : reason) .. ')'
+    s_pending_key = ''
+  endif
+  sort(scan.rows, (a, b) => a.rank != b.rank ? a.rank - b.rank
+    : a.path ==# b.path ? 0 : a.path <# b.path ? -1 : 1)
+  for [i, item] in items(scan.rows)
+    item._simplefinder_mark_id = 'list/' .. i
+  endfor
+  s_list_all = scan.rows
+  FilterList()
+  RunPendingKey()
+enddef
+
+# Join the incomplete tail across arbitrary UTF-8 chunk boundaries. Reject a
+# whole block in one literal check before allocating thousands of path rows.
+def CollectRelated(scan: dict<any>, chunk: string)
+  if scan isnot s_related
+    return
+  endif
+  scan.bytes += strlen(chunk)
+  if scan.bytes > 4 * 1024 * 1024
+    FinishRelated(scan, 'limited')
+    return
+  endif
+  var data = scan.tail .. chunk
+  var end = strridx(data, "\n") + 1
+  scan.tail = strpart(data, end)
+  if strlen(scan.tail) > 16384
+    FinishRelated(scan, 'invalid path')
+    return
+  endif
+  var block = strpart(data, 0, end)
+  if stridx(tolower(block), scan.base.stem) < 0
+    return
+  endif
+  for line in split(block, "\n")
+    if stridx(tolower(line), scan.base.stem) < 0
+      continue
+    endif
+    # rg with the explicit "." root prints ./relative paths. Git quotes
+    # unusual names. Never interpret a line as a command, glob or absolute path.
+    if scan.rg && stridx(line, './') != 0
+      continue
+    endif
+    var rel = scan.rg ? strpart(line, 2) : line
+    if !empty(rel) && rel[0] !=# '"' && rel[0] !=# '/' && index(split(rel, '/'), '..') < 0
+      AddRelated(scan, scan.source.local_root .. rel, 0)
+      if len(scan.rows) >= 256
+        FinishRelated(scan, 'limited')
+        return
+      endif
+    endif
+  endfor
+enddef
+
+export def Related(query: string = '', previous: dict<any> = {})
+  var origin = LocalProject() ? LocalPath(bufnr()) : ''
+  if empty(origin)
+    echo '[SimpleFinder] Related files require a local project file'
+    return
+  endif
+  var root = fnamemodify(resolve(FindProjectRoot()), ':p')
+  if root ==# '/' || stridx(origin, root) != 0
+      || (!empty(previous) && (origin !=# previous.origin || root !=# previous.local_root))
+    echo '[SimpleFinder] Project or file changed. Reopen :SimpleFinderRelated.'
+    return
+  endif
+  var source = {owner: win_getid(), buf: bufnr(), origin: origin, local_root: root, related: true,
+    pinned: ConfigString('root', ''), cwd: getcwd(), context: {simplefinder: 'related', root: root, origin: origin}}
+  var scan: dict<any> = {source: source, dir: fnamemodify(origin, ':h'),
+    base: Family(strpart(origin, strlen(root))), rows: [], seen: {}, bytes: 0,
+    timer: -1, job: v:null, closed: false, tail: '', rg: executable('rg')}
+  scan.seen[origin] = true
+  for info in getbufinfo({bufloaded: 1})
+    if !empty(info.name)
+      AddRelated(scan, info.name, info.bufnr)
+    endif
+    if len(scan.rows) >= 256
+      break
+    endif
+  endfor
+  Pick({title: 'Related', items: [], query: query, _result_source: source,
+    Validate: ValidRelated, Accept: function(OpenRelated, [source]),
+    hint: 'Tab mark · ^A all · ^D omit · ^R restore · ^Q quickfix · ^L locations'})
+  s_related = scan
+  s_loading = true
+  PanelRender()
+  var argv = scan.rg ? ['rg', '--no-config', '--files', '--sort', 'path', '--', '.']
+    : executable('git') ? ['git', '-c', 'core.quotepath=false', 'ls-files', '--cached', '--others', '--exclude-standard'] : []
+  if len(scan.rows) >= 256 || empty(argv)
+    FinishRelated(scan, empty(argv) ? 'loaded only' : 'limited')
+    return
+  endif
+  scan.job = job_start(argv, {cwd: root, in_io: 'null', err_io: 'null', out_mode: 'raw',
+    out_cb: (_, chunk) => CollectRelated(scan, chunk),
+    close_cb: (_) => {
+      scan.closed = true
+      FinishRelated(scan)
+    },
+    exit_cb: (_, code) => {
+      scan.code = code
+      FinishRelated(scan)
+    }})
+  if job_status(scan.job) ==# 'fail'
+    FinishRelated(scan, 'loaded only')
+  elseif scan is s_related
+    scan.timer = timer_start(5000, (_) => FinishRelated(scan, 'timeout'))
+  endif
 enddef
 
 # Capture byte ranges while the original regex options and source window
@@ -6282,9 +6516,9 @@ export def OnRemoteWorkspace()
     payload = {}
   endif
   var event = get(payload, 'event', '')
-  # Project-local edit history must disappear as soon as a remote session starts.
-  if s_mode ==# 'list' && has_key(get(s_list_hooks, '_result_source', {}), 'change_root')
-      && (event ==# 'SimpleRemoteConnecting' || event ==# 'SimpleRemoteConnected' || !LocalChanges())
+  # Local project results must disappear as soon as a remote session starts.
+  if s_mode ==# 'list' && has_key(get(s_list_hooks, '_result_source', {}), 'local_root')
+      && (event ==# 'SimpleRemoteConnecting' || event ==# 'SimpleRemoteConnected' || !LocalProject())
     if s_panel_winid > 0
       var focused = win_getid()
       if win_id2win(s_panel_winid) > 0 && winbufnr(s_panel_winid) != s_panel_bufnr

@@ -62,6 +62,7 @@ Plug 'your-name/simplefinder', { 'do': './install.sh' }
 | `:SimpleFinderResume` | 恢复上次搜索（模式、查询、选项） |
 | `:SimpleFinderMarks` | 模糊搜索标记(当前 buffer 的 a-z,以及 A-Z / 0-9) |
 | `:SimpleFinderJumps` | 模糊搜索跳转表 |
+| `:SimpleFinderRelated [query]` | 从当前文件查找配套测试、实现、头文件及同名配套文件 |
 | `:SimpleFinderChanges [query]` | 查找当前项目内已加载文件的最近编辑位置，可按路径或行内文本筛选 |
 | `:SimpleFinderQuickfix [query]` / `:SimpleFinderLoclist [query]` | 可按路径、内容、级别（如 `warning`）、编号和模块筛选。Ctrl-Q 导出 quickfix，Ctrl-L 导出源窗口位置列表。保留诊断字段和列表上下文，源列表变化后需重新打开 |
 | `:SimpleFinderRoot [dir]` | 查看或设置固定搜索根目录 |
@@ -128,6 +129,22 @@ xmap <leader>fg <Plug>(simplefinder-grep-visual)
 | `<C-g>` | 切换是否遵循忽略文件 |
 | `<C-d>` | 缓冲区模式中关闭选中 buffer，结果列表筛选中排除当前条目 |
 | `<Esc>` | 关闭面板 |
+
+### 在实现和测试之间切换
+
+从 `src/订单.py` 执行 `:SimpleFinderRelated`，可以找到 `tests/test_订单.py`。
+在测试文件再次执行，能按同一规则找到实现。面板按文件名匹配，不扫描正文。
+支持 `foo_test.go`、`foo.spec.ts`、`FooTest.java` 等命名，也识别测试目录。
+同名文件先列出同扩展名的测试或实现，再列出 C/C++ 头文件与实现、
+其他扩展名的测试或实现，最后是其余配套文件。同组中优先显示同目录的文件。
+使用 `:SimpleFinderRelated spec` 预填路径筛选，回车跳转，Ctrl-V 分屏，
+Tab 标记，Ctrl-Q / Ctrl-L 导出到 quickfix / 当前窗口的位置列表。
+
+列表包含已加载的项目文件和未保存的新缓冲区。磁盘文件通过 `rg --files`
+异步枚举，沿用默认忽略规则。未安装 rg 时尝试 Git 已跟踪及未忽略的新文件。
+两者均不可用时只列出已加载的文件。仅限本地项目，排除远程投影、符号链接和
+控制字符路径。最多收集 256 条，磁盘枚举限制 4 MiB 输出和 5 秒。达到上限时
+标题标注截断。目标已变动时，回到原文件执行 `:SimpleFinderResume` 重新枚举。
 
 ### 回到最近编辑的位置
 
