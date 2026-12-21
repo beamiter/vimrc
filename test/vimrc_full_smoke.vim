@@ -96,11 +96,17 @@ assert_equal('<Cmd>VimrcActions +<CR>', maparg('<Space>vF', 'n'))
 assert_equal('<Cmd>VimrcTaskFind<CR>', maparg('<Space>tO', 'n'))
 assert_equal('<Cmd>VimrcActions @multi SimpleMultiTransform<CR>', maparg('<Space>xT', 'n'))
 assert_equal('<Cmd>VimrcTodos<CR>', maparg('<Space>sT', 'n'))
-for [key, name] in items({cE: 'align', cA: 'sort', cD: 'sort-desc', cZ: 'unique'})
+for [key, name] in items({cF: 'sort-field', cG: 'sort-field-desc', cE: 'align', cA: 'sort', cD: 'sort-desc', cZ: 'unique'})
   assert_equal('<Plug>(simpleedit-' .. name .. ')', maparg('<Space>' .. key, 'x'))
 endfor
 for [key, name] in items({
     'fA': 'finder_related',
+    'fW': 'finder_windows',
+    'gV': 'git_pick_diff',
+    'x+': 'multi_increment',
+    'x-': 'multi_decrement',
+    'cF': 'edit_sort_field',
+    'cG': 'edit_sort_field_desc',
     'gK': 'git_pick_log',
     'gJ': 'git_pick_file_log',
     'qg': 'tree_filter_git',

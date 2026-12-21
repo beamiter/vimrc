@@ -42,6 +42,7 @@ if empty(maparg(g:mapleader .. 'vA', 'n'))
   nnoremap <silent> <leader>vA <Cmd>VimrcActions<CR>
 endif
 const LOCAL_KEYS = [
+  ['wz', 'VimrcZoom', 'toggle-window-zoom'],
   ['fM', 'VimrcCompareSelect', 'select-for-compare'],
   ['fV', 'VimrcCompare', 'compare-with-selection'],
   ['fX', 'VimrcCompareClear', 'clear-comparison'],
@@ -93,11 +94,39 @@ const LOCAL_KEYS = [
   ['sp', 'VimrcReplacePreview', 'return-to-replace-preview'],
   ['su', 'VimrcReplaceUndo', 'undo-project-replace'],
 ]
-for [key, cmd, _] in LOCAL_KEYS
-  if empty(maparg(g:mapleader .. key, 'n'))
-    execute 'nnoremap <silent> <leader>' .. key .. ' <Cmd>' .. cmd .. '<CR>'
-  endif
-endfor
+# Compile the registry loops once, including the per-action binding checks.
+def InstallLocalKeys()
+  for [key, cmd, _] in LOCAL_KEYS
+    if empty(maparg(g:mapleader .. key, 'n'))
+      execute 'nnoremap <silent> <leader>' .. key .. ' <Cmd>' .. cmd .. '<CR>'
+    endif
+  endfor
+enddef
+
+def InstallActionLabels(actions: list<list<string>>)
+  for [key, cmd, label] in LOCAL_KEYS
+    var rhs = '<Cmd>' .. cmd .. '<CR>'
+    if maparg(g:mapleader .. key, 'n') ==# rhs
+      g:simplewhichkey_map[key[0]][key[1]] = label
+      add(labels, [key, rhs, label])
+    endif
+  endfor
+
+  # 只描述本配置拥有的键位。与动作面板共用可用性检查，兼容插件延迟加载。
+  for [keys, action, label] in actions
+    var rhs = '<Cmd>VimrcAction ' .. action .. '<CR>'
+    var existing = maparg(g:mapleader .. keys, 'n')
+    if empty(existing)
+      execute 'nnoremap <silent> <leader>' .. keys .. ' ' .. rhs
+    endif
+    if empty(existing) || existing ==# rhs
+      g:simplewhichkey_map[keys[0]][keys[1]] = label
+      add(labels, [keys, rhs, label])
+    endif
+  endfor
+enddef
+
+InstallLocalKeys()
 if empty(maparg(g:mapleader .. 'fM', 'x'))
   xnoremap <silent> <leader>fM <Cmd>call g:VimrcCompareVisual(v:true)<CR>
 endif
@@ -631,16 +660,14 @@ if get(C, 'plugins_ready', false)
   if maparg(g:mapleader .. 'vA', 'n') ==# '<Cmd>VimrcActions<CR>'
     g:simplewhichkey_map.v.A = 'search-actions'
   endif
-  for [key, cmd, label] in LOCAL_KEYS
-    if maparg(g:mapleader .. key, 'n') ==# '<Cmd>' .. cmd .. '<CR>'
-      g:simplewhichkey_map[key[0]][key[1]] = label
-      add(labels, [key, '<Cmd>' .. cmd .. '<CR>', label])
-    endif
-  endfor
-
-  # 只描述本配置拥有的键位。与动作面板共用可用性检查，兼容插件延迟加载。
-  for [keys, action, label] in [
+  InstallActionLabels([
     ['fA', 'simple_finder_related', 'related-files'],
+    ['fW', 'simple_finder_windows', 'find-windows'],
+    ['gV', 'simple_git_pick_diff', 'compare-branch-or-tag'],
+    ['x+', 'simple_multi_increment', 'increment-selections'],
+    ['x-', 'simple_multi_decrement', 'decrement-selections'],
+    ['cF', 'simple_edit_sort_field', 'sort-by-field'],
+    ['cG', 'simple_edit_sort_field_desc', 'sort-by-field-descending'],
     ['gK', 'simple_git_pick_log', 'find-commits'],
     ['gJ', 'simple_git_pick_file_log', 'find-file-commits'],
     ['qg', 'simple_tree_filter_git', 'tree-git-changes'],
@@ -753,21 +780,12 @@ if get(C, 'plugins_ready', false)
     ['cP', 'simple_copy_location', 'copy-file-location'],
     ['lD', 'simple_problems', 'workspace-problems'],
     ['lE', 'simple_problems_errors', 'workspace-errors'],
-  ]
-    var rhs = '<Cmd>VimrcAction ' .. action .. '<CR>'
-    var existing = maparg(g:mapleader .. keys, 'n')
-    if empty(existing)
-      execute 'nnoremap <silent> <leader>' .. keys .. ' ' .. rhs
-    endif
-    if empty(existing) || existing ==# rhs
-      g:simplewhichkey_map[keys[0]][keys[1]] = label
-      add(labels, [keys, rhs, label])
-    endif
-  endfor
+  ])
 
   # Plugin entries may load after the vimrc. Keep Visual selections intact
   # until the provider consumes them and leave personal mappings alone.
   for [key, target] in items({cE: 'simpleedit-align', cA: 'simpleedit-sort', cD: 'simpleedit-sort-desc',
+      cF: 'simpleedit-sort-field', cG: 'simpleedit-sort-field-desc',
       cZ: 'simpleedit-unique', vA: 'simplewhichkey-search', pt: 'simplemarkdown-toggle-task',
       'c+': 'simplecomment-add', 'c-': 'simplecomment-remove',
       cW: 'simplepairs-surround-lines', cy: 'SimpleCopySnippet',

@@ -161,6 +161,30 @@ def CheckNumberedDiff()
   assert_equal([], ErrorMessages())
 enddef
 
+def CheckRecordEditing()
+  if exists(':SimpleMultiAdjust') != 2 || exists(':SimpleEditSortField') != 2
+    return
+  endif
+  silent hide enew
+  var original = ['甲 item10 009', '乙 item2 003', '丙 item02 007']
+  setline(1, original)
+  var source = [win_getid(), bufnr()]
+  SimpleMultiSearch \d\+$
+  feedkeys(g:mapleader .. 'x+', 'xt')
+  var adjusted = ['甲 item10 010', '乙 item2 004', '丙 item02 008']
+  assert_equal(adjusted, getline(1, '$'))
+  cursor(1, 5)
+  feedkeys(g:mapleader .. 'cF', 'xt')
+  assert_equal([adjusted[1], adjusted[2], adjusted[0]], getline(1, '$'))
+  assert_equal(3, line('.'))
+  feedkeys('u', 'xt')
+  assert_equal(adjusted, getline(1, '$'))
+  feedkeys('u', 'xt')
+  assert_equal(original, getline(1, '$'))
+  assert_equal(source, [win_getid(), bufnr()])
+  assert_equal([], ErrorMessages())
+enddef
+
 def CheckSearchSelections()
   if exists(':SimpleMultiFromQuickfix') != 2 || !executable('rg')
       || !has('job') || !has('channel')
@@ -396,6 +420,7 @@ def Run()
   CheckQuickOpen()
   CheckSearchSelections()
   CheckNumberedDiff()
+  CheckRecordEditing()
 enddef
 
 def g:VimrcLiveSmoke()

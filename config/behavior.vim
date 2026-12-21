@@ -483,7 +483,7 @@ augroup vimrc_core
   autocmd FocusGained,BufEnter * call CheckCurrentFile()
   autocmd BufEnter * call RefreshLargeFileEditing()
   autocmd OptionSet readonly,modifiable call RefreshLargeFileEditing()
-  autocmd VimResized * wincmd =
+  autocmd VimResized * unlet! t:vimrc_zoom | wincmd =
   autocmd ColorScheme * call ApplyHighlights()
   autocmd InsertEnter * call ClearWhitespaceMatch()
   autocmd InsertLeave,BufWinEnter,WinEnter * call ShowWhitespaceMatch()
@@ -511,3 +511,81 @@ endif
 if g:VimrcNativeIde()
   ReapplyNativeIdeViews()
 endif
+
+# Keep the split tree intact. An ordered list of window IDs alone would
+# not detect a rotation from horizontal to vertical splits.
+# A child frame ends at the lower-right leaf of its subtree. Capture the
+# actual separators, outermost first, instead of assigning sizes to leaves.
+# In nested layouts changing one leaf can otherwise resize a whole sibling.
+def Border(id: number, vertical: bool): number
+  var pos = win_screenpos(id)
+  return vertical ? pos[1] + winwidth(id) : pos[0] + winheight(id)
+enddef
+
+def CollectBorders(frame: list<any>, borders: list<list<number>>)
+  if frame[0] ==# 'leaf'
+    return
+  endif
+  var vertical = frame[0] ==# 'row'
+  var children = frame[1]
+  for child in children[: -2]
+    var edge = child
+    while edge[0] !=# 'leaf'
+      edge = edge[1][-1]
+    endwhile
+    add(borders, [edge[1], vertical ? 1 : 0, Border(edge[1], vertical)])
+  endfor
+  for child in children
+    CollectBorders(child, borders)
+  endfor
+enddef
+
+def RestoreBorders(borders: list<list<number>>)
+  for [id, vertical, target] in borders
+    var offset = target - Border(id, !!vertical)
+    if offset != 0
+      if vertical
+        win_move_separator(id, offset)
+      else
+        win_move_statusline(id, offset)
+      endif
+    endif
+  endfor
+enddef
+
+def g:VimrcZoom(): bool
+  if !empty(getcmdwintype())
+    return false
+  endif
+  var previous = get(t:, 'vimrc_zoom', {})
+  unlet! t:vimrc_zoom
+  var layout = winlayout()
+  var screen = [&columns, &lines]
+  if !empty(previous) && (previous.layout != layout || previous.screen != screen)
+    g:VimrcWarn('分屏布局已变化，已保留当前布局')
+    return false
+  endif
+  if winnr('$') == 1
+    g:VimrcWarn('当前标签页只有一个窗口')
+    return false
+  endif
+  var keep = &splitkeep
+  try
+    # 'screen' can move the cursor in an inactive split when it shrinks.
+    noautocmd set splitkeep=cursor
+    if empty(previous)
+      var borders: list<list<number>> = []
+      CollectBorders(layout, borders)
+      t:vimrc_zoom = {layout: layout, screen: screen, borders: borders}
+      noautocmd resize
+      noautocmd vertical resize
+    else
+      RestoreBorders(previous.borders)
+    endif
+  finally
+    execute 'noautocmd set splitkeep=' .. keep
+  endtry
+  return true
+enddef
+
+command! VimrcZoom call g:VimrcZoom()

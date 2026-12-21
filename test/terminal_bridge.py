@@ -129,6 +129,21 @@ class TerminalBridge(unittest.TestCase):
         result = fixture.capture(editor, "[exists('t:vimrc_compare_left'), &diff, &modified, bufnr()]")
         self.assertEqual(result, [0, 0, 1, initial["buffer"]])
         self.assertTrue(editor.gui_frame()["supported"])
+        # The terminal host should keep seeing the same source and unsaved
+        # data across both the zoom and the exact layout restoration.
+        editor.ex("vsplit")
+        editor.ex("vertical resize 31")
+        original = fixture.capture(editor, "[win_getid(), winwidth(0), winrestcmd()]")
+        editor.keys(" wz")
+        zoomed = fixture.capture(editor, "[win_getid(), winwidth(0)]")
+        self.assertEqual(zoomed[0], original[0])
+        self.assertGreater(zoomed[1], original[1])
+        editor.keys(" wz")
+        self.assertEqual(fixture.capture(editor, "[win_getid(), winwidth(0), winrestcmd()]"), original)
+        editor.ex("close")
+        self.assertEqual(fixture.capture(editor, "[win_getid(), bufnr(), &modified, getline(2)]"),
+                         [initial["window"], initial["buffer"], 1, "// TODO(test): unsaved-marker"])
+        self.assertTrue(editor.gui_frame()["supported"])
         print(f"{host + suffix} render protocol {protocol} OK", flush=True)
 
 

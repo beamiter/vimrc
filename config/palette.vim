@@ -101,8 +101,8 @@ def Presentation(entry: dict<string>): dict<any>
     }
     presentations[entry.id] = saved
   endif
-  # Fuzzy scoring and recent markers must remain local to this invocation.
-  return copy(saved)
+  # Menu decoration and ranking must not mutate these shared rows.
+  return saved
 enddef
 
 def Remember(action: string)
@@ -119,8 +119,10 @@ def Favorites(): list<string>
   var configured: any = get(g:, 'vimrc_action_favorites', [])
   var result: list<string> = []
   if type(configured) == v:t_list
+    var seen: dict<bool> = {}
     for item in configured
-      if type(item) == v:t_string && item =~# '^[a-z][a-z0-9_]*$' && index(result, item) < 0
+      if type(item) == v:t_string && item =~# '^[a-z][a-z0-9_]*$' && !has_key(seen, item)
+        seen[item] = true
         add(result, item)
       endif
     endfor
@@ -130,20 +132,26 @@ enddef
 
 def Order(menu: dict<any>)
   var ids = Favorites()
-  if empty(ids) && empty(recent) && empty(menu.all)
+  if empty(ids) && empty(recent)
     menu.all = menu.catalog
     return
   endif
+  var marks: dict<string> = {}
+  for id in recent
+    marks[id] = '*'
+  endfor
+  for id in ids
+    marks[id] = '+'
+  endfor
   var items: list<dict<any>> = []
   var top: dict<dict<any>> = {}
   for row in menu.catalog
-    row.favorite = index(ids, row.id) >= 0
-    var mark = row.favorite ? '+' : index(recent, row.id) >= 0 ? '*' : ''
-    if !empty(mark)
-      row.display = mark .. strpart(row.display, 1)
-      top[row.id] = row
+    if has_key(marks, row.id)
+      var marked = copy(row)
+      marked.favorite = marks[row.id] ==# '+'
+      marked.display = marks[row.id] .. strpart(row.display, 1)
+      top[row.id] = marked
     else
-      row.display = ' ' .. strpart(row.display, 1)
       add(items, row)
     endif
   endfor
@@ -170,21 +178,51 @@ def ExactScore(row: dict<any>, raw: string, query: string): number
 enddef
 
 # Fuzzy matching stays within one field, never stitching together unrelated fragments.
-def FuzzyMatch(row: dict<any>, words: list<string>): bool
-  row.fuzzy = 0
-  row.score = 0
-  for word in words
-    if stridx(row.search, word) >= 0
-      continue
+def FuzzyMatches(candidates: list<dict<any>>, words: list<string>): list<dict<any>>
+  var hits: list<dict<any>> = []
+  for row in candidates
+    var fuzzy = 0
+    var score = 0
+    for word in words
+      if stridx(row.search, word) >= 0
+        continue
+      endif
+      var scores = matchfuzzypos(row.fields, word)[2]
+      if empty(scores)
+        fuzzy = -1
+        break
+      endif
+      fuzzy += 1
+      score += max(scores)
+    endfor
+    if fuzzy >= 0
+      add(hits, {row: row, fuzzy: fuzzy, score: score})
     endif
-    var scores = matchfuzzypos(row.fields, word)[2]
-    if empty(scores)
-      return false
-    endif
-    row.fuzzy += 1
-    row.score += max(scores)
   endfor
-  return true
+  sort(hits, (a, b) => a.fuzzy == b.fuzzy ? b.score - a.score : a.fuzzy - b.fuzzy)
+  return mapnew(hits, (_, hit) => hit.row)
+enddef
+
+# Five score buckets are enough for literal results. Append in menu order
+# so ties retain favorites, recent actions and the original catalog order.
+def Matches(candidates: list<dict<any>>, raw: string): list<dict<any>>
+  var query = tolower(raw)
+  var words = split(query)
+  var groups: list<list<dict<any>>> = [[], [], [], [], []]
+  for row in candidates
+    var matched = true
+    for word in words
+      if stridx(row.search, word) < 0
+        matched = false
+        break
+      endif
+    endfor
+    if matched
+      add(groups[ExactScore(row, raw, query)], row)
+    endif
+  endfor
+  var rows = flattennew(reverse(groups), 1)
+  return empty(rows) ? FuzzyMatches(candidates, words) : rows
 enddef
 
 def Render(id: number, menu: dict<any>)
@@ -203,29 +241,16 @@ def Render(id: number, menu: dict<any>)
     candidates = filter(copy(candidates), (_, row) => stridx(row.provider, prefix) == 0)
     raw = trim(strpart(raw, strlen(token)))
   endif
-  var query = tolower(raw)
-  var rows = copy(candidates)
-  if !empty(query)
-    var words = split(query)
-    for word in words
-      filter(rows, (_, row) => stridx(row.search, word) >= 0)
-    endfor
-    # Vim's stable sort retains recent and catalog order for equal matches.
-    if empty(rows)
-      rows = filter(copy(candidates), (_, row) => FuzzyMatch(row, words))
-      sort(rows, (a, b) => a.fuzzy == b.fuzzy ? b.score - a.score : a.fuzzy - b.fuzzy)
-    else
-      for row in rows
-        row.score = ExactScore(row, raw, query)
-      endfor
-      sort(rows, (a, b) => b.score - a.score)
-    endif
-  endif
+  var rows = empty(raw) ? candidates : Matches(candidates, raw)
   menu.rows = rows
   var heading = empty(menu.query) ? '输入搜索  Ctrl-F 收藏  Enter 执行  Esc 取消' : '> ' .. menu.query
   var missing = favorites ? '无匹配收藏，按 Ctrl-U 查看全部，Ctrl-F 收藏' : '无匹配动作，按 Ctrl-U 清空搜索'
   popup_setoptions(id, {title: printf(' Simple  %d/%d  %s ', len(rows), len(menu.all), heading)})
-  popup_settext(id, empty(rows) ? [missing] : mapnew(rows, (_, row) => row.display))
+  var lines: list<string> = []
+  for row in rows
+    add(lines, row.display)
+  endfor
+  popup_settext(id, empty(lines) ? [missing] : lines)
   win_execute(id, 'call cursor(1, 1)')
 enddef
 

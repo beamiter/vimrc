@@ -130,6 +130,26 @@ g:vimrc_context = {
   plugins_ready: false,
 }
 
+# Modules with active jobs and timers keep their callback functions on
+# reload. Rewire their autocommands through the module's own entry point.
+# The remote controller deliberately disconnects its old transport here.
+const RECONFIGURE = {
+  'bootstrap.vim': 'VimrcConfigureSimplePlugBootstrap',
+  'remote.vim': 'VimrcConfigureRemote',
+  'search.vim': 'VimrcConfigureSearch',
+  'replace_scan.vim': 'VimrcConfigureReplaceScan',
+  'todos.vim': 'VimrcConfigureTodos',
+  'tasks.vim': 'VimrcConfigureTasks',
+  'peek_request.vim': 'VimrcConfigurePeekRequest',
+  'format_request.vim': 'VimrcConfigureFormatRequest',
+  'fix_request.vim': 'VimrcConfigureFixRequest',
+  'git_status.vim': 'VimrcConfigureGitScan',
+  'git_diff.vim': 'VimrcConfigureGitDiff',
+  'restore_git.vim': 'VimrcConfigureRestoreGit',
+  'timeline_git.vim': 'VimrcConfigureTimelineGit',
+  'update.vim': 'VimrcConfigureUpdates',
+}
+
 for module in [
   'lib.vim',
   'core.vim',
@@ -183,53 +203,9 @@ for module in [
   'update.vim',
 ]
   var module_started = reltime()
-  # bootstrap.vim owns live job/timer callbacks.  Re-sourcing that Vim9 script
-  # would delete functions still on a callback stack, so reload only its
-  # autocmd wiring once the controller has been initialized.  remote.vim has
-  # the same ownership rule for transport callbacks; its autocmd function also
-  # makes a reload disconnect deliberately instead of orphaning the old job.
-  if module ==# 'bootstrap.vim'
-        && exists('*g:VimrcConfigureSimplePlugBootstrap') == 1
-    execute 'call g:VimrcConfigureSimplePlugBootstrap()'
-  elseif module ==# 'remote.vim'
-        && exists('*g:VimrcConfigureRemote') == 1
-    execute 'call g:VimrcConfigureRemote()'
-  elseif module ==# 'search.vim'
-        && exists('*g:VimrcConfigureSearch') == 1
-    execute 'call g:VimrcConfigureSearch()'
-  elseif module ==# 'replace_scan.vim'
-        && exists('*g:VimrcConfigureReplaceScan') == 1
-    execute 'call g:VimrcConfigureReplaceScan()'
-  elseif module ==# 'todos.vim'
-        && exists('*g:VimrcConfigureTodos') == 1
-    execute 'call g:VimrcConfigureTodos()'
-  elseif module ==# 'tasks.vim'
-        && exists('*g:VimrcConfigureTasks') == 1
-    execute 'call g:VimrcConfigureTasks()'
-  elseif module ==# 'peek_request.vim'
-        && exists('*g:VimrcConfigurePeekRequest') == 1
-    execute 'call g:VimrcConfigurePeekRequest()'
-  elseif module ==# 'format_request.vim'
-        && exists('*g:VimrcConfigureFormatRequest') == 1
-    execute 'call g:VimrcConfigureFormatRequest()'
-  elseif module ==# 'fix_request.vim'
-        && exists('*g:VimrcConfigureFixRequest') == 1
-    execute 'call g:VimrcConfigureFixRequest()'
-  elseif module ==# 'git_status.vim'
-        && exists('*g:VimrcConfigureGitScan') == 1
-    execute 'call g:VimrcConfigureGitScan()'
-  elseif module ==# 'git_diff.vim'
-        && exists('*g:VimrcConfigureGitDiff') == 1
-    execute 'call g:VimrcConfigureGitDiff()'
-  elseif module ==# 'restore_git.vim'
-        && exists('*g:VimrcConfigureRestoreGit') == 1
-    execute 'call g:VimrcConfigureRestoreGit()'
-  elseif module ==# 'timeline_git.vim'
-        && exists('*g:VimrcConfigureTimelineGit') == 1
-    execute 'call g:VimrcConfigureTimelineGit()'
-  elseif module ==# 'update.vim'
-        && exists('*g:VimrcConfigureUpdates') == 1
-    execute 'call g:VimrcConfigureUpdates()'
+  var configure = get(RECONFIGURE, module, '')
+  if !empty(configure) && exists('*g:' .. configure)
+    execute 'call g:' .. configure .. '()'
   else
     execute 'source ' .. fnameescape(ROOT .. '/config/' .. module)
   endif

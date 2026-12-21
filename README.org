@@ -601,6 +601,8 @@ let g:vimrc_action_favorites = ['simple_files', 'simple_git_project_hunks', 'sim
 | =:42:8= / =:+5= / =:-3= | 预览当前缓冲区内的目标位置，按回车跳转，用 =Ctrl-O= 返回 |
 | =>git= / =?paste= | 搜索可用动作或实际快捷键 |
 | =@main= / =@:class 第二= | 用 SimpleTreeSitter 搜索当前文档符号，可限定符号类别 |
+| =~入口= | 搜索各个标签页里已打开的编辑窗口，同一文件的不同分屏单独列出 |
+| =]release= | 在本地分支、远程跟踪分支和标签中搜索，选中后与当前文件对比 |
 | =*test_= | 从当前实现查找项目中的配套测试或同名文件 |
 | =$修复= | 在本地 Git 仓库的近期提交中搜索标题、作者、日期和提交编号 |
 | =,解析= | 在本项目已加载的文件中找最近编辑过的行 |
@@ -637,6 +639,18 @@ Vimrc 优先返回该表中可用的动作，保留本地完整清单。交互�
 在 =~/.vimrc.before= 里设置 =g:simpleline_show_breadcrumb= 为 0 可关闭，
 或设置 =g:simpleline_breadcrumb_width= 调整最大宽度，默认 36 列。
 
+*** 找回分屏并临时放大
+
+按 =Space fW= 打开 SimpleFinder 窗口列表，或用 =:VimrcGo ~入口= 按文件名、光标所在行
+等筛选。每项保留标签页、窗口编号和光标位置，=+= 标出未保存的编辑。按回车回到原分屏；
+=Ctrl-V= / =Ctrl-X= 新建左右或上下分屏，=Ctrl-T= 在新标签页中打开。窗口被关闭、切换
+文件或发生编辑后，请重新搜索。窗口搜索限本地编辑窗口，包含未命名缓冲区。
+直接输入 =:VimrcGo ~/src= 时仍按路径查找文件。
+
+按 =Space wz= 或执行 =:VimrcZoom= 临时放大当前窗口，再按一次恢复本标签页内原有的
+分屏大小。此操作保留其它分屏与未保存的编辑。若中间重新拆分或关闭窗口，旧布局将失效。
+终端整体改变尺寸时仍按原有规则平分窗口。核心模式也可使用。
+
 *** 对比两个文件、两段选区或修改前后的内容
 
 1. 在本地 UTF-8 文本里按 =Space fM= 记录对比基准。普通模式记录全文，可视模式记录
@@ -650,6 +664,16 @@ Vimrc 优先返回该表中可用的动作，保留本地完整清单。交互�
 每个标签页保存一份基准。此功能不写盘、不使用剪贴板。字符选区和矩形选区依赖
 =getregion()= ，较旧的 Vim 可按 =V= 选择整行。大文件、二进制、远程投影和超长行会被拦截。
 单侧文本须小于 5 MiB、10 万行，单行小于 20000 字节。
+
+*** 与分支或标签对比当前文件
+
+在本地 Git 项目的文件里按 =Space gV= ，或输入 =:VimrcGo ]release= 搜索本地已有的分支、
+远程跟踪分支和标签。也可用 =:SimpleGitPickDiff release= 。按回车时根据列表中的提交
+读取同一路径，和当前缓冲区（含未保存的修改）打开只读对比。用 =]c= / =[c= 跳转，
+按 =q= 或 =Esc= 返回。操作不切换分支，不修改暂存区，不从网络获取对象。
+
+列表按创建日期排序，最多取 1000 个引用。仅支持同路径的常规 UTF-8 文本，单侧小于
+2 MiB、10 万行，单行小于 20000 字节。改名前的历史记录可用 =Space gJ= 搜索。
 
 *** 从实现找到测试、提交和项目诊断
 
@@ -683,6 +707,25 @@ Git 树筛选读取树根下的磁盘状态，包含未跟踪文件，忽略未�
 赋值语句，或选中多行后再按键。默认对齐首个等号。按指定的字面分隔符对齐可用
 =:2,9SimpleEditAlign //= 或 =:SimpleEditAlign := 。计算显示列时考虑中文和制表符。
 编号和对齐各可用一次 =u= 撤销。
+
+*** 批量调整数字和按字段排序
+
+选中多个十进制整数后按 =Space x+= 加一，按 =Space x-= 减一。也可指定有符号的偏移量。
+例如在 ~offset=009, offset=+03, offset=-001~ 上执行以下命令，得到 ~offset=007, offset=+01, offset=-003~ 。
+
+#+begin_src vim
+:.SimpleMultiSearch offset=\zs[+-]\=\d\+
+:SimpleMultiAdjust -2
+#+end_src
+
+每个选区分别保留前导零格式。若任一选区不是完整整数、发生溢出或当前不支持撤销，
+整批保持原样。一次 =u= 可撤销全部增减。
+
+把光标放到想排序的字段中，按 =Space cF= 自然升序排列，按 =Space cG= 降序排列。
+可先用 =V= 选中多行，将活动端光标放在目标字段。也可用 =:2,9SimpleEditSortField 2=
+按第 2 列排列第 2 到 9 行，或用 =:2,9SimpleEditSortField! 3 ,= 按逗号分隔的第 3 列降序排列。
+默认按空白分隔，指定字面分隔符时保留空字段，不解释 CSV 引号。缺少列时取消整批操作。
+排序会把 item2 放在 item10 前，item2 和 item02 等值时保留原顺序。
 
 *** 从待办回到代码
 
@@ -736,8 +779,9 @@ Git 树筛选读取树根下的磁盘状态，包含未跟踪文件，忽略未�
   串行更新同一目录。SimpleRemote 在最终快照校验与文件替换时使用远端 =flock=；
   远端缺少该命令时沿用快照校验。遇到冲突可用 =:SimpleRemoteCompare= 对照。
   旧版代理或其他写入程序不受此锁约束。
-- 从已构建后端的 v8、v9 或 v10 升到 v11 时，更新 Vimrc 和插件后重启 Vim 即可，
-  本轮无需重新编译 Rust 后端。
+- 从 v8 至 v11 升到 v12 时，更新 Vimrc 和插件，并确认 SimpleGit 安装钩子成功执行。
+  若安装钩子未运行，需在 SimpleGit 目录执行 =./install.sh= 构建支持分支对比的新后端。
+  完成后重启 Vim。
 - 从 v7 更新需重新构建 SimpleCC、SimpleGit 后端。从更早版本更新时还需
   重新构建 SimpleFinder 和 SimplePlug。使用 Git 安装的用户可在相应插件目录分别执行 =./install.sh=，重启 Vim 并重新连接远端。
   通过 =:VimrcHealth!= 核实依赖。
@@ -1864,18 +1908,18 @@ SimpleRemote 联合测试已通过；默认检查和已有 =--full= 用法不变
 分别默认指向调用者的 =~/.cargo= 和 =~/.rustup=。
 这个入口不安装其他插件后端，不替代 =simpleremote= 的真正联合测试或原生验收。
 
-回归用固定组合见 [[file:test/snapshots/vim9-local-v11.json][Vim9 本地烟测快照 v11]]，涵盖选区对比、配套文件、
-项目诊断、Git 导航、多选编号、对齐和原生动作截断保护。它列出 21 个精确提交，供在隔离
+回归用固定组合见 [[file:test/snapshots/vim9-local-v12.json][Vim9 本地烟测快照 v12]]，涵盖分屏还原、跨标签页窗口搜索、
+Git 对比入口、多选增减、字段排序及原有工作流。它列出 21 个精确提交，供在隔离
 HOME 重跑上述烟测，不会改变日常安装或自动更新的版本。仍可通过
-[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]]、[[file:test/snapshots/vim9-local-v5.json][v5]]、[[file:test/snapshots/vim9-local-v6.json][v6]]、[[file:test/snapshots/vim9-local-v7.json][v7]]、[[file:test/snapshots/vim9-local-v8.json][v8]]、[[file:test/snapshots/vim9-local-v9.json][v9]]、[[file:test/snapshots/vim9-local-v10.json][v10]] 重现之前的组合。
+[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]]、[[file:test/snapshots/vim9-local-v5.json][v5]]、[[file:test/snapshots/vim9-local-v6.json][v6]]、[[file:test/snapshots/vim9-local-v7.json][v7]]、[[file:test/snapshots/vim9-local-v8.json][v8]]、[[file:test/snapshots/vim9-local-v9.json][v9]]、[[file:test/snapshots/vim9-local-v10.json][v10]]、[[file:test/snapshots/vim9-local-v11.json][v11]] 重现之前的组合。
 可以从快照的 =plugins= 字段逐个克隆 =url=，并以 detached HEAD 检出 =commit=；
 不要用已有的日常 HOME。
 
 #+begin_src sh
-./utils/check.sh --pinned-full test/snapshots/vim9-local-v11.json /path/to/private-test-home
+./utils/check.sh --pinned-full test/snapshots/vim9-local-v12.json /path/to/private-test-home
 #+end_src
 
-v11 固定版本集成测试使用 Vim 9.1.2141。默认 CI 只校验快照格式和
+v12 固定版本集成测试使用 Vim 9.1.2141。默认 CI 只校验快照格式和
 插件清单，不下载该组合。快照测试未覆盖
 SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
 
@@ -1883,14 +1927,15 @@ SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
 将 =jterm_core=、=simplecc=、=simplegit=、=simplewhichkey= 与本仓库放在同一父目录，
 在 Vimrc 根目录执行 =python3 -B test/terminal_bridge.py=。可通过 =JTERM_CORE_ROOT=
 指定共享核心目录。基线为 =439052a=。测试覆盖五种终端标识、渲染协议 1 和 9、
-协议 9 的 =-kitty= 别名，以及从工作台报告回到源码、预览、跳转、收藏和再次执行动作、定位未保存的代码待办并对比两段选区。
+协议 9 的 =-kitty= 别名，以及从工作台报告回到源码、预览、跳转、收藏和再次执行动作、定位未保存的代码待办、对比两段选区及放大和还原分屏。
 测试未启动各宿主图形界面。
 
 比较面板响应时，在两版配置上使用同一 Vim、插件目录和终端标识。在已装好插件的
 隔离 HOME 中，从 Vimrc 根目录运行以下命令。输出包含配置加载耗时、可用动作数和
 快速导航和动作面板分别预热后打开 35 次的中位数及第 95 百分位耗时，单位为毫秒。
 =alternating_qf= 两项在每次打开动作面板前交替清空和填充 quickfix，用于衡量可用动作
-发生变化时的开销。计时截至 Vim 返回，不含图形界面绘制、首轮编译或用户键入耗时。
+发生变化时的开销。=filter_simple_ms= 和 =filter_fnr_ms= 记录面板内输入 simple 或 fnr
+再按 =Ctrl-U= 清空的耗时中位数。计时截至 Vim 返回，不含图形界面绘制和用户键入间隔。
 
 #+begin_src sh
 VIMRC_SKIP_UPDATE_CHECK=1 vim -Nu .vimrc -n -i NONE -es \

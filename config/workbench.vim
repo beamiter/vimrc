@@ -251,6 +251,12 @@ const ACTIONS = [
   {id: 'simple_git_grep_changed', command: 'SimpleGitGrepChanged', label: '搜索 Git 改动文件', title: 'Search changed and untracked files', scope: 'git-grep'},
   {id: 'simple_multi_from_quickfix', command: 'SimpleMultiFromQuickfix', label: '多选当前文件的搜索结果', title: 'Select quickfix matches in current file', scope: 'multi-qf'},
   {id: 'simple_multi_from_locations', command: 'SimpleMultiFromQuickfix', bang: '!', label: '多选当前文件的位置列表结果', title: 'Select location matches in current file', scope: 'multi-ll'},
+  {id: 'simple_finder_windows', command: 'SimpleFinderWindows', label: '跨标签页搜索窗口', title: 'Find windows in all tabs', scope: 'windows'},
+  {id: 'simple_git_pick_diff', command: 'SimpleGitPickDiff', label: '与分支或标签对比', title: 'Compare file with Git branch or tag', scope: 'git-compare', requires: 'validated-picker'},
+  {id: 'simple_multi_increment', command: 'SimpleMultiAdjust', label: '多选整数加一', title: 'Increment selected integers', scope: 'selection-edit-text', requires: 'undo'},
+  {id: 'simple_multi_decrement', command: 'SimpleMultiAdjust', label: '多选整数减一', title: 'Decrement selected integers', scope: 'selection-edit-text', argument: '-1', requires: 'undo'},
+  {id: 'simple_edit_sort_field', command: 'SimpleEditSortField', label: '按字段自然排序', title: 'Sort lines by field', scope: 'edit', requires: 'undo'},
+  {id: 'simple_edit_sort_field_desc', command: 'SimpleEditSortField', label: '按字段降序排列', title: 'Sort lines by field descending', scope: 'edit', bang: '!', requires: 'undo'},
   {id: 'simple_finder_related', command: 'SimpleFinderRelated', label: '查找配套测试与实现文件', title: 'Find related tests, source and header files', scope: 'local-project'},
   {id: 'simple_git_pick_log', command: 'SimpleGitPickLog', label: '搜索项目提交历史', title: 'Search Git commits in this repository', scope: 'git-local', requires: 'validated-picker'},
   {id: 'simple_git_pick_file_log', command: 'SimpleGitPickLog', label: '搜索当前文件的提交历史', title: 'Search Git commits for this file', scope: 'git-local', bang: '!', requires: 'validated-picker'},
@@ -276,6 +282,7 @@ const ACTIONS = [
   {id: 'simple_motion_bookmarks', command: 'SimpleMotionBookmarks', label: '将项目书签列入快速修复列表', title: 'Send project bookmarks to quickfix', scope: 'bookmarks'},
   {id: 'simple_motion_bookmark_locations', command: 'SimpleMotionBookmarks', label: '将项目书签列入位置列表', title: 'Send project bookmarks to locations', scope: 'bookmarks', bang: '!'},
   {id: 'simple_todos', command: 'VimrcTodos', label: '查找项目代码待办', title: 'Find project TODO FIXME comments', scope: 'todos'},
+  {id: 'simple_window_zoom', command: 'VimrcZoom', label: '放大或还原当前分屏', title: 'Toggle window zoom', scope: 'zoom'},
   {id: 'simple_quick_open', command: 'VimrcGo', label: '快速导航', title: 'Quick open files, symbols, lines and actions', scope: 'launcher'},
   {id: 'simple_copy_snippet', command: 'SimpleCopySnippet', label: '复制带位置的代码片段', title: 'Copy code snippet with source location', scope: 'file'},
   {id: 'simple_multi_undo', command: 'SimpleMultiUndo', label: '撤销上次选区变化', title: 'Undo last selection change', scope: 'undo-selection'},
@@ -508,7 +515,12 @@ enddef
 
 def InScope(entry: dict<string>, cache: dict<any>): bool
   var scope = entry.scope
-  if scope ==# 'launcher'
+  if scope ==# 'zoom'
+    return winnr('$') > 1 && empty(getcmdwintype())
+  elseif scope ==# 'windows'
+    return empty(get(g:, 'vimrc_remote_workspace', {})) && empty(get(g:, 'simpleremote_workspace', {}))
+      && get(g:, 'simpleremote_status', '') !~# '^connecting '
+  elseif scope ==# 'launcher'
     return has('popupwin')
   elseif scope ==# 'keys'
     return Flag('simplewhichkey_enable')
@@ -532,7 +544,10 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     return cache.file && g:VimrcCanRenamePreview()
   elseif stridx(scope, 'document-') == 0
     return cache.file && g:VimrcCanDocumentPreview(strpart(scope, strlen('document-')))
-  elseif scope ==# 'git-local'
+  elseif scope ==# 'git-local' || scope ==# 'git-compare'
+    if scope ==# 'git-compare' && (!has('diff') || !has('job') || index(['', 'utf-8'], &fileencoding) < 0)
+      return false
+    endif
     var state = get(roots, string(win_getid()), {})
     return cache.file && g:VimrcLocalProjectSource() && !empty(get(state, 'git', ''))
       && get(state, 'existing', '') ==# expand('%:p')
@@ -1095,6 +1110,10 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
         endif
       elseif action ==# 'simple_compare_select' || action ==# 'simple_compare_show'
         if !g:VimrcCompare(action ==# 'simple_compare_select')
+          return false
+        endif
+      elseif action ==# 'simple_window_zoom'
+        if !g:VimrcZoom()
           return false
         endif
       elseif action ==# 'simple_disk_diff'

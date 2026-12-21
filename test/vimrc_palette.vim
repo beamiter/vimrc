@@ -59,6 +59,30 @@ nnoremap <buffer> <expr> <leader>fl g:unreadable_mapping
 VimrcActions
 assert_notmatch('Space fl', join(Lines()), 'the new expression must never be evaluated')
 assert_match('SimpleFinderJumps\s\+Space fJ$', Lines()[2])
+feedkeys("\<Esc>", 'xt')
+
+# Pin and unpin before any history exists. Neither the fuzzy ranking nor
+# a promoted marker may leak into the original order or the next opening.
+VimrcActions finder
+var original_finder = Lines()
+assert_equal(3, len(original_finder))
+feedkeys("\<End>\<C-F>", 'xt')
+var pinned_finder = '+' .. strpart(original_finder[-1], 1)
+assert_equal(pinned_finder, Lines()[0])
+feedkeys("\<C-U>+@finder Fndr", 'xt')
+assert_equal([pinned_finder], Lines())
+feedkeys("\<C-F>", 'xt')
+assert_equal([], g:vimrc_action_favorites)
+assert_match('无匹配收藏', Lines()[0])
+feedkeys("\<C-U>finder", 'xt')
+assert_equal(original_finder, Lines())
+feedkeys("\<Esc>", 'xt')
+unlet g:vimrc_action_favorites
+VimrcActions finder
+assert_equal(original_finder, Lines())
+feedkeys("\<Esc>", 'xt')
+
+VimrcActions
 feedkeys("git 状态", 'xt')
 assert_equal(1, len(Lines()))
 assert_match('SimpleGitStatus', Lines()[0])

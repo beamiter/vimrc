@@ -104,8 +104,8 @@ feedkeys("\<Esc>", 'xt')
 
 # Providers receive plain arguments, even if a grep pattern contains Ex syntax.
 for [provider, functions] in items({
-    simplefinder: ['Files', 'IGrep', 'Buffers', 'RecentFiles', 'Symbols', 'Changes', 'Related'],
-    simplegit: ['GrepChanged', 'PickLog'], simpletreesitter: ['PickSymbol'], simplewhichkey: ['Search'], simplecc: ['WorkspaceSymbolLive']})
+    simplefinder: ['Files', 'IGrep', 'Buffers', 'RecentFiles', 'Symbols', 'Changes', 'Related', 'Windows'],
+    simplegit: ['GrepChanged', 'PickLog', 'PickDiff'], simpletreesitter: ['PickSymbol'], simplewhichkey: ['Search'], simplecc: ['WorkspaceSymbolLive']})
   var fixture = ['vim9script']
   for name in functions
     extend(fixture, ['export def ' .. name .. '(query: string)',
@@ -127,6 +127,7 @@ command! SimpleFinderFiles g:called = ['Files', '']
 command! SimpleFinderIGrep g:called = ['IGrep', '']
 command! SimpleFinderBuffers g:called = ['Buffers', '']
 command! SimpleFinderRecent g:called = ['RecentFiles', '']
+command! SimpleFinderWindows g:called = ['Windows', '']
 command! SimpleFinderRelated g:called = ['Related', '']
 command! SimpleFinderChanges g:called = ['Changes', '']
 command! SimpleFinderSymbols g:called = ['Symbols', '']
@@ -141,12 +142,19 @@ assert_equal(['Files', '中'], g:called)
 VimrcGo
 feedkeys("\<CR>", 'xt')
 assert_equal(['Files', ''], g:called)
+VimrcGo ~测试|let g:injected=1
+assert_equal(['Windows', '测试|let g:injected=1'], g:called)
+VimrcGo ~/配置文件
+assert_equal(['Files', '~/配置文件'], g:called)
+VimrcGo ~user/src/test.c
+assert_equal(['Files', '~user/src/test.c'], g:called)
 VimrcGo /tmp/汉 字:3:4
 assert_equal(['Files', '/tmp/汉 字:3:4'], g:called)
 VimrcGo ! 项目|let g:injected=1
 assert_equal(['IGrep', '项目|let g:injected=1'], g:called)
 assert_false(exists('g:injected'))
 # Changed-file queries are data and only available in a Git worktree.
+command! SimpleGitPickDiff g:called = ['PickDiff', '']
 command! SimpleGitPickLog g:called = ['PickLog', '']
 command! SimpleGitGrepChanged g:called = ['GrepChanged', '']
 var before_git = bufnr()
@@ -157,10 +165,13 @@ setlocal filetype=rust
 VimrcGo *测试|let g:injected=1
 assert_equal(['Related', '测试|let g:injected=1'], g:called)
 g:simplefinder_pick_validate = 1
+VimrcGo ]release|let g:injected=1
+assert_equal(['PickDiff', 'release|let g:injected=1'], g:called)
+assert_false(exists('g:injected'))
 VimrcGo $修复|let g:injected=1
 assert_equal(['PickLog', '修复|let g:injected=1'], g:called)
 g:simpleremote_status = 'connecting project'
-assert_equal([], g:VimrcWorkbenchCapabilities(['simple_finder_related', 'simple_git_pick_log']))
+assert_equal([], g:VimrcWorkbenchCapabilities(['simple_finder_related', 'simple_finder_windows', 'simple_git_pick_log', 'simple_git_pick_diff']))
 unlet g:simpleremote_status
 VimrcGo ,刚编辑|let g:injected=1
 assert_equal(['Changes', '刚编辑|let g:injected=1'], g:called)

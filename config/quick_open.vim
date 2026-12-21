@@ -10,6 +10,8 @@ const ROUTES = [
   ['@', '当前文件符号', 'simple_treesitter_pick', 'simpletreesitter#PickSymbol'],
   ['#', '工作区符号 · LSP', 'simple_workspace_symbols', 'simplecc#WorkspaceSymbolLive'],
   ['#', '项目符号', 'simple_finder_symbols', 'simplefinder#Symbols'],
+  ['~', '跨标签页搜索窗口', 'simple_finder_windows', 'simplefinder#Windows'],
+  [']', '与分支或标签对比', 'simple_git_pick_diff', 'simplegit#PickDiff'],
   ['*', '配套测试、实现与头文件', 'simple_finder_related', 'simplefinder#Related'],
   ['$', '项目提交历史', 'simple_git_pick_log', 'simplegit#PickLog'],
   [',', '最近编辑位置', 'simple_finder_changes', 'simplefinder#Changes'],
@@ -225,7 +227,7 @@ def Open(query: string)
   endif
   if !empty(query)
     var prefix = strcharpart(query, 0, 1)
-    if stridx(PREFIXES, prefix) < 0
+    if stridx(PREFIXES, prefix) < 0 || (prefix ==# '~' && stridx(query, '/') > 0)
       Dispatch('', query)
     else
       Dispatch(prefix, trim(strpart(query, 1), ' ', 1))

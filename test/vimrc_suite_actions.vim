@@ -26,6 +26,8 @@ command! SimplePairsChange echo 'change'
 command! SimpleEditUnicode echo 'symbol'
 command! SimpleEditAlign g:aligned = true
 command! SimpleMultiNumber echo 'number'
+command! -nargs=? SimpleMultiAdjust g:amount = <q-args>
+command! -bang SimpleEditSortField g:descending = <bang>0 ? 'desc' : 'asc'
 command! SimpleCopyPaste echo 'paste'
 command! SimpleFinderGrepBuffers echo 'grep'
 command! SimpleMultiFilter echo 'filter'
@@ -134,11 +136,18 @@ b:selections = {count: 2, kind: 'vertical'}
 assert_true(Has('multi_lines'))
 assert_true(Has('multi_number'))
 assert_true(Has('edit_align'))
+assert_false(Has('multi_increment'), 'cannot adjust vertical cursors')
+VimrcAction simple_edit_sort_field
+assert_equal('asc', g:descending)
+VimrcAction simple_edit_sort_field_desc
+assert_equal('desc', g:descending)
 # Keep sibling actions available when undo is disabled.
 var saved_undo = &l:undolevels
 setlocal undolevels=-1
 assert_false(Has('multi_number'))
 assert_false(Has('edit_align'))
+assert_false(Has('edit_sort_field'))
+assert_false(Has('edit_sort_field_desc'))
 assert_true(Has('multi_lines'))
 assert_true(Has('edit_unicode'))
 try
@@ -154,6 +163,10 @@ for name in ['multi_filter', 'multi_unique', 'multi_loclist', 'multi_upper', 'mu
   assert_false(Has(name), name)
 endfor
 b:selections = {count: 3}
+VimrcAction simple_multi_increment
+assert_equal('', g:amount)
+VimrcAction simple_multi_decrement
+assert_equal('-1', g:amount)
 assert_false(Has('multi_sort'))
 assert_false(Has('multi_snake'), 'older SimpleMulti')
 g:transforms = ['sort', 'snake']
@@ -169,6 +182,8 @@ for name in ['snake', 'camel', 'pascal', 'kebab', 'constant']
 endfor
 setlocal readonly
 assert_false(Has('multi_kebab'))
+assert_false(Has('multi_increment'))
+assert_false(Has('multi_decrement'))
 setlocal noreadonly
 assert_true(Has('multi_sort'))
 assert_true(Has('multi_reverse'))
