@@ -99,6 +99,42 @@ try
   call assert_equal([1, 1], [line('.'), col('.')])
   call assert_equal(s:before, getqflist({'id': 0, 'changedtick': 0}))
 
+  " Local kind filters narrow only the current reply, including Ctrl-L export.
+  SimpleCCWorkspaceSymbolLive :Method
+  call assert_equal(0, s:State().s_ws_id, 'no unbounded empty search')
+  call s:Keys("  渲染\<C-r>")
+  call assert_equal('渲染', s:State().s_ws_source.needle)
+  let s:mixed = copy(s:rows)
+  let s:mixed[1] = extend(copy(s:rows[1]), {'kind': 'Method'})
+  let s:mixed[5] = extend(copy(s:rows[5]), {'kind': 'Method'})
+  call s:Reply(s:State().s_ws_id, s:mixed)
+  call assert_equal(45, len(s:mixed))
+  call assert_equal([s:mixed[1], s:mixed[5]], s:State().s_ws_results)
+  call s:Keys("\<Down>\<C-l>")
+  call assert_equal([3, 7], map(getloclist(s:origin), {_, item -> item.lnum}))
+  call assert_equal(2, getloclist(s:origin, {'idx': 0}).idx)
+  call assert_equal(s:before, getqflist({'id': 0, 'changedtick': 0}))
+  lclose
+  call setloclist(s:origin, [], "f")
+  for s:name in ['::render', ':notakind main', ':class::draw']
+    call simplecc#WorkspaceSymbolLive(s:name)
+    call assert_equal(s:name, s:State().s_ws_source.needle)
+    call assert_equal('', s:State().s_ws_source.kind)
+    call s:Keys("\<Esc>")
+  endfor
+  SimpleCCWorkspaceSymbolLive :class Widget
+  call assert_equal('Widget', s:State().s_ws_source.needle)
+  call s:Reply(s:State().s_ws_id, s:rows)
+  call s:Keys("\<CR>")
+  call assert_equal([], s:State().s_ws_results)
+  call s:Keys("\<C-u>plain\<C-r>")
+  call assert_equal('', s:State().s_ws_source.kind)
+  let s:old = s:State().s_ws_id
+  call cursor(1, 2)
+  call s:Reply(s:old, s:rows)
+  call assert_equal([], popup_list(), 'moving the source cursor rejects a delayed result')
+  call cursor(1, 1)
+
   SimpleCCWorkspaceSymbolLive old
   let s:old = s:State().s_ws_id
   call s:Keys("\<Esc>")

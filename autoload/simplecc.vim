@@ -6575,7 +6575,7 @@ enddef
 def StartWsSearch(query: string)
   CloseWsSearch()
   s_ws_source = {winid: win_getid(), bufnr: bufnr(), ft: BufFt(), tick: b:changedtick,
-    remote: get(RemoteWorkspace(), 'id', -1)}
+    remote: get(RemoteWorkspace(), 'id', -1), kind: '', needle: query}
   s_ws_input = query
 enddef
 
@@ -6584,6 +6584,7 @@ def WsSourceCurrent(): bool
     && s_ws_source.winid == win_getid() && s_ws_source.bufnr == bufnr()
     && s_ws_source.ft ==# BufFt() && s_ws_source.tick == b:changedtick
     && s_ws_source.remote == get(RemoteWorkspace(), 'id', -1)
+    && (s_ws_popup == 0 || s_ws_source.position == getcurpos()[1 : 2])
 enddef
 
 def SendWsSymbolQuery(timer: number = 0)
@@ -6597,7 +6598,7 @@ def SendWsSymbolQuery(timer: number = 0)
   endif
   s_ws_id = NextId()
   Send({type: 'workspace/symbol', id: s_ws_id,
-    languageId: s_ws_source.ft, query: s_ws_input})
+    languageId: s_ws_source.ft, query: s_ws_source.needle})
 enddef
 
 export def WorkspaceSymbol(query: string = '')
@@ -6624,7 +6625,10 @@ def OnWorkspaceSymbol(ev: dict<any>)
     CloseWsSearch()
     return
   endif
-  s_ws_results = get(ev, 'symbols', [])
+  var symbols = get(ev, 'symbols', [])
+  var kind = s_ws_source.kind
+  s_ws_results = empty(kind) ? symbols
+    : filter(copy(symbols), (_, item) => tolower(item.kind) ==# kind)
   if s_ws_popup > 0
     UpdateWsResults()
     return
@@ -8198,9 +8202,10 @@ export def WorkspaceSymbolLive(query: string = '')
     return
   endif
   StartWsSearch(query)
+  s_ws_source.position = getcurpos()[1 : 2]
   var width = max([1, &columns - 6])
   s_ws_popup = popup_create(['Type to search workspace symbols...'], {
-    title: ' Workspace symbols ',
+    title: ' Workspace symbols   :kind name ',
     border: [1, 1, 1, 1],
     borderchars: ['─', '│', '─', '│', '╭', '╮', '╯', '╰'],
     padding: [0, 1, 0, 1],
@@ -8222,11 +8227,23 @@ export def WorkspaceSymbolLive(query: string = '')
   endif
 enddef
 
+# Match the daemon's LSP symbol_kind_label values. Keep ordinary queries,
+# including names with :: and unknown colon prefixes, intact for the server.
+const WS_KINDS = split('file module namespace package class method property field constructor '
+  .. 'enum interface function variable constant string number boolean array object key null '
+  .. 'enummember struct event operator typeparam')
+
 def RefreshWsSymbols(debounce: bool = false)
   # Invalidate immediately: Enter during debounce must not accept an old row.
   CancelWsQuery()
-  if s_ws_input ==# ''
-    popup_settext(s_ws_popup, ['Type to search workspace symbols...'])
+  var prefix = matchstr(s_ws_input, '^:\a\+\ze\%(\s\|$\)')
+  var kind = tolower(strpart(prefix, 1))
+  s_ws_source.kind = index(WS_KINDS, kind) >= 0 ? kind : ''
+  s_ws_source.needle = empty(s_ws_source.kind) ? s_ws_input
+    : trim(strpart(s_ws_input, strlen(prefix)), " \t", 1)
+  if s_ws_source.needle ==# ''
+    # Never ask a language server for an entire workspace to fill a bare filter.
+    popup_settext(s_ws_popup, ['> ' .. s_ws_input, '  Type a symbol name to search...'])
     return
   endif
   popup_settext(s_ws_popup, ['> ' .. s_ws_input, '  Searching...'])
@@ -8311,8 +8328,9 @@ def UpdateWsResults()
   for item in s_ws_results[first : first + page - 1]
     var path = UriToPath(get(item, 'detail', get(item, 'uri', '')))
     var marker = idx == s_ws_selected ? '▸ ' : '  '
+    var label = path =~# '^remote://' ? path : fnamemodify(path, ':~:.')
     add(lines, printf('%s[%s] %s  %s:%d', marker, item.kind, strtrans(item.name),
-      strtrans(fnamemodify(path, ':t')), item.line + 1))
+      strtrans(label), item.line + 1))
     idx += 1
   endfor
   popup_settext(s_ws_popup, lines)

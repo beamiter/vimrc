@@ -320,6 +320,15 @@ a query. The optional query runs immediately. Subsequent edits are debounced
 for 200 ms and invalidate the previous selection immediately. Backspace
 removes a full character, including combining marks.
 
+To narrow matches by symbol kind, try `:SimpleCCWorkspaceSymbolLive :method render`
+or `#:method render` in the Vimrc v14 native picker. The language server receives
+only `render`. SimpleCC filters the returned matches by their LSP kind before
+display, navigation and export. Use any displayed kind such as `:Class`,
+`:function` or `:struct`, ignoring case. A kind alone waits for a name.
+Names like `std::vector` and unknown prefixes go to the server unchanged.
+Local paths are shown relative to the working directory when possible so
+equally named files in different packages are easier to distinguish.
+
 | Key | Action |
 | --- | --- |
 | Up / Down or Ctrl-P / Ctrl-N | Select a symbol |

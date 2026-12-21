@@ -67,7 +67,7 @@ try
   endif
   if !s:workbench
     call assert_true(simplecc#WorkbenchSupports('workspace_symbol'))
-    SimpleCCWorkspaceSymbolLive second
+    SimpleCCWorkspaceSymbolLive :function second
     " Pyright may advertise workspaceSymbolProvider before indexing the project.
     let s:start = reltime()
     while reltimefloat(reltime(s:start)) < 12.0
@@ -80,7 +80,7 @@ try
         call feedkeys("\<C-r>", 'xt')
       endif
     endwhile
-    call assert_match('second', join(s:rows[1:]))
+    call assert_match('\[Function\] second', join(s:rows[1:]))
     call feedkeys("\<CR>", 'xt')
     call assert_equal(s:origin + [4], [win_getid(), bufnr(), line('.')])
     call feedkeys("\<C-o>", 'xt')
