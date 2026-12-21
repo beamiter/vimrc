@@ -28,8 +28,9 @@ enddef
 # Translate key notation to raw key codes.  '<leader>' and '<localleader>' are
 # expanded first because Vim itself only does that while parsing :map.
 export def Termcodes(notation: string): string
-  if empty(notation)
-    return ''
+  # Literal keys in description trees need no leader or key-name expansion.
+  if stridx(notation, '<') < 0
+    return notation
   endif
   var text = notation
   var leader = get(g:, 'mapleader', '\')

@@ -38,6 +38,20 @@ g:simplewhichkey_delay = {default: 8000, 'n:g': 9000}
 assert_equal(5000, simplewhichkey#ResolvedDelay('n', 'g'))
 g:simplewhichkey_delay = 200
 
+# keytrans() spells a bar literally. Both map commands must keep that
+# character inside the prefix, also when it comes from the leader.
+g:mapleader = '|'
+g:simplewhichkey_prefixes = {n: ['<leader>', '<C-I>'], x: ['<Bar>']}
+nnoremap <Tab> UserTab
+simplewhichkey#Setup()
+assert_match('simplewhichkey#Start', maparg('|', 'n'))
+assert_match('simplewhichkey#Start', maparg('|', 'x'))
+assert_equal('UserTab', maparg('<Tab>', 'n'))
+simplewhichkey#Disable()
+assert_equal('', maparg('|', 'n'))
+assert_equal('', maparg('|', 'x'))
+assert_equal('UserTab', maparg('<Tab>', 'n'))
+
 if !empty(v:errors)
   writefile(v:errors, root .. '/tests/config-errors.log')
   cquit!

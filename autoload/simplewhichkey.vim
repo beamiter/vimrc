@@ -77,8 +77,8 @@ var restore_timer = -1
 #
 # Mappings() is a live sweep unless a bounded operation has opened a snapshot.
 # Its indexes are released with that same snapshot, before replay or another
-# operation can use a different buffer. Hook install/remove have their own
-# phase snapshots and only look at slots not yet mutated in that phase.
+# operation can use a different buffer. Hook changes need a snapshot only
+# when a local binding obscures a global slot.
 var snapshot: list<dict<any>> = []
 var snapshot_depth = 0
 # mode -> raw prefix -> [global rows, buffer-local rows]; lookup order is
@@ -874,67 +874,62 @@ def GlobalMapping(lhs: string, mode: string): dict<any>
   return entry
 enddef
 
-# True when the global mapping slot is free or already held by a hook.  A
-# buffer-local mapping does not block the global hook: it simply wins locally.
-def Available(lhs: string, mode: string): bool
-  var entry = GlobalMapping(lhs, mode)
-  return empty(entry) || get(entry, 'rhs', '') =~# HOOK_MARKER
-enddef
-
-# Installing and removing hooks changes the mapping table, so at first sight a
-# snapshot has no business being held across either loop.  It is safe for the
-# reason the loops are shaped the way they are: every iteration asks about one
-# lhs and writes at most that same lhs, and Setup() has already made the
-# prefixes of a mode unique.  The snapshot is therefore only ever consulted for
-# prefixes nothing has touched yet, and those the mutations cannot reach --
-# neither the mode split Vim performs when :nnoremap lands on top of a :map,
-# nor a buffer-local mapping, changes another prefix's global slot.
-#
-# Without it a default configuration paid 30 full maplist() copies per phase:
-# 60 for Setup(), and Setup() is not only startup -- it is also what
-# :SimpleWhichKeyRefresh runs, and Restore() reinstalls a mode's hooks after
-# every panel the user dismisses.
-def InstallHooks(only_mode: string = '')
-  OpenSnapshot()
-  defer CloseSnapshot()
+# Only inspect the configured prefix slots. In the common case maparg()
+# gives the exact global mapping or proves the slot is free. A local override
+# can hide a user mapping or one of our hooks, so fall back to a single
+# snapshot for the remainder of that phase. Plan before mutating any slot.
+def HookChanges(only_mode: string, installing: bool): list<list<string>>
+  var changes: list<list<string>> = []
+  var indexed = false
   for [mode, prefixes] in items(hooks)
     if only_mode !=# '' && mode !=# only_mode
       continue
     endif
     for lhs in prefixes
-      if !Available(lhs, mode)
-        continue
+      var entry: dict<any>
+      if !indexed
+        entry = maparg(lhs, mode, false, true)
+        iterations += 1
+        if get(entry, 'buffer', 0)
+          OpenSnapshot()
+          defer CloseSnapshot()
+          indexed = true
+        endif
       endif
-      if mode ==# 'o'
-        execute printf(
-          '%s <silent> <expr> %s simplewhichkey#OperatorHook(%s)',
-          MapCommand(mode), lhs, string(lhs))
-      elseif index(EXPR_MODES, mode) >= 0
-        execute printf(
-          '%s <silent> <expr> %s simplewhichkey#InsertHook(%s, %s)',
-          MapCommand(mode), lhs, string(lhs), string(mode))
-      else
-        execute printf(
-          '%s <silent> %s <Cmd>call simplewhichkey#Start(%s, %s)<CR>',
-          MapCommand(mode), lhs, string(lhs), string(mode))
+      if indexed
+        entry = GlobalMapping(lhs, mode)
+      endif
+      if (installing && empty(entry)) || get(entry, 'rhs', '') =~# HOOK_MARKER
+        # keytrans() leaves literal bars intact. In :execute they would
+        # end the map command, including when the leader itself is a bar.
+        add(changes, [mode, substitute(lhs, '|', '<Bar>', 'g')])
       endif
     endfor
+  endfor
+  return changes
+enddef
+
+def InstallHooks(only_mode: string = '')
+  for [mode, lhs] in HookChanges(only_mode, true)
+    if mode ==# 'o'
+      execute printf(
+        '%s <silent> <expr> %s simplewhichkey#OperatorHook(%s)',
+        MapCommand(mode), lhs, string(lhs))
+    elseif index(EXPR_MODES, mode) >= 0
+      execute printf(
+        '%s <silent> <expr> %s simplewhichkey#InsertHook(%s, %s)',
+        MapCommand(mode), lhs, string(lhs), string(mode))
+    else
+      execute printf(
+        '%s <silent> %s <Cmd>call simplewhichkey#Start(%s, %s)<CR>',
+        MapCommand(mode), lhs, string(lhs), string(mode))
+    endif
   endfor
 enddef
 
 def RemoveHooks(only_mode: string = '')
-  OpenSnapshot()
-  defer CloseSnapshot()
-  for [mode, prefixes] in items(hooks)
-    if only_mode !=# '' && mode !=# only_mode
-      continue
-    endif
-    for lhs in prefixes
-      var entry = GlobalMapping(lhs, mode)
-      if get(entry, 'rhs', '') =~# HOOK_MARKER
-        execute printf('silent! %s %s', UnmapCommand(mode), lhs)
-      endif
-    endfor
+  for [mode, lhs] in HookChanges(only_mode, false)
+    execute printf('silent! %s %s', UnmapCommand(mode), lhs)
   endfor
 enddef
 

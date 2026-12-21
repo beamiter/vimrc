@@ -4,6 +4,10 @@ All notable changes to SimpleWhichKey are documented here.
 
 ## Unreleased
 
+- Look up configured prefixes directly during startup, refresh and panel
+  replay. A local override still triggers a snapshot of hidden global
+  bindings. A literal bar can now serve as a prefix or leader.
+
 - Inspect shared prefixes and jump to either mapping definition with
   `:SimpleWhichKeyPrefixes [mode]`. Conflict checks now collapse key
   aliases and skip hidden globals. Added Chinese aliases for suite actions.

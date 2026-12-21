@@ -78,31 +78,39 @@ assert_equal(1, simplewhichkey#Sweeps() - before,
 
 # ------------------------------------------------------------ hook phases ---
 
-# Taking the prefixes and giving them back used to ask the mapping table about
-# each prefix on its own: 30 sweeps to install and 30 to remove, for the
-# default set.  That is not only a startup cost -- :SimpleWhichKeyRefresh runs
-# the same Setup(), and every panel the user dismisses ends in Restore(),
-# which reinstalls the hooks of the modes it suspended.
+# With no buffer-local prefix hiding a global, hook phases need only exact
+# lookups. Refresh and panel replay must not copy the whole mapping table.
 before = simplewhichkey#Sweeps()
 simplewhichkey#Setup()
-assert_equal(2, simplewhichkey#Sweeps() - before,
-  'Setup() must read the mapping table once per phase, not once per prefix')
-
-before = simplewhichkey#Sweeps()
 simplewhichkey#Disable()
-assert_equal(1, simplewhichkey#Sweeps() - before,
-  'removing the hooks must read the mapping table once')
-before = simplewhichkey#Sweeps()
 simplewhichkey#Enable()
-assert_equal(1, simplewhichkey#Sweeps() - before,
-  'installing the hooks must read the mapping table once')
-
-# The hooks have to still be there afterwards: a snapshot held across the loop
-# is only safe because each pass asks about one prefix and writes that same
-# prefix, so a stale answer for a prefix nothing has touched cannot exist.
+assert_equal(0, simplewhichkey#Sweeps() - before,
+  'unshadowed hook phases must not sweep the mapping table')
 assert_match('simplewhichkey#Start', maparg('<Space>', 'n'))
 assert_match('simplewhichkey#OperatorHook', maparg('g', 'o'))
 assert_match('simplewhichkey#InsertHook', maparg("\<C-r>", 'c'))
+
+# Multiple local overrides must share a single global index per phase.
+# One hides the user's global, the others hide global hooks.
+nnoremap Z <Cmd>UserGlobal<CR>
+nnoremap <buffer> Z <Cmd>LocalZ<CR>
+nnoremap <buffer> <Space> <Cmd>LocalSpace<CR>
+onoremap <buffer> g iw
+before = simplewhichkey#Sweeps()
+simplewhichkey#Setup()
+assert_equal(2, simplewhichkey#Sweeps() - before,
+  'shadowed hook changes need just one snapshot per phase')
+assert_equal('<Cmd>LocalZ<CR>', maparg('Z', 'n'))
+assert_equal('<Cmd>LocalSpace<CR>', maparg('<Space>', 'n'))
+assert_equal('iw', maparg('g', 'o'))
+nunmap <buffer> Z
+nunmap <buffer> <Space>
+ounmap <buffer> g
+assert_equal('<Cmd>UserGlobal<CR>', maparg('Z', 'n'))
+assert_match('simplewhichkey#Start', maparg('<Space>', 'n'))
+assert_match('simplewhichkey#OperatorHook', maparg('g', 'o'))
+nunmap Z
+simplewhichkey#Setup()
 
 # ------------------------------------------------------------- iterations ---
 
@@ -138,15 +146,14 @@ assert_true(simplewhichkey#Iterations() - iterated <= 3 * MAPPINGS,
 assert_true(IndexSlots() - index_slots <= 3 * MAPPINGS,
   'subtree spent disproportionate work generating unused prefix slots')
 
-# Setup() needs two phase snapshots, not one scan of each per hook. Count
-# the exact-global slot lookups as well as both full passes building them.
+# Unshadowed Setup() only reads the default prefix slots, no indexes.
 iterated = simplewhichkey#Iterations()
 index_slots = IndexSlots()
 simplewhichkey#Setup()
-assert_true(simplewhichkey#Iterations() - iterated <= 3 * MAPPINGS,
-  'Setup() scanned a snapshot repeatedly instead of exact global slots')
-assert_true(IndexSlots() - index_slots <= 3 * MAPPINGS,
-  'Setup() must not build prefix buckets just to look up exact global mappings')
+assert_true(simplewhichkey#Iterations() - iterated <= 60,
+  'Setup() should inspect only the 30 configured prefixes per phase')
+assert_equal(0, IndexSlots() - index_slots,
+  'Setup() must not index unrelated mappings')
 
 # Both encodings of Ctrl-I can locate the same mapping; using raw-key names
 # or separate append without dedup would either miss TAB or count twice.
