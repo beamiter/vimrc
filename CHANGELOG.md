@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 新增 `:SimpleCCNextProjectDiag[!]` 和 `:SimpleCCPrevProjectDiag[!]`，按本地项目文件、行和列循环跳转到最新缓存的诊断。加 `!` 只看错误。跳转保留未保存的修改、quickfix 和位置列表，按 Ctrl-O 返回。项目诊断也会排除连接中的远端工作区和本地投影。
+
 - `:SimpleCCAction` 按光标位置筛选当前诊断。新增 `simplecc#DiagnosticSnapshot(buf, v:true)`、`simplecc#DiagnosticCurrent()` 和 `simplecc#CodeActionForDiagnostic()`，支持按单条诊断请求修复。同一位置的多条告警各自保留标识，修改文件或撤回诊断后会拒绝旧操作。请重新构建 daemon，以便将 Ruff 等服务所需的修复数据返回原服务并筛选修复菜单。
 
 - `:SimpleCCWorkspaceSymbolLive [query]` 支持预填查询、中文输入、翻页和 Ctrl-R 重试。回车跳转后可用 Ctrl-O 返回，Ctrl-Q 和 Ctrl-L 分别将全部结果送到 quickfix 和位置列表。

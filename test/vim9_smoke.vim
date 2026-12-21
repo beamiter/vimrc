@@ -133,7 +133,10 @@ call writefile(readfile(s:root .. '/test/fake_daemon.sh'), s:fake_daemon)
 call assert_equal(1, setfperm(s:fake_daemon, 'rwx------'))
 let g:simplecc_daemon_path = s:fake_daemon
 call simplecc#Start()
-sleep 300m
+let s:started = reltime()
+while g:simplecc_status !=# 'ready' && reltimefloat(reltime(s:started)) < 3.0
+  sleep 10m
+endwhile
 call assert_equal('ready', g:simplecc_status)
 
 " Definition replies must stay attached to the split that issued the request.
@@ -152,7 +155,12 @@ execute 'vsplit ' .. fnameescape(s:other_file)
 setfiletype rust
 let s:other_winid = win_getid()
 call win_gotoid(s:source_winid)
-sleep 150m
+" Both files must have published before checking the combined list.
+let s:started = reltime()
+while (simplecc#DiagCounts().error == 0 || simplecc#DiagCounts(winbufnr(s:other_winid)).error == 0)
+      \ && reltimefloat(reltime(s:started)) < 3.0
+  sleep 10m
+endwhile
 
 " Diagnostics stay split-local by default, while :SimpleCCDiagnostics! gathers
 " all known buffers.  An exact severity argument must filter both scopes.

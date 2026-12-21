@@ -364,6 +364,8 @@ available with older daemons.
 | --- | --- |
 | <code>:SimpleCCDiagnostics[!] [severity]</code> | List current-buffer diagnostics; use `!` for the workspace and optionally filter one severity |
 | <code>:SimpleCCProjectDiagnostics [severity]</code> | Collect fresh diagnostics from loaded files in the current local project into quickfix |
+| <code>:SimpleCCNextProjectDiag[!]</code> | Jump to the next project diagnostic. Add `!` for errors only |
+| <code>:SimpleCCPrevProjectDiag[!]</code> | Jump to the previous project diagnostic, wrapping across files |
 | <code>:SimpleCCPickDiagnostics [query]</code> | Search those diagnostics by severity, source, code, path or message with SimpleFinder |
 | <code>:SimpleCCDiag</code> | Show all visible diagnostics on the current line, including source and code |
 | <code>:SimpleCCNextDiag [severity]</code> | Jump to the next diagnostic, optionally filtering one severity |
@@ -385,6 +387,20 @@ publication against the current buffer and its edit counter, skips nested
 projects and symlinks that leave the project, and requests no new diagnostics.
 If the file has no project marker, a remote workspace is active or there
 are no matching messages, the previous quickfix list stays selected.
+
+Use `:SimpleCCNextProjectDiag` and `:SimpleCCPrevProjectDiag` to walk the
+same local cache in path, line and byte-column order. The commands wrap
+at either end, visit each cursor position once and leave quickfix and
+location lists alone. Add `!` to visit only errors, even when the current
+file has none. Neither command needs SimpleFinder. For example:
+
+```vim
+nmap ]D <Plug>(simplecc-next-project-diagnostic)
+nmap [D <Plug>(simplecc-prev-project-diagnostic)
+```
+
+Unsaved files participate once they have fresh diagnostics. A jump keeps
+the current buffer loaded. Use Vim's Ctrl-O to return to the source.
 
 `:SimpleCCPickDiagnostics Ruff F401` searches the same cache using
 SimpleFinder. Press Enter to jump, Ctrl-Q to export the

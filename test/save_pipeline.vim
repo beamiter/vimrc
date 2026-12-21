@@ -12,7 +12,11 @@ call writefile([], $SIMPLECC_SAVE_TRACE)
 call writefile(['normal'], $SIMPLECC_SAVE_MODE)
 runtime plugin/simplecc.vim
 call simplecc#Start()
-sleep 200m
+let s:started = reltime()
+while g:simplecc_status !=# 'ready' && reltimefloat(reltime(s:started)) < 3.0
+  sleep 10m
+endwhile
+call assert_equal('ready', g:simplecc_status)
 let s:file = tempname() .. '.rs'
 call writefile(['raw'], s:file)
 execute 'edit ' .. fnameescape(s:file)

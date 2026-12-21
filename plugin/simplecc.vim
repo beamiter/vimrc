@@ -125,6 +125,10 @@ command! -range -nargs=0 SimpleCCFormat  simplecc#Format(<range> > 0 ? v:true : 
 command! -range -nargs=0 SimpleCCAction  simplecc#CodeAction(<range> > 0 ? v:true : v:false, <line1>, <line2>)
 command! -bang -nargs=? -complete=customlist,simplecc#CompleteDiagnosticSeverity SimpleCCDiagnostics simplecc#DiagList('<bang>' ==# '!', <q-args>)
 command! -nargs=? -complete=customlist,simplecc#CompleteDiagnosticSeverity SimpleCCProjectDiagnostics simplecc#ProjectDiagnostics(<q-args>)
+command! -bang SimpleCCNextProjectDiag simplecc#ProjectDiagJump(false, '<bang>' ==# '!')
+command! -bang SimpleCCPrevProjectDiag simplecc#ProjectDiagJump(true, '<bang>' ==# '!')
+nnoremap <silent> <Plug>(simplecc-next-project-diagnostic) <Cmd>SimpleCCNextProjectDiag<CR>
+nnoremap <silent> <Plug>(simplecc-prev-project-diagnostic) <Cmd>SimpleCCPrevProjectDiag<CR>
 command! -nargs=* SimpleCCPickDiagnostics simplecc#PickDiagnostics(<q-args>)
 nnoremap <silent> <Plug>(simplecc-pick-diagnostics) <Cmd>SimpleCCPickDiagnostics<CR>
 command! -nargs=? -complete=customlist,simplecc#CompleteDiagnosticSeverity SimpleCCNextDiag simplecc#DiagNext(<q-args>)

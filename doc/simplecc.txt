@@ -285,6 +285,22 @@ Diagnostics and Julia ~
         jsconfig.json for all filetypes. Nested projects and symlink escapes
         are excluded. No marker, no matches or an active remote workspace
         leaves quickfix untouched. No language server request is made.
+*:SimpleCCNextProjectDiag* [!]
+*:SimpleCCPrevProjectDiag* [!]
+        Visit the next or previous diagnostic in the same local cache as
+        |:SimpleCCProjectDiagnostics|. Append ! to jump only to errors.
+        Without ! all severities participate, regardless of sign visibility.
+        Both commands honor |g:simplecc_diag_sources|. Files follow path
+        order, with wrapping at either end. Each distinct cursor position
+        is visited once per cycle, including multiple columns on one line.
+        A shared position shows its most severe message.
+        Neither command opens a list or requests diagnostics. A jump in
+        the current window preserves unsaved text. It refuses a file switch
+        if 'bufhidden' would unload the source. Use |CTRL-O| to return.
+        To map these commands without the severity filter: >
+            nmap ]D <Plug>(simplecc-next-project-diagnostic)
+            nmap [D <Plug>(simplecc-prev-project-diagnostic)
+<
 *:SimpleCCPickDiagnostics* [query]
         Search the same project cache in SimpleFinder. For example >
             :SimpleCCPickDiagnostics Ruff F401

@@ -3430,8 +3430,10 @@ enddef
 
 # Every diagnostic known for `path`, merged across the servers that published
 # them.  With more than one publisher the merged list is put back into
-# navigation order; a single publisher keeps the server's own order untouched.
-def AllDiagnostics(path: string, fresh_buf: number = 0, detailed: bool = false): list<dict<any>>
+# navigation order unless the caller only needs a linear scan. A single
+# publisher keeps the server's own order untouched.
+def AllDiagnostics(path: string, fresh_buf: number = 0, detailed: bool = false,
+    ordered: bool = true): list<dict<any>>
   var by_server = get(s_diagnostics, path, {})
   if empty(by_server)
     return []
@@ -3455,7 +3457,7 @@ def AllDiagnostics(path: string, fresh_buf: number = 0, detailed: bool = false):
     endif
     publishers += 1
   endfor
-  if publishers > 1
+  if ordered && publishers > 1
     sort(merged, CompareDiagnosticNavigation)
   endif
   return merged
@@ -3921,12 +3923,23 @@ export def DiagList(workspace: bool = false, severity_name: string = '')
   PublishDiagnosticList(qf_items, workspace, title, severity_name)
 enddef
 
-def ProjectDiagnosticRows(severity: string, picker: bool = false): dict<any>
-  if !ValidateNavigationSeverity(severity)
-    return {}
-  endif
-  if &buftype !=# '' || empty(bufname()) || bufname() =~# '^\a[[:alnum:]+.-]*://'
-      || !empty(RemoteWorkspace()) || !empty(get(b:, 'vimrc_remote', {}))
+# A mounted workspace can leave ordinary filenames in Vim while its
+# connection is being switched, or after the remote has disconnected.
+def LocalDiagnosticBuffer(buf: number): bool
+  return getbufvar(buf, '&buftype') ==# '' && !getbufvar(buf, '&binary')
+    && !getbufvar(buf, 'vimrc_large_file', 0)
+    && empty(getbufvar(buf, 'simpleremote_workspace_id', 0))
+    && empty(getbufvar(buf, 'simpleremote_path', ''))
+    && empty(getbufvar(buf, 'vimrc_remote', {}))
+    && empty(getbufvar(buf, 'vimrc_remote_read', {}))
+    && empty(getbufvar(buf, 'vimrc_remote_deferred', {}))
+    && empty(get(g:, 'simpleremote_workspace', {}))
+    && empty(get(g:, 'vimrc_remote_workspace', {}))
+    && get(g:, 'simpleremote_status', '') !~# '^connecting '
+enddef
+
+def DiagnosticProject(): dict<any>
+  if empty(bufname()) || bufname() =~# '^\a[[:alnum:]+.-]*://' || !LocalDiagnosticBuffer(bufnr())
     echo '[SimpleCC] Open a local project file first'
     return {}
   endif
@@ -3944,24 +3957,40 @@ def ProjectDiagnosticRows(severity: string, picker: bool = false): dict<any>
     echo '[SimpleCC] The current file resolves outside this project'
     return {}
   endif
+  return {root: root, canonical: canonical, roots: roots}
+enddef
+
+def InDiagnosticProject(project: dict<any>, info: dict<any>): bool
+  if !has_key(s_diagnostics, info.name) || !UnderPath(info.name, project.root)
+      || !LocalDiagnosticBuffer(info.bufnr)
+    return false
+  endif
+  var path = resolve(info.name)
+  return UnderPath(path, project.canonical)
+    && LocalMarkerRoot(fnamemodify(info.name, ':h'), true, project.roots) ==# project.root
+    && LocalMarkerRoot(fnamemodify(path, ':h'), true, project.roots) ==# project.canonical
+enddef
+
+def ProjectDiagnosticRows(severity: string, picker: bool = false): dict<any>
+  if !ValidateNavigationSeverity(severity)
+    return {}
+  endif
+  var project = DiagnosticProject()
+  if empty(project)
+    return {}
+  endif
   var items: list<dict<any>> = []
   for info in getbufinfo({bufloaded: 1, buflisted: 1})
-    if !has_key(s_diagnostics, info.name) || getbufvar(info.bufnr, '&buftype') !=# ''
-        || !empty(getbufvar(info.bufnr, 'vimrc_remote', {})) || !UnderPath(info.name, root)
-      continue
-    endif
-    var path = resolve(info.name)
-    if !UnderPath(path, canonical)
-        || LocalMarkerRoot(fnamemodify(info.name, ':h'), true, roots) !=# root
-        || LocalMarkerRoot(fnamemodify(path, ':h'), true, roots) !=# canonical
+    if !InDiagnosticProject(project, info)
       continue
     endif
     var rows: list<dict<any>> = []
     DiagnosticRows(info.bufnr, [], severity, rows, true)
+    var stamp = picker ? DiagnosticStamp(info.bufnr) : []
     for row in rows
       row.filename = info.name
       if picker
-        row.stamp = DiagnosticStamp(info.bufnr)
+        row.stamp = stamp
         row.publication = s_diag_path_generation[info.name]
       endif
       add(items, row)
@@ -3971,7 +4000,7 @@ def ProjectDiagnosticRows(severity: string, picker: bool = false): dict<any>
     echo '[SimpleCC] No matching up-to-date diagnostics in loaded project files'
     return {}
   endif
-  return {root: root, items: items}
+  return {root: project.root, items: items}
 enddef
 
 export def ProjectDiagnostics(severity: string = '')
@@ -3987,13 +4016,133 @@ enddef
 # A server can withdraw its results without editing the buffer. Compare
 # the publication for this file only, including on a resumed or marked row.
 def DiagnosticStillCurrent(row: dict<any>): bool
-  return bufloaded(row.bufnr) && buflisted(row.bufnr) && empty(RemoteWorkspace())
-    && empty(getbufvar(row.bufnr, 'vimrc_remote', {}))
-    && getbufvar(row.bufnr, '&buftype') ==# ''
+  return bufloaded(row.bufnr) && buflisted(row.bufnr) && LocalDiagnosticBuffer(row.bufnr)
     && DiagnosticStamp(row.bufnr) ==# row.stamp
     && fnamemodify(bufname(row.bufnr), ':p') ==# row.filename
     && get(s_diag_path_generation, row.filename, -1) == row.publication
     && DiagSources() ==# row.sources
+enddef
+
+# Keep just the nearest and wrap-around stops. No project report, full
+# diagnostic sort, or column conversion on lines already out of contention.
+def ProjectStops(buf: number, errors: bool, backward: bool): list<dict<any>>
+  var here = buf == bufnr()
+  var origin = line('.')
+  var column = col('.')
+  var direction = backward ? -1 : 1
+  var next: dict<any> = {}
+  var wrap: dict<any> = {}
+  var diagnostics = AllDiagnostics(BufDiagKey(buf), buf, false, false)
+  for item in backward ? reverse(diagnostics) : diagnostics
+    var row = get(item, 'line', 0)
+    var character = get(item, 'character', 0)
+    var level = get(item, 'severity', 3)
+    if type(row) != v:t_number || row < 0 || type(character) != v:t_number
+        || character < 0 || type(level) != v:t_number || (errors && level != 1)
+      continue
+    endif
+    var lnum = row + 1
+    var behind = here && (lnum - origin) * direction < 0
+    var best = behind ? wrap : next
+    if (behind && !empty(next)) || (!empty(best) && (lnum - best.lnum) * direction > 0)
+      continue
+    endif
+    var text = getbufline(buf, lnum)
+    if empty(text)
+      continue
+    endif
+    var offset = Utf16ToByteOffset(text[0], character)
+    if ByteOffsetToUtf16(text[0], offset) != character
+      continue
+    endif
+    # Normal mode cannot stop past EOL or on a combining mark. Compare
+    # the actual cursor position so the next jump keeps making progress.
+    var pos = empty(text[0]) ? 1
+      : byteidx(text[0], charidx(text[0], min([strlen(text[0]) - 1, offset]))) + 1
+    if here && lnum == origin && (pos - column) * direction <= 0
+      best = wrap
+      if !empty(next) || (!empty(wrap) && wrap.lnum != lnum)
+        continue
+      endif
+    endif
+    if !empty(best) && lnum == best.lnum && ((pos - best.col) * direction > 0
+        || (pos == best.col && level >= best.level))
+      continue
+    endif
+    extend(best, {bufnr: buf, lnum: lnum, col: pos, level: level, item: item})
+  endfor
+  return [next, wrap]
+enddef
+
+def ProjectStop(project: dict<any>, errors: bool, backward: bool): dict<any>
+  # Most jumps stop in this file without enumerating other buffers.
+  var [nearby, wrap] = buflisted(bufnr()) ? ProjectStops(bufnr(), errors, backward) : [{}, {}]
+  if !empty(nearby)
+    return nearby
+  endif
+  var path = expand('%:p')
+  var files = filter(getbufinfo({bufloaded: 1, buflisted: 1}),
+    (_, info) => info.name !=# path && has_key(s_diagnostics, info.name))
+  sort(files, (a, b) => a.name ==# b.name ? 0 : a.name <# b.name ? -1 : 1)
+  if backward
+    reverse(files)
+  endif
+  var first = indexof(files, (_, info) => backward ? info.name <# path : info.name ># path)
+  for info in first > 0 ? files[first :] + files[: first - 1] : files
+    if InDiagnosticProject(project, info)
+      var target = ProjectStops(info.bufnr, errors, backward)[0]
+      if !empty(target)
+        return target
+      endif
+    endif
+  endfor
+  return wrap
+enddef
+
+export def ProjectDiagJump(backward: bool, errors: bool = false)
+  var project = DiagnosticProject()
+  if empty(project)
+    return
+  endif
+  var row = ProjectStop(project, errors, backward)
+  if empty(row)
+    echo '[SimpleCC] No matching up-to-date diagnostics in loaded project files'
+    return
+  endif
+  if row.bufnr != bufnr()
+    if index(['', 'hide'], &bufhidden) < 0
+      echo '[SimpleCC] Switching would unload the current buffer'
+      return
+    endif
+    var win = win_getid()
+    row.filename = fnamemodify(bufname(row.bufnr), ':p')
+    row.stamp = DiagnosticStamp(row.bufnr)
+    row.publication = s_diag_path_generation[row.filename]
+    row.sources = DiagSources()
+    # :buffer already records the source for CTRL-O. Never interpolate a
+    # filename, force a write or switch another window's cursor.
+    try
+      execute 'hide buffer ' .. row.bufnr
+    catch
+      echo '[SimpleCC] Cannot switch to the diagnostic buffer'
+      return
+    endtry
+    if win_getid() != win || bufnr() != row.bufnr || !DiagnosticStillCurrent(row)
+        || get(DiagnosticProject(), 'root', '') !=# project.root
+      echo '[SimpleCC] Diagnostic or target changed during the jump'
+      return
+    endif
+  elseif line('.') != row.lnum || col('.') != row.col
+    normal! m'
+  endif
+  cursor(row.lnum, row.col)
+  normal! zv
+  # Leave room for the ruler and avoid a hit-enter prompt in narrow panes.
+  var message = strtrans(strcharpart(DiagMessage(row.item), 0, 160))
+  if strdisplaywidth(message) > v:echospace
+    message = strcharpart(message, 0, max([0, (v:echospace - 1) / 2]))
+  endif
+  echo message
 enddef
 
 export def PickDiagnostics(query: string = '')
