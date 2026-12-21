@@ -1079,8 +1079,7 @@ def OnFilesResult(ev: dict<any>)
   s_loading = false
   s_error = ''
   s_current_id = 0
-  s_cursor_idx = 0
-  s_scroll_off = 0
+  ResetResultCursor()
   PanelRender()
   RunPendingKey()
 enddef
@@ -1412,6 +1411,47 @@ enddef
 
 const LOCAL_SOURCES = ['files', 'buffers', 'recent', 'windows']
 var s_source_index = -1
+var s_source_views: dict<dict<any>> = {}
+var s_source_missing = false
+
+# A list picker's mark IDs are row numbers, and display paths can change
+# with the working directory. Track the destination across fresh listings,
+# keeping two views of the same file distinct even at the same cursor.
+def SourceIdentity(item: dict<any>): list<any>
+  return [get(item, 'winid', 0), get(item, 'bufnr', 0),
+    get(item, 'full_path', get(item, 'path', ''))]
+enddef
+
+def RememberSourceView()
+  # Until debounce and the backend have settled, old rows can still be
+  # visible. Passing through Files quickly must also keep its last anchor.
+  if s_source_index < 0 || s_loading || s_debounce_timer > 0
+      || s_error !=# '' || s_cursor_idx >= len(s_items)
+    return
+  endif
+  s_source_views[LOCAL_SOURCES[s_source_index]] = {
+    target: SourceIdentity(s_items[s_cursor_idx]), row: s_cursor_idx - s_scroll_off}
+enddef
+
+def ResetResultCursor()
+  s_cursor_idx = 0
+  s_scroll_off = 0
+  s_source_missing = false
+  if s_source_index < 0 || !has_key(s_source_views, LOCAL_SOURCES[s_source_index])
+    return
+  endif
+  # Consume once, on arrival of the new rows. PanelRender clamps the
+  # viewport if the result count or the panel height changed meanwhile.
+  var view = remove(s_source_views, LOCAL_SOURCES[s_source_index])
+  var found = indexof(s_items, (_, item) => SourceIdentity(item) ==# view.target)
+  if found >= 0
+    s_cursor_idx = found
+    s_scroll_off = max([0, found - view.row])
+  elseif !empty(s_items)
+    s_source_missing = true
+    s_notice = 'Result gone. Choose again.'
+  endif
+enddef
 
 def LocalSourceOwner(): bool
   return LocalProject() && win_id2win(s_source_winid) > 0
@@ -1424,6 +1464,7 @@ def CycleSource(delta: number)
     PanelRender()
     return
   endif
+  RememberSourceView()
   var count = len(LOCAL_SOURCES)
   var next = LOCAL_SOURCES[(s_source_index + delta + count) % count]
   if next ==# 'files'
@@ -1441,6 +1482,7 @@ def PanelOpen(mode: string, initial_query: string = '', keep_options: bool = fal
   CancelRelated()
   CancelActiveSearch()
   s_deferred = false
+  s_source_missing = false
   s_notice = ''
   if s_debounce_timer > 0
     timer_stop(s_debounce_timer)
@@ -1517,6 +1559,7 @@ def PanelOpen(mode: string, initial_query: string = '', keep_options: bool = fal
   s_preview_scroll = 0
   s_local_search_root = ''
   if !cycling
+    s_source_views = {}
     # Cycling keeps the original project. A new root inferred from the
     # scratch buffer can point to an entirely different working directory.
     s_preview_on = ConfigFlag('preview', true)
@@ -1530,6 +1573,24 @@ def PanelOpen(mode: string, initial_query: string = '', keep_options: bool = fal
   # the panel and the user never sees the one thing that explains why their
   # setting is not taking effect.
   CheckConfigOnce()
+enddef
+
+# With 'equalalways', closing a vertical split can flatten every custom
+# width in the tab. Keep Vim's own resize commands private to this panel,
+# and discard them if a user changed the layout or resized a split.
+var s_panel_layouts: dict<dict<any>> = {}
+
+def LayoutStamp(): list<any>
+  return [tabpagenr(), winlayout(), &columns, &lines, &cmdheight]
+enddef
+
+def TakePanelLayout(): dict<any>
+  var id = string(win_getid())
+  if !has_key(s_panel_layouts, id)
+    return {}
+  endif
+  var saved = remove(s_panel_layouts, id)
+  return saved.visible ==# LayoutStamp() && saved.sizes ==# winrestcmd() ? saved : {}
 enddef
 
 def EnsurePanel()
@@ -1547,8 +1608,13 @@ def EnsurePanel()
 
   # The tracked window must still display the panel buffer; the user may
   # have :edit-ed another file into it.
+  var layout: dict<any> = {}
   if s_panel_winid <= 0 || win_id2win(s_panel_winid) == 0
       || winbufnr(s_panel_winid) != s_panel_bufnr
+    filter(s_panel_layouts, (id, _) => winbufnr(str2nr(id)) == s_panel_bufnr)
+    if winnr('$') > 1
+      layout = {before: LayoutStamp(), restore: winrestcmd()}
+    endif
     if ConfigString('position', 'right') ==# 'left'
       execute 'topleft vertical sbuffer ' .. s_panel_bufnr
     else
@@ -1557,6 +1623,7 @@ def EnsurePanel()
     s_panel_winid = win_getid()
   else
     win_gotoid(s_panel_winid)
+    layout = TakePanelLayout()
   endif
 
   execute 'vertical resize ' .. width
@@ -1569,6 +1636,11 @@ def EnsurePanel()
   # ordinary printable keys are still consumed by buffer-local mappings.
   setlocal cursorline modifiable
   setlocal winfixwidth
+  if !empty(layout)
+    layout.visible = LayoutStamp()
+    layout.sizes = winrestcmd()
+    s_panel_layouts[string(s_panel_winid)] = layout
+  endif
   if empty(prop_type_get('sf_match', {bufnr: s_panel_bufnr}))
     prop_type_add('sf_match', {bufnr: s_panel_bufnr, highlight: 'SFinderMatch', combine: true})
   endif
@@ -1605,6 +1677,7 @@ def PanelClose()
   if s_panel_winid > 0 && win_id2win(s_panel_winid) > 0
     var src = s_source_winid
     win_gotoid(s_panel_winid)
+    var layout = TakePanelLayout()
     if winnr('$') > 1
       close
     else
@@ -1614,8 +1687,12 @@ def PanelClose()
     if src > 0 && win_id2win(src) > 0
       win_gotoid(src)
     endif
+    if !empty(layout) && layout.before ==# LayoutStamp()
+      execute layout.restore
+    endif
   endif
   s_panel_winid = 0
+  s_source_views = {}
   # A closed panel owns no selectable state. Resume restores the search, not a
   # hidden selection that can unexpectedly populate a later quickfix list.
   s_marked = {}
@@ -2026,7 +2103,7 @@ def AddItemProps(idx: number)
   endtry
 enddef
 
-def PanelMoveCursor(old_idx: number, new_idx: number)
+def PanelMoveCursor(old_idx: number, new_idx: number, redraw_footer: bool)
   if s_panel_winid == 0 || win_id2win(s_panel_winid) == 0
     return
   endif
@@ -2048,8 +2125,8 @@ def PanelMoveCursor(old_idx: number, new_idx: number)
     new_scroll_off = new_idx - max_items + 1
   endif
 
-  if new_scroll_off != s_scroll_off
-    # Viewport changed — full re-render needed
+  if new_scroll_off != s_scroll_off || redraw_footer
+    # Clear any transient notice when the user picks a different row.
     PanelRender()
     return
   endif
@@ -2722,6 +2799,9 @@ enddef
 
 def PanelHandleKey(winid: number, key: string): bool
   s_pending_key = ''
+  var lost_target = s_source_missing
+  s_source_missing = false
+  var had_notice = s_notice !=# ''
   s_notice = ''
   # TextChanged is normally delivered before the next key, but command
   # mappings can run first on some Vim builds.  Never let that key's render
@@ -2803,6 +2883,13 @@ def PanelHandleKey(winid: number, key: string): bool
       && index(["\<C-a>", "\<C-d>", "\<C-r>"], k) >= 0
   if open !=# '' || export_all || batch || refine || k ==# "\<Tab>" || k ==# "\<S-Tab>"
       || (k ==# "\<C-d>" && s_mode ==# 'buffers')
+    # A quick Shift+Arrow followed by Enter (including an Enter queued
+    # during a Files request) must never activate a replacement row.
+    if lost_target
+      s_notice = 'Confirm new selection'
+      PanelRender()
+      return true
+    endif
     # A fast Enter can arrive before debounce, or while the old rows are
     # still visible. A partial batch is actionable only for its own request.
     if s_debounce_timer > 0
@@ -2922,7 +3009,7 @@ def PanelHandleKey(winid: number, key: string): bool
     if s_cursor_idx < len(s_items) - 1
       var old = s_cursor_idx
       s_cursor_idx += 1
-      PanelMoveCursor(old, s_cursor_idx)
+      PanelMoveCursor(old, s_cursor_idx, had_notice)
     endif
     return true
   endif
@@ -2930,7 +3017,7 @@ def PanelHandleKey(winid: number, key: string): bool
     if s_cursor_idx > 0
       var old = s_cursor_idx
       s_cursor_idx -= 1
-      PanelMoveCursor(old, s_cursor_idx)
+      PanelMoveCursor(old, s_cursor_idx, had_notice)
     endif
     return true
   endif
@@ -3089,6 +3176,7 @@ enddef
 
 def QueryChanged(before: dict<any>)
   s_pending_key = ''
+  s_source_views = {}
   s_preview_scroll = 0
   if FileSource() && before.query ==# s_file_target.query
       && CurrentFileOnly(before) == CurrentFileOnly(s_file_target)
@@ -3293,6 +3381,7 @@ def DispatchSearch(may_start: bool = true)
       s_loading = false
       s_capped = false
       s_elapsed_ms = 0
+      ResetResultCursor()
       PanelRender()
     else
       SendFilesRequest(FileSearchQuery(), may_start)
@@ -4253,6 +4342,9 @@ enddef
 # Resolve an item's path against the project root when relative.
 def ResolvePath(item: dict<any>): string
   var path = get(item, 'path', '')
+  if s_mode ==# 'buffers' || s_mode ==# 'recent'
+    return get(item, 'full_path', path)
+  endif
   if RemoteTransportActive()
       && index(['files', 'gitfiles', 'grep', 'igrep', 'symbols'], s_mode) >= 0
     if path =~# '^remote://'
@@ -4944,6 +5036,7 @@ export def Buffers(query: string = '')
       # A remote:// name is kept verbatim: it is not relative to anything
       # local, and it is what <CR> has to open.
       path: remote ? info.name : fnamemodify(info.name, ':~:.'),
+      full_path: info.name,
       bufnr: info.bufnr,
       modified: info.changed,
       lastused: info.lastused,
@@ -4959,8 +5052,7 @@ enddef
 def FilterBuffers()
   s_items = FuzzyFilterLocal(s_all_buffers, FileSearchQuery())
   s_total = len(s_items)
-  s_cursor_idx = 0
-  s_scroll_off = 0
+  ResetResultCursor()
   PanelRender()
 enddef
 
@@ -5349,7 +5441,7 @@ export def RecentFiles(query: string = '')
   if mx > 0 && len(combined) > mx
     combined = combined[: mx - 1]
   endif
-  s_all_recent = mapnew(combined, (_, f) => ({path: fnamemodify(f, ':~:.')}))
+  s_all_recent = mapnew(combined, (_, f) => ({path: fnamemodify(f, ':~:.'), full_path: f}))
   AssignItemIdentities(s_all_recent)
   PanelOpen('recent', query)
   FilterRecentFiles()
@@ -5358,8 +5450,7 @@ enddef
 def FilterRecentFiles()
   s_items = FuzzyFilterLocal(s_all_recent, FileSearchQuery())
   s_total = len(s_items)
-  s_cursor_idx = 0
-  s_scroll_off = 0
+  ResetResultCursor()
   PanelRender()
 enddef
 
@@ -5568,8 +5659,7 @@ def FilterList(restore: string = '')
     s_items = extend(exact, rest)
   endif
   s_total = len(s_items)
-  s_cursor_idx = 0
-  s_scroll_off = 0
+  ResetResultCursor()
   if restore !=# ''
     s_preview_scroll = 0
     for i in range(len(s_items))
@@ -6637,6 +6727,7 @@ export def OnTreeMutation(event: string)
       PathsOverlap(s_project_root, path)
       || (s_local_search_root !=# '' && PathsOverlap(s_local_search_root, path))))
   if refresh
+    RememberSourceView()
     # Retire the old local id before any I/O or rendering. Replies already
     # queued on the channel must not paint into the replacement search.
     var retired = s_current_id
@@ -6714,6 +6805,7 @@ export def OnRemoteWorkspace()
     # The remote transport may replace the project root. A disconnect must
     # never make that path available to a subsequent local Files search.
     s_source_index = -1
+    s_source_views = {}
     RemoveSourceKeys()
     if s_panel_winid > 0 && winbufnr(s_panel_winid) == s_panel_bufnr && !PanelSearchesRemote()
       PanelRender()

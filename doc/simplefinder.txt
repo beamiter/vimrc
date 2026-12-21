@@ -496,9 +496,15 @@ Query editing~
 From a local editing window, <S-Right> cycles through |:SimpleFinderFiles|,
 |:SimpleFinderBuffers|, |:SimpleFinderRecent| and |:SimpleFinderWindows|.
 <S-Left> reverses direction. The same panel keeps the query, insertion point,
-preview setting and project root. Each source starts with a fresh selection.
-<Esc> returns to the original window. Other pickers and remote sessions keep
-their usual mappings.
+preview setting and project root. Each source remembers its highlighted
+result and screen row until you edit the query or close the panel. Marks
+and exclusions clear on each switch. Two splits of one buffer keep separate
+window identities. A SimpleTree refresh also follows the highlighted file.
+If a result disappears, the panel prompts you to choose again and guards
+against a quick <CR> opening another result. <Esc> returns to the original
+window. Closing the panel restores the tab's previous split sizes if the
+layout, split sizes and screen dimensions stayed unchanged while the panel
+was open. Other pickers and remote sessions keep their usual mappings.
 
 The block glyph in the prompt line is the query cursor: typing, <BS> and <C-w>
 all act there, so a typo in the middle of a long pattern no longer costs
