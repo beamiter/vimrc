@@ -136,6 +136,44 @@ command! TsHlPickSymbol g:called = ['PickSymbol', '']
 command! SimpleWhichKeySearch g:called = ['Search', '']
 g:simplefinder_initial_query = 1
 g:simplecc_workspace_symbol_live_query = 1
+
+# The report offers the same views as a native picker. The row under Enter
+# is a catalog ID, and needs a second, explicit choice before it can run.
+g:called = []
+VimrcWorkbench
+assert_match('[~] Windows', getline(2))
+cursor(1, 1)
+feedkeys("\<CR>", 'xt')
+assert_true(get(b:, 'vimrc_workbench_report', false))
+assert_true(search('^  simple_files ', 'W') > 0)
+feedkeys("\<CR>", 'xt')
+assert_equal(source, win_getid())
+assert_equal([], g:called)
+assert_true(getwinvar(popup_list()[0], 'vimrc_actions', false))
+feedkeys("\<CR>", 'xt')
+assert_equal(['Files', ''], g:called)
+VimrcWorkbench
+feedkeys('~', 'xt')
+assert_equal(source, win_getid())
+assert_equal(['Windows', ''], g:called)
+g:called = []
+VimrcWorkbench
+var stale_report = win_getid()
+win_execute(source, 'call cursor(1, 1)')
+feedkeys('~', 'xt')
+assert_equal(stale_report, win_getid())
+assert_equal([], g:called)
+close
+VimrcWorkbench
+g:vimrc_workbench_disabled_actions = ['simple_finder_windows']
+feedkeys('~', 'xt')
+assert_equal([], g:called)
+assert_equal(source, win_getid())
+VimrcWorkbench
+assert_notmatch('[~] Windows', getline(2))
+close
+unlet g:vimrc_workbench_disabled_actions
+
 VimrcGo
 feedkeys('中', 'xt')
 assert_equal(['Files', '中'], g:called)

@@ -7,6 +7,7 @@ project and authenticated loopback connection. No network install or LSP.
 
 import os
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -20,11 +21,28 @@ os.environ.setdefault("VIM9_TEST_SIMPLE_ROOT", str(ROOT.parent))
 import test_vimrc_workbench as bridge  # noqa: E402
 
 HOSTS = ("anvil", "forge", "ember", "frost", "aether")
+QUICK_ACTIONS = {"simple_quick_open", "simple_actions", "simple_problems",
+                 "simple_finder_windows", "simple_changes"}
 
 
 class TerminalBridge(unittest.TestCase):
+    def test_bridge_priority(self):
+        # The runtime only inspects the first 128 entries of the full catalog.
+        # Every allowlisted ID must have a corresponding priority entry.
+        core = (RUNTIME / "bridge.vim").read_text()
+        config = (ROOT / "config/workbench.vim").read_text()
+        names = core.split("const LEGACY_WORKBENCH_ACTIONS =", 1)[1].split(
+            "const WORKBENCH_SEMANTICS =", 1)
+        supported = set(re.findall(r"'(\w+)'", names[0] + names[1].split("]", 1)[0]))
+        priority = config.split("const BRIDGE_IDS = {", 1)[1].split("}", 1)[0]
+        self.assertEqual(supported, set(re.findall(r"(\w+): 1", priority)))
+        self.assertLessEqual(len(supported), 128)
+
     def test_workbench(self):
         self.assertTrue(bridge.AVAILABLE, "Needs Vim 9.1+, SimpleCC, SimpleGit and SimpleWhichKey")
+        for plugin in ("simplefinder", "simpleline"):
+            self.assertTrue((bridge.PLUGIN_ROOT / plugin / f"plugin/{plugin}.vim").is_file(),
+                            f"Needs a sibling {plugin} checkout")
         for protocol, suffix in ((1, ""), (9, ""), (9, "-kitty")):
             for host in HOSTS:
                 with self.subTest(term=host + suffix, protocol=protocol):
@@ -36,12 +54,15 @@ class TerminalBridge(unittest.TestCase):
                         fixture.tearDown()
 
     def exercise(self, fixture, host, suffix, protocol):
-        editor = fixture.editor(authenticate=False, extra_env={"TERM_PROGRAM": host + suffix})
+        editor = fixture.editor(authenticate=False, extra_env={"TERM_PROGRAM": host + suffix},
+                                plugins=(*bridge.PLUGINS, "simplefinder", "simpleline"))
         self.assertFalse(editor.state)
         editor.send({"action": "auth", "token": editor.token, "protocol": 1, "render_protocol": protocol})
         editor.wait(lambda m: m.get("event") == "state")
         initial = editor.snapshot()
         self.assertTrue(initial["workbench"]["native"])
+        self.assertTrue(QUICK_ACTIONS.issubset(initial["capabilities"]))
+        self.assertNotIn("simple_window_zoom", initial["capabilities"])
         info = fixture.capture(editor, "[g:VimrcTerminalHost(), g:jterm_vim9_render_protocol, g:test_ready_count]")
         self.assertEqual(info, [host.capitalize(), protocol, 1])
 
@@ -54,8 +75,34 @@ class TerminalBridge(unittest.TestCase):
             self.assertTrue(frame["supported"], frame["fallback_reason"])
 
         ordinary(1, 1)
-        editor.ex("VimrcGo :2:4")
+        editor.screen.clear()
+        fixture.workbench(editor, "simple_quick_open", state=initial)
+        fixture.assert_pty_text(editor, "快速导航".encode())
+        editor.keys(":2:4")
+        fixture.assert_pty_text(editor, "跳转".encode())
+        editor.keys("\r")
+        editor.state_where(lambda s: s["line"] == 2 and s["column"] == 4)
         ordinary(2, 4)
+        # Moving the cursor does not change changedtick. An old button must
+        # still be rejected, without opening a picker at the new location.
+        stale = fixture.workbench(editor, "simple_actions", state=initial, ok=False)
+        self.assertIn("cursor changed", stale["error"])
+        self.assertEqual(fixture.capture(editor, "len(popup_list())"), 0)
+        for offered in ("simple_problems", "simple_finder_windows"):
+            editor.screen.clear()
+            fixture.workbench(editor, offered)
+            frame = editor.gui_frame()
+            self.assertFalse(frame["supported"], offered)
+            if offered == "simple_finder_windows":
+                fixture.assert_pty_text(editor, b"Windows")
+                for key, title in ((b"\x1b[1;2D", b"Recent Files"), (b"\x1b[1;2C", b"Windows")):
+                    editor.screen.clear()
+                    editor.keys(key)
+                    fixture.assert_pty_text(editor, title)
+            editor.keys(b"\x1b")
+            editor.wait(lambda msg: msg.get("event") == "render" and msg.get("supported")
+                        and msg["revision"] > frame["revision"], timeout=5)
+            ordinary(2, 4)
         # Launch from the real host's existing closed vocabulary. In a
         # compatibility frame Vim must still receive the user's next key.
         fixture.workbench(editor, "simple_workbench")
@@ -70,10 +117,13 @@ class TerminalBridge(unittest.TestCase):
         ordinary(1, 3)
 
         editor.screen.clear()
-        editor.ex("VimrcActions")
+        fixture.workbench(editor, "simple_actions")
         fixture.assert_pty_text(editor, b"Simple")
-        editor.keys("zzzzzzzz")
+        # z is a mapped prefix. A native menu must handle it literally,
+        # even when Vim was already waiting for a mapped key on entry.
+        editor.keys("zzz")
         fixture.assert_pty_text(editor, "无匹配动作".encode())
+        self.assertNotIn(b"simplewhichkey#Start", editor.screen)
         editor.screen.clear()
         editor.keys("\x15simple_workbench")
         fixture.assert_pty_text(editor, b"VimrcWorkbench")
@@ -105,11 +155,16 @@ class TerminalBridge(unittest.TestCase):
         result = fixture.capture(editor, "[getline(1, '$'), len(popup_list()), win_getid(), bufnr()]")
         self.assertEqual(result, [["original line!", "second line"], 0, initial["window"], initial["buffer"]])
         self.assertTrue(editor.gui_frame()["supported"])
+        fixture.workbench(editor, "simple_changes")
+        editor.state_where(lambda state: state["filetype"] == "vimrcchanges")
+        editor.keys("q")
+        editor.state_where(lambda state: state["window"] == initial["window"])
+        self.assertEqual(fixture.capture(editor, "[getline(1), &modified]"), ["original line!", 1])
         # Search the unsaved source and land on the exact tag byte.
         editor.keys(b"o// TODO(test): unsaved-marker\x1b")
         editor.state_where(lambda state: state["mode"] == "n" and state["line"] == 2)
         editor.screen.clear()
-        editor.keys(" sT")
+        fixture.workbench(editor, "simple_todos")
         fixture.assert_pty_text(editor, b"unsaved-marker")
         editor.keys(b"\r")
         editor.state_where(lambda state: state["line"] == 2 and state["column"] == 4)
@@ -125,7 +180,7 @@ class TerminalBridge(unittest.TestCase):
         self.assertEqual(result, [["// TODO(test): unsaved-marker"], ["original line!"], 1, 0])
         editor.keys("q")
         editor.state_where(lambda state: state["window"] == initial["window"])
-        editor.keys(" fX")
+        fixture.workbench(editor, "simple_compare_clear")
         result = fixture.capture(editor, "[exists('t:vimrc_compare_left'), &diff, &modified, bufnr()]")
         self.assertEqual(result, [0, 0, 1, initial["buffer"]])
         self.assertTrue(editor.gui_frame()["supported"])
@@ -134,16 +189,19 @@ class TerminalBridge(unittest.TestCase):
         editor.ex("vsplit")
         editor.ex("vertical resize 31")
         original = fixture.capture(editor, "[win_getid(), winwidth(0), winrestcmd()]")
-        editor.keys(" wz")
+        fixture.workbench(editor, "simple_window_zoom")
         zoomed = fixture.capture(editor, "[win_getid(), winwidth(0)]")
         self.assertEqual(zoomed[0], original[0])
         self.assertGreater(zoomed[1], original[1])
+        self.assertIn(" ZOOM ", fixture.capture(editor, "simpleline#ActiveStatusline()"))
         editor.keys(" wz")
         self.assertEqual(fixture.capture(editor, "[win_getid(), winwidth(0), winrestcmd()]"), original)
+        self.assertNotIn(" ZOOM ", fixture.capture(editor, "simpleline#ActiveStatusline()"))
         editor.ex("close")
         self.assertEqual(fixture.capture(editor, "[win_getid(), bufnr(), &modified, getline(2)]"),
                          [initial["window"], initial["buffer"], 1, "// TODO(test): unsaved-marker"])
         self.assertTrue(editor.gui_frame()["supported"])
+        self.assertEqual(editor.file.read_text(encoding="utf-8"), "original line\nsecond line\n")
         print(f"{host + suffix} render protocol {protocol} OK", flush=True)
 
 

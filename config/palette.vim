@@ -329,7 +329,8 @@ def g:VimrcOpenActions(query: string)
     return
   endif
   ClosePalette()
-  var actions = g:VimrcWorkbenchActions()
+  # The native launcher can open this menu. Do not offer it inside itself.
+  var actions = filter(g:VimrcWorkbenchActions(), (_, entry) => entry.id !=# 'simple_actions')
   if empty(actions)
     g:VimrcWarn('当前没有可用的工作台动作')
     return

@@ -22,13 +22,23 @@ REAL_PLUG = os.environ.get("VIMRC_TEST_REAL_SIMPLEPLUG")
 
 
 class PublishedSnapshot(unittest.TestCase):
+    def test_terminal_snapshot_covers_the_five_hosts_and_shared_runtime(self):
+        path = ROOT / "test/snapshots/vim9-hosts-v13.json"
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(snapshot["version"], 1)
+        self.assertEqual(set(snapshot["hosts"]), {"anvil", "forge", "ember", "frost", "aether"})
+        for name, source in [("jterm_core", snapshot["core"]), *snapshot["hosts"].items()]:
+            with self.subTest(repository=name):
+                self.assertEqual(source["url"], f"https://github.com/beamiter/{name}.git")
+                self.assertRegex(source["commit"], r"^[0-9a-f]{40}$")
+
     def test_local_snapshot_matches_the_declared_plugin_set(self):
         # This checks the published lock's syntax and coverage, not that CI
         # downloaded the refs or built the whole plugin stack.
         names = PREFLIGHT.declared_plugins()
         directory = ROOT / "test/snapshots"
         snapshots = sorted(directory.glob("vim9-local-v*.json"))
-        self.assertIn(directory / "vim9-local-v12.json", snapshots)
+        self.assertIn(directory / "vim9-local-v13.json", snapshots)
         for snapshot in snapshots:
             with self.subTest(snapshot=snapshot.name):
                 pins = PREFLIGHT.read_pins(snapshot, names)

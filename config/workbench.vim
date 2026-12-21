@@ -283,6 +283,7 @@ const ACTIONS = [
   {id: 'simple_motion_bookmark_locations', command: 'SimpleMotionBookmarks', label: '将项目书签列入位置列表', title: 'Send project bookmarks to locations', scope: 'bookmarks', bang: '!'},
   {id: 'simple_todos', command: 'VimrcTodos', label: '查找项目代码待办', title: 'Find project TODO FIXME comments', scope: 'todos'},
   {id: 'simple_window_zoom', command: 'VimrcZoom', label: '放大或还原当前分屏', title: 'Toggle window zoom', scope: 'zoom'},
+  {id: 'simple_actions', command: 'VimrcActions', label: '搜索工作台动作', title: 'Search workbench actions', scope: 'launcher'},
   {id: 'simple_quick_open', command: 'VimrcGo', label: '快速导航', title: 'Quick open files, symbols, lines and actions', scope: 'launcher'},
   {id: 'simple_copy_snippet', command: 'SimpleCopySnippet', label: '复制带位置的代码片段', title: 'Copy code snippet with source location', scope: 'file'},
   {id: 'simple_multi_undo', command: 'SimpleMultiUndo', label: '撤销上次选区变化', title: 'Undo last selection change', scope: 'undo-selection'},
@@ -297,7 +298,7 @@ const ACTIONS = [
   {id: 'format', command: 'SimpleCCFormat', label: '格式化当前文件', title: 'Format current buffer', scope: 'write'},
 ]
 
-# jterm_core 439052a reads only provided[:127] before applying its own
+# jterm_core reads only provided[:127] before applying its own
 # allowlist (runtime/vim9/bridge.vim, WORKBENCH_ACTIONS and SEMANTICS).
 # These IDs affect ordering only. Nothing here can enable a missing action.
 const BRIDGE_IDS = {
@@ -322,8 +323,19 @@ const BRIDGE_IDS = {
   simple_statusline_health: 1, simple_diagnostics_errors: 1, simple_next_error: 1,
   simple_previous_error: 1, simple_refresh_diagnostics: 1, simple_highlight_symbol: 1,
   simple_clear_highlights: 1, simple_terminal_send_line: 1, simple_terminal_list: 1,
-  simple_terminal_health: 1, definition: 1, hover: 1,
-  references: 1, format: 1,
+  simple_terminal_health: 1,
+  simple_quick_open: 1, simple_actions: 1, simple_problems: 1,
+  simple_finder_windows: 1, simple_changes: 1, simple_window_zoom: 1,
+  simple_todos: 1, simple_finder_related: 1, simple_finder_changes: 1,
+  simple_compare_select: 1, simple_compare_show: 1, simple_compare_clear: 1,
+  simple_disk_diff: 1, simple_git_pick_diff: 1, simple_git_pick_log: 1,
+  simple_git_pick_file_log: 1, simple_git_review: 1, simple_git_review_staged: 1,
+  simple_timeline: 1, simple_timeline_undo: 1, simple_next_project_diagnostic: 1,
+  simple_prev_project_diagnostic: 1, simple_peek_definition: 1, simple_peek_references: 1,
+  simple_rename_preview: 1, simple_format_preview: 1, simple_imports_preview: 1,
+  simple_fix_preview: 1, simple_task_history: 1, simple_task_log: 1,
+  simple_task_find: 1, simple_replace: 1,
+  definition: 1, hover: 1, references: 1, format: 1,
 }
 
 var roots: dict<dict<string>> = {}
@@ -1151,6 +1163,17 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
       else
         execute ActionCommand(entry) .. get(entry, 'bang', '') .. (has_key(entry, 'argument') ? ' ' .. entry.argument : '')
       endif
+      # A channel callback can open a mapping:false picker in the middle of
+      # a mapped Normal-mode read. Restart that read before the first real
+      # key, so a prefix like z reaches the filter as text, not a mapping.
+      if g:VimrcNativeIde() && mode() ==# 'n' && has('popupwin')
+        for id in popup_list()
+          if get(popup_getpos(id), 'visible', 0) && !get(popup_getoptions(id), 'mapping', 1)
+            feedkeys("\<Ignore>", 'in')
+            break
+          endif
+        endfor
+      endif
       # In particular, a SimpleLine toggle has no provider event of its own.
       # Tell native hosts to refresh once; do not add a polling timer.
       if exists('#User#VimrcWorkbenchChanged')
@@ -1170,26 +1193,50 @@ def CompleteAction(lead: string, _line: string, _position: number): list<string>
   return filter(g:VimrcWorkbenchCapabilities(), (_, action) => stridx(action, lead) == 0)
 enddef
 
-# The native "simple_workbench" entry can reach the whole local catalog.
+# Match the five native launchers. Other rows only preselect an action in
+# the palette, so Enter in a read-only report never writes or runs a task.
+const REPORT_VIEWS = [
+  ['simple_quick_open', 'f Quick Open'], ['simple_actions', '> Actions'],
+  ['simple_problems', '= Problems'], ['simple_finder_windows', '~ Windows'],
+  ['simple_changes', 'c Changes'],
+]
+
 # A report is a separate scratch window. Never search or run a provider
 # against that buffer, or against a source window reused for another file.
-def FromReport(quick: bool)
+def FromReport(view: string = '')
+  var actions = get(b:, 'vimrc_workbench_rows', [])
+  if empty(view) && line('.') < b:vimrc_workbench_first
+    return
+  endif
+  var action = empty(view) ? get(actions, line('.') - b:vimrc_workbench_first, '') : view
+  if empty(action) || index(actions, action) < 0
+    return
+  endif
   var source = get(b:, 'vimrc_workbench_source', 0)
   var buffer = get(b:, 'vimrc_workbench_buffer', -1)
+  var original = b:vimrc_workbench_origin
   var report = win_getid()
   if source <= 0 || win_id2win(source) == 0 || winbufnr(source) != buffer
-    g:VimrcWarn('源窗口已关闭或切换文件，请重新打开工作台')
+      || original !=# [getbufvar(buffer, 'changedtick')] + getcurpos(source)[1 : 2]
+    g:VimrcWarn('源窗口、内容或光标已变化，请重新打开工作台')
     return
   endif
   close
   if win_getid() == report || !win_gotoid(source) || bufnr() != buffer
+      || original !=# [b:changedtick, line('.'), col('.')]
+      || empty(g:VimrcWorkbenchCapabilities([action]))
+    g:VimrcWarn('来源或动作已变化，请重新打开工作台')
     return
   endif
-  if quick
-    VimrcGo
-  else
-    g:VimrcOpenActions('')
-  endif
+  try
+    if !empty(view) || action ==# 'simple_actions'
+      g:VimrcWorkbenchAction(action)
+    else
+      g:VimrcOpenActions(action)
+    endif
+  catch
+    g:VimrcWarn(v:exception)
+  endtry
 enddef
 
 def g:VimrcWorkbenchReport()
@@ -1211,8 +1258,12 @@ def g:VimrcWorkbenchReport()
   var available = AvailableActions(ACTIONS, {plugins: state.plugins})
   var origin = win_getid()
   var source_buffer = bufnr()
+  var source_position = [b:changedtick, line('.'), col('.')]
+  var action_ids = mapnew(available, (_, entry) => entry.id)
+  var views = filter(copy(REPORT_VIEWS), (_, item) => index(action_ids, item[0]) >= 0)
   var lines = [
-    'Simple Workbench — f quick open  ·  > actions  ·  q closes this report',
+    'Simple Workbench — Enter to inspect an action  ·  q close',
+    join(mapnew(views, (_, item) => item[1]), '   '),
     '',
     'Integration: ' .. (Flag('vimrc_workbench_enable') ? 'enabled' : 'disabled'),
     'Terminal: ' .. (empty(g:VimrcTerminalHost()) ? 'other / unspecified' : g:VimrcTerminalHost()),
@@ -1256,9 +1307,10 @@ def g:VimrcWorkbenchReport()
       : state.statusline.enabled ? 'enabled' : 'disabled'),
     '',
     'Available actions for the source buffer:',
-    'Use :VimrcActions to search or :VimrcAction {id} to run an action from the source window.',
+    'Press Enter on a row to review it in the source window.',
     '',
   ]
+  var first_action = len(lines) + 1
   for entry in available
     add(lines, printf('  %-30s %s', entry.id, entry.title))
   endfor
@@ -1298,6 +1350,9 @@ def g:VimrcWorkbenchReport()
   endif
   b:vimrc_workbench_source = origin
   b:vimrc_workbench_buffer = source_buffer
+  b:vimrc_workbench_origin = source_position
+  b:vimrc_workbench_rows = action_ids
+  b:vimrc_workbench_first = first_action
   setlocal modifiable
   silent! :%delete _
   setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted
@@ -1306,8 +1361,12 @@ def g:VimrcWorkbenchReport()
   setline(1, lines)
   setlocal nomodified nomodifiable
   nnoremap <buffer> <silent> q <Cmd>close<CR>
-  nnoremap <buffer> <silent> f <ScriptCmd>FromReport(true)<CR>
-  nnoremap <buffer> <silent> > <ScriptCmd>FromReport(false)<CR>
+  nnoremap <buffer> <silent> f <ScriptCmd>FromReport('simple_quick_open')<CR>
+  nnoremap <buffer> <silent> > <ScriptCmd>FromReport('simple_actions')<CR>
+  nnoremap <buffer> <silent> = <ScriptCmd>FromReport('simple_problems')<CR>
+  nnoremap <buffer> <silent> ~ <ScriptCmd>FromReport('simple_finder_windows')<CR>
+  nnoremap <buffer> <silent> c <ScriptCmd>FromReport('simple_changes')<CR>
+  nnoremap <buffer> <silent> <CR> <ScriptCmd>FromReport()<CR>
 enddef
 
 command! VimrcWorkbench call g:VimrcWorkbenchReport()

@@ -71,7 +71,9 @@ setloclist(0, [issue])
 var catalog = mapnew(g:VimrcWorkbenchActions(), (_, entry) => entry.id)
 var advertised = g:VimrcWorkbenchCapabilities()
 assert_equal(sort(copy(catalog)), sort(copy(advertised)), 'no local actions are dropped')
-for id in ['simple_workbench', 'definition', 'hover', 'references', 'format']
+for id in ['simple_workbench', 'simple_actions', 'simple_quick_open', 'simple_problems',
+    'simple_changes', 'simple_compare_select', 'simple_todos', 'simple_replace',
+    'definition', 'hover', 'references', 'format']
   assert_true(index(advertised[: 127], id) >= 0, 'missing bridge action ' .. id)
 endfor
 if get(g:, 'simplefinder_initial_query', 0) == 1
