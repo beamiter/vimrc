@@ -66,8 +66,8 @@ try
   setfiletype python
   let s:win = win_getid()
   let s:buf = bufnr()
-  " A kind-filtered reply cannot supply a wider pending scope.
-  TsHlPickSymbol :class
+  " An in-flight picker cannot replace a newer scope request.
+  TsHlPickSymbol :field
   TsHlPickScope
   call s:Expect('s:Visible()')
   if s:real
@@ -88,6 +88,13 @@ try
   call assert_false(s:Covers(['class'], [], 100000))
   call assert_true(s:Covers(['class'], ['class'], 100000))
   call assert_false(s:Covers(['class'], ['method'], 1))
+  let s:Narrow = function(printf('<SNR>%d_NarrowPicker', s:id))
+  let s:req = {'scope': v:false, 'kind': 'method', 'kinds': ['class', 'method']}
+  call assert_false(s:Narrow(s:req, s:req.kinds, 99999))
+  call assert_true(s:Narrow(s:req, s:req.kinds, 100000))
+  call assert_equal(['method'], s:req.kinds)
+  call assert_false(s:Narrow(s:req, s:req.kinds, 100000), 'no retry loop')
+  call assert_false(s:Narrow({'scope': v:true}, ['class', 'method'], 100000))
   call assert_equal(s:win, win_getid())
   call assert_equal([7, 1], getcurpos()[1:2])
   call cursor(3, 1)

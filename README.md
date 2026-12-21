@@ -261,9 +261,18 @@ g:simpletreesitter_log_file = '/tmp/ts-hl.log'
 缓冲区。等待时移动光标会取消打开面板。两种选择器都支持在开头输入
 `:` 后用 Tab 补全类别，类别按精确值匹配，余下的文字交给 SimpleFinder 搜索。
 
-`:TsHlPickSymbol Second render` 能在多个同名方法中找到 `Second` 下的 `render`。
+完整路径可区分不同模块中的同名方法。
+
+- Python 用 `:TsHlPickSymbol :method 第二.Panel.render`，Rust 或 C++ 用
+  `:TsHlPickSymbol ui::Panel::render`。原来的 `Panel render` 分词搜索仍可用。
+- 在 Vimrc 的快速打开中输入 `@第二.Panel.render` 即可进入同一面板。
+  支持 `exact_key` 的 SimpleFinder 会优先显示名称或完整路径精确匹配的符号。
+- 路径取自语法树的声明范围和所属容器，保留最近的层级，前缀最多 128 字节，
+  不截断名称。按类别查找时，若连同外层声明达到 10 万项上限，会仅按所选类别
+  重查一次。此时路径可能只含直接所属的类名。
+
 面板读取包括未保存修改在内的当前缓冲区符号，不受导航类别配置影响。
-单次最多读取 10 万项，协议 v4 及以上会先筛选指定类别再截断。
+单次最多读取 10 万项，协议 v4 及以上在截断前执行类别筛选。
 回车跳转，`<C-v>` 分屏打开，只有显式按 `<C-q>` 或
 `<C-l>` 才导出列表。可以自行映射 `<Plug>(simpletreesitter-pick-symbol)`。
 两个仓库放在同一目录时可用 `make vim-finder` 运行真实联动测试。

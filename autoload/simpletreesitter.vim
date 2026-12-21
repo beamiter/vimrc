@@ -2022,6 +2022,16 @@ def SymbolsCover(requested: list<string>, actual: list<string>, count: number): 
     && (s_protocol_version < 4 || count < FULL_SYMBOL_LIMIT))
 enddef
 
+# Scopes must never crowd out the requested kind. On a saturated
+# contextual reply, retry once with the original single-kind filter.
+def NarrowPicker(request: dict<any>, actual: list<string>, count: number): bool
+  if request.scope || len(actual) <= 1 || count < FULL_SYMBOL_LIMIT
+    return false
+  endif
+  request.kinds = [request.kind]
+  return true
+enddef
+
 def RequestFullSymbols(buf: number)
   if !s_enabled || get(s_closed_bufs, buf, false) || !IsSupportedLang(buf)
     CancelSymbolConsumers(buf)
@@ -2170,6 +2180,49 @@ def ScopeTargets(chain: list<dict<any>>): list<dict<any>>
   return result
 enddef
 
+# The daemon orders declarations by line and byte column. Walk the list
+# once, dropping scopes at their exclusive end (even between siblings on
+# one line). Never decorate the cached symbols shared with other consumers.
+def PickerName(symbol: dict<any>, scopes: list<dict<any>>, sep: string): string
+  while !empty(scopes)
+    var top = scopes[-1]
+    if (top.end_lnum > symbol.lnum || (top.end_lnum == symbol.lnum && top.end_col > symbol.col))
+        && (top.lnum != symbol.lnum || top.col != symbol.col)
+      break
+    endif
+    remove(scopes, -1)
+  endwhile
+
+  # A Rust impl or Go receiver can name an owner with no covering
+  # declaration. Keep it even inside another, differently named scope.
+  var parent = OutlineStringField(symbol, 'container_name')
+  var part = symbol.name
+  if parent !=# '' && strlen(parent) + strlen(sep) <= 128
+      && (empty(scopes) || scopes[-1].name !=# parent
+        || scopes[-1].lnum != get(symbol, 'container_lnum', scopes[-1].lnum)
+        || scopes[-1].col != get(symbol, 'container_col', scopes[-1].col))
+    part = parent .. sep .. part
+  endif
+  var path = part
+  # Copy only complete names. A generated file can have thousands of
+  # nested scopes, or a single identifier much larger than the panel.
+  var limit = strlen(symbol.name) + 128
+  var i = len(scopes) - 1
+  while i >= 0 && i >= len(scopes) - 8
+    if strlen(scopes[i].part) + strlen(sep) + strlen(path) > limit
+      break
+    endif
+    path = scopes[i].part .. sep .. path
+    i -= 1
+  endwhile
+  if index(CONTAINER_KINDS, get(symbol, 'kind', '')) >= 0
+      && get(symbol, 'end_lnum', 0) > 0 && get(symbol, 'end_col', 0) > 0
+    add(scopes, {name: symbol.name, part: part, lnum: symbol.lnum, col: symbol.col,
+      end_lnum: symbol.end_lnum, end_col: symbol.end_col})
+  endif
+  return path
+enddef
+
 def OpenSymbolPicker(buf: number, syms: list<dict<any>>, request: dict<any>)
   # A parser reply may arrive while editing a different buffer, typing a
   # command, or even looking at the same buffer in a different split.
@@ -2188,8 +2241,14 @@ def OpenSymbolPicker(buf: number, syms: list<dict<any>>, request: dict<any>)
     var chain = has_key(request, 'chain') ? request.chain : Enclosing(syms, 1, last).chain
     candidates = ScopeTargets(chain)
   endif
+  var scopes: list<dict<any>> = []
+  var sep = index(['rust', 'cpp'], request.lang) >= 0 ? '::' : '.'
   for symbol in candidates
-    if request.kind !=# '' && get(symbol, 'kind', '') !=# request.kind
+    var kind = OutlineStringField(symbol, 'kind')
+    var selected = request.kind ==# '' || kind ==# request.kind
+    # A cache hit may contain every variable and field in the document.
+    # Only containers affect a later matching row.
+    if !selected && (request.scope || index(CONTAINER_KINDS, kind) < 0)
       continue
     endif
     var lnum = get(symbol, 'lnum', 0)
@@ -2199,14 +2258,24 @@ def OpenSymbolPicker(buf: number, syms: list<dict<any>>, request: dict<any>)
         || lnum < 1 || lnum > last || col < 1 || name ==# ''
       continue
     endif
-    var kind = OutlineStringField(symbol, 'kind')
-    var parent = OutlineStringField(symbol, 'container_name')
-    var label = kind .. ' ' .. (parent ==# '' ? '' : parent .. ' › ') .. name
+    var path = name
+    if request.scope
+      var parent = OutlineStringField(symbol, 'container_name')
+      path = parent ==# '' ? name : parent .. ' › ' .. name
+    else
+      path = PickerName(symbol, scopes, sep)
+    endif
+    if !selected
+      continue
+    endif
+    var label = kind .. ' ' .. path
     var row: dict<any> = {display: printf('%5d  %s', lnum, label), text: label,
       bufnr: buf, changedtick: tick, filetype: ft, lnum: lnum, col: col, revision: request.revision}
     if request.scope
       row.origin = request.winid
       row.pos = request.pos
+    else
+      row.names = name ==# path ? [name] : [name, path]
     endif
     add(items, row)
   endfor
@@ -2216,7 +2285,7 @@ def OpenSymbolPicker(buf: number, syms: list<dict<any>>, request: dict<any>)
   endif
   var title = request.scope ? 'Enclosing symbols' : 'Buffer symbols'
   simplefinder#Pick({title: title .. (empty(request.kind) ? '' : ' · ' .. request.kind),
-    query: request.query, items: items, Validate: SymbolCurrent})
+    query: request.query, items: items, exact_key: request.scope ? '' : 'names', Validate: SymbolCurrent})
 enddef
 
 def JumpKindsSnapshot(jump: dict<any>): list<string>
@@ -2239,7 +2308,12 @@ def ConsumeFullSymbols(buf: number, syms: list<dict<any>>,
   # in flight. Only a complete or identically filtered response will do.
   if has_key(s_picker_pending, buf)
       && SymbolsCover(s_picker_pending[buf].kinds, response_kinds, len(syms))
-    var request = remove(s_picker_pending, string(buf))
+    var request = s_picker_pending[buf]
+    if NarrowPicker(request, response_kinds, len(syms))
+      RequestFullSymbols(buf)
+      return
+    endif
+    remove(s_picker_pending, string(buf))
     OpenSymbolPicker(buf, syms, request)
   endif
   if empty(response_kinds) && has_key(s_loclist_pending, buf)
@@ -2487,10 +2561,16 @@ def PickSymbols(query: string, scope: bool)
     return
   endif
   CancelSymbolConsumers(buf)
+  # A cold :method search needs enclosing classes just as much as a
+  # warm search that can reuse the complete document cache.
+  var kinds = scope || !empty(kind) ? copy(CONTAINER_KINDS) : []
+  if !empty(kind) && index(kinds, kind) < 0
+    add(kinds, kind)
+  endif
   var request: dict<any> = {winid: win_getid(), pos: getcurpos()[1 : 2],
     revision: BufferRevision(buf), lang: DetectLang(buf), scope: scope, kind: kind,
     query: empty(prefix) ? query : trim(strpart(query, strlen(prefix)), " \t", 1),
-    kinds: scope ? copy(CONTAINER_KINDS) : empty(kind) ? [] : [kind]}
+    kinds: kinds}
   if scope
     var cached = CachedBreadcrumb(win_getid())
     if get(cached, 'complete', false)

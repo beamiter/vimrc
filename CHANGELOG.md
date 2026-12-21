@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `:TsHlPickSymbol` 支持用 `Panel.render`、`ui::Panel::render` 等路径区分同名符号。
+  新版 SimpleFinder 会把名称或完整路径精确匹配的结果排在前面。
+
 - 新增 `:TsHlPickScope`，用 SimpleFinder 从当前方法逐层跳到所属类等外层符号。
   与 `:TsHlPickSymbol` 均支持用 `:method`、`:class` 等前缀精确限定类别并按 Tab 补全。
 

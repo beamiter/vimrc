@@ -130,8 +130,11 @@ Build or update the daemon from the plugin directory: >
 
                                                 *:TsHlPickSymbol*
 :TsHlPickSymbol [query] Search the current buffer's parsed symbols with
-                        SimpleFinder (optional). The name, kind and parent
-                        are searchable, e.g. :TsHlPickSymbol Second render.
+                        SimpleFinder (optional). Search by name, kind and
+                        enclosing scopes. Try "Second render", or qualify
+                        the name as Second.Panel.render (ui::Panel::render
+                        in Rust and C++). SimpleFinder versions supporting
+                        exact_key rank exact names and paths first.
                         Prefix a query with :kind to match a kind exactly,
                         e.g. :TsHlPickSymbol :method render. Press Tab after
                         the colon to complete kinds. Includes unsaved edits
@@ -142,6 +145,12 @@ Build or update the daemon from the plugin directory: >
                         A change of 'filetype' invalidates the parse even
                         without a text edit. SimpleFinder versions with row
                         validation reject resumed rows from another filetype.
+
+        Paths use the parser's declaration ranges and named owners. The
+        prefix includes up to eight enclosing ranges and at most 128 bytes,
+        dropping outer names as needed. At the 100,000-symbol limit a :kind
+        search retries with only that kind on protocol v4 and newer. This
+        can leave only the immediate owner in a path.
 
                                                 *:TsHlPickScope*
 :TsHlPickScope [query]                   *<Plug>(simpletreesitter-pick-scope)*
