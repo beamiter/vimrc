@@ -43,6 +43,7 @@ command! SimpleMultiFromLoclist simplemulti#FromLoclist()
 command! -bang SimpleMultiFromQuickfix simplemulti#FromQuickfix('<bang>' ==# '!')
 command! -nargs=1 -complete=customlist,simplemulti#CompleteTransform SimpleMultiTransform simplemulti#Transform(<q-args>)
 command! -nargs=* SimpleMultiNumber simplemulti#Number(<q-args>)
+command! -nargs=? SimpleMultiAdjust simplemulti#Adjust(<q-args>)
 command! -range=% -nargs=* SimpleMultiSearch simplemulti#Search(<line1>, <line2>, <q-args>)
 command! SimpleMultiSkip simplemulti#Skip()
 command! -count=1 SimpleMultiFocusNext simplemulti#Cycle(<count>)
@@ -69,6 +70,8 @@ xnoremap <silent> <Plug>(simplemulti-all) <ScriptCmd>simplemulti#SelectVisual(tr
 nnoremap <silent> <Plug>(simplemulti-lines) <Cmd>SimpleMultiLines<CR>
 nnoremap <silent> <Plug>(simplemulti-unique) <Cmd>SimpleMultiUnique<CR>
 nnoremap <silent> <Plug>(simplemulti-number) <Cmd>SimpleMultiNumber<CR>
+nnoremap <silent> <Plug>(simplemulti-increment) <ScriptCmd>simplemulti#Adjust(string(v:count1))<CR>
+nnoremap <silent> <Plug>(simplemulti-decrement) <ScriptCmd>simplemulti#Adjust(string(-v:count1))<CR>
 nnoremap <silent> <Plug>(simplemulti-loclist) <Cmd>SimpleMultiLoclist<CR>
 nnoremap <silent> <Plug>(simplemulti-from-loclist) <Cmd>SimpleMultiFromLoclist<CR>
 nnoremap <silent> <Plug>(simplemulti-from-quickfix) <Cmd>SimpleMultiFromQuickfix<CR>

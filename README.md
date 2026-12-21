@@ -169,6 +169,26 @@ One `u` undoes the entire edit. Invalid input, integer overflow and a
 sequence identical to the selected text leave all selections intact.
 Map `<Plug>(simplemulti-number)` in Normal mode for the default sequence.
 
+### Adjust existing numbers
+
+To move three existing offsets together, start with
+`offset=009, offset=+03, offset=-001` and run
+
+```vim
+:.SimpleMultiSearch offset=\zs[+-]\=\d\+
+:SimpleMultiAdjust -2
+```
+
+The result is `offset=007, offset=+01, offset=-003`. Select the sign along
+with the digits. Each value keeps its own leading-zero padding. For example,
+subtracting one from `10` gives `9`, while `010` becomes `009`.
+
+`:SimpleMultiAdjust` adds one by default. Supply a signed decimal amount to
+add or subtract any step. One `u` restores the batch. A non-integer, an
+empty cursor, an overflow or a zero step leaves all selections intact.
+The Normal-mode targets `<Plug>(simplemulti-increment)` and
+`<Plug>(simplemulti-decrement)` take an optional count.
+
 ### More editing operations
 
 Select a fragment such as `http://` or part of an identifier in characterwise

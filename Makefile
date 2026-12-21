@@ -53,6 +53,7 @@ transform:
 
 number:
 	$(call run_ex,tests/number.vim)
+	$(call run_ex,tests/adjust.vim)
 
 history:
 	$(call run_ex,tests/history.vim)

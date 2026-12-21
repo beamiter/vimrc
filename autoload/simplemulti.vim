@@ -1213,6 +1213,19 @@ def ApplyRows(rows: list<dict<any>>)
   Clear()
 enddef
 
+# Return [value] or [] so the entire signed range remains available.
+def Decimal(field: string): list<number>
+  if field !~# '\m^[+-]\=\d\+$'
+    return []
+  endif
+  # str2nr() clamps out-of-range values, including the magnitude of
+  # v:numbermin. Round-trip normalized decimal text before using it.
+  var digits = trim(field, '+-0', 1)
+  var decimal = empty(digits) ? '0' : (field[0] ==# '-' ? '-' : '') .. digits
+  var value = decimal ==# string(v:numbermin) ? v:numbermin : str2nr(decimal, 10)
+  return string(value) ==# decimal ? [value] : []
+enddef
+
 def NumberArgs(args: string): list<number>
   var fields = split(args, '\m[ \t]\+')
   if len(fields) > 3
@@ -1220,26 +1233,29 @@ def NumberArgs(args: string): list<number>
   endif
   var values = [1, 1, 0]
   for [i, field] in items(fields)
-    if field !~# '\m^[+-]\=\d\+$'
+    var parsed = Decimal(field)
+    if empty(parsed)
       return []
     endif
-    # str2nr() clamps out-of-range values, including the magnitude of
-    # v:numbermin. Round-trip normalized decimal text before using it.
-    var digits = trim(field, '+-0', 1)
-    var decimal = empty(digits) ? '0' : (field[0] ==# '-' ? '-' : '') .. digits
-    var value = decimal ==# string(v:numbermin) ? v:numbermin : str2nr(decimal, 10)
-    if string(value) !=# decimal
-      return []
-    endif
-    values[i] = value
+    values[i] = parsed[0]
   endfor
   return values[2] >= 0 && values[2] <= 64 ? values : []
 enddef
 
-export def Number(args: string = ''): bool
+def AdditionOverflows(value: number, step: number): bool
+  return (step > 0 && value > v:numbermax - step)
+    || (step < 0 && value < v:numbermin - step)
+enddef
+
+def NumberState(): dict<any>
   var state = LiveState(bufnr())
-  if empty(state) || !&l:modifiable || &l:readonly || &undolevels < 0
-      || len(state.items) > MaximumSelections()
+  return empty(state) || !&l:modifiable || &l:readonly || &undolevels < 0
+    || len(state.items) > MaximumSelections() ? {} : state
+enddef
+
+export def Number(args: string = ''): bool
+  var state = NumberState()
+  if empty(state)
     return false
   endif
   var fields = NumberArgs(args)
@@ -1253,8 +1269,7 @@ export def Number(args: string = ''): bool
     if i > 0
       # Check before adding. Multiplying step by i can overflow even
       # when each term of a sequence crossing zero is representable.
-      if (step > 0 && current > v:numbermax - step)
-          || (step < 0 && current < v:numbermin - step)
+      if AdditionOverflows(current, step)
         echo '[SimpleMulti] Number sequence exceeds the Vim integer range'
         return false
       endif
@@ -1263,6 +1278,54 @@ export def Number(args: string = ''): bool
     add(values, printf('%0*d', width + (current < 0 ? 1 : 0), current))
   endfor
   var rows = Plan(FileOrder(state.items), 'replace', values)
+  if empty(rows)
+    return false
+  endif
+  ApplyRows(rows)
+  return true
+enddef
+
+def AdjustedText(text: string, value: number): string
+  # Pad only fields that already have leading zeros. Decrementing 10
+  # gives 9, but 010 gives 009. Avoid abs(v:numbermin), which overflows.
+  var original = trim(text, '+-', 1)
+  var width = original[0] ==# '0' ? strlen(original) : 0
+  var sign = value < 0 ? '-' : (text[0] ==# '+' ? '+' : '')
+  var digits = trim(string(value), '-', 1)
+  return sign .. repeat('0', max([0, width - strlen(digits)])) .. digits
+enddef
+
+export def Adjust(delta: string = ''): bool
+  var state = NumberState()
+  if empty(state)
+    return false
+  endif
+  var amount = Decimal(empty(delta) ? '1' : delta)
+  if empty(amount)
+    echo '[SimpleMulti] Expected a signed decimal increment'
+    return false
+  endif
+  var step = amount[0]
+  if step == 0
+    return false
+  endif
+  var ordered = FileOrder(state.items)
+  var values = SelectedText(ordered)
+  if empty(values)
+    echo '[SimpleMulti] Select whole decimal integers'
+    return false
+  endif
+  # Build all replacements before editing. Invalid or overflowing input
+  # anywhere leaves the original selection, registers and undo tree alone.
+  for [i, text] in items(values)
+    var parsed = Decimal(text)
+    if empty(parsed) || AdditionOverflows(parsed[0], step)
+      echo $'[SimpleMulti] Selection {i + 1} needs a decimal integer and a result in range'
+      return false
+    endif
+    values[i] = AdjustedText(text, parsed[0] + step)
+  endfor
+  var rows = Plan(ordered, 'replace', values)
   if empty(rows)
     return false
   endif

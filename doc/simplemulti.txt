@@ -215,6 +215,24 @@ keys. Example for copying distinct matching lines to register a >
     |v:numbermin| or |v:numbermax| keep both text and selections intact.
     The Normal-mode target <Plug>(simplemulti-number) uses the defaults.
 
+                                                     *:SimpleMultiAdjust*
+:SimpleMultiAdjust [delta]
+    Add [delta] to each selected decimal integer (default 1). Include
+    the sign in the selection. For example, to change "id=009 id=-1"
+    into "id=011 id=1", run >
+        :.SimpleMultiSearch id=\zs[+-]\=\d\+
+        :SimpleMultiAdjust 2
+<
+    Retains leading-zero padding and an explicit + sign when the result
+    is nonnegative. The number of digits can grow. Subtracting 1 from
+    010 gives 009, while 10 becomes 9. No octal interpretation is used.
+
+    Requires an editable buffer with undo enabled. One |u| undoes all
+    changes. A zero step, any insertion cursor, invalid integer or value
+    outside |v:numbermin| to |v:numbermax| leaves the batch unchanged.
+    Map <Plug>(simplemulti-increment) or <Plug>(simplemulti-decrement)
+    in Normal mode to add or subtract a |count| (default 1).
+
 Yank and Paste default to the unnamed register. Paste broadcasts one line,
 or assigns exactly one register line per selection in file order even after
 a wrapped search. Other sizes are rejected. Vertical cursors accept Paste
@@ -230,6 +248,9 @@ the selection or editing the buffer cancels a late paste.
                                                            *simplemulti-api*
 simplemulti#Number([{args}])
     Accept the argument string of |:SimpleMultiNumber|, e.g. '10 5 3'.
+    Return true if the command changed the buffer.
+simplemulti#Adjust([{delta}])
+    Accept a signed decimal string as for |:SimpleMultiAdjust|.
     Return true if the command changed the buffer.
 simplemulti#CanUndoSelection([buf])
     Return whether selection undo is available for this buffer.
