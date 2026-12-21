@@ -52,6 +52,7 @@ The installer performs a locked release build, atomically installs `lib/simplegi
 | `:SimpleGitHistory` | File history window |
 | `:SimpleGitLog` | Repository commit graph |
 | `:SimpleGitPickLog[!] [query]` | Find a recent commit in SimpleFinder. Add `!` to follow the current file's history across renames. |
+| `:SimpleGitPickDiff [query]` | Compare the current buffer with the same path on a local branch, remote-tracking branch or tag |
 | `:SimpleGitDiff [rev]` | Diff file against `rev` (default `HEAD`) |
 | `:SimpleGitShow [rev]` | Show a commit |
 | `:SimpleGitPickStatus [query]` | Search local changes with SimpleFinder by path or status, e.g. `staged` or `conflict`. Works in a status window while it refreshes. |
@@ -84,6 +85,22 @@ SimpleGit daemon. It searches the first page of the corresponding history
 (default 200, capped at 1000 commits). For older commits use
 `:SimpleGitLog` and press `m`. The picker leaves the index, unsaved edits
 and both result lists alone.
+
+### Compare with a branch or tag
+
+Open a local UTF-8 file and run `:SimpleGitPickDiff release` to search
+matching branches and tags, or omit the query to see all candidates.
+Press Enter to compare a read-only snapshot of the selected revision with
+the current buffer, including unsaved text. Use `]c` and `[c` to move
+between changes. Press `q` or Esc on either side to return. The source
+window keeps its original diff settings.
+
+SimpleFinder with picker validation and the daemon's `ref_compare`
+capability are required. Run `./install.sh` after upgrading. Git reads up
+to 1000 local refs ordered by creator date, including already fetched
+remote-tracking branches. The chosen commit stays fixed even if the ref
+moves. The path must be a regular file in both versions. Each side must
+be below 2 MiB and 100,000 lines, with each line below 20,000 bytes.
 
 ### Search changed files
 

@@ -43,6 +43,7 @@ const CAP_BRANCH_SUMMARY: &str = "branch_summary";
 const CAP_BLAME_LINE: &str = "blame_line";
 const CAP_HUNK_RANGE: &str = "hunk_range";
 const CAP_REPO_WATCH: &str = "repo_watch";
+const CAP_REF_COMPARE: &str = "ref_compare";
 const CAP_CHANGED_SEARCH: &str = "changed_search";
 /// Requests may carry an `exec` argv prefix and an explicit `cwd`, so git can
 /// run on another machine (see [`GitTarget`]).  A client gates on this rather
@@ -117,6 +118,20 @@ enum Request {
         limit: u32,
         #[serde(default)]
         skip: u32,
+        #[serde(default)]
+        exec: Vec<String>,
+        #[serde(default)]
+        cwd: Option<String>,
+    },
+
+    /// A local ref picker. No commit requests the list, an exact commit
+    /// requests a checked snapshot of the current path at that commit.
+    #[serde(rename = "ref_compare")]
+    RefCompare {
+        id: u64,
+        path: String,
+        #[serde(default)]
+        commit: Option<String>,
         #[serde(default)]
         exec: Vec<String>,
         #[serde(default)]
@@ -414,6 +429,14 @@ enum Event {
         skip: u32,
         rows: Vec<GraphRow>,
     },
+    #[serde(rename = "ref_list")]
+    RefList { id: u64, refs: Vec<Reference> },
+    #[serde(rename = "ref_file")]
+    RefFile {
+        id: u64,
+        lines: Vec<String>,
+        eol: bool,
+    },
     #[serde(rename = "show")]
     Show { id: u64, lines: Vec<String> },
     #[serde(rename = "cat")]
@@ -606,6 +629,7 @@ fn protocol_capabilities() -> HashMap<&'static str, bool> {
         (CAP_BLAME_LINE, true),
         (CAP_HUNK_RANGE, true),
         (CAP_REPO_WATCH, true),
+        (CAP_REF_COMPARE, true),
         (CAP_CHANGED_SEARCH, true),
         (CAP_REMOTE_EXEC, true),
     ])
@@ -1139,6 +1163,135 @@ async fn handle_graph_log(
 // ---------------------------------------------------------------------------
 // Show / Cat
 // ---------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+struct Reference {
+    name: String,
+    sha: String,
+}
+
+fn full_oid(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn parse_reference(line: &str) -> Option<Reference> {
+    let mut fields = line.split('\t');
+    let name = fields.next()?;
+    let direct = fields.next()?;
+    let peeled = fields.next()?;
+    let sha = direct
+        .strip_prefix("commit ")
+        .or_else(|| peeled.strip_prefix("commit "))?;
+    if !full_oid(sha) || !name.starts_with("refs/") || name.chars().any(char::is_control) {
+        return None;
+    }
+    Some(Reference {
+        name: name.to_string(),
+        sha: sha.to_string(),
+    })
+}
+
+// No network, textconv, replacement objects or checkout filters. A ref may
+// move after listing. Only immutable object IDs cross the picker boundary.
+async fn ref_git(target: &GitTarget, args: &[&str]) -> Result<Vec<u8>, String> {
+    let result = tokio::time::timeout(
+        GIT_TIMEOUT,
+        git_command(target, args)
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output(),
+    )
+    .await
+    .map_err(|_| "Git comparison timed out")?
+    .map_err(|e| format!("cannot start git: {e}"))?;
+    if !result.status.success() {
+        return Err("cannot read local Git revision".into());
+    }
+    Ok(result.stdout)
+}
+
+async fn ref_compare(
+    id: u64,
+    target: &GitTarget,
+    path: &str,
+    commit: Option<&str>,
+) -> Result<Event, String> {
+    if target.is_remote() {
+        return Err("comparison requires a local repository".into());
+    }
+    let Some(commit) = commit else {
+        let output = ref_git(
+            target,
+            &[
+                "for-each-ref",
+                "--sort=-creatordate",
+                "--count=1000",
+                "--format=%(refname)%09%(objecttype) %(objectname)%09%(*objecttype) %(*objectname)",
+                "refs/heads",
+                "refs/remotes",
+                "refs/tags",
+            ],
+        )
+        .await?;
+        let refs = output
+            .split(|&b| b == b'\n')
+            .filter_map(|line| std::str::from_utf8(line).ok())
+            .filter_map(parse_reference)
+            .collect();
+        return Ok(Event::RefList { id, refs });
+    };
+    if !full_oid(commit) {
+        return Err("expected an exact commit ID".into());
+    }
+    let name = file_name(path)?;
+    let entry = ref_git(
+        target,
+        &["--literal-pathspecs", "ls-tree", "-lz", commit, "--", &name],
+    )
+    .await?;
+    let entry = std::str::from_utf8(&entry).map_err(|_| "invalid tree entry")?;
+    let (metadata, filename) = entry
+        .split_once('\t')
+        .ok_or("file not present at that revision")?;
+    let fields: Vec<_> = metadata.split_whitespace().collect();
+    if filename.strip_suffix('\0') != Some(name.as_str())
+        || fields.len() != 4
+        || !matches!(fields[0], "100644" | "100755")
+        || fields[1] != "blob"
+        || !full_oid(fields[2])
+    {
+        return Err("only regular Git files can be compared".into());
+    }
+    let size = fields[3]
+        .parse::<usize>()
+        .map_err(|_| "invalid object size")?;
+    if size >= MAX_CONTENT_BYTES {
+        return Err("file too large to compare".into());
+    }
+    let output = ref_git(target, &["cat-file", "blob", fields[2]]).await?;
+    if output.len() != size || output.contains(&0) {
+        return Err("incomplete or binary revision".into());
+    }
+    let text = std::str::from_utf8(&output).map_err(|_| "comparison requires UTF-8")?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        if line.len() >= 20_000 || lines.len() >= 99_999 {
+            return Err("revision exceeds display limits".into());
+        }
+        lines.push(line.to_owned());
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    Ok(Event::RefFile {
+        id,
+        lines,
+        eol: text.ends_with('\n'),
+    })
+}
 
 fn validate_rev(rev: &str) -> Result<(), String> {
     if rev.is_empty() || rev.len() > 256 {
@@ -2413,6 +2566,13 @@ fn request_id_and_path(req: &Request) -> (u64, Option<Located<'_>>) {
             cwd,
             ..
         } => target!(id, path, exec, cwd),
+        Request::RefCompare {
+            id,
+            path,
+            exec,
+            cwd,
+            ..
+        } => target!(id, path, exec, cwd),
         Request::GraphLog {
             id,
             path,
@@ -2745,6 +2905,28 @@ where
                     .spawn(&mut requests, id, remote, tx.clone(), move |permit| {
                         handle_graph_log(id, path, target, limit, skip, tx, permit)
                     })
+                    .await;
+            }
+            Request::RefCompare {
+                id, path, commit, ..
+            } => {
+                let tx = out_tx.clone();
+                pools
+                    .spawn(
+                        &mut requests,
+                        id,
+                        remote,
+                        tx.clone(),
+                        move |permit| async move {
+                            let result = ref_compare(id, &target, &path, commit.as_deref()).await;
+                            send_event(
+                                &tx,
+                                &result.unwrap_or_else(|message| Event::Error { id, message }),
+                            )
+                            .await;
+                            drop(permit);
+                        },
+                    )
                     .await;
             }
             Request::Show { id, rev, file, .. } => {
@@ -4110,6 +4292,51 @@ u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict.rs\0\
         let reply: serde_json::Value = serde_json::from_str(response.trim()).unwrap();
         assert_ne!(reply["type"], "error", "{request}: {reply}");
         reply
+    }
+
+    #[tokio::test]
+    async fn ref_compare_resolves_annotated_tags_and_pins_literal_paths() {
+        let repo = pathspec_repo();
+        let sub = repo.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let name = ":(glob)*";
+        std::fs::write(sub.join(name), "中文\r\nsecond").unwrap();
+        std::fs::write(sub.join("other"), "other\n").unwrap();
+        std::fs::write(sub.join("binary"), [0, 1]).unwrap();
+        std::fs::write(sub.join("long"), vec![b'A'; 20000]).unwrap();
+        pathspec_git(&repo, &["add", "--all"]);
+        pathspec_git(&repo, &["commit", "-qm", "first"]);
+        pathspec_git(&repo, &["tag", "-a", "release", "-m", "annotated"]);
+        pathspec_git(&repo, &["branch", "old"]);
+        let file = sub.join(name);
+        let request = serde_json::json!({"type":"ref_compare", "path":file});
+        let reply = pathspec_request(request.clone(), &sub, false).await;
+        assert_eq!(reply["type"], "ref_list");
+        let refs = reply["refs"].as_array().unwrap();
+        let oid = refs
+            .iter()
+            .find(|r| r["name"] == "refs/tags/release")
+            .unwrap()["sha"]
+            .as_str()
+            .unwrap();
+        assert!(
+            refs.iter()
+                .any(|r| r["name"] == "refs/heads/old" && r["sha"] == oid)
+        );
+        std::fs::write(&file, "later").unwrap();
+        pathspec_git(&repo, &["commit", "-qam", "later"]);
+        pathspec_git(&repo, &["branch", "-f", "old"]);
+        let mut request = request;
+        request["commit"] = serde_json::json!(oid);
+        let snapshot = pathspec_request(request, &sub, false).await;
+        assert_eq!(snapshot["lines"], serde_json::json!(["中文", "second"]));
+        assert_eq!(snapshot["eol"], false);
+        let target = GitTarget::local(sub);
+        for bad in ["missing", "binary", "long"] {
+            assert!(ref_compare(1, &target, bad, Some(oid)).await.is_err());
+        }
+        assert!(ref_compare(1, &target, name, Some("HEAD")).await.is_err());
+        std::fs::remove_dir_all(repo).unwrap();
     }
 
     #[tokio::test]

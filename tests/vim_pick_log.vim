@@ -49,6 +49,8 @@ try
   let s:first = s:Git('rev-parse HEAD')
   call s:Git('mv old.py ' .. shellescape(s:source))
   call s:Git('commit -qm "renamed"')
+  call s:Git('branch topic/example')
+  call s:Git('tag -a release -m annotated')
   call writefile(['other'], s:repo .. '/unrelated.txt')
   call s:Git('add unrelated.txt')
   call s:Git('commit -qm "separate"')
@@ -125,7 +127,54 @@ try
     call assert_equal('SimpleFinder', bufname(), 'stale commit cannot be opened')
     call feedkeys("\<Esc>", 'xt')
     unlet b:vimrc_remote_read
+  endif
+  let g:received = {}
+  call assert_match('SimpleGitPickDiff', maparg('<Plug>(simplegit-pick-diff)', 'n'))
+  SimpleGitPickDiff release
+  call s:Wait(0)
+  if s:finder
+    call assert_match('tags/release', getline(4))
+    call feedkeys("\<CR>", 'xt')
   else
+    call assert_equal('release', g:received.query)
+    let s:tags = filter(copy(g:received.items), {_, row -> row.display =~# '^tags/release'})
+    call assert_equal(1, len(s:tags))
+    call assert_match('heads/topic/example', join(map(copy(g:received.items), 'v:val.display')))
+    call g:received.Accept(s:tags[0], 'edit')
+  endif
+  for i in range(500)
+    if &filetype ==# 'simplegitref' | break | endif
+    sleep 10m
+  endfor
+  if &filetype !=# 'simplegitref' | throw 'comparison missing: ' .. execute('messages') | endif
+  call assert_equal(2, winnr('$'))
+  call assert_equal(2, tabpagenr('$'))
+  call assert_true(&diff && &readonly && !&modifiable)
+  call assert_equal('unsaved', getline(1))
+  call assert_equal(['original'], getbufline(winbufnr(1), 1, '$'))
+  call assert_false(getbufvar(winbufnr(1), '&modifiable'))
+  call feedkeys('q', 'xt')
+  call assert_equal(s:owner, win_getid())
+  call assert_equal(s:origin, bufnr())
+  call assert_false(&diff)
+  call assert_equal('unsaved', getline(1))
+  call assert_true(&modified)
+  call assert_equal(['original'], readfile(s:source))
+  call assert_equal(s:index, s:Git('write-tree'))
+  call assert_equal(s:qf, getqflist({'id': 0, 'changedtick': 0}))
+  if s:finder
+    let b:vimrc_remote_read = {'pending': 1}
+    SimpleFinderResume
+    call feedkeys("\<CR>", 'xt')
+    call assert_equal('SimpleFinder', bufname(), 'stale comparison cannot be opened')
+    call feedkeys("\<Esc>", 'xt')
+    unlet b:vimrc_remote_read
+  else
+    call setline(1, 'changed')
+    call assert_false(g:received.Validate(s:tags[0]))
+    call g:received.Accept(s:tags[0], 'edit')
+    call assert_equal(1, tabpagenr('$'))
+    call setline(1, 'unsaved')
     let g:simplegit_log_limit = 1
     let g:received = {}
     SimpleGitPickLog separate|let g:injected=1

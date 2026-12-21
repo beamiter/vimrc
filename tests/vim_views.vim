@@ -81,6 +81,14 @@ simplegit#Enable()
 WaitFor(() => simplegit#core#Ready(), 'daemon handshake')
 execute 'edit ' .. fnameescape(repo .. '/first.txt')
 
+# Missing ref_compare support must not send a request to an old daemon.
+command! SimpleFinderFiles echo 'finder'
+g:simplefinder_pick_validate = 1
+assert_match('requires a newer daemon', execute('SimpleGitPickDiff'))
+assert_equal([], Requests('ref_compare'))
+delcommand SimpleFinderFiles
+unlet g:simplefinder_pick_validate
+
 # --- A second :SimpleGitShow opens in the tab that asked for it -------------
 # The scratch name is stable, and getwininfo() enumerates every tab page, so
 # reusing "the window showing this name" used to drag the user to whichever

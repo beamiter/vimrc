@@ -126,6 +126,7 @@ nnoremap <silent> <Plug>(simplegit-pick-status) <Cmd>SimpleGitPickStatus<CR>
 command! SimpleGitStatus simplegit#Status()
 command! SimpleGitStageAll simplegit#StageAll()
 command! SimpleGitUnstageAll simplegit#UnstageAll()
+command! -nargs=* SimpleGitPickDiff simplegit#PickDiff(<q-args>)
 command! -nargs=? SimpleGitDiff simplegit#Diff(<q-args>)
 command! -nargs=? SimpleGitShow simplegit#Show(<q-args>)
 command! SimpleGitHunkNext simplegit#HunkNext()
@@ -153,6 +154,7 @@ nnoremap <silent> <Plug>(simplegit-history) <Cmd>SimpleGitHistory<CR>
 nnoremap <silent> <Plug>(simplegit-log) <Cmd>SimpleGitLog<CR>
 nnoremap <silent> <Plug>(simplegit-pick-log) <Cmd>SimpleGitPickLog<CR>
 nnoremap <silent> <Plug>(simplegit-pick-file-log) <Cmd>SimpleGitPickLog!<CR>
+nnoremap <silent> <Plug>(simplegit-pick-diff) <Cmd>SimpleGitPickDiff<CR>
 nnoremap <silent> <Plug>(simplegit-diff) <Cmd>SimpleGitDiff<CR>
 nnoremap <silent> <Plug>(simplegit-status) <Cmd>SimpleGitStatus<CR>
 nnoremap <silent> <Plug>(simplegit-stage-all) <Cmd>SimpleGitStageAll<CR>

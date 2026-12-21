@@ -91,6 +91,7 @@ const CAP_BRANCH_SUMMARY = 'branch_summary'
 const CAP_BLAME_LINE = 'blame_line'
 const CAP_HUNK_RANGE = 'hunk_range'
 const CAP_REPO_WATCH = 'repo_watch'
+const CAP_REF_COMPARE = 'ref_compare'
 const CAP_CHANGED_SEARCH = 'changed_search'
 const CAP_REMOTE_EXEC = 'remote_exec'
 # How SimpleRemote names a file that lives in a remote workspace, and how this
@@ -579,6 +580,10 @@ def Dispatch(req: dict<any>, ctx: dict<any>): bool
   var required = get(ctx, 'requires_capability', '')
   if type(required) == v:t_string && required !=# ''
         && !simplegit#core#HasCap(required)
+    if required ==# CAP_REF_COMPARE
+      OnRequestError(ctx, 'branch comparison requires a newer daemon. Rerun ./install.sh')
+      return true
+    endif
     if required ==# CAP_CHANGED_SEARCH
       var feature = has_key(ctx, 'project') ? 'project hunk review' : 'changed-file search'
       OnRequestError(ctx, feature .. ' requires a newer daemon. Rerun ./install.sh')
@@ -659,6 +664,10 @@ def OnDaemonEvent(ev: dict<any>)
   endif
   if has_key(ctx, 'project')
     ProjectReply(ctx, ev)
+    return
+  endif
+  if get(ctx, 'requires_capability', '') ==# CAP_REF_COMPARE
+    OnRef(ctx, ev)
     return
   endif
   if has_key(ctx, 'log_query')
@@ -2194,6 +2203,184 @@ enddef
 # =============================================================
 # Diff against a revision
 # =============================================================
+# Select a fixed object, never a branch name to resolve later. The daemon
+# reads only the same literal path, so a checkout and the index stay untouched.
+def RefSource(buf: number): bool
+  return has('diff') && !getbufvar(buf, '&binary') && !getbufvar(buf, 'vimrc_large_file', 0)
+    && index(['', 'utf-8'], getbufvar(buf, '&fileencoding')) >= 0
+enddef
+
+def RefCurrent(ctx: dict<any>): bool
+  return LogCurrent(ctx) && RefSource(ctx.origin_bufnr)
+    && resolve(ctx.path) ==# ctx.path && getftype(ctx.path) ==# 'file'
+    && getbufvar(ctx.origin_bufnr, 'changedtick', -1) == ctx.tick
+enddef
+
+def CompareRef(ctx: dict<any>, item: dict<any>, _: string)
+  if !OriginStillCurrent(ctx) || !RefCurrent(ctx) || item.sha !~# '^\x\{40}\%(\x\{24}\)\?$'
+    Warn('comparison source changed; reopen :SimpleGitPickDiff')
+    return
+  endif
+  var next = ViewContext('ref_file', ctx.path, ctx.view_target)
+  next.requires_capability = CAP_REF_COMPARE
+  next.path = ctx.path
+  next.tick = ctx.tick
+  next.cwd = ctx.cwd
+  next.label = item.display
+  if !Dispatch({type: CAP_REF_COMPARE, path: ctx.path, commit: item.sha}, next)
+    Warn('daemon unavailable; run ./install.sh')
+  endif
+enddef
+
+def PickRefs(ctx: dict<any>, ev: dict<any>)
+  var items: list<dict<any>> = []
+  var refs = get(ev, 'refs', v:null)
+  if type(refs) != v:t_list || len(refs) > 1000
+    Warn('invalid ref list from daemon')
+    return
+  endif
+  for row in refs
+    if type(row) != v:t_dict || type(get(row, 'sha', v:null)) != v:t_string
+        || row.sha !~# '^\x\{40}\%(\x\{24}\)\?$' || type(get(row, 'name', v:null)) != v:t_string
+        || row.name !~# '^refs/\%(heads\|remotes\|tags\)/.' || row.name =~# '[[:cntrl:]]'
+      continue
+    endif
+    var ref = strtrans(strcharpart(row.name, 5, 512))
+    var display = ref .. '  ' .. ShortSha(row.sha)
+    add(items, {sha: row.sha, display: display, search: display .. ' ' .. row.sha,
+      preview_lines: [ref, row.sha, '', strtrans(ctx.path)], preview_title: 'Compare with buffer'})
+  endfor
+  if empty(items)
+    Warn('no local branches or tags found')
+    return
+  endif
+  simplefinder#Pick({title: 'Compare Git refs', query: ctx.query, items: items, key: 'search',
+    hint: 'Enter compare with buffer   Esc cancel',
+    Validate: (_) => RefCurrent(ctx), Accept: function(CompareRef, [ctx])})
+enddef
+
+# Standalone fallback when the Vimrc shared snapshot viewer is absent.
+def CloseRef()
+  var origin = b:simplegit_ref_origin
+  var pair = b:simplegit_ref_pair
+  for buf in tabpagebuflist()
+    if getbufvar(buf, 'simplegit_ref_pair', -1) == pair && bufexists(buf)
+      execute 'silent keepalt bwipeout ' .. buf
+    endif
+  endfor
+  if win_id2tabwin(origin)[0] > 0
+    win_gotoid(origin)
+  endif
+enddef
+
+def RefSide(data: dict<any>, origin: number, pair: number, tabs: number)
+  setlocal buftype=nofile bufhidden=wipe noswapfile nobuflisted nomodeline undolevels=-1
+  setlocal filetype=simplegitref
+  &l:tabstop = tabs
+  if setline(1, data.text) != 0
+    throw 'failed to create comparison snapshot'
+  endif
+  setlocal readonly nomodified nomodifiable
+  b:simplegit_ref_origin = origin
+  b:simplegit_ref_pair = pair
+  b:simplegit_ref_label = data.side .. '  ' .. data.label
+  setlocal statusline=%{b:simplegit_ref_label}%=%l/%L
+  nnoremap <silent><nowait><buffer> q <ScriptCmd>CloseRef()<CR>
+  nnoremap <silent><nowait><buffer> <Esc> <ScriptCmd>CloseRef()<CR>
+  diffthis
+enddef
+
+def ShowRef(ctx: dict<any>, ev: dict<any>)
+  var lines = get(ev, 'lines', v:null)
+  if type(lines) != v:t_list || empty(lines) || len(lines) >= 100000
+      || type(get(ev, 'eol', v:null)) != v:t_bool
+    Warn('invalid revision from daemon')
+    return
+  endif
+  if line('$') >= 100000 || line2byte(line('$') + 1) >= 2 * 1024 * 1024
+    Warn('buffer too large to compare')
+    return
+  endif
+  var current = getline(1, '$')
+  for text in [lines, current]
+    for row in text
+      if type(row) != v:t_string || strlen(row) >= 20000 || stridx(row, "\n") >= 0
+        Warn('binary or oversized lines cannot be compared')
+        return
+      endif
+    endfor
+  endfor
+  var name = fnamemodify(ctx.path, ':t')
+  var left = {text: lines, side: ctx.label, label: ev.eol ? '' : 'no final newline', name: name}
+  var right = {text: current, side: &modified ? 'Unsaved' : 'Buffer',
+    label: &endofline ? '' : 'no final newline', name: name}
+  var vertical = &columns >= 100 || &lines < 16
+  var tabs = &tabstop
+  if exists('*g:VimrcShowDiff')
+    g:VimrcShowDiff(left, right, tabs, vertical)
+    return
+  endif
+  var created = false
+  try
+    noautocmd keepalt keepjumps tabnew
+    created = true
+    var pair = win_getid()
+    noautocmd RefSide(left, ctx.origin_winid, pair, tabs)
+    if vertical
+      noautocmd keepalt keepjumps rightbelow vertical new
+    else
+      noautocmd keepalt keepjumps rightbelow new
+    endif
+    noautocmd RefSide(right, ctx.origin_winid, pair, tabs)
+    diffupdate
+  catch
+    var reason = v:exception
+    if created
+      silent! noautocmd tabclose
+      win_gotoid(ctx.origin_winid)
+    endif
+    Warn(reason)
+  endtry
+enddef
+
+def OnRef(ctx: dict<any>, ev: dict<any>)
+  if !ViewStillWanted(ctx) || !RefCurrent(ctx) || mode(1) !~# '^\%(n\|ce\|cv\)$'
+    return
+  endif
+  if ev.type ==# 'error'
+    OnRequestError(ctx, get(ev, 'message', 'failed to compare Git revision'))
+  elseif ev.type ==# ctx.kind
+    if ctx.kind ==# 'ref_list'
+      PickRefs(ctx, ev)
+    else
+      ShowRef(ctx, ev)
+    endif
+  endif
+enddef
+
+export def PickDiff(query: string = '')
+  if !get(g:, 'simplefinder_pick_validate', false)
+      || (exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick'))
+    Warn('SimpleGitPickDiff requires SimpleFinder with picker validation')
+    return
+  endif
+  var path = LocalLogPath(bufnr())
+  if empty(path) || !RefSource(bufnr()) || resolve(path) !=# path || getftype(path) !=# 'file'
+      || index(['dir', 'file'], getftype(RepoToken(PathDir(path)) .. '.git')) < 0
+    Warn('open a local UTF-8 file in a Git repository with Vim diff support')
+    return
+  endif
+  var ctx = ViewContext('ref_list', path, 'simplegit://pick-diff')
+  ctx.requires_capability = CAP_REF_COMPARE
+  ctx.path = path
+  ctx.cwd = getcwd()
+  ctx.tick = b:changedtick
+  ctx.query = query
+  if !Dispatch({type: CAP_REF_COMPARE, path: path}, ctx)
+    Warn('daemon unavailable; run ./install.sh')
+  endif
+enddef
+
 def OnCat(ctx: dict<any>, ev: dict<any>)
   var lines = get(ev, 'lines', v:null)
   if type(lines) != v:t_list

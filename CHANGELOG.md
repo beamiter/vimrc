@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Compare unsaved text with the same path at a branch or tag using
+  `:SimpleGitPickDiff [query]`. This needs SimpleFinder and the new
+  `ref_compare` daemon capability. Rebuild with `./install.sh`.
+
 - Search recent commits with `:SimpleGitPickLog [query]`. Add `!` to
   follow one file across renames. Preview metadata and press Enter to
   inspect the whole commit without leaving the original worktree.

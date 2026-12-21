@@ -89,6 +89,25 @@ COMMANDS                                                   *simplegit-commands*
   control the respective limits (default 200, at most 1000 in this picker).
   Use |:SimpleGitLog| and press m to see older repository commits.
 
+                                                     *:SimpleGitPickDiff*
+:SimpleGitPickDiff [query]                        *<Plug>(simplegit-pick-diff)*
+  Compare this buffer with the same path at a branch or tag. Example >
+    :SimpleGitPickDiff release
+<
+  The picker lists local branches, remote-tracking refs and tags from
+  up to 1000 refs ordered by creator date. Search by ref name or commit
+  ID. Press <CR> for a pair of read-only snapshots in a new tab. The left
+  side uses the commit selected in the picker even if the branch moves.
+  The right side includes unsaved text. Use ]c and [c for navigation.
+  Press q or <Esc> on either side to return to the source window.
+
+  Requires SimpleFinder with picker validation, +diff and a daemon with
+  ref_compare support. Run ./install.sh after upgrading. Works offline
+  with regular files at the same path in a local worktree. Both sides
+  must be UTF-8 text below 2 MiB, 100000 lines and 20000 bytes per line.
+  Changing the source window, directory, repository or text invalidates
+  a pending comparison. Git leaves the index and working tree untouched.
+
 :SimpleGitDiff [rev]                                           *:SimpleGitDiff*
   Diff the current file against [rev] (default HEAD) in a vertical split.
   `q` in the revision buffer closes the diff. If you leave the originating
@@ -327,6 +346,7 @@ MAPPINGS                                                   *simplegit-mappings*
   <Plug>(simplegit-pick-log)           :SimpleGitPickLog
   <Plug>(simplegit-pick-file-log)      :SimpleGitPickLog!
                                              *<Plug>(simplegit-pick-file-log)*
+  <Plug>(simplegit-pick-diff)          :SimpleGitPickDiff
   <Plug>(simplegit-diff)               :SimpleGitDiff
   <Plug>(simplegit-status)             :SimpleGitStatus
   <Plug>(simplegit-stage-all)          :SimpleGitStageAll
