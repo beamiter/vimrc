@@ -51,6 +51,7 @@ The installer performs a locked release build, atomically installs `lib/simplegi
 | `:SimpleGitBlameLine` | Popup blame for the current line |
 | `:SimpleGitHistory` | File history window |
 | `:SimpleGitLog` | Repository commit graph |
+| `:SimpleGitPickLog[!] [query]` | Find a recent commit in SimpleFinder. Add `!` to follow the current file's history across renames. |
 | `:SimpleGitDiff [rev]` | Diff file against `rev` (default `HEAD`) |
 | `:SimpleGitShow [rev]` | Show a commit |
 | `:SimpleGitPickStatus [query]` | Search local changes with SimpleFinder by path or status, e.g. `staged` or `conflict`. Works in a status window while it refreshes. |
@@ -68,6 +69,21 @@ The installer performs a locked release build, atomically installs `lib/simplegi
 | `:[range]SimpleGitHunkUndo` | Revert the hunk under the cursor, or every hunk the range touches |
 | `:SimpleGitToggleSigns` | Toggle the sign-column markers |
 | `:SimpleGitHealth` | Diagnostics |
+
+### Find a commit
+
+From a readable file in a local Git worktree, try `:SimpleGitPickLog parser`
+to search recent commits on the current branch or
+`:SimpleGitPickLog! Alice` to narrow the history to that file. Type a
+subject, author, date or commit ID. Repository rows also include refs.
+The picker previews commit metadata. Press Enter for the full message,
+stats and patch, then `q` to return. Esc cancels the picker.
+
+This uses SimpleFinder with picker validation and the existing asynchronous
+SimpleGit daemon. It searches the first page of the corresponding history
+(default 200, capped at 1000 commits). For older commits use
+`:SimpleGitLog` and press `m`. The picker leaves the index, unsaved edits
+and both result lists alone.
 
 ### Search changed files
 

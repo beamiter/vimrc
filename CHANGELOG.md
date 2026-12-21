@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Search recent commits with `:SimpleGitPickLog [query]`. Add `!` to
+  follow one file across renames. Preview metadata and press Enter to
+  inspect the whole commit without leaving the original worktree.
+
 - Add `:SimpleGitProjectHunks` to review unstaged hunks across the local
   worktree in quickfix. Includes unsaved tracked buffers, preserves hunk
   ranges and discards stale results. Works with the changed_search daemon.

@@ -71,8 +71,9 @@ vim-blame:
 
 # Asynchronously opened views (show / history / log / diff): tab-scoped scratch
 # reuse, and replies that land after the user moved on.
-vim-views:
+vim-views: vim-build-daemon
 	vim -Nu NONE -n -i NONE -es -S tests/vim_views.vim
+	vim -Nu NONE -n -i NONE -es -S tests/vim_pick_log.vim
 
 # Hunk navigation and preview requested while a refresh is already in flight.
 vim-hunks:
@@ -90,7 +91,8 @@ vim-project-hunks: vim-build-daemon
 vim-grep-changed: vim-build-daemon
 	vim -Nu NONE -n -i NONE -es -S tests/vim_grep_changed.vim
 
-vim-finder:
+vim-finder: vim-build-daemon
+	SIMPLEGIT_TEST_FINDER=1 vim -Nu NONE -n -i NONE -es -S tests/vim_pick_log.vim
 	SIMPLEGIT_TEST_FINDER=1 vim -Nu NONE -n -i NONE -es -S tests/vim_picker.vim
 	SIMPLEGIT_TEST_FINDER=1 vim -Nu NONE -n -i NONE -es -S tests/vim_grep_changed.vim
 	SIMPLEGIT_TEST_FINDER=1 vim -Nu NONE -n -i NONE -es -S tests/vim_project_hunks.vim

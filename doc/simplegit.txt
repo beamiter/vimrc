@@ -68,6 +68,27 @@ COMMANDS                                                   *simplegit-commands*
   buffers). Inside the window: <CR> shows the commit under the cursor, `m`
   loads the next page of commits, `q` closes.
 
+                                                      *:SimpleGitPickLog*
+:SimpleGitPickLog[!] [query]                       *<Plug>(simplegit-pick-log)*
+  Filter recent commits with SimpleFinder. Start in a readable file in a
+  local Git worktree. Without !, search the history reachable from HEAD.
+  With !, follow this file across renames using git log --follow. Examples: >
+    :SimpleGitPickLog parser
+    :SimpleGitPickLog! Alice
+<
+  Filter by subject, author, date or the displayed commit ID. Repository
+  history also includes refs. The preview shows commit metadata. Press
+  <CR> for the whole commit in a read-only split, even in file mode.
+  Press q there to return, or <Esc> in the picker to cancel. These rows
+  are commits without file positions, so CTRL-Q and CTRL-L leave lists
+  alone. Changing the original file, window directory or repository
+  invalidates the picker. Unsaved edits stay in the original buffer.
+
+  Requires SimpleFinder with picker validation. The daemon reads one page
+  asynchronously. |g:simplegit_log_limit| and |g:simplegit_history_limit|
+  control the respective limits (default 200, at most 1000 in this picker).
+  Use |:SimpleGitLog| and press m to see older repository commits.
+
 :SimpleGitDiff [rev]                                           *:SimpleGitDiff*
   Diff the current file against [rev] (default HEAD) in a vertical split.
   `q` in the revision buffer closes the diff. If you leave the originating
@@ -303,6 +324,9 @@ MAPPINGS                                                   *simplegit-mappings*
   <Plug>(simplegit-blame-line)         :SimpleGitBlameLine
   <Plug>(simplegit-history)            :SimpleGitHistory
   <Plug>(simplegit-log)                :SimpleGitLog
+  <Plug>(simplegit-pick-log)           :SimpleGitPickLog
+  <Plug>(simplegit-pick-file-log)      :SimpleGitPickLog!
+                                             *<Plug>(simplegit-pick-file-log)*
   <Plug>(simplegit-diff)               :SimpleGitDiff
   <Plug>(simplegit-status)             :SimpleGitStatus
   <Plug>(simplegit-stage-all)          :SimpleGitStageAll

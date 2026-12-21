@@ -118,6 +118,7 @@ command! SimpleGitBlameLine simplegit#BlameLine()
 command! SimpleGitToggleLineBlame simplegit#ToggleLineBlame()
 command! SimpleGitHistory simplegit#History()
 command! SimpleGitLog simplegit#Log()
+command! -bang -nargs=* SimpleGitPickLog simplegit#PickLog(<q-args>, <bang>0 ? true : false)
 command! -nargs=* SimpleGitPickStatus simplegit#PickStatus(<q-args>)
 command! -bang -nargs=* SimpleGitGrepChanged simplegit#GrepChanged(<q-args>, <bang>0)
 nnoremap <silent> <Plug>(simplegit-grep-changed) <Cmd>SimpleGitGrepChanged<CR>
@@ -150,6 +151,8 @@ nnoremap <silent> <Plug>(simplegit-blame) <Cmd>SimpleGitBlame<CR>
 nnoremap <silent> <Plug>(simplegit-blame-line) <Cmd>SimpleGitBlameLine<CR>
 nnoremap <silent> <Plug>(simplegit-history) <Cmd>SimpleGitHistory<CR>
 nnoremap <silent> <Plug>(simplegit-log) <Cmd>SimpleGitLog<CR>
+nnoremap <silent> <Plug>(simplegit-pick-log) <Cmd>SimpleGitPickLog<CR>
+nnoremap <silent> <Plug>(simplegit-pick-file-log) <Cmd>SimpleGitPickLog!<CR>
 nnoremap <silent> <Plug>(simplegit-diff) <Cmd>SimpleGitDiff<CR>
 nnoremap <silent> <Plug>(simplegit-status) <Cmd>SimpleGitStatus<CR>
 nnoremap <silent> <Plug>(simplegit-stage-all) <Cmd>SimpleGitStageAll<CR>

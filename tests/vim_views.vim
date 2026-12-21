@@ -167,6 +167,36 @@ assert_equal(log_away_winid, win_getid(), 'late history reply keeps focus')
 tabclose
 only!
 
+# Both history scopes share one picker. The latest request wins even if
+# another scope is waiting, and a late reply cannot take over a new split.
+mkdir(repo .. '/autoload', 'p')
+var picker = repo .. '/autoload/simplefinder.vim'
+writefile(['function! simplefinder#Pick(spec) abort', '  call add(g:picks, a:spec)', 'endfunction'], picker)
+execute 'source ' .. fnameescape(picker)
+g:simplefinder_pick_validate = 1
+g:simplegit_log_limit = 10000000
+g:picks = []
+SimpleGitPickLog abandoned
+WaitFor(() => len(Requests('graph_log')) == 1, 'project picker request sent')
+assert_equal(1000, Requests('graph_log')[0].limit, 'picker limits repository history')
+split
+sleep 500m
+assert_equal([], g:picks)
+close
+SimpleGitPickLog superseded
+SimpleGitPickLog! newest
+WaitFor(() => !empty(g:picks), 'file picker arrives')
+sleep 100m
+assert_equal(1, len(g:picks))
+assert_equal('newest', g:picks[0].query)
+var previous = len(Requests('show'))
+g:picks[0].Accept(g:picks[0].items[0], 'edit')
+WaitFor(() => len(Requests('show')) > previous, 'commit detail requested')
+b:vimrc_remote_deferred = {pending: true}
+sleep 500m
+assert_equal(1, winnr('$'), 'late commit detail ignored after remote switch')
+unlet b:vimrc_remote_deferred
+
 # --- Two requests for one view are latest-wins ------------------------------
 delete(request_log)
 $SIMPLEGIT_FAKE_VIEW_DELAY_MS = '0'

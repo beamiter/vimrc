@@ -661,6 +661,10 @@ def OnDaemonEvent(ev: dict<any>)
     ProjectReply(ctx, ev)
     return
   endif
+  if has_key(ctx, 'log_query')
+    OnPickLog(ctx, ev)
+    return
+  endif
   if ev.type ==# 'error'
     OnRequestError(ctx, get(ev, 'message', 'unknown error'))
     return
@@ -1824,7 +1828,7 @@ def OnShow(ctx: dict<any>, ev: dict<any>)
     DebugLog('ignored malformed show response')
     return
   endif
-  if !ViewStillWanted(ctx)
+  if !ViewStillWanted(ctx) || (has_key(ctx, 'log_origin') && !LogCurrent(ctx.log_origin))
     return
   endif
   var title = get(ctx, 'title', 'show')
@@ -1841,9 +1845,16 @@ export def Show(rev: string)
   if path ==# ''
     path = getcwd()
   endif
+  ShowCommit(path, use_rev)
+enddef
+
+def ShowCommit(path: string, use_rev: string, origin: dict<any> = {})
   var title = 'commit ' .. use_rev
   var ctx = ViewContext('show', path, 'simplegit://' .. title)
   ctx.title = title
+  if !empty(origin)
+    ctx.log_origin = origin
+  endif
   if !Dispatch({type: 'show', path: path, rev: use_rev}, ctx)
     Warn('daemon unavailable; run ./install.sh')
   endif
@@ -2069,6 +2080,113 @@ export def Log()
   var ctx = ViewContext('graph_log', path, 'simplegit://log')
   ctx.path = path
   if !Dispatch({type: 'graph_log', path: path, limit: limit, skip: 0}, ctx)
+    Warn('daemon unavailable; run ./install.sh')
+  endif
+enddef
+
+# =============================================================
+# Search either history source without opening an intermediate graph.
+# =============================================================
+def LocalLogPath(buf: number): string
+  if !empty(get(g:, 'simpleremote_workspace', {})) || !empty(get(g:, 'vimrc_remote_workspace', {}))
+      || get(g:, 'simpleremote_status', '') =~# '^connecting ' || BufWorkspaceTied(buf)
+      || !empty(getbufvar(buf, 'simpleremote_workspace_id', 0))
+      || !empty(getbufvar(buf, 'vimrc_remote_read', {}))
+      || !empty(getbufvar(buf, 'vimrc_remote_deferred', {}))
+      || bufname(buf) =~# '^\a[[:alnum:]+.-]*://'
+    return ''
+  endif
+  return BufFilePath(buf)
+enddef
+
+# Finder validates while its panel is current. Inspect the original window
+# directly, then check focus again after the panel returns control to Vim.
+def LogCurrent(ctx: dict<any>): bool
+  var win = win_id2win(ctx.origin_winid)
+  return win > 0 && tabpagenr() == ctx.origin_tabnr
+    && winbufnr(win) == ctx.origin_bufnr && getcwd(win) ==# ctx.cwd
+    && LocalLogPath(ctx.origin_bufnr) ==# ctx.path
+    && RepoToken(PathDir(ctx.path)) ==# ctx.repo_token
+    && index(['dir', 'file'], getftype(ctx.repo_token .. '.git')) >= 0
+enddef
+
+def OpenLogCommit(ctx: dict<any>, item: dict<any>, _: string)
+  if OriginStillCurrent(ctx) && LogCurrent(ctx) && item.sha =~# '^\x\{4,64}$'
+    ShowCommit(ctx.path, item.sha, ctx)
+  else
+    Warn('commit source changed; reopen :SimpleGitPickLog')
+  endif
+enddef
+
+def OnPickLog(ctx: dict<any>, ev: dict<any>)
+  if !ViewStillWanted(ctx) || !LogCurrent(ctx)
+    return
+  endif
+  if ev.type ==# 'error'
+    OnRequestError(ctx, get(ev, 'message', 'failed to load commits'))
+    return
+  endif
+  var file_only = ctx.kind ==# 'log'
+  var rows = get(ev, file_only ? 'entries' : 'rows', v:null)
+  if ev.type !=# ctx.kind || get(ev, 'path', '') !=# ctx.path || type(rows) != v:t_list
+    Warn('invalid commit list from daemon')
+    return
+  endif
+  var items: list<dict<any>> = []
+  for row in rows
+    # Graph connectors are not commits. Never treat a subject or ref as a
+    # revision or execute commit text. Bound metadata even for huge subjects.
+    if !(file_only ? ValidLogEntry(row) : ValidGraphRow(row)) || row.sha !~# '^\x\{4,64}$'
+      continue
+    endif
+    var subject = strtrans(strcharpart(row.subject, 0, 512))
+    var author = strtrans(strcharpart(row.author, 0, 128))
+    var date = file_only ? CommitDate(row.time) : strtrans(strcharpart(row.date, 0, 32))
+    var refs = file_only ? '' : strtrans(strcharpart(row.refs, 0, 256))
+    var display = ShortSha(row.sha) .. '  ' .. subject .. '  ' .. author .. '  ' .. date
+    var preview = ['commit ' .. row.sha, 'Author: ' .. author, 'Date:   ' .. date]
+    if refs !=# ''
+      display ..= '  ' .. refs
+      add(preview, 'Refs:   ' .. refs)
+    endif
+    extend(preview, ['', subject])
+    add(items, {sha: row.sha, display: display, search: display .. ' ' .. row.sha,
+      preview_lines: preview, preview_title: ShortSha(row.sha) .. '  ' .. date})
+    if len(items) >= ctx.limit
+      break
+    endif
+  endfor
+  if empty(items)
+    Warn('no commits found')
+    return
+  endif
+  simplefinder#Pick({title: file_only ? 'File commits' : 'Git commits',
+    query: ctx.log_query, items: items, key: 'search', hint: 'Enter show commit   Esc cancel',
+    Validate: (_) => LogCurrent(ctx), Accept: function(OpenLogCommit, [ctx])})
+enddef
+
+export def PickLog(query: string = '', file_only: bool = false)
+  if !get(g:, 'simplefinder_pick_validate', false)
+      || (exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick'))
+    Warn('SimpleGitPickLog requires SimpleFinder with picker validation')
+    return
+  endif
+  var path = LocalLogPath(bufnr())
+  if path ==# '' || index(['dir', 'file'], getftype(RepoToken(PathDir(path)) .. '.git')) < 0
+    Warn('open a readable file in a local Git repository')
+    return
+  endif
+  var kind = file_only ? 'log' : 'graph_log'
+  var ctx = ViewContext(kind, path, 'simplegit://pick-log')
+  ctx.cwd = getcwd()
+  ctx.path = path
+  ctx.log_query = query
+  ctx.limit = min([1000, ConfPositive(file_only ? 'simplegit_history_limit' : 'simplegit_log_limit', 200)])
+  var request = {type: kind, path: path, limit: ctx.limit}
+  if !file_only
+    request.skip = 0
+  endif
+  if !Dispatch(request, ctx)
     Warn('daemon unavailable; run ./install.sh')
   endif
 enddef
