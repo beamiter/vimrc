@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 新增可选的 `view` 状态段。设置 `g:simpleline_show_view = 1` 后，
+  活动窗口显示标签页和分屏编号，布局可还原时显示 `ZOOM`。窄屏优先保留缩放提示。
 - 保留侧栏自有的状态栏。SimpleMulti 选区变化后立即刷新状态栏。
 - 活动状态栏显示 SimpleMulti 的主选区序号和总数，如 `SEL 2/5`。
   可用 `g:simpleline_show_selections = 0` 隐藏，或在自定义布局放置 `selections`。

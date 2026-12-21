@@ -3,6 +3,7 @@ VIM_TESTS := tests/vim/run.vim \
 	tests/vim/version.vim \
 	tests/vim/config_types.vim \
 	tests/vim/layout.vim \
+	tests/vim/view.vim \
 	tests/vim/breadcrumb.vim \
 	tests/vim/features.vim \
 	tests/vim/workbench.vim \

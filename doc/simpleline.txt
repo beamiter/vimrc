@@ -136,6 +136,7 @@ g:simpleline_show_search              1 (current/total while v:hlsearch)
 g:simpleline_search_maxcount          99 (0 counts every match)
 g:simpleline_search_timeout           20 ms (0 or less never gives up)
 g:simpleline_show_selections          1 (SimpleMulti SEL primary/total)
+g:simpleline_show_view                0 (tab, window and zoom state)
 g:simpleline_show_results             1 (visible QF / LL index and size)
 g:simpleline_show_hidden_results      0 (include closed lists in file windows)
 g:simpleline_show_result_history      0 (add the history position)
@@ -376,8 +377,8 @@ needs nothing from it to load: every hook below is feature-detected at redraw
 time and renders nothing when simpleremote is absent, so the default layout
 is unchanged for everyone else.
 
-The `remote` segment, second in the default left layout right after the
-mode, shows the workspace g:SimpleRemoteStatusline() names — for example
+The default left layout places `remote` after `mode` and the optional
+`view` segment. It shows the workspace from g:SimpleRemoteStatusline(), e.g.
 `ssh:host:project@12ms`, the runtime latency arriving once the probe ran —
 in the SimpleLineRemote group. While the connection is being made it reads
 `connecting ssh:host:project`; disconnected, or with g:simpleline_show_remote
@@ -495,9 +496,20 @@ layouts still take priority. An omitted side inherits the normal layout. >
 
 The built-in segment names, in default order:
 
-  left     mode, remote, recording, selections, git, hunks, diagnostics,
+  left     mode, view, remote, recording, selections, git, hunks, diagnostics,
            custom_left, filename, breadcrumb
   right    search, results, lsp, custom_right, metadata, position
+
+                                              *g:simpleline_show_view*
+Set g:simpleline_show_view to 1 to include tab and window numbers in the
+active statusline. Add "view" to a custom layout to choose its position.
+SimpleLineView shows T2 W3 for window 3 in tab 2. A single tab drops T2
+and an unsplit tab drops W3. SimpleLineZoom shows ZOOM when VimrcZoom's
+saved split tree and screen size still match the target tab.
+
+The segment shows only ZOOM at widths of 32 to 55 columns. Below 32
+columns the segment stays empty. With 'laststatus' set to 3, the width
+of the whole screen determines which parts fit.
 
                                               *g:simpleline_show_breadcrumb*
                                               *g:simpleline_breadcrumb_width*

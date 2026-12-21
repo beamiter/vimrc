@@ -969,6 +969,8 @@ def SetupHighlights()
   # Macro recording indicator
   highlight default SimpleLineRec       guibg=#e06c75 guifg=#282c34 gui=bold ctermfg=235 ctermbg=168 cterm=bold
   highlight default link SimpleLineSelections SimpleLineLSP
+  highlight default link SimpleLineView SimpleLineLSP
+  highlight default link SimpleLineZoom SimpleLineGit
   highlight default link SimpleLineResults SimpleLineSearch
   highlight default link SimpleLineBreadcrumb SimpleLineLSP
 
@@ -1009,6 +1011,54 @@ enddef
 def SegMode(): string
   var spec = ModeSpec()
   return '%#' .. spec[1] .. '# ' .. spec[0] .. ' %#' .. spec[2] .. '#' .. s_sep_l
+enddef
+
+# VimrcZoom can only restore a snapshot of the same screen and split tree.
+# Avoid walking the tree on ordinary redraws, including unzoomed splits.
+def HasZoom(tab: number): bool
+  var zoom = gettabvar(tab, 'vimrc_zoom', {})
+  if type(zoom) != v:t_dict || empty(zoom)
+    return false
+  endif
+  var screen = get(zoom, 'screen', [])
+  var layout = get(zoom, 'layout', [])
+  return type(screen) == v:t_list && screen ==# [&columns, &lines]
+        \ && type(layout) == v:t_list && layout ==# winlayout(tab)
+enddef
+
+def SegView(): string
+  if !ConfBool('simpleline_show_view', false)
+    return ''
+  endif
+  var tabs = tabpagenr('$')
+  if tabs == 1 && winnr('$') == 1
+    return ''
+  endif
+  var width = StatusWidth()
+  if width < 32
+    return ''
+  endif
+  var target = get(g:, 'statusline_winid', win_getid())
+  if type(target) != v:t_number
+    return ''
+  endif
+  var [tab, win] = win_id2tabwin(target)
+  if tab == 0 || win == 0
+    return ''
+  endif
+  var splits = tabpagewinnr(tab, '$') > 1
+  var out = ''
+  if width >= 56
+    var label = tabs > 1 ? ' T' .. tab : ''
+    if splits
+      label ..= ' W' .. win
+    endif
+    out = '%#SimpleLineView#' .. label .. ' '
+  endif
+  if splits && HasZoom(tab)
+    out ..= '%#SimpleLineZoom# ZOOM '
+  endif
+  return out
 enddef
 
 def SegRecording(): string
@@ -1296,6 +1346,7 @@ def Segments(): dict<func(): string>
   if empty(s_segments)
     s_segments = {
       mode: SegMode,
+      view: SegView,
       remote: SegRemote,
       recording: SegRecording,
       selections: SegSelections,
@@ -1329,7 +1380,7 @@ var s_unknown_segments: dict<bool> = {}
 # walking it produces the statusline byte for byte as the hardcoded builder did.
 # tests/vim/sections.vim pins that against a golden string.
 const DEFAULT_SECTIONS: dict<list<any>> = {
-  left: ['mode', 'remote', 'recording', 'selections', 'git', 'hunks', 'diagnostics', 'custom_left', 'filename', 'breadcrumb'],
+  left: ['mode', 'view', 'remote', 'recording', 'selections', 'git', 'hunks', 'diagnostics', 'custom_left', 'filename', 'breadcrumb'],
   right: ['search', 'results', 'lsp', 'custom_right', 'metadata', 'position'],
 }
 
