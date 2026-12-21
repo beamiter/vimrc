@@ -188,6 +188,20 @@ daemon with ./install.sh to enable this ranking.
                                                           *:SimpleFinderJumps*
 :SimpleFinderJumps           Fuzzy-find the jump list, most recent first.
 
+                                                        *:SimpleFinderWindows*
+:SimpleFinderWindows [query]
+        Search visible local text windows across all tab pages. Each split
+        has its own row, even for the same buffer. Search for a path, text
+        on the cursor line or a label like T2 W1. The source is marked %
+        and modified buffers are marked +. Includes unnamed buffers, but
+        skips special, binary, large, remote and preview buffers.
+
+        Press <CR> to focus that window. CTRL-V, CTRL-X and CTRL-T open
+        the location in a new view. Mark with <Tab> and export locations
+        with CTRL-Q or CTRL-L. After a window closes, a cursor moves or a
+        buffer changes, refresh stale rows with |:SimpleFinderResume|.
+        Map <Plug>(simplefinder-windows) or call simplefinder#Windows(query).
+
                                                         *:SimpleFinderRelated*
 :SimpleFinderRelated [query]
         Find a source file's matching tests, implementation, header or
@@ -779,6 +793,7 @@ The full set: *simplefinder-plugs*
   <Plug>(simplefinder-jumps)       <Plug>(simplefinder-quickfix)
   <Plug>(simplefinder-loclist)     <Plug>(simplefinder-resume)
   <Plug>(simplefinder-changes)     <Plug>(simplefinder-remote-workspaces)
+  <Plug>(simplefinder-windows)     <Plug>(simplefinder-related)
 
                                         *<Plug>(simplefinder-grep-visual)*
 Visual-mode grep is the exception, and the plugin ships the mapping: >

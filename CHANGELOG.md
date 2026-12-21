@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 新增 `:SimpleFinderWindows [query]`。在所有标签页按路径、分屏编号或光标行搜索窗口，支持预览未保存内容、切回原分屏及批量导出位置。
+
 - 新增 `:SimpleFinderRelated [query]` 与 `<Plug>(simplefinder-related)`。在本地项目的实现、测试与头文件间跳转，支持未保存的新文件和多选导出。
 
 - 新增 `:SimpleFinderChanges [query]`，可预览本地项目中已加载文件的最近编辑位置，按路径或行内文本筛选，跳转或批量导出。跳转和导出前重新核对缓冲区与路径。

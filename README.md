@@ -62,6 +62,7 @@ Plug 'your-name/simplefinder', { 'do': './install.sh' }
 | `:SimpleFinderResume` | 恢复上次搜索（模式、查询、选项） |
 | `:SimpleFinderMarks` | 模糊搜索标记(当前 buffer 的 a-z,以及 A-Z / 0-9) |
 | `:SimpleFinderJumps` | 模糊搜索跳转表 |
+| `:SimpleFinderWindows [query]` | 按标签页、分屏、路径或光标行切换到已有窗口 |
 | `:SimpleFinderRelated [query]` | 从当前文件查找配套测试、实现、头文件及同名配套文件 |
 | `:SimpleFinderChanges [query]` | 查找当前项目内已加载文件的最近编辑位置，可按路径或行内文本筛选 |
 | `:SimpleFinderQuickfix [query]` / `:SimpleFinderLoclist [query]` | 可按路径、内容、级别（如 `warning`）、编号和模块筛选。Ctrl-Q 导出 quickfix，Ctrl-L 导出源窗口位置列表。保留诊断字段和列表上下文，源列表变化后需重新打开 |
@@ -80,7 +81,7 @@ xmap <leader>fg <Plug>(simplefinder-grep-visual)
 ```
 
 其余可用目标:`-gitfiles`、`-grep`、`-recent`、`-lines`、`-help`、`-symbols`、
-`-marks`、`-jumps`、`-changes`、`-quickfix`、`-loclist`、`-remote-workspaces`。
+`-marks`、`-jumps`、`-windows`、`-related`、`-changes`、`-quickfix`、`-loclist`、`-remote-workspaces`。
 
 可视模式请用 `<Plug>(simplefinder-grep-visual)`,不要自行绑定。它必须在可视模式
 仍然生效时运行才能读到当前选区：`'<` / `'>` 标记要等选区结束才写入,自己写的
@@ -129,6 +130,18 @@ xmap <leader>fg <Plug>(simplefinder-grep-visual)
 | `<C-g>` | 切换是否遵循忽略文件 |
 | `<C-d>` | 缓冲区模式中关闭选中 buffer，结果列表筛选中排除当前条目 |
 | `<Esc>` | 关闭面板 |
+
+### 跨标签页搜索窗口
+
+同一文件分屏查看两段代码时，运行 `:SimpleFinderWindows` 可以分别预览两个窗口的光标行。
+输入文件名、行内文字或 `T2 W1` 这样的标签页与窗口编号，按回车直接切换到选定窗口。
+`%` 表示启动面板的窗口，`+` 表示有未保存修改。也可以用 `:SimpleFinderWindows +` 筛选。
+
+按 Ctrl-V、Ctrl-X 或 Ctrl-T 在原窗口旁或新标签页打开所选位置。
+用 Tab 标记多行，按 Ctrl-Q 或 Ctrl-L 导出快修列表或位置列表。
+窗口关闭、切换文件、光标移动或内容改变后，旧位置失效，执行 `:SimpleFinderResume` 重新收集。
+仅列出本地会话中可见的普通文本窗口，包括未命名缓冲区，跳过工具面板、预览窗口、
+二进制文件、标记为大文件的缓冲区和远程投影。可映射 `<Plug>(simplefinder-windows)`。
 
 ### 在实现和测试之间切换
 

@@ -76,6 +76,7 @@ vim-test:
 	vim -Nu NONE -n -i NONE -es -S tests/vim_prompt.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_locations.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_changes.vim
+	vim -Nu NONE -n -i NONE -es -S tests/vim_windows.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_related.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_grep_buffers.vim
 	vim -Nu NONE -n -i NONE -es -S tests/vim_batch.vim

@@ -2396,8 +2396,7 @@ def PreviewUpdate()
     return
   endif
   var item = Located(s_items[s_cursor_idx])
-  if s_mode ==# 'list' && has_key(get(s_list_hooks, '_result_source', {}), 'local_root')
-      && !s_list_hooks.Validate(item)
+  if IsLocalList() && !s_list_hooks.Validate(item)
     PreviewClose()
     return
   endif
@@ -4268,6 +4267,14 @@ def CurrentResultSource(): bool
     return true
   endif
   var source = s_list_hooks._result_source
+  if get(source, 'windows', false)
+    if LocalProject() && win_id2win(source.owner) > 0 && winbufnr(source.owner) == source.buf
+      return true
+    endif
+    s_notice = 'Source window changed. Reopen the picker to refresh.'
+    PanelRender()
+    return false
+  endif
   if has_key(source, 'local_root')
     if CurrentLocalSource(source)
       return true
@@ -4736,6 +4743,10 @@ export def Resume()
   endif
   if mode ==# 'list'
     var source = get(s_list_hooks, '_result_source', {})
+    if get(source, 'windows', false)
+      Windows(query)
+      return
+    endif
     if has_key(source, 'local_root')
       # Never resurrect a different project's locations or old source text.
       if get(source, 'related', false)
@@ -5605,7 +5616,7 @@ def BufferMatchExcerpt(text: string, at: number): string
   return (start > 0 ? '…' : '') .. strtrans(strcharpart(text, start, 512, true))
 enddef
 
-# ─────────────────── Recent edit positions ───────────────────
+# ─────────────────── Local file sources ───────────────────
 
 def LocalProject(): bool
   return empty(get(g:, 'simpleremote_workspace', {}))
@@ -5614,19 +5625,30 @@ def LocalProject(): bool
     && !RemoteSwitchInProgress()
 enddef
 
-def LocalPath(buf: number): string
+def LocalTextBuffer(buf: number): bool
+  return bufloaded(buf) && buflisted(buf) && getbufvar(buf, '&buftype') ==# ''
+    && bufname(buf) !~# '^\a[[:alnum:]+.-]*://' && !getbufvar(buf, '&binary')
+    && !getbufvar(buf, 'vimrc_large_file', 0)
+    && empty(getbufvar(buf, 'simpleremote_workspace_id', 0))
+    && empty(getbufvar(buf, 'simpleremote_path', ''))
+    && empty(getbufvar(buf, 'vimrc_remote', {}))
+    && empty(getbufvar(buf, 'vimrc_remote_read', {}))
+    && empty(getbufvar(buf, 'vimrc_remote_deferred', {}))
+enddef
+
+def BufferPath(buf: number): string
   var name = bufname(buf)
-  if empty(name) || name =~# '^\a[[:alnum:]+.-]*://' || !bufloaded(buf) || !buflisted(buf)
-      || getbufvar(buf, '&buftype') !=# '' || getbufvar(buf, '&binary')
-      || getbufvar(buf, 'vimrc_large_file', 0)
-      || !empty(getbufvar(buf, 'simpleremote_workspace_id', 0))
-      || !empty(getbufvar(buf, 'simpleremote_path', ''))
-      || !empty(getbufvar(buf, 'vimrc_remote', {}))
-      || !empty(getbufvar(buf, 'vimrc_remote_read', {}))
-      || !empty(getbufvar(buf, 'vimrc_remote_deferred', {}))
-    return ''
-  endif
-  return resolve(fnamemodify(name, ':p'))
+  return empty(name) ? '' : fnamemodify(name, ':p')
+enddef
+
+def LocalPath(buf: number): string
+  var path = LocalTextBuffer(buf) ? BufferPath(buf) : ''
+  return empty(path) ? '' : resolve(path)
+enddef
+
+def IsLocalList(): bool
+  var source = get(s_list_hooks, '_result_source', {})
+  return s_mode ==# 'list' && (has_key(source, 'local_root') || get(source, 'windows', false))
 enddef
 
 def CurrentLocalSource(source: dict<any>): bool
@@ -5659,6 +5681,79 @@ def OpenChange(source: dict<any>, item: dict<any>, mode: string)
     JumpToResult(item.lnum, item.col)
   endif
 enddef
+
+# ─────────────────── Windows across tab pages ───────────────────
+
+# A window number can be reused when closing the panel itself. Identify each
+# view by ID, not by a tab number, a filename or even a buffer number.
+def ValidWindow(item: dict<any>): bool
+  return LocalProject() && winbufnr(item.winid) == item.bufnr && win_gettype(item.winid) ==# ''
+    && LocalTextBuffer(item.bufnr) && BufferPath(item.bufnr) ==# item.path
+    && getbufvar(item.bufnr, 'changedtick') == item.changedtick
+    && getcurpos(item.winid)[1 : 2] == [item.lnum, item.col]
+enddef
+
+def OpenWindow(source: dict<any>, item: dict<any>, mode: string)
+  # Closing the picker fires user hooks. Recheck before acting on their result.
+  if win_getid() != source.owner || bufnr() != source.buf || !ValidWindow(item)
+    echo '[SimpleFinder] Window changed. Reopen the picker.'
+    return
+  endif
+  if mode ==# 'edit'
+    win_gotoid(item.winid)
+    return
+  endif
+  # :sbuffer with 'switchbuf' can silently reuse a split. An explicit split
+  # must open a new view and leave every other cursor untouched.
+  var existing = map(getwininfo(), (_, w) => w.winid)
+  execute mode ==# 'tabedit' ? 'tab split' : mode
+  var created = win_getid()
+  if index(existing, created) >= 0 || bufnr() != source.buf || !ValidWindow(item)
+    return
+  endif
+  if bufnr() != item.bufnr
+    execute 'buffer ' .. item.bufnr
+  endif
+  if win_getid() == created && bufnr() == item.bufnr && ValidWindow(item)
+    JumpToResult(item.lnum, item.col)
+  endif
+enddef
+
+export def Windows(query: string = '')
+  if !LocalProject()
+    echo '[SimpleFinder] Window search requires a local session'
+    return
+  endif
+  var owner = win_getid() == s_panel_winid ? s_source_winid : win_getid()
+  var source = {owner: owner, buf: winbufnr(owner), windows: true, context: {simplefinder: 'windows'}}
+  var rows: list<dict<any>> = []
+  for w in getwininfo()
+    var buf = w.bufnr
+    if win_gettype(w.winid) !=# '' || !LocalTextBuffer(buf)
+      continue
+    endif
+    var pos = getcurpos(w.winid)
+    if pos[1] < 1
+      continue
+    endif
+    var path = BufferPath(buf)
+    var text = BufferMatchExcerpt(get(getbufline(buf, pos[1]), 0, ''), pos[2] - 1)
+    var label = strtrans(LocationLabel(buf, path))
+    var marker = (owner == w.winid ? '%' : '') .. (getbufvar(buf, '&modified') ? '+' : '')
+    var display = printf('T%d W%d %-2s %s:%d:%d  %s', w.tabnr, w.winnr, marker, label, pos[1], pos[2], text)
+    add(rows, {winid: w.winid, bufnr: buf, path: path, changedtick: getbufvar(buf, 'changedtick'),
+      lnum: pos[1], col: pos[2], text: text, display: display})
+  endfor
+  if empty(rows)
+    echo '[SimpleFinder] No local editing windows'
+    return
+  endif
+  Pick({title: 'Windows', items: rows, query: query, _result_source: source,
+    Validate: ValidWindow, Accept: function(OpenWindow, [source]),
+    hint: 'Enter focus · ^V/^X split · ^T tab · ^Q/^L export'})
+enddef
+
+# ─────────────────── Recent edit positions ───────────────────
 
 # Vim exposes locations in file-local edit order only. Group buffers by
 # their last observed change, falling back to visit order for older entries.
@@ -6516,8 +6611,8 @@ export def OnRemoteWorkspace()
     payload = {}
   endif
   var event = get(payload, 'event', '')
-  # Local project results must disappear as soon as a remote session starts.
-  if s_mode ==# 'list' && has_key(get(s_list_hooks, '_result_source', {}), 'local_root')
+  # Local excerpts must disappear as soon as a remote session starts.
+  if IsLocalList()
       && (event ==# 'SimpleRemoteConnecting' || event ==# 'SimpleRemoteConnected' || !LocalProject())
     if s_panel_winid > 0
       var focused = win_getid()
@@ -6530,7 +6625,7 @@ export def OnRemoteWorkspace()
       endif
     endif
     # A hidden panel or a panel in another tab can still hold local excerpts.
-    # Resume only needs the query and root, and will gather fresh positions.
+    # Resume will gather fresh positions from the query and source metadata.
     s_list_all = []
     s_items = []
     if s_panel_bufnr > 0 && bufloaded(s_panel_bufnr) && getbufvar(s_panel_bufnr, '&buftype') ==# 'nofile'
