@@ -103,7 +103,7 @@ SimpleRemote 需要把标准输入输出交给 SSH 或 Docker，SimpleClipboard 
 =git fetch --quiet --no-tags=，然后比较本地 =HEAD= 与 upstream。落后时提示：
 
 #+begin_example
-[JVide] JVide 落后 origin/master 3 个提交，运行 :JVideUpdate 拉取
+[JVide] 落后 origin/master 3 个提交，运行 :JVideUpdate 拉取
 #+end_example
 
 fetch 在后台 job 中进行，不阻塞启动；超时后 job 会被终止。检查结果保存在
@@ -234,8 +234,8 @@ IDE 默认关闭 SimpleCC 的自动 inlay hints 与签名弹窗，保留补全�
 ** 从项目导航到多选编辑
 
 下面的键位使用默认的空格前缀。新增键位保留同名的个人映射。动作面板只列出当前
-上下文可用的命令。使用旧版插件时，可以先通过 =:PlugInspect= 查看加载状态和依赖。
-=:PlugInspect!= 只列出目录、运行路径或直接依赖有问题的项。
+上下文可用的命令。内置组件的状态可用 =:JVideHealth!= 查询。
+用户通过 SimplePlug 安装的扩展仍可用 =:PlugInspect= 查看加载状态和依赖。
 
 | 默认键位 | 用途 |
 |-
@@ -563,8 +563,8 @@ Vitest 按子串匹配文件。为避免扩大范围，同目录存在相似文�
 用 =:VimrcGo &src= 打开筛选器。要关闭原生 quickfix 预览，在个人配置中加入
 ~let g:vimrc_native_quickfix = 0~（不影响 Vim 内筛选）。
 
-升级时更新 Vimrc，参照 [[file:test/snapshots/vim9-hosts-v17.json][v17 五端和共享核心清单]]
-重新构建所用终端，然后启动新会话。纯终端 Vim 可以单独更新 Vimrc。
+升级时更新 JVide，参照 [[file:test/snapshots/vim9-hosts-v17.json][v17 五端和共享核心清单]]
+重新构建所用终端，然后启动新会话。纯终端 Vim 可以单独更新 JVide。
 
 *** v16 选择启动方式，搜索 Git 改动和上次编辑的文件
 
@@ -608,8 +608,8 @@ auto_gui = false
 | ='readme= | SimpleFinder 按名称查找最近打开的文件 |
 | =?paste= | SimpleWhichKey 搜索快捷键和插件动作 |
 
-使用新版 Vimrc、SimpleFinder、SimpleGit 和 SimpleWhichKey，按
-[[file:test/snapshots/vim9-hosts-v16.json][v16 五端与共享核心提交清单]] 重新构建所用终端。只有新版桥接和 Vimrc 同时就绪时，原生面板
+使用新版 JVide，按
+[[file:test/snapshots/vim9-hosts-v16.json][v16 五端与共享核心提交清单]] 重新构建所用终端。只有新版桥接和 JVide 同时就绪时，原生面板
 才会识别新增的六个前缀。旧版终端请使用 =:VimrcGo=。搜索以保留前缀开头的
 文件名时请加 =./=，例如 =./+notes=。项目或插件条件不满足时，已识别的查询
 会停止，避免打开同名文件。
@@ -666,7 +666,7 @@ auto_gui = false
 若窗口、光标、源文件版本或所选目标已变化，请重新搜索。Vim 会保留未保存的修改，
 当切换缓冲区可能丢失编辑时会拒绝跳转。
 
-更新 Vimrc 和 SimpleFinder，按 [[file:test/snapshots/vim9-hosts-v15.json][v15 五端与共享核心提交清单]] 重新构建所用终端，
+更新 JVide，按 [[file:test/snapshots/vim9-hosts-v15.json][v15 五端与共享核心提交清单]] 重新构建所用终端，
 再启动新的 Vim9 会话。用 =Space vw= 查看 =Native results= 行中当前可用的查询。
 在工作台内按 =%= 进入缓冲区列表，按 ~=~ 进入项目问题，按 =q= 回到来源分屏。
 普通 Vim 和旧终端仍可使用 =:VimrcGo %main= 或 ~:VimrcGo =unused~ 。
@@ -700,7 +700,7 @@ auto_gui = false
 直达查询最多 256 个 Unicode 字符（含前缀），不接受控制字符。窗口、缓冲区、
 内容版本或光标变化后，请重新打开面板。插件或项目条件不满足时不会误开同名文件。
 
-从 v13 升级时，请更新 Vimrc、SimpleFinder、SimpleTreeSitter 和 SimpleCC，
+从 v13 升级时，请更新 JVide，
 按 [[file:test/snapshots/vim9-hosts-v14.json][v14 五端和共享核心版本]] 重新构建所用终端，再启动新的 Vim9 会话。
 旧会话或普通 Vim 可继续使用 =Space fj= 或 =:VimrcGo @Panel.render= 。
 禁用 =simple_quick_open= 会一并关闭原生前缀查询。
@@ -719,7 +719,7 @@ Aether 在 Vim9 的 =Simple= 栏提供相同入口，点击 =Simple= 或展开�
 | Windows | =:SimpleFinderWindows= | 找回不同标签页中的分屏和对应光标 |
 | Changes | =:VimrcChanges= | 审阅未保存的编辑，自行勾选并确认写入 |
 
-从 v12 升级时，更新 Vimrc、SimpleFinder、SimpleLine，按
+从 v12 升级时，更新 JVide，按
 [[file:test/snapshots/vim9-hosts-v13.json][五端与核心提交清单]] 更新并重新构建使用的客户端，再打开新的 Vim9 会话。
 旧客户端仍可用下方 Vim 键位，原生动作范围取决于它内置的桥接版本。
 按 =Space vw= 可确认会话是否已认证。切换窗口、编辑文本或移动光标后，
@@ -766,7 +766,7 @@ SimpleCC 工作区符号面板可用 =Ctrl-R= 刷新，=Ctrl-Q= 导出到 quickf
 预选该项，再次按回车才执行。源窗口已切换文件、正文或光标有变化时请重新打开报告。
 仅有 =TERM_PROGRAM= 或 =-kitty= 后缀不代表认证完成。
 v17 的 =jterm_core= 支持 121 个 Simple 动作和 4 种语义操作。
-认证桥只检查前 128 项。Vimrc 将这些操作中可用的部分排在前面，保留本地完整清单。
+认证桥只检查前 128 项。JVide 将这些操作中可用的部分排在前面，保留本地完整清单。
 交互弹窗由 Vim 接收输入，关闭后可恢复原生渲染。
 
 在窄于 88 列的五端分屏中，SimpleLine 默认保留模式、远端身份、录制、多选、
@@ -925,12 +925,8 @@ Git 树筛选读取树根下的磁盘状态，包含未跟踪文件，忽略未�
   串行更新同一目录。SimpleRemote 在最终快照校验与文件替换时使用远端 =flock=；
   远端缺少该命令时沿用快照校验。遇到冲突可用 =:SimpleRemoteCompare= 对照。
   旧版代理或其他写入程序不受此锁约束。
-- 从 v8 至 v11 升到 v12 时，更新 Vimrc 和插件，并确认 SimpleGit 安装钩子成功执行。
-  若安装钩子未运行，需在 SimpleGit 目录执行 =./install.sh= 构建支持分支对比的新后端。
-  完成后重启 Vim。
-- 从 v7 更新需重新构建 SimpleCC、SimpleGit 后端。从更早版本更新时还需
-  重新构建 SimpleFinder 和 SimplePlug。使用 Git 安装的用户可在相应插件目录分别执行 =./install.sh=，重启 Vim 并重新连接远端。
-  通过 =:VimrcHealth!= 核实依赖。
+- 从分散的插件仓库迁移后，运行 =:JVideBuild= 一次，重启 Vim 并重新连接远端。
+  使用 =:JVideHealth!= 确认内置组件与后端可用。
 
 ** 五端原生命令面板与 simple*
 
@@ -1023,7 +1019,7 @@ buffer 会限制不适用的语义/编辑动作。菜单显示后如果上下文
 
 *** 原生文字浮层：现有 simple* 动作直接受益
 
-更新 SimpleCC、SimpleGit 以及四终端后，render protocol 6 可以在原生编辑区上
+更新 JVide 和四终端后，render protocol 6 可以在原生编辑区上
 绘制它们声明支持的矩形文字浮层。内容、位置、关闭时机及按键仍由 Vim/插件管理，
 终端直接绘制 GUI RGB 颜色、语法文字、边框和留白。短且完整可见的 hover、签名、
 当前行诊断、补全文档、Git hunk 和 blame 因而无需切换整个编辑区的绘制方式。
@@ -1073,8 +1069,8 @@ buffer 也可通过文件扩展名识别。此入口调整不等于新增富文�
 CodeLens 的执行绑定到产生它的文档 URI、buffer、changedtick、filetype 和 daemon
 代次；选择菜单打开后发生编辑、切文件或刷新提示，旧选择会被拒绝。daemon 再检查
 请求 generation 与 URI，防止异步回包把相同 index 指向另一条命令。空结果会清除
-旧提示，显示与清空都会通知原生界面。请同步更新并重新构建 SimpleCC daemon：
-新版插件收到不带 generation 的旧回复时仍可展示提示，执行会提示重建 daemon。
+旧提示，显示与清空都会通知原生界面。收到不带 generation 的旧回复时仍可展示提示，
+执行前需通过 =:JVideBuild= 重建共享后端。
 
 普通 Vim 也能使用相同入口，无需四终端或任何插件：
 
@@ -2071,7 +2067,7 @@ python3 -B test/pinned_preflight.py
 VIMRC_TEST_SYMBOLS=1 python3 -B test/terminal_bridge.py TerminalBridge.test_live_symbols
 #+end_src
 
-比较面板响应时，在两版配置上使用同一 Vim、插件目录和终端标识。在已装好插件的
+比较面板响应时，在两版配置上使用同一 Vim 和终端标识。在已构建后端的
 隔离 HOME 中，从 JVide 根目录运行以下命令。输出包含配置加载耗时、可用动作数和
 快速导航和动作面板分别预热后打开 35 次的中位数及第 95 百分位耗时，单位为毫秒。
 =alternating_qf= 两项在每次打开动作面板前交替清空和填充 quickfix，用于衡量可用动作

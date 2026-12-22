@@ -149,13 +149,13 @@ def ReportStatus(forced: bool)
 
   if behind > 0
     g:VimrcWarn(printf(
-      'JVide 落后 %s %d 个提交%s，运行 :JVideUpdate 拉取',
+      '落后 %s %d 个提交%s，运行 :JVideUpdate 拉取',
       upstream,
       behind,
       ahead > 0 ? printf('（本地另有 %d 个未推送提交）', ahead) : ''))
   elseif forced
     g:VimrcInfo(printf(
-      'JVide 已是最新（%s%s）',
+      '已是最新（%s%s）',
       upstream,
       ahead > 0 ? printf('，本地领先 %d 个提交', ahead) : ''))
   endif
@@ -271,7 +271,7 @@ def OnPullExit(token: number, status: number)
   if C.plugins_enabled
     g:JVideBuild(true)
   else
-    g:VimrcInfo('JVide 已更新，执行 :JVideReload 或重启 Vim 生效')
+    g:VimrcInfo('已更新，执行 :JVideReload 或重启 Vim 生效')
   endif
 enddef
 
