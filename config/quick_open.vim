@@ -198,6 +198,12 @@ def g:VimrcWorkbenchQuery(input: string): bool
   return WorkbenchQuery(input, QUERY_PREFIXES)
 enddef
 
+# A v17 host may show a small local quickfix preview. Disabling this
+# opt-in leaves the SimpleFinder picker (including & queries) available.
+def g:VimrcWorkbenchResultsV2(): bool
+  return !!get(g:, 'vimrc_native_quickfix', true) && g:VimrcLocalProjectSource()
+enddef
+
 def g:VimrcWorkbenchQueryV2(input: string): bool
   return WorkbenchQuery(input, QUERY_PREFIXES_V2)
 enddef

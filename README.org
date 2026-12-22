@@ -590,6 +590,82 @@ let g:vimrc_action_favorites = ['simple_files', 'simple_git_project_hunks', 'sim
 
 ** 五终端快速导航
 
+*** v17 从光标运行测试，跳到失败行，再从实现文件重跑
+
+五端的 =Ctrl+Shift+P= 里输入 =>tests= 可查看测试动作。普通终端 Vim
+用下表的命令或快捷键。两种方式共用配置、任务状态和结果。
+
+**** 为可信项目配置测试
+
+想先试用时，打开本地项目文件，按 =Space Ts= 选一个运行器。也可直接执行
+=:VimrcTestSetup pytest=。预设只对本次 Vim 会话中的当前项目生效，
+不会自动运行、安装工具或修改个人配置。=:VimrcTestSetup off= 关闭临时设置。
+如果已有本项目的个人配置，会保留其内容和优先级。
+
+要长期启用，在自己的 =~/.vimrc.local= 加入配置，把目录替换成项目根目录。
+可在源码文件中用 =:echo g:VimrcProjectRoot('', 1)= 查看实际路径。
+以下为旧式 Vim 脚本写法。
+
+#+begin_src vim
+let g:vimrc_tests = get(g:, 'vimrc_tests', {})
+let g:vimrc_tests[resolve(expand('~/src/demo'))] = {'pytest': ['python3', '-m', 'pytest', '-q']}
+#+end_src
+
+项目根目录对应一个字典。其他运行器可用以下配置替换示例右端。
+
+| 运行器 | 基础命令 |
+|-
+| pytest | ={'pytest': ['python3', '-m', 'pytest', '-q']}= |
+| Go | ={'go': ['go', 'test']}= |
+| Cargo | ={'cargo': ['cargo', 'test']}= |
+| Jest | ={'jest': ['./node_modules/.bin/jest', '--runInBand']}= |
+| Vitest | ={'vitest': ['./node_modules/.bin/vitest', 'run']}= |
+
+在同一根目录配置多种语言时，按当前文件扩展名选择运行器。
+JavaScript 和 TypeScript 项目只选 Jest、Vitest 之一。
+仅配置一个运行器时，可在项目内其他类型的文件中运行项目测试。
+项目模式原样执行基础命令，例如 =go test= 默认测试根包。
+要跑多个包，可另设普通任务 =['go', 'test', './...']=。
+测试会执行项目代码，运行器也可能读取项目自己的配置，请仅对信任的项目启用。
+
+**** 日常操作
+
+| 快捷键 | 命令 | 用法 |
+|-
+| =Space Tn= | =:VimrcTestNearest= | 运行光标所在测试，包括 pytest 类方法、Go 测试函数、Rust 模块中的测试和嵌套 JS 用例 |
+| =Space Tf= | =:VimrcTestFile= | 测试当前文件 |
+| =Space Tp= | =:VimrcTestProject= | 在项目根执行已配置的基础命令 |
+| =Space Tl= | =:VimrcTestLast= | 从同一项目的其他文件重跑上次测试范围 |
+| =Space Tr= | =:VimrcTestResults= | 把失败位置放入新的 quickfix 列表，没有可用位置时查看日志 |
+| =Space Tj= / =Space Tk= | =:VimrcTestNext= / =:VimrcTestPrev= | 循环跳转到失败位置，保留当前 quickfix 列表 |
+
+例如把光标放到 =test_sum= 的断言上，保存后按 =Space Tn=。任务完成后用
+=Space Tj= 直接定位，或按 =Space Tr= 再用 =&test_math.py= 搜索结果。
+在实现文件中修复问题、保存后按 =Space Tl=，无需切回测试文件。
+SimpleLine 显示测试状态，=Space tX= 停止任务，=Space tL= 查看输出，
+=Space tH= 查看任务历史。运行结束不会自动移动光标或覆盖搜索结果。
+
+测试和普通任务共用一个运行槽、超时设置和最近八次记录。Vim 只把选定的参数
+逐项传给作业接口，不会自动写盘。测试读取磁盘内容，请先保存相关文件。
+当前文件有未保存修改时不启动测试，=Tj= 和 =Tk= 也不跨文件跳转。重跑会复核配置、测试文件和项目。
+远程投影不会触发本地测试。静态识别上限为 2 万行、1 MiB。
+Go 和 Rust 文件模式只选出扫描到的普通测试，Rust 按常规 Cargo 目录推断模块。
+宏生成的测试、自定义目录布局、动态 JS 名称和参数化用例可能需要手动选择项目任务。
+Vitest 按子串匹配文件。为避免扩大范围，同目录存在相似文件名或超过 2048 项时拒绝运行。
+无法识别当前测试时会提示，避免误跑整个项目。
+
+**** 直接选择 quickfix 结果
+
+在五端本地项目按 =Ctrl+Shift+P=，用 =&error=、=&src= 按文本或路径筛选。
+最多从 quickfix 前 64 个位置提取 64 KiB 的预览，原生面板一次最多展示 8 个匹配。
+按回车或点击跳到原始位置，=Ctrl-O= 返回。切换列表、修改文件或改变来源光标后，
+请重新搜索。旧版、纯终端、只有 =&= 的查询和更多结果仍可用 SimpleFinder。
+用 =:VimrcGo &src= 打开筛选器。要关闭原生 quickfix 预览，在个人配置中加入
+~let g:vimrc_native_quickfix = 0~（不影响 Vim 内筛选）。
+
+升级时更新 Vimrc，参照 [[file:test/snapshots/vim9-hosts-v17.json][v17 五端和共享核心清单]]
+重新构建所用终端，然后启动新会话。纯终端 Vim 可以单独更新 Vimrc。
+
 *** v16 选择启动方式，搜索 Git 改动和上次编辑的文件
 
 Anvil、Forge、Ember、Frost、Aether 共用同一份 =~/.vimrc= 和插件设置。
@@ -789,7 +865,7 @@ SimpleCC 工作区符号面板可用 =Ctrl-R= 刷新，=Ctrl-Q= 导出到 quickf
 按 =c= 审阅改动，按 =q= 关闭。在下方的动作行按回车，会返回源窗口并在动作面板中
 预选该项，再次按回车才执行。源窗口已切换文件、正文或光标有变化时请重新打开报告。
 仅有 =TERM_PROGRAM= 或 =-kitty= 后缀不代表认证完成。
-v16 的 =jterm_core= 支持 114 个 Simple 动作和 4 种语义操作。
+v17 的 =jterm_core= 支持 121 个 Simple 动作和 4 种语义操作。
 认证桥只检查前 128 项。Vimrc 将这些操作中可用的部分排在前面，保留本地完整清单。
 交互弹窗由 Vim 接收输入，关闭后可恢复原生渲染。
 
@@ -2095,29 +2171,35 @@ SimpleRemote 联合测试已通过；默认检查和已有 =--full= 用法不变
 分别默认指向调用者的 =~/.cargo= 和 =~/.rustup=。
 这个入口不安装其他插件后端，不替代 =simpleremote= 的真正联合测试或原生验收。
 
-回归用固定组合见 [[file:test/snapshots/vim9-local-v16.json][Vim9 本地烟测快照 v16]]，涵盖工作台按键、原生查询预填、五端动作优先级、
+回归用固定组合见 [[file:test/snapshots/vim9-local-v17.json][Vim9 本地烟测快照 v17]]，涵盖工作台按键、原生查询预填、五端动作优先级、
 分屏还原、跨标签页窗口搜索、Git 对比入口及原有工作流。它列出 21 个精确提交，供在隔离
 HOME 重跑上述烟测，不会改变日常安装或自动更新的版本。仍可通过
-[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]]、[[file:test/snapshots/vim9-local-v5.json][v5]]、[[file:test/snapshots/vim9-local-v6.json][v6]]、[[file:test/snapshots/vim9-local-v7.json][v7]]、[[file:test/snapshots/vim9-local-v8.json][v8]]、[[file:test/snapshots/vim9-local-v9.json][v9]]、[[file:test/snapshots/vim9-local-v10.json][v10]]、[[file:test/snapshots/vim9-local-v11.json][v11]]、[[file:test/snapshots/vim9-local-v12.json][v12]]、[[file:test/snapshots/vim9-local-v13.json][v13]]、[[file:test/snapshots/vim9-local-v14.json][v14]]、[[file:test/snapshots/vim9-local-v15.json][v15]] 重现之前的组合。
+[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]]、[[file:test/snapshots/vim9-local-v5.json][v5]]、[[file:test/snapshots/vim9-local-v6.json][v6]]、[[file:test/snapshots/vim9-local-v7.json][v7]]、[[file:test/snapshots/vim9-local-v8.json][v8]]、[[file:test/snapshots/vim9-local-v9.json][v9]]、[[file:test/snapshots/vim9-local-v10.json][v10]]、[[file:test/snapshots/vim9-local-v11.json][v11]]、[[file:test/snapshots/vim9-local-v12.json][v12]]、[[file:test/snapshots/vim9-local-v13.json][v13]]、[[file:test/snapshots/vim9-local-v14.json][v14]]、[[file:test/snapshots/vim9-local-v15.json][v15]]、[[file:test/snapshots/vim9-local-v16.json][v16]] 重现之前的组合。
 可以从快照的 =plugins= 字段逐个克隆 =url=，并以 detached HEAD 检出 =commit=；
 不要用已有的日常 HOME。
 
 #+begin_src sh
-./utils/check.sh --pinned-full test/snapshots/vim9-local-v16.json /path/to/private-test-home
+./utils/check.sh --pinned-full test/snapshots/vim9-local-v17.json /path/to/private-test-home
 #+end_src
 
-v16 沿用 v15 的 21 个插件提交，固定版本烟测使用 Vim 9.1.1230。默认 CI 只校验快照格式和
+v17 沿用 v16 的 21 个插件提交，固定版本烟测使用 Vim 9.1.1230。默认 CI 只校验快照格式和
 插件清单，不下载该组合。快照测试未覆盖
 SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
 
 另一项可选的五端回归使用 =jterm_core/runtime/vim9= 的真实认证桥和伪终端。
 将 =jterm_core=、=simplecc=、=simplefinder=、=simplegit=、=simpleline=、=simplewhichkey= 与本仓库放在同一父目录，
 在 Vimrc 根目录执行 =python3 -B test/terminal_bridge.py=。可通过 =JTERM_CORE_ROOT=
-指定共享核心目录。基线为 =a14e35d=。测试覆盖五种终端标识、渲染协议 1 和 9、
+指定共享核心目录。基线见 [[file:test/snapshots/vim9-hosts-v17.json][v17 清单]]。测试覆盖五种终端标识、渲染协议 1 和 9、
 协议 9 的 =-kitty= 别名、缓冲区与诊断直达、拒绝过期目标、=Ctrl-O= 返回、
 原生中文查询、快捷键和最近文件预填、任务停止与失败重跑、光标过期拒绝、弹窗首键、返回源码、
 收藏并再次执行动作、定位未保存的代码待办、对比两段选区及放大和还原分屏。
 测试未启动各宿主图形界面。
+
+运行器可单独联测。在已安装 pytest 的 Python 环境中执行
+~VIMRC_TEST_PYTEST=1 python3 -B test/terminal_bridge.py TerminalBridge.test_pytest_quickfix~
+可在五种终端身份下复现失败、原生跳转、拒绝旧结果和切换文件重跑。
+执行 =python3 -B test/real_test_runners.py go cargo jest vitest= 可验证其余四种运行器。
+列表中只写本机已安装的项目即可。脚本使用独立的临时项目。
 
 另可在相邻的 =simplegit= 目录运行 =cargo build --locked=，再从 Vimrc 目录运行
 =python3 -B test/terminal_git.py=。也可用 =SIMPLEGIT_DAEMON= 指向已构建的服务程序。

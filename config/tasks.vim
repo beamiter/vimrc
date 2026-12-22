@@ -1,6 +1,7 @@
 vim9script
 
 import './task_results.vim' as Results
+import './test_runs.vim' as Tests
 
 # Only the user's explicit per-root argv lists are executable. Listing actions
 # uses the workbench's cached root, but execution always resolves it again.
@@ -44,7 +45,8 @@ enddef
 
 def CanRepeat(item: dict<any>, root: string, tasks: dict<any>): bool
   return current.phase !=# 'running' && !empty(item) && item.root ==# root
-    && has_key(tasks, item.name) && item.fingerprint ==# Fingerprint(tasks[item.name])
+    && (has_key(item, 'test') ? !&modified && Tests.CanRepeat(item)
+      : has_key(tasks, item.name) && item.fingerprint ==# Fingerprint(tasks[item.name]))
 enddef
 
 def LocalSource(): bool
@@ -81,6 +83,10 @@ def g:VimrcTaskSummary(): dict<any>
 enddef
 
 def g:VimrcTaskStatusline(): string
+  if has_key(current, 'test')
+    return LocalSource() && g:VimrcCachedRoot() ==# current.root
+      ? printf('Test %s %s', current.test.runner, current.phase) : ''
+  endif
   return current.phase ==# 'running' ? 'Task ' .. current.name : ''
 enddef
 
@@ -88,10 +94,18 @@ def Complete(prefix: string, _: string, _: number): list<string>
   return filter(sort(keys(Tasks(SourceRoot()))), (_, name) => stridx(name, prefix) == 0)
 enddef
 
+# Preserve the original log for display. Parse test locations consistently
+# from the live log, the history picker and filtered exports.
+def Location(run: dict<any>, raw: string): string
+  return has_key(run, 'test') ? Tests.Location(raw, run.test) : raw
+enddef
+
 # Jump only on explicit Enter. Output is never an Ex command, and the task
 # cannot direct Vim to arbitrary files outside its original project.
 def Jump()
-  var item = Results.Parse(getline('.'))
+  var record = b:vimrc_task_id == get(current, 'id', 0)
+    ? current : RecordFor(b:vimrc_task_id, b:vimrc_task_root)
+  var item = Results.Parse(Location(record, getline('.')))
   if empty(item) || line('.') == 1
     g:VimrcWarn('当前行没有文件位置')
     return
@@ -161,7 +175,8 @@ def g:VimrcTaskResults(location: bool, number: string = ''): bool
     g:VimrcWarn('请从原项目选择已结束的任务')
     return false
   endif
-  var rows = Results.Collect(record)
+  var rows = has_key(record, 'test') && record.phase ==# 'failed'
+    ? Tests.Failures(record) : Results.Collect(record)
   if empty(rows)
     g:VimrcWarn('日志中没有可用的项目文件位置，原列表未变')
     return false
@@ -194,6 +209,9 @@ def RenderLog(buf: number, task: dict<any>)
   var header = printf('Task #%d %s  [%s%s]%s  Enter 定位  f 搜索  Q 导出  q 关闭', task.id, task.name,
     task.phase, task.exit_code >= 0 ? ' ' .. task.exit_code : '',
     task.clipped ? '  …已截断' : '')
+  if has_key(task, 'test')
+    header ..= '  · ' .. task.test.label
+  endif
   var count = getbufinfo(buf)[0].linecount
   var follow = filter(win_findbuf(buf), (_, win) => line('.', win) == count)
   setbufvar(buf, '&modifiable', 1)
@@ -306,7 +324,8 @@ def RenderFind()
   if finder.locations
     for row in rows
       if !has_key(row, 'location')
-        row.location = !empty(Results.Parse(finder.by_id[row.id].lines[row.index]))
+        var run = finder.by_id[row.id]
+        row.location = !empty(Results.Parse(Location(run, run.lines[row.index])))
       endif
     endfor
     filter(rows, (_, row) => row.location)
@@ -336,7 +355,8 @@ def UseFind(key: string)
   endif
   if publish
     # Collect once, sharing the same file-read budget across all runs.
-    var lines = mapnew(finder.rows, (_, hit) => finder.by_id[hit.id].lines[hit.index])
+    var lines = mapnew(finder.rows, (_, hit) =>
+      Location(finder.by_id[hit.id], finder.by_id[hit.id].lines[hit.index]))
     var entries = Results.Collect({id: 0, root: root, lines: lines})
     if empty(entries)
       g:VimrcWarn('筛选结果中没有可用的项目文件位置，原列表未变')
@@ -351,7 +371,7 @@ def UseFind(key: string)
     DismissFind()
     g:VimrcPublishResults(key ==# "\<C-L>", spec)
   elseif key ==# "\<C-V>"
-    var item = Results.Parse(run.lines[row.index])
+    var item = Results.Parse(Location(run, run.lines[row.index]))
     var path = empty(item) ? '' : Results.File(root, item.path)
     if empty(path)
       g:VimrcWarn('仅支持跳转到项目内已有文件')
@@ -574,14 +594,27 @@ def Finish(phase: string)
   endif
   sequence += 1
   current.phase = phase
+  if phase ==# 'done' && has_key(current, 'test') && Tests.NoMatch(current.test, current.lines)
+    current.phase = 'failed'
+    if len(current.lines) == MAX_LINES
+      remove(current.lines, 0)
+      current.clipped = true
+    endif
+    add(current.lines, '[vimrc] 未匹配到可运行的测试，请重新选择测试或文件')
+  endif
   current.fingerprint = Fingerprint(remove(current, 'argv'))
-  current.has_positions = indexof(current.lines, (_, raw) => !empty(Results.Parse(raw))) >= 0
+  current.has_positions = indexof(current.lines,
+    (_, raw) => !empty(Results.Parse(Location(current, raw)))) >= 0
   # Retain only output and display metadata. Never keep a job, argv or
   # callback in the history. Each finished log is immutable after EOF.
-  insert(history, {id: current.id, root: current.root, name: current.name, phase: phase,
+  insert(history, {id: current.id, root: current.root, name: current.name, phase: current.phase,
     fingerprint: current.fingerprint,
     lines: current.lines, clipped: current.clipped, exit_code: current.exit_code,
     elapsed: reltimefloat(reltime(current.started))})
+  if has_key(current, 'test')
+    history[0].test = current.test
+    history[0].has_positions = current.has_positions
+  endif
   if len(history) > MAX_HISTORY
     remove(history, -1)
   endif
@@ -589,7 +622,7 @@ def Finish(phase: string)
     timer_stop(current.timer)
   endif
   Render()
-  g:VimrcInfo(printf('任务 %s  %s  %.2fs  :VimrcTaskLog', current.name, phase,
+  g:VimrcInfo(printf('任务 %s  %s  %.2fs  :VimrcTaskLog', current.name, current.phase,
     reltimefloat(reltime(current.started))))
   TaskChanged()
 enddef
@@ -648,6 +681,9 @@ def Start(requested: string, mode: string = 'run'): bool
       g:VimrcWarn('当前项目没有可重跑的原任务，请用 :VimrcTask 重新选择')
       return false
     endif
+    if has_key(item, 'test')
+      return LaunchTest(root, 'last', item)
+    endif
     name = item.name
   elseif empty(tasks)
     g:VimrcWarn('请在 g:vimrc_tasks 中为当前项目配置任务')
@@ -671,12 +707,19 @@ def Start(requested: string, mode: string = 'run'): bool
     g:VimrcWarn('当前项目未配置该任务，请用 :VimrcTask 查看可用任务')
     return false
   endif
+  return Launch(root, name, tasks[name])
+enddef
+
+def Launch(root: string, name: string, argv: list<any>, test: dict<any> = {}): bool
   const token = sequence
   current = {
-    id: token + 1, phase: 'running', name: name, root: root, argv: copy(tasks[name]),
+    id: token + 1, phase: 'running', name: name, root: root, argv: copy(argv),
     lines: [], pending: '', clipped: false, timer: -1, started: reltime(),
     closed: false, exited: false, exit_code: -1,
   }
+  if !empty(test)
+    current.test = test
+  endif
   Render()
   try
     current.job = job_start(current.argv, {
@@ -705,6 +748,115 @@ def Start(requested: string, mode: string = 'run'): bool
   endif
   return current.phase ==# 'running' || current.phase ==# 'done'
 enddef
+
+def LastTest(root: string): dict<any>
+  for item in history
+    if item.root ==# root && has_key(item, 'test')
+      return item
+    endif
+  endfor
+  return {}
+enddef
+
+def g:VimrcTestState(): dict<bool>
+  if (!Tests.Active() && empty(history)) || !g:VimrcLocalProjectSource()
+    return {}
+  endif
+  var root = g:VimrcCachedRoot()
+  return Tests.State(root, current.phase ==# 'running', LastTest(root))
+enddef
+
+def LaunchTest(root: string, scope: string, last: dict<any>): bool
+  if current.phase ==# 'running'
+    g:VimrcWarn('任务运行中，可用 :VimrcTaskStop 停止')
+    return false
+  elseif !has('job') || !has('channel') || !has('timers')
+    g:VimrcWarn('测试需要 Vim +job、+channel 和 +timers')
+    return false
+  endif
+  var plan = Tests.Plan(root, scope, last)
+  if has_key(plan, 'error')
+    g:VimrcWarn(plan.error)
+    return false
+  endif
+  return Launch(root, plan.name, plan.argv, plan.test)
+enddef
+
+# Next/previous work without publishing a list. Never use the user's
+# current quickfix index: it may now point at a completely different search.
+def TestJump(rows: list<dict<any>>, backwards: bool): bool
+  var source = resolve(expand('%:p'))
+  var index = indexof(rows, (_, row) => row.filename ==# source && row.lnum == line('.')
+    && row.col == col('.'))
+  var offset = backwards ? -1 : 1
+  var row = rows[index < 0 ? (backwards ? -1 : 0) : (index + offset + len(rows)) % len(rows)]
+  if source !=# row.filename
+    # Never let autowrite or a destructive bufhidden setting silently
+    # decide the fate of a dirty source on a cross-file jump.
+    if &modified
+      g:VimrcWarn('请先保存当前文件再跨文件跳转')
+      return false
+    endif
+    try
+      execute 'edit ' .. fnameescape(row.filename)
+    catch /^Vim\%((\a\+)\)\=:E37:/
+      g:VimrcWarn('请先保存当前文件')
+      return false
+    endtry
+    if resolve(expand('%:p')) !=# row.filename || !g:VimrcLocalProjectSource()
+      return false
+    endif
+  else
+    normal! m'
+  endif
+  cursor(row.lnum, row.col)
+  normal! zvzz
+  g:VimrcInfo(row.text)
+  return true
+enddef
+
+def g:VimrcTest(action: string): bool
+  var root = SourceRoot()
+  if empty(root) || !g:VimrcLocalProjectSource()
+    g:VimrcWarn('测试需要本地项目文件')
+    return false
+  endif
+  var last = LastTest(root)
+  if index(['nearest', 'file', 'project', 'last'], action) >= 0
+    return LaunchTest(root, action, last)
+  elseif empty(last)
+    g:VimrcWarn('本项目还没有已完成的测试')
+    return false
+  endif
+  var rows = Tests.Failures(last)
+  if action ==# 'results'
+    if empty(rows)
+      return NewLog(last, false)
+    endif
+    return g:VimrcPublishResults(false, {
+      title: printf('Test #%d %s · %s', last.id, last.test.runner, last.test.label),
+      items: rows, context: {vimrc: 'test', task_id: last.id, root: root, clipped: last.clipped}})
+  elseif empty(rows) || index(['next', 'prev'], action) < 0
+    g:VimrcWarn('上次测试没有可用的失败位置，请用 :VimrcTestResults 查看日志')
+    return false
+  endif
+  return TestJump(rows, action ==# 'prev')
+enddef
+
+def TestSetup(choice: string)
+  if Tests.Setup(SourceRoot(), choice)
+    TaskChanged()
+  endif
+enddef
+
+command! -nargs=? -complete=customlist,Tests.Complete VimrcTestSetup call TestSetup(<q-args>)
+command! VimrcTestNearest call g:VimrcTest('nearest')
+command! VimrcTestFile call g:VimrcTest('file')
+command! VimrcTestProject call g:VimrcTest('project')
+command! VimrcTestLast call g:VimrcTest('last')
+command! VimrcTestResults call g:VimrcTest('results')
+command! VimrcTestNext call g:VimrcTest('next')
+command! VimrcTestPrev call g:VimrcTest('prev')
 
 # Let action history distinguish a dispatched task from a cancelled picker.
 def g:VimrcStartTask(repeat: bool = false): bool

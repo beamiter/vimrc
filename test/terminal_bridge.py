@@ -104,6 +104,70 @@ let g:vimrc_tasks[getcwd()] = {
         observed(3, "check", "failed")
         self.assertEqual(fixture.capture(editor, "g:VimrcTaskState().id"), 3)
 
+    @unittest.skipUnless(os.getenv("VIMRC_TEST_PYTEST") == "1", "opt-in real pytest runner")
+    def test_pytest_quickfix(self):
+        """Fail one test, pick its native result, fix the test and rerun it.
+
+        The second test always fails, so a project-wide rerun cannot pass.
+        """
+        for host in HOSTS:
+            with self.subTest(term=host):
+                fixture = bridge.VimrcWorkbenchTests()
+                fixture.setUp()
+                try:
+                    self.exercise_pytest(fixture, host)
+                finally:
+                    fixture.tearDown()
+
+    def exercise_pytest(self, fixture, host):
+        path = fixture.root / "test_math.py"
+        path.write_text(
+            "class TestMath:\n"
+            "    def test_sum(self):\n"
+            "        assert 1 + 2 == 9\n\n"
+            "def test_other():\n"
+            "    assert False\n", encoding="utf-8")
+        editor = fixture.editor(
+            plugins=(*bridge.PLUGINS, "simplefinder"),
+            extra_env={"TERM_PROGRAM": host, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+            extra_setup="let g:vimrc_tests = {}\nlet g:vimrc_tests[getcwd()] = "
+                        "{'pytest': [" + bridge.vim_string(Path(sys.executable))
+                        + ", '-m', 'pytest', '-q', '--tb=short']}\n")
+        editor.ex("edit test_math.py | call cursor(2, 5)")
+        initial = editor.snapshot()
+        self.assertIn("simple_test_nearest", initial["capabilities"])
+        fixture.workbench(editor, "simple_test_nearest", state=initial)
+
+        def finished(number, phase):
+            return editor.state_where(lambda s: s["workbench"].get("task") == {
+                "id": number, "phase": phase, "name": "test:pytest:nearest"}, timeout=20)
+
+        failed = finished(1, "failed")
+        self.assertEqual(failed["quickfix"]["count"], 0)
+        self.assertIn("simple_test_results", failed["capabilities"])
+        fixture.workbench(editor, "simple_test_results", state=failed)
+        state = editor.snapshot()
+        self.assertIn("simple_quickfix_results", state["capabilities"])
+        quickfix = state["quickfix"]
+        self.assertEqual(quickfix["count"], 1)
+        row, = quickfix["items"]
+        self.assertEqual((row["file"], row["line"]), (str(path), 3))
+        target = {key: quickfix[key] for key in ("list_id", "changedtick")}
+        target.update(index=row["index"], fingerprint=row["fingerprint"])
+        editor.request("workbench_pick", query="&test_math", quickfix=target, **source_identity(state))
+        self.assertEqual(editor.snapshot()["line"], 3)
+        editor.ex("silent s/9/3/ | silent write")
+        edited = editor.snapshot()
+        editor.request("workbench_pick", query="&test_math", quickfix=target,
+                       ok=False, **source_identity(edited))
+        editor.ex("edit main.txt")
+        fixture.workbench(editor, "simple_test_last")
+        passed = finished(2, "done")
+        self.assertNotIn("simple_test_next", passed["capabilities"])
+        self.assertEqual(passed["quickfix"]["list_id"], quickfix["list_id"])
+        self.assertEqual(passed["file"], str(editor.file))
+        print(f"{host}: pytest failure, native pick, stale refusal, exact rerun OK", flush=True)
+
     def test_workbench(self):
         self.assertTrue(bridge.AVAILABLE, "Needs Vim 9.1+, SimpleCC, SimpleGit and SimpleWhichKey")
         for plugin in ("simplefinder", "simpleline"):

@@ -77,6 +77,13 @@ const ACTIONS = [
   {id: 'simple_format_preview', command: 'VimrcFormatPreview', label: '预览文件格式化', title: 'Preview document formatting', scope: 'document-format'},
   {id: 'simple_imports_preview', command: 'VimrcImportsPreview', label: '预览整理导入', title: 'Preview organize imports', scope: 'document-imports'},
   {id: 'simple_fix_preview', command: 'VimrcFixPreview', label: '选择并预览快速修复', title: 'Preview quick fixes with Ruff or ShellCheck', scope: 'document-fix'},
+  {id: 'simple_test_nearest', command: 'VimrcTestNearest', label: '运行光标所在的测试', title: 'Run nearest test', scope: 'test-nearest'},
+  {id: 'simple_test_file', command: 'VimrcTestFile', label: '运行当前文件的测试', title: 'Run tests in this file', scope: 'test-file'},
+  {id: 'simple_test_project', command: 'VimrcTestProject', label: '运行项目测试', title: 'Run project tests', scope: 'test-project'},
+  {id: 'simple_test_last', command: 'VimrcTestLast', label: '重跑本项目上次测试', title: 'Rerun last test in this project', scope: 'test-last'},
+  {id: 'simple_test_results', command: 'VimrcTestResults', label: '查看测试结果与失败位置', title: 'Show test results in quickfix or log', scope: 'test-results'},
+  {id: 'simple_test_next', command: 'VimrcTestNext', label: '跳至下一处测试失败', title: 'Next test failure', scope: 'test-next'},
+  {id: 'simple_test_prev', command: 'VimrcTestPrev', label: '跳至上一处测试失败', title: 'Previous test failure', scope: 'test-prev'},
   {id: 'simple_task_run', command: 'VimrcTask', label: '选择项目任务', title: 'Run project task or test', scope: 'task-run'},
   {id: 'simple_task_rerun', command: 'VimrcTaskRerun', label: '重跑上次任务', title: 'Rerun last project task', scope: 'task-rerun'},
   {id: 'simple_task_rerun_failed', command: 'VimrcTaskRerunFailed', label: '重跑最近失败的任务', title: 'Rerun last failed project task', scope: 'task-failed'},
@@ -335,6 +342,8 @@ const BRIDGE_IDS = {
   simple_rename_preview: 1, simple_format_preview: 1, simple_imports_preview: 1,
   simple_fix_preview: 1, simple_task_history: 1, simple_task_log: 1,
   simple_task_find: 1, simple_replace: 1,
+  simple_test_nearest: 1, simple_test_file: 1, simple_test_project: 1, simple_test_last: 1,
+  simple_test_results: 1, simple_test_next: 1, simple_test_prev: 1,
   simple_terminal_project: 1, simple_terminal_project_pick: 1, simple_terminal_pick: 1,
   simple_terminal_quickfix: 1, simple_task_run: 1, simple_task_stop: 1,
   simple_task_rerun_failed: 1, simple_task_quickfix: 1, simple_task_locations: 1,
@@ -594,6 +603,11 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
       cache.changes = g:VimrcChangesState()
     endif
     return cache.changes[strpart(scope, strlen('changes-'))]
+  elseif stridx(scope, 'test-') == 0
+    if !has_key(cache, 'tests')
+      cache.tests = g:VimrcTestState()
+    endif
+    return get(cache.tests, strpart(scope, 5), false)
   elseif stridx(scope, 'task-') == 0
     if !has_key(cache, 'task')
       cache.task = g:VimrcTaskState()
@@ -1112,6 +1126,10 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
       elseif action ==# 'simple_terminal_send_line'
         call('simpleterminal#SendWorkbenchLine',
           [TerminalRoot(), g:VimrcSourceWorkspace(), getline('.')])
+      elseif stridx(entry.scope, 'test-') == 0
+        if !g:VimrcTest(strpart(entry.scope, 5))
+          return false
+        endif
       elseif action ==# 'simple_task_run' || action ==# 'simple_task_rerun'
         if !g:VimrcStartTask(action ==# 'simple_task_rerun')
           return false
@@ -1355,6 +1373,10 @@ def g:VimrcWorkbenchReport()
     endif
     if index(action_ids, 'simple_problems') >= 0
       add(filters, '=text')
+    endif
+    if Flag('jterm_vim9_quickfix_results', false) && g:VimrcWorkbenchResultsV2()
+        && index(action_ids, 'simple_finder_quickfix') >= 0
+      add(filters, '&text')
     endif
     if !empty(filters)
       insert(lines, 'Native results: Ctrl+Shift+P  ' .. join(filters, '  ') .. '  ·  Ctrl-O back', 2)
