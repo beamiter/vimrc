@@ -133,6 +133,31 @@ g:vimrc_workbench_disabled_actions = []
 # Two suggestions share an exact position. Only the matching rule is valid.
 var fixes = [Fix(6, 'T101', '11'), Fix(11, 'OTHER', '99'), Fix(11, 'T102', '33')]
 writefile([json_encode(fixes)], OUT)
+# Native result actions must retain the exact diagnostic, including its rule.
+cursor(1, 2)
+var native = filter(g:VimrcWorkbenchFileItems(), (_, row) => row.kind ==# 'diagnostic' && row.label =~# 'T102')[0]
+assert_true(index(get(native, 'actions', []), 'code') >= 0)
+assert_true(index(get(native, 'actions', []), 'fix') >= 0)
+assert_false(g:VimrcWorkbenchFileAction('[warning T101', native.fingerprint, 'code'))
+assert_false(exists('g:requested'))
+assert_true(g:VimrcWorkbenchFileAction('[warning T102', native.fingerprint, 'code'))
+assert_equal([SOURCE, DIAG], get(g:, 'requested', []))
+unlet g:requested
+g:samples[SOURCE] = [FIRST]
+for action in ['fix', 'code']
+  assert_false(g:VimrcWorkbenchFileAction('[warning T102', native.fingerprint, action))
+endfor
+assert_false(exists('g:requested'))
+assert_false(g:VimrcDocumentActive())
+g:samples[SOURCE] = [FIRST, DIAG]
+assert_false(g:VimrcWorkbenchFileAction('[warning T101', native.fingerprint, 'fix'))
+assert_true(g:VimrcWorkbenchFileAction('[warning T102', native.fingerprint, 'fix'))
+Wait()
+assert_equal('vimrcdiskdiff', &filetype)
+assert_equal('中文 = 10 + 33', getline(2))
+feedkeys('q', 'xt')
+assert_equal(TEXT, getline(1, '$'))
+assert_equal([ORIGIN, SOURCE, 1, 2], [win_getid(), bufnr(), line('.'), col('.')])
 # Pick a diagnostic away from the cursor. Previewing, requesting an
 # action or cancelling a review must leave the source untouched.
 cursor(1, 2)

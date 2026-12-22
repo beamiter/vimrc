@@ -3,11 +3,11 @@
 import importlib.util
 import json
 import os
-from pathlib import Path
 import subprocess
-import tempfile
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("preflight", ROOT / "utils/pinned-preflight.py")
@@ -24,6 +24,7 @@ class PublishedSnapshot(unittest.TestCase):
         self.assertIn(directory / "vim9-hosts-v17.json", snapshots)
         self.assertIn(directory / "vim9-hosts-v19.json", snapshots)
         self.assertIn(directory / "vim9-hosts-v20.json", snapshots)
+        self.assertIn(directory / "vim9-hosts-v21.json", snapshots)
         for path in snapshots:
             with self.subTest(snapshot=path.name):
                 snapshot = json.loads(path.read_text(encoding="utf-8"))
@@ -104,7 +105,7 @@ class PinnedPreflight(unittest.TestCase):
     def verify(self, diagnostic=None, env=None):
         result = subprocess.run(
             [str(ROOT / "utils/check.sh"), "--pinned-preflight", str(self.snapshot), str(self.home)],
-            text=True, capture_output=True, timeout=20, env=env or self.env,
+            check=False, text=True, capture_output=True, timeout=20, env=env or self.env,
         )
         self.assertFalse((self.home / "unexpected-runtime").exists(), "must not source plugins")
         if diagnostic is None:
@@ -227,7 +228,7 @@ class PinnedPreflight(unittest.TestCase):
         )
         result = subprocess.run(
             ["vim", "-Nu", "NONE", "-n", "-i", "NONE", "-es", "-V1", "-S", str(script)],
-            text=True, capture_output=True, timeout=30,
+            check=False, text=True, capture_output=True, timeout=30,
             env={**self.env, "VIMRUNTIME": os.environ.get("VIMRUNTIME", ""),
                  "REAL_PLUG": str(plugin), "FIXTURE_PLUGGED": str(self.root),
                  "SNAPSHOT": str(self.snapshot)},

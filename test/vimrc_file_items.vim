@@ -121,7 +121,21 @@ var items = g:VimrcWorkbenchFileItems()
 var alpha = items[0]
 var other = filter(copy(items), (_, item) => item.kind ==# 'symbol' && item.label ==# 'test_other')[0]
 assert_equal('test', alpha.kind)
-assert_equal(['column', 'detail', 'fingerprint', 'kind', 'label', 'line'], sort(keys(alpha)))
+assert_equal(['actions', 'column', 'detail', 'fingerprint', 'kind', 'label', 'line'], sort(keys(alpha)))
+assert_equal(['run'], alpha.actions)
+assert_false(has_key(other, 'actions'))
+for [query, action] in [['[test other', 'run'], ['[test', 'debug'], ['[', 'setup'],
+    ['[', 'run | quit'], ['@test', 'run'], ['[failed', 'run'], ['', 'run']]
+  assert_false(g:VimrcWorkbenchFileAction(query, alpha.fingerprint, action))
+endfor
+assert_false(g:VimrcWorkbenchFileAction('[test', other.fingerprint, 'run'))
+g:vimrc_native_file_actions = false
+assert_false(has_key(g:VimrcWorkbenchFileItems()[0], 'actions'))
+assert_false(g:VimrcWorkbenchFileAction('[test', alpha.fingerprint, 'run'))
+unlet g:vimrc_native_file_actions
+assert_equal([], popup_list())
+assert_false(filereadable(LOG))
+Check()
 assert_false(g:VimrcWorkbenchFilePeek('@test', alpha.fingerprint))
 assert_false(g:VimrcWorkbenchFilePeek('[test not_found', alpha.fingerprint))
 assert_false(g:VimrcWorkbenchFilePeek('[test', repeat('a', 64)))
@@ -175,6 +189,19 @@ close
 Check()
 VimrcGo [failed
 feedkeys("\<C-E>", 'xt')
+assert_equal([3, 5], [line('.'), col('.')])
+feedkeys("\<C-O>", 'xt')
+Check()
+
+# Direct operations use the original result, never the latest task.
+var failed = g:VimrcWorkbenchFileItems()[0]
+assert_equal(['run', 'failure', 'log'], failed.actions)
+assert_false(g:VimrcWorkbenchFileAction('[test', alpha.fingerprint, 'run'))
+assert_true(g:VimrcWorkbenchFileAction('[failed', failed.fingerprint, 'log'))
+assert_match('test_alpha', getline(1))
+close
+Check()
+assert_true(g:VimrcWorkbenchFileAction('[failed', failed.fingerprint, 'failure'))
 assert_equal([3, 5], [line('.'), col('.')])
 feedkeys("\<C-O>", 'xt')
 Check()

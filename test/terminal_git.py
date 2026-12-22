@@ -14,6 +14,12 @@ from terminal_bridge import DAEMON, bridge, quick_query, source_identity
 
 class TerminalGit(unittest.TestCase):
     def test_peek_another_hunk_without_moving_or_writing(self):
+        self.check_hunk(direct=False)
+
+    def test_native_diff_for_selected_hunk(self):
+        self.check_hunk(direct=True)
+
+    def check_hunk(self, direct):
         self.assertTrue(DAEMON and os.access(DAEMON, os.X_OK), "Run ./utils/build.sh first")
         fixture = bridge.VimrcWorkbenchTests()
         fixture.setUp()
@@ -45,13 +51,19 @@ class TerminalGit(unittest.TestCase):
         self.assertEqual([r["line"] for r in hunks], [1, 14])
         origin = source_identity(state)
         self.assertEqual(origin["line"], 1)
-        editor.request("workbench_peek", query="[git last",
-                       file_item={"fingerprint": hunks[-1]["fingerprint"]}, **origin)
-        card = editor.gui_frame()["popups"][0]
-        self.assertEqual(card["kind"], "picker")
-        self.assertIn("差异", "".join(run["text"] for run in card["runs"]))
-        editor.screen.clear()
-        editor.keys(b"\x04")
+        target = dict(origin, query="[git last", file_item={"fingerprint": hunks[-1]["fingerprint"]})
+        if direct:
+            self.assertEqual(hunks[-1]["actions"], ["diff"])
+            editor.request("workbench_file_action", operation="run", ok=False, **target)
+            editor.screen.clear()
+            editor.request("workbench_file_action", operation="diff", **target)
+        else:
+            editor.request("workbench_peek", **target)
+            card = editor.gui_frame()["popups"][0]
+            self.assertEqual(card["kind"], "picker")
+            self.assertIn("差异", "".join(run["text"] for run in card["runs"]))
+            editor.screen.clear()
+            editor.keys(b"\x04")
         fixture.assert_pty_text(editor, b"last = 20")
         frame = editor.gui_frame()
         self.assertTrue(frame["supported"], frame.get("fallback_reason"))

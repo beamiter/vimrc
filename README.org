@@ -51,8 +51,8 @@ ember、frost 或 aether，直接传文件会打开独立编辑窗口。行号�
 =--here= 明确调用 PATH 中的 vim，沿用所在终端的交互式 Vim 路由设置。
 
 启动器先找本地构建的宿主，再查找 PATH。=--doctor= 列出实际路径。
-旧宿主只提供其已支持的功能。完整预览请使用
-[[file:test/snapshots/vim9-hosts-v20.json][五个已发布的宿主提交及对应共享核心]] 或后续兼容版本。
+旧宿主只提供其已支持的功能。要在原生列表中直接操作选中项，请使用
+[[file:test/snapshots/vim9-hosts-v21.json][五个已发布的宿主提交及对应共享核心]] 或后续兼容版本。
 Aether 若要在新建的 shell 内接管 =vim=，请在设置里开启
 =Open interactive vim in Vim9 Workbench=。直接使用 =jvide --host aether 文件名=
 无需更改此设置。
@@ -511,6 +511,26 @@ Forge 和 Anvil 的嵌入编辑器默认从工作区栏下方直接显示代码�
 128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
 将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
 
+*** v21 在原生搜索结果上运行、调试和修复
+
+在可信项目中按 =Space Ts= 选择运行器，已有个人配置时跳过这一步。打开已保存
+的测试文件，按 =Ctrl+Shift+P= 输入 =[test discount=。用上下键选中具体用例，
+按 =Ctrl+R= 立即运行。面板会关闭，源码光标和 quickfix 保持原样。测试失败后
+再次打开面板，输入 =[failed=，选中失败用例后按 =Ctrl+B= 调试，或按 =Ctrl+E=
+跳到失败行。修复保存后可用 =>tests last= 重跑。
+
+| 原生 Quick Open 结果 | 可用按钮与快捷键 |
+|-
+| 测试 | =Ctrl+R= 运行选中用例，=Ctrl+B= 调试选中的 pytest 用例 |
+| 已有记录的测试 | =Ctrl+L= 打开该次运行的日志，失败时 =Ctrl+E= 定位或查看日志 |
+| Git 改动块 | =Ctrl+D= 预览该块差异 |
+| 诊断 | =Ctrl+F= 预览修复，=Ctrl+K= 请求该条诊断的代码操作 |
+
+原生按钮只显示当前条目可执行的操作。搜索本身不会运行项目代码。Vim 在执行前
+重新检查选中的结果、来源窗口和文件版本。更换运行器、更新诊断或结束调试后，
+旧按钮可能已失效，此时重新搜索即可。若只想保留跳转和预览，可设置
+~let g:vimrc_native_file_actions = 0~。旧版宿主仍可通过 =Ctrl+Enter= 打开下面的浮窗。
+
 *** 在同一个浮窗中预览与修复
 
 例如搜索 =[test discount=，按 =Ctrl+Enter= 预览。没有运行器时，先按 =Ctrl-T=
@@ -590,7 +610,7 @@ jvide --host forge tests/test_cart.py
 
 *** 构建配套的五端宿主
 
-按 [[file:test/snapshots/vim9-hosts-v20.json][v20 五端清单]] 构建时，宿主的 Cargo 清单会直接解析到对应的公开共享核心。
+按 [[file:test/snapshots/vim9-hosts-v21.json][v21 五端清单]] 构建时，宿主的 Cargo 清单会直接解析到对应的公开共享核心。
 开发时，也可把 JVide、jterm_core 和各终端仓库放在同一父目录下，在对应终端的
 构建环境里执行以下命令。把 forge 换成 anvil、ember、frost 或 aether 即可切换宿主。
 
@@ -2193,23 +2213,29 @@ python3 -B test/pinned_preflight.py
 另一项可选的五端回归使用 =jterm_core/runtime/vim9= 的真实认证桥和伪终端。
 在 JVide 根目录执行 =python3 -B test/terminal_bridge.py=。默认查找相邻的
 =jterm_core=，也可以用 =JTERM_CORE_ROOT= 指定共享核心目录。当前测试可使用
-[[file:test/snapshots/vim9-hosts-v20.json][v20 清单]] 复现。测试覆盖五种终端标识、渲染协议 1 和 9、
+[[file:test/snapshots/vim9-hosts-v21.json][v21 清单]] 复现。测试覆盖五种终端标识、渲染协议 1 和 9、
 协议 9 的 =-kitty= 别名、缓冲区与诊断直达、拒绝过期目标、=Ctrl-O= 返回、
 原生中文查询、快捷键和最近文件预填、任务停止与失败重跑、光标过期拒绝、弹窗首键、返回源码、
 收藏并再次执行动作、定位未保存的代码待办、对比两段选区及放大和还原分屏。
 =TerminalBridge.test_inspector= 另覆盖侧栏自动打开、原生预览、直接跳到测试、禁用预览后的回退、拒绝旧条目和单项运行。
 =TerminalBridge.test_file_peek= 验证源码浮窗、取消、单项运行和精确失败位置。
-测试未启动各宿主图形界面。
+=TerminalBridge.test_native_file_actions= 验证从原生结果直接运行、读取对应日志、
+定位失败行，并拒绝过期结果和不匹配的筛选条件。上述测试使用真实 Vim 进程和伪终端。
 
-使用已构建的优化版，可在隔离的 Xvfb 显示中操作实际窗口。需要 pytest、Xvfb、
-dbus-run-session、xdotool 和 ImageMagick 的 import。Aether 另需 xprop 和
-pyatspi。装有 xclip 时还会在独立显示内用非空剪贴板验证
-=Ctrl-V= 分屏。输出目录须尚不存在。去掉 =--embedded= 可测独立编辑器。
+使用已构建的优化版，可在独立显示会话中操作实际窗口。需安装 pytest。
+X11 使用 Xvfb、dbus-run-session、xdotool 和 ImageMagick 的 import。
+=--wayland= 使用无头 Sway、swaymsg、dbus-daemon、wtype 和 grim。
+Aether 还需 pyatspi 和 PyGObject，X11 下另需 xprop。安装 xclip 或 wl-copy
+后还会用非空剪贴板验证 =Ctrl-V= 分屏。输出目录须尚不存在。
+=--direct-actions= 从原生列表运行选中用例，打开对应日志、定位失败并预览修复后的
+Git 差异。此模式需要 Git 和已构建的 JVide 后端，加上 =--debug= 可直接调试。
+省略 =--direct-actions= 则通过 Vim 浮窗操作。去掉 =--embedded= 可测独立编辑器。
 换成 =--shell-launcher= 可在托管 shell 中测试 =jvide test_cart.py:4:5= 入口。
-测试只在临时配置中为 Aether 工作区启用 Vim 接管，为 Ember 关闭依赖桌面协调器的共享伙伴。
+测试只在临时配置中为 Aether 工作区启用 Vim 接管，并在 Aether 和 Ember 中关闭共享伙伴。
 
 #+begin_src sh
-python3 -B test/terminal_native.py forge --launcher --embedded --setup --output /tmp/jvide-forge-check
+python3 -B test/terminal_native.py forge --launcher --embedded --setup --direct-actions --output /tmp/jvide-forge-check
+python3 -B test/terminal_native.py frost --launcher --wayland --direct-actions --debug --output /tmp/jvide-frost-check
 #+end_src
 
 已在 JVide 安装 debugpy 并在项目解释器安装 pytest 后，运行

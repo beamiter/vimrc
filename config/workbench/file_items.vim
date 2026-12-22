@@ -17,6 +17,7 @@ const ACTIONS = {
   fix: 'simple_fix_preview', code: 'simple_code_action', diff: 'simple_git_hunk',
   setup: 'simple_test_setup', debug: 'simple_debug_test',
 }
+const ROW_ACTIONS = {t: ['run', 'debug', 'failure', 'log'], d: ['fix', 'code'], h: ['diff']}
 var panel: dict<any> = {}
 
 def Identity(): list<any>
@@ -64,8 +65,21 @@ def g:VimrcWorkbenchFileItemsEnabled(): bool
 enddef
 
 def g:VimrcWorkbenchFileItems(): list<dict<any>>
-  return get(g:, 'vimrc_native_file_items', true)
-    ? mapnew(Collect(Identity()), (_, item) => item.public) : []
+  if !get(g:, 'vimrc_native_file_items', true)
+    return []
+  endif
+  var items = Collect(Identity())
+  if !empty(items) && get(g:, 'vimrc_native_file_actions', true)
+    # Resolve readiness once per snapshot, even for a file with 128 tests.
+    var available = g:VimrcWorkbenchCapabilities(values(ACTIONS))
+    for item in items
+      var actions = filter(copy(get(ROW_ACTIONS, item.key, [])), (_, op) => Allowed(op, item, available))
+      if !empty(actions)
+        item.public.actions = actions
+      endif
+    endfor
+  endif
+  return mapnew(items, (_, item) => item.public)
 enddef
 
 def Closed(id: number, _: any)
@@ -94,13 +108,15 @@ def Selected(): dict<any>
   return get(panel.visible, panel.at - 1, {})
 enddef
 
-def Allowed(action: string, item: dict<any>): bool
+def Allowed(action: string, item: dict<any>, available: list<string> = null_list): bool
   if action !=# 'setup'
     if empty(item)
       return false
     endif
     if action ==# 'debug'
-      if item.key !=# 't' || item.row.runner !=# 'pytest' || empty(g:VimrcWorkbenchCapabilities(['simple_test_nearest']))
+      if item.key !=# 't' || item.row.runner !=# 'pytest'
+          || (available is null_list ? empty(g:VimrcWorkbenchCapabilities(['simple_test_nearest']))
+            : index(available, 'simple_test_nearest') < 0)
         return false
       endif
     elseif action ==# 'diff'
@@ -116,7 +132,8 @@ def Allowed(action: string, item: dict<any>): bool
       return false
     endif
   endif
-  return !empty(g:VimrcWorkbenchCapabilities([ACTIONS[action]]))
+  return available is null_list ? !empty(g:VimrcWorkbenchCapabilities([ACTIONS[action]]))
+    : index(available, ACTIONS[action]) >= 0
 enddef
 
 def Hints(item: dict<any>, width: number): string
@@ -214,18 +231,23 @@ def Paint(at: number)
   View.Draw(panel.id, rows, cursor)
 enddef
 
-def Filter(keep: string = ''): bool
-  var words = split(tolower(panel.query))
+def Matching(items: list<dict<any>>, query: string, symbols: bool): list<dict<any>>
+  var words = split(tolower(query))
   var first = get(words, 0, '')
-  var group = panel.symbols ? 's' : get(FILTERS, first, '')
-  panel.visible = filter(copy(panel.items), (_, item) => empty(group) || group ==# item.key)
-  if !empty(group) && !panel.symbols && first !=# GROUPS[group] && first !=# 'git'
+  var group = symbols ? 's' : get(FILTERS, first, '')
+  var visible = filter(copy(items), (_, item) => empty(group) || group ==# item.key)
+  if !empty(group) && !symbols && first !=# GROUPS[group] && first !=# 'git'
     # A status filter must not match a passing test named test_failed_login.
-    filter(panel.visible, (_, item) => item.public.detail ==# GROUPS[group] .. ' ' .. first)
+    filter(visible, (_, item) => item.public.detail ==# GROUPS[group] .. ' ' .. first)
   endif
   for word in words
-    filter(panel.visible, (_, item) => stridx(item.search, word) >= 0)
+    filter(visible, (_, item) => stridx(item.search, word) >= 0)
   endfor
+  return visible
+enddef
+
+def Filter(keep: string = ''): bool
+  panel.visible = Matching(panel.items, panel.query, panel.symbols)
   var index = empty(keep) ? 0 : indexof(panel.visible, (_, item) => item.public.fingerprint ==# keep)
   if index < 0
     return false
@@ -285,6 +307,49 @@ def Live(item: dict<any>, identity: list<any>): bool
     && identity ==# Identity()
 enddef
 
+# Both the popup and the host act on the detached provider row. Never move
+# the cursor to select a test or dispatch through the nearest-test shortcut.
+def Perform(action: string, row: dict<any>): bool
+  if action ==# 'run'
+    return g:VimrcRunIndexedTest(row.runner, row.lnum, row.target.label, row.revision)
+  elseif action ==# 'debug'
+    return g:JVideDebug('test', {runner: row.runner, lnum: row.lnum, revision: row.revision,
+      label: row.target.label, run_id: row.target.run_id})
+  elseif action ==# 'fix' || action ==# 'code'
+    return g:VimrcWorkbenchAction(ACTIONS[action], row.target)
+  elseif action ==# 'diff'
+    call('simplegit#HunkPreview', [row.lnum, row.lnum])
+    return true
+  elseif action ==# 'log' || action ==# 'failure'
+    return g:VimrcIndexedTestResult(row.target.run_id, row.runner, row.target.label, action ==# 'failure')
+  endif
+  return false
+enddef
+
+def g:VimrcWorkbenchFileAction(query: string, fingerprint: string, action: string): bool
+  if !empty(panel) || !get(g:, 'vimrc_native_file_actions', true) || !g:VimrcWorkbenchFileItemsEnabled()
+      || fingerprint !~# '^[0-9a-f]\{64}$' || query[0] !=# '[' || strchars(query) > 256
+      || query =~# '[\x00-\x1f\x7f-\x9f]'
+    return false
+  endif
+  var source = Source()
+  var identity = Identity()
+  for item in Matching(Collect(identity), trim(strpart(query, 1)), false)
+    if item.public.fingerprint ==# fingerprint
+      if index(get(ROW_ACTIONS, item.key, []), action) < 0 || !Allowed(action, item)
+          || !Live(item, identity) || source !=# Source() || !Perform(action, item.row)
+        return false
+      endif
+      # Diagnostic actions already publish their own workbench update.
+      if item.key !=# 'd'
+        g:VimrcWorkbenchDidRun()
+      endif
+      return true
+    endif
+  endfor
+  return false
+enddef
+
 def Activate(action: string)
   var item = Selected()
   if action !=# 'setup' && empty(item)
@@ -300,8 +365,7 @@ def Activate(action: string)
     return
   endif
   if action ==# 'run'
-    var row = item.row
-    if g:VimrcRunIndexedTest(row.runner, row.lnum, row.target.label, row.revision) && Current()
+    if Perform(action, item.row) && Current()
       panel.running = {item: item, id: g:VimrcTaskState().id}
       UpdateRun()
     endif
@@ -335,15 +399,8 @@ def Activate(action: string)
     return
   endif
   var row = item.row
-  if action ==# 'debug'
-    g:JVideDebug('test', {runner: row.runner, lnum: row.lnum, revision: row.revision,
-      label: row.target.label, run_id: row.target.run_id})
-  elseif action ==# 'fix' || action ==# 'code'
-    g:VimrcWorkbenchAction(ACTIONS[action], row.target)
-  elseif action ==# 'diff'
-    call('simplegit#HunkPreview', [row.lnum, row.lnum])
-  elseif action ==# 'log' || action ==# 'failure'
-    g:VimrcIndexedTestResult(row.target.run_id, row.runner, row.target.label, action ==# 'failure')
+  if action !=# 'jump' && action !=# 'split'
+    Perform(action, row)
   else
     if action ==# 'split'
       vertical split

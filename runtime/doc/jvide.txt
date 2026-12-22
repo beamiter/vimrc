@@ -37,6 +37,15 @@ In a matching Forge, Anvil, Ember, Frost or Aether host, press Ctrl-Shift-P
 and type [test, [error, [git or @name.  Enter jumps to a result.  Ctrl-Enter
 opens the selected item in JVide without moving the source cursor.
 
+In native Quick Open, buttons on the selected [ result show available
+actions. Use CTRL-R to run only that test and CTRL-B to debug a pytest
+case. Reopen Quick Open with [failed to visit a failure with CTRL-E or
+open its log with CTRL-L. CTRL-D previews a Git hunk. On diagnostics,
+CTRL-F previews a fix and CTRL-K requests code actions. The host sends
+the selection back to Vim for validation. Repeat the search if it expires.
+
+Inside the Vim picker opened by CTRL-Enter or :JVideFile ~
+
   Up / Down, CTRL-P / CTRL-N    Select a different item
   CTRL-U, CTRL-G, Esc           Clear the query, refresh, close
   Enter, CTRL-V                 Jump here or in a vertical split
@@ -60,6 +69,7 @@ is available.  If the source or provider changed, reopen the picker.
 Settings for ~/.vimrc.before (optional) ~
   g:vimrc_discover_tests = 0        Skip discovery without a runner
   g:vimrc_native_file_items = 0     Keep the file list in Vim
+  g:vimrc_native_file_actions = 0   Keep native jumps and previews only
   g:vimrc_native_picker = 0         Use Vim compatibility paint for pickers
   g:vimrc_native_compact_tabs = 0   Always show the SimpleLine tab bar
 

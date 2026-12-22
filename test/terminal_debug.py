@@ -130,6 +130,35 @@ class DebugTest(unittest.TestCase):
         e.pump(0.2)
         self.assertEqual(self.file.read_text(), SOURCE)
 
+    def test_native_actions_debug_only_the_failed_selection(self):
+        self.start()
+        e = self.e
+        origin = source_identity(self.initial)
+
+        def target(state, query, actions):
+            row = next(r for r in state["file_items"] if r["label"] == "test_discount")
+            self.assertEqual(row["actions"], actions)
+            return dict(origin, query=query, file_item={"fingerprint": row["fingerprint"]})
+
+        run = target(self.initial, "[test discount", ["run", "debug"])
+        e.request("workbench_file_action", operation="run", **run)
+        failed = self.wait(lambda s: s["workbench"]["task"].get("phase") == "failed", "no test failure")
+        self.assertEqual(source_identity(failed), origin)
+        e.request("workbench_file_action", operation="debug", ok=False, **run)
+        debug = target(failed, "[failed", ["run", "debug", "failure", "log"])
+        e.request("workbench_file_action", operation="debug", **debug)
+        paused = self.phase("paused", 13)
+        self.card("test_discount", "total = 20", "discount = 5")
+        self.assertEqual(paused["quickfix"], self.initial["quickfix"])
+        self.assertEqual(paused["workbench"]["task"]["id"], 1)
+        self.debug("stop")
+        self.phase("stopped")
+        e.keys(b"\x03")
+        e.pump(0.15)
+        e.ex("call cursor(1, 1)")
+        self.assertEqual(source_identity(e.snapshot()), origin)
+        e.request("workbench_file_action", operation="debug", ok=False, **debug)
+
     def test_file_breakpoints_follow_edits_and_stop(self):
         self.start()
         e = self.e

@@ -2,9 +2,11 @@
 """Drive JVide through a real host window, Vim, PTY and test runner.
 
 Run e.g. python3 -B test/terminal_native.py forge --output /tmp/jvide-forge-check
-Requires the matching local host, Vim 9.1+, pytest, Xvfb, dbus-run-session,
-xdotool and ImageMagick import. Aether also uses pyatspi and xprop. Uses
-neither the current display nor user state.
+Requires the matching local host, Vim 9.1+ and pytest. Direct actions also
+use Git and a built JVide daemon. X11 uses Xvfb,
+dbus-run-session, xdotool and ImageMagick import. Wayland uses headless
+Sway, dbus-daemon, wtype and grim. Aether also uses pyatspi and, on X11,
+xprop. Uses neither the current display nor user state.
 """
 import argparse
 import contextlib
@@ -52,11 +54,15 @@ function! TestObserve(timer) abort
   let picker = menu ? menu : setup
   let body = menu ? getbufline(winbufnr(menu),1,'$') : []
   let debug = get(filter(popup_list(), {_,id -> getwinvar(id, 'jvide_debug', 0)}), 0, 0)
+  let diff = get(filter(popup_list(), {_, id -> getwinvar(id, '&filetype') ==# 'diff'}), 0, 0)
   let snap = {'connected': get(g:, 'jterm_vim9_connected', 0), 'mode':mode(1),
         \ 'file':expand('%:t'), 'win':win_getid(), 'buf':bufnr(), 'tick':b:changedtick,
         \ 'line':line('.'), 'column':col('.'), 'modified':&modified, 'tabs':&showtabline,
         \ 'windows':winnr('$'), 'task':VimrcTaskSummary(), 'qf':getqflist({'id':0, 'changedtick':0}),
         \ 'native':picker ? getwinvar(picker, 'jterm_native_popup_keys', 0) : 0, 'setup':!!setup,
+        \ 'hunks':exists('*simplegit#HunkSnapshot') ? simplegit#HunkSnapshot(bufnr(), 1).total : 0,
+        \ 'diff':diff ? getbufline(winbufnr(diff), 1, '$') : [],
+        \ 'task_log':&filetype ==# 'vimrctask' ? getline(1) : '',
         \ 'debug':JVideDebugState(), 'card':debug ? getbufline(winbufnr(debug),1,'$') : [],
         \ 'debug_native':debug ? getwinvar(debug, 'jterm_native_popup', 0) : 0,
         \ 'selection':menu ? get(getbufline(winbufnr(menu), line('.', menu)),0,'') : '',
@@ -118,6 +124,7 @@ class Window:
         self.shell_launcher = args.shell_launcher
         self.launcher = args.launcher
         self.setup = args.setup
+        self.direct_actions = args.direct_actions
         self.debug = args.debug
         self.source = DEBUG_SOURCE if self.debug else SOURCE
         self.assertion = 15 if self.debug else 13
@@ -129,19 +136,25 @@ class Window:
         self.file = self.project / "test_cart.py"
         self.state = out / "vim.json"
         self.file.write_text(self.source)
+        if self.direct_actions:
+            # The temporary index preserves the failed assertion for a diff
+            # after the fix, without changing the calling project's Git state.
+            for git_args in (["init", "-q"], ["add", "--", self.file.name]):
+                subprocess.run(["git", *git_args], cwd=self.project, env=dict(env, GIT_CONFIG_NOSYSTEM="1"),
+                               check=True, timeout=8)
         (self.project / "pyproject.toml").touch()
         (out / "home/.vimrc.before").write_text(
             "let g:simplecc_auto_start = 0\nlet g:simplegit_auto_enable = 0\n")
         (out / "home/.vimrc.local").write_text(RECORDER)
-        if self.host == "aether" and self.embedded:
-            # Aether keeps shell routing opt-in. Apply that preference only
-            # to this private test profile, never to the user's installation.
+        if self.host == "aether":
+            # This private display has no shared companion coordinator.
+            # Only the embedded fixture opts into interactive Vim routing.
             settings = out / "config/aether/workbench.json"
             settings.parent.mkdir(mode=0o700)
-            settings.write_text('{"vim_workbench":true,"shared_eva":false}')
+            settings.write_text(json.dumps({"vim_workbench": self.embedded, "shared_eva": False}))
             settings.chmod(0o600)
         if self.host == "ember":
-            # Xvfb has no shared desktop companion coordinator to acknowledge
+            # Private displays have no desktop companion coordinator to acknowledge
             # a window withdrawal. Keep that service out of this fixture.
             config = out / "config/ember/config.toml"
             config.parent.mkdir(mode=0o700)
@@ -154,6 +167,17 @@ class Window:
     def xdo(self, *args):
         return subprocess.run(["xdotool", *map(str, args)], env=self.env, capture_output=True,
                               check=args[0] != 'search', text=True, timeout=6).stdout.strip()
+
+    def focus(self):
+        self.xdo("windowfocus", "--sync", self.window)
+
+    def window_pid(self):
+        return int(self.xdo("getwindowpid", self.window))
+
+    def seed_clipboard(self):
+        if shutil.which("xclip", path=self.env["PATH"]):
+            subprocess.run(["xclip", "-selection", "clipboard"], env=self.env, input=b"wrong-paste",
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
 
     def key(self, chord):
         self.xdo("key", "--clearmodifiers", chord)
@@ -197,10 +221,13 @@ class Window:
     def aether_choices(self):
         # Wait for WebKit to actually expose a choice before sending Enter.
         # Use the accessibility bus of this private display exclusively.
-        prop = subprocess.check_output(["xprop", "-root", "AT_SPI_BUS"], env=self.env, text=True)
-        if '"' not in prop:
-            raise RuntimeError("Missing AT-SPI bus on the private display")
-        os.environ.update(self.env, AT_SPI_BUS_ADDRESS=prop.split('"')[1])
+        address = self.env.get("AT_SPI_BUS_ADDRESS")
+        if not address:
+            prop = subprocess.check_output(["xprop", "-root", "AT_SPI_BUS"], env=self.env, text=True)
+            if '"' not in prop:
+                raise RuntimeError("Missing AT-SPI bus on the private display")
+            address = prop.split('"')[1]
+        os.environ.update(self.env, AT_SPI_BUS_ADDRESS=address)
         import pyatspi
         from gi.repository import GLib
 
@@ -241,11 +268,11 @@ class Window:
         if self.choices is None:
             time.sleep(0.8)
             self.choices = self.aether_choices()
-        expected = {">tests last": "Rerun last test selection", ">debug stack": "Show call stack"}.get(
-            query, "test_discount")
+        expected = {">tests last": "Rerun last test selection", ">debug stack": "Show call stack",
+                    "[git": "assert price"}.get(query, "test_discount")
         self.wait(f"WebKit shows {query}", lambda _: any(expected in row for row in self.choices()))
 
-    def debug_failure(self, initial):
+    def debug_failure(self, initial, native=False):
         def pause(line, fragment):
             return self.wait(f"debug line {line} with {fragment}", lambda s:
                              s.get("line") == line and s["debug"]["phase"] == "paused"
@@ -253,7 +280,8 @@ class Window:
                              and any(fragment in row for row in s["card"])
                              and s["task"]["id"] == 1 and s["qf"] == initial["qf"], 30)
 
-        assert "调试" in self.observe()["actions"]
+        if not native:
+            assert "调试" in self.observe()["actions"]
         self.key("ctrl+b")
         pause(self.assertion, "total = 20")
         self.capture("debug-1-assertion")
@@ -298,7 +326,7 @@ class Window:
 
     def exercise(self):
         self.wait("mapped window", self.mapped, 30)
-        self.xdo("windowfocus", "--sync", self.window)
+        self.focus()
         if self.embedded:
             # A mapped WebKit window can precede PTY attachment. Require a
             # positive acknowledgement before sending the editor command.
@@ -359,14 +387,34 @@ class Window:
             self.wait("configured runner without execution", lambda s:
                       unchanged(s) and "test_discount" in s["selection"] and "setup" not in s["selection"]
                       and "运行" in s["actions"] and not s["task"].get("id"))
-        self.key("ctrl+r")
-        self.wait("exact test failed in place", lambda s:
-                  unchanged(s) and s["task"].get("phase") == "failed"
-                  and "failed" in s["selection"] and "失败位置" in s["actions"]
-                  and any("▶" in line and "assert price(" in line for line in s["preview"]), 25)
+        if self.direct_actions:
+            self.key("Escape")
+            self.wait("close preview before native run", lambda s: unchanged(s) and not s["preview"])
+            # Select the second visible row while the Vim cursor stays above
+            # both tests. A nearest-test fallback would run test_control.
+            self.palette("[test")
+            self.key("Down")
+            self.key("ctrl+r")
+            self.wait("native exact test failed without a popup", lambda s:
+                      unchanged(s) and s["task"].get("phase") == "failed"
+                      and not s["native"] and not s["preview"] and not s["card"], 25)
+            self.palette("[failed discount")
+            self.key("ctrl+l")
+            self.wait("selected run log", lambda s:
+                      s.get("windows") == 2 and "test_discount" in s["task_log"] and s["qf"] == initial["qf"])
+            self.capture("04-log")
+            self.type("q")
+            self.wait("return from selected run log", unchanged)
+            self.palette("[failed discount")
+        else:
+            self.key("ctrl+r")
+            self.wait("exact test failed in place", lambda s:
+                      unchanged(s) and s["task"].get("phase") == "failed"
+                      and "failed" in s["selection"] and "失败位置" in s["actions"]
+                      and any("▶" in line and "assert price(" in line for line in s["preview"]), 25)
         self.capture("04-failure")
         if self.debug:
-            self.debug_failure(initial)
+            self.debug_failure(initial, native=self.direct_actions)
         else:
             self.key("ctrl+e")
         self.wait("jump to the assertion", lambda s:
@@ -393,11 +441,8 @@ class Window:
         self.wait("Vim file shortcut", lambda s: s.get("native") and s["line"] == 12)
         self.type("test control")
         self.wait("filter in Vim", lambda s: s.get("native") and "test_control" in s["selection"])
-        if shutil.which("xclip", path=self.env["PATH"]):
-            # Ctrl-V in the picker must still open a split with a nonempty
-            # clipboard. This selection lives solely on the private display.
-            subprocess.run(["xclip", "-selection", "clipboard"], env=self.env, input=b"wrong-paste",
-                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
+        # Ctrl-V must still open a split with a nonempty clipboard.
+        self.seed_clipboard()
         self.key("ctrl+v")
         self.wait("open selected declaration in a split", lambda s:
                   s.get("windows") == 2 and s["win"] != initial["win"] and s["line"] == 8
@@ -408,6 +453,17 @@ class Window:
         final = self.wait("restore original split", lambda s:
                           s.get("windows") == 1 and s["win"] == initial["win"] and s["line"] == 12
                           and s["column"] == 5 and not s["modified"] and s["qf"] == initial["qf"])
+        if self.direct_actions:
+            self.type(":SimpleGitEnable")
+            self.key("Return")
+            self.wait("saved change indexed", lambda s: s.get("hunks") == 1)
+            self.palette("[git")
+            self.key("ctrl+d")
+            self.wait("native diff of repaired assertion", lambda s:
+                      s.get("win") == initial["win"] and s["line"] == 12 and s["qf"] == initial["qf"]
+                      and any(row.startswith("-") and "== 16" in row for row in s["diff"])
+                      and any(row.startswith("+") and "== 15" in row for row in s["diff"]))
+            self.capture("09-git")
         self.type(":qa!")
         self.key("Return")
         exit_marker = Path(str(self.state) + ".exit")
@@ -418,16 +474,18 @@ class Window:
         self.checks.append("Vim quit")
         (self.out / "result.json").write_text(json.dumps({
             "host": self.host, "embedded": self.embedded, "shell_launcher": self.shell_launcher,
-            "checks": self.checks,
+            "display": self.env["GDK_BACKEND"], "direct_actions": self.direct_actions, "checks": self.checks,
             "final": final}, indent=2, ensure_ascii=False))
 
     def run(self, binary):
         if self.launcher:
             args = ["--workspace", str(self.project)] if self.embedded else [str(self.file) + ":4:5"]
-            command = ["dbus-run-session", "--", str(ROOT / "utils/jvide"), "--host", self.host, *args]
+            command = [str(ROOT / "utils/jvide"), "--host", self.host, *args]
         else:
             args = [str(self.project)] if self.embedded else ["--ide", str(self.file)]
-            command = ["dbus-run-session", "--", str(binary), *args]
+            command = [str(binary), *args]
+        if "DBUS_SESSION_BUS_ADDRESS" not in self.env:
+            command = ["dbus-run-session", "--", *command]
         with child(command, self.env, self.project, self.out / "host.log") as self.app:
             try:
                 self.exercise()
@@ -445,11 +503,109 @@ class Window:
         if self.app.poll() is not None:
             return
         with contextlib.suppress(FileNotFoundError, ProcessLookupError, subprocess.CalledProcessError):
-            pid = int(self.xdo("getwindowpid", self.window))
+            pid = self.window_pid()
             with os.fdopen(os.pidfd_open(pid), "rb", buffering=0) as handle:
                 if Path("/proc", str(pid), "exe").samefile(binary):
                     signal.pidfd_send_signal(handle.fileno(), signal.SIGTERM)
                     assert self.app.wait(timeout=20) == 0, "Ember exited unsuccessfully"
+
+
+class WaylandWindow(Window):
+    def sway(self, *args):
+        return json.loads(subprocess.check_output(["swaymsg", "-r", *args], env=self.env, timeout=5))
+
+    def mapped(self, _):
+        def walk(node):
+            if node.get("pid") and node.get("app_id") and node.get("visible") and node["rect"]["width"] > 500:
+                self.window, self.pid = node["id"], node["pid"]
+                return True
+            return any(walk(child) for child in node.get("nodes", []) + node.get("floating_nodes", []))
+
+        return walk(self.sway("-t", "get_tree"))
+
+    def focus(self):
+        self.sway(f"[con_id={self.window}]", "focus")
+
+    def window_pid(self):
+        return self.pid
+
+    def key(self, chord):
+        *modifiers, key = chord.split("+")
+        args = ["wtype", "-s", "70"]
+        for modifier in modifiers:
+            args.extend(["-M", modifier])
+        args.extend(["-k", key])
+        for modifier in reversed(modifiers):
+            args.extend(["-m", modifier])
+        subprocess.run(args, env=self.env, timeout=6, check=True)
+
+    def type(self, text):
+        subprocess.run(["wtype", "-s", "70", "-d", "45", text], env=self.env, timeout=8, check=True)
+
+    def capture(self, name):
+        time.sleep(0.75 if self.host == "aether" else 0.28)
+        subprocess.run(["grim", str(self.out / f"{name}.png")], env=self.env, timeout=7, check=True)
+
+    def seed_clipboard(self):
+        if shutil.which("wl-copy", path=self.env["PATH"]):
+            subprocess.run(["wl-copy", "wrong-paste"], env=self.env, check=True, timeout=5,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def wait_socket(directory, pattern, process):
+    for _ in range(120):
+        socket = next((item for item in directory.glob(pattern) if item.is_socket()), None)
+        if socket:
+            return socket
+        if process.poll() is not None:
+            break
+        time.sleep(0.05)
+    raise RuntimeError(f"Private display service did not create {pattern}")
+
+
+def run_wayland(args, out, env, binary):
+    # Keep Unix socket names short even when the output directory is deep.
+    with contextlib.ExitStack() as stack:
+        stack.callback(close_private_host, out, binary)
+        runtime = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="jvide-wl-", dir="/tmp")))
+        env.update(GDK_BACKEND="wayland", WINIT_UNIX_BACKEND="wayland", XDG_SESSION_TYPE="wayland",
+                   GTK_IM_MODULE="wayland", GIO_USE_VFS="local", XDG_RUNTIME_DIR=str(runtime),
+                   DBUS_SESSION_BUS_ADDRESS=f"unix:path={runtime}/bus")
+        # The documents portal can keep a private FUSE mount briefly after
+        # D-Bus exits. Keep service files outside the short-lived socket dir.
+        bus_env = dict(env, XDG_RUNTIME_DIR=str(out / "runtime"))
+        dbus = stack.enter_context(child(["dbus-daemon", "--session", "--nofork", "--nopidfile",
+                                         "--address=" + env["DBUS_SESSION_BUS_ADDRESS"]],
+                                        bus_env, out, out / "bus.log"))
+        wait_socket(runtime, "bus", dbus)
+        if args.host == "aether":
+            # Start the registry before WebKit creates its document. Never
+            # route accessibility reads to the user's existing session.
+            for key in ("DISPLAY", "WAYLAND_DISPLAY", "AT_SPI_BUS_ADDRESS"):
+                os.environ.pop(key, None)
+            os.environ.update(env, GTK_A11Y="atspi")
+            import gi
+
+            gi.require_version("Atspi", "2.0")
+            from gi.repository import Atspi, Gio, GLib
+
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            result = bus.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress", None,
+                                   GLib.VariantType.new("(s)"), Gio.DBusCallFlags.NONE, 5000, None)
+            os.environ["AT_SPI_BUS_ADDRESS"] = result.unpack()[0]
+            env.update(AT_SPI_BUS_ADDRESS=os.environ["AT_SPI_BUS_ADDRESS"], GTK_A11Y="atspi")
+            Atspi.init()
+        config = out / "sway.conf"
+        config.write_text("xwayland disable\noutput * resolution 1440x900\nseat seat0 fallback true\ndefault_border none\n")
+        compositor = stack.enter_context(child(
+            ["sway", "--unsupported-gpu", "-c", str(config)],
+            dict(env, WLR_BACKENDS="headless", WLR_RENDERER="pixman", WLR_LIBINPUT_NO_DEVICES="1"),
+            out, out / "display.log"))
+        env.update(WAYLAND_DISPLAY=wait_socket(runtime, "wayland-*", compositor).name,
+                   SWAYSOCK=str(wait_socket(runtime, "sway-ipc.*.sock", compositor)))
+        # Retain a keyboard on the seat while each short-lived wtype call exits.
+        stack.enter_context(child(["wtype", "-s", "600000", "-k", "F24"], env, out, out / "seat.log"))
+        WaylandWindow(args, out, env).run(binary)
 
 
 def main():
@@ -460,6 +616,8 @@ def main():
     target.add_argument("--launcher", action="store_true", help="use the optimized local JVide host")
     parser.add_argument("--setup", action="store_true", help="start without test configuration")
     parser.add_argument("--debug", action="store_true", help="step into the failing pytest test with debugpy")
+    parser.add_argument("--direct-actions", action="store_true", help="exercise test, log, failure or debug, and Git actions on native results")
+    parser.add_argument("--wayland", action="store_true", help="use a private Wayland compositor instead of Xvfb")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--embedded", action="store_true", help="type vim in a managed shell")
     parser.add_argument("--shell-launcher", action="store_true", help="type jvide in a managed shell")
@@ -496,6 +654,9 @@ def main():
     if args.shell_launcher:
         env["PATH"] = f"{ROOT}/utils:" + env["PATH"]
     subprocess.run([sys.executable, "-m", "pytest", "--version"], env=env, cwd=out, check=True)
+    if args.wayland:
+        run_wayland(args, out, env, binary)
+        return
     with (contextlib.ExitStack() as cleanup, tempfile.TemporaryFile() as display,
           child(["Xvfb", "-displayfd", str(display.fileno()), "-nolisten", "tcp", "-screen", "0",
                  "1600x1000x24"], env, out, out / "display.log", pass_fds=(display.fileno(),)) as server):

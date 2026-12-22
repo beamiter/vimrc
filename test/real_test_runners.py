@@ -78,6 +78,24 @@ endfor
 feedkeys("\<C-E>", 'xt')
 assert_equal([], popup_list())
 assert_equal([$SOURCE, str2nr($ROW)], [expand('%:p'), line('.')])
+# Native Quick Open must use the same selector and retain the source cursor.
+cursor(1, 1)
+var failed = filter(g:VimrcWorkbenchFileItems(), (_, item) => item.detail ==# 'test failed')
+assert_equal(1, len(failed))
+assert_equal(['run', 'failure', 'log'], failed[0].actions)
+assert_true(g:VimrcWorkbenchFileAction('[failed', failed[0].fingerprint, 'run'))
+while g:VimrcTaskState().running
+  sleep 10m
+endwhile
+assert_equal(run + 2, g:VimrcTaskState().id)
+assert_equal('failed', g:VimrcTaskState().phase)
+assert_equal(1, line('.'))
+assert_equal([], popup_list())
+assert_equal([], getqflist())
+assert_false(g:VimrcWorkbenchFileAction('[failed', failed[0].fingerprint, 'failure'))
+var fresh = filter(g:VimrcWorkbenchFileItems(), (_, item) => item.detail ==# 'test failed')
+assert_true(g:VimrcWorkbenchFileAction('[failed', fresh[0].fingerprint, 'failure'))
+assert_equal([$SOURCE, str2nr($ROW)], [expand('%:p'), line('.')])
 cursor(1, 1)
 VimrcTestNext
 assert_equal([$SOURCE, str2nr($ROW)], [expand('%:p'), line('.')])

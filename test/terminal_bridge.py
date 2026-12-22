@@ -235,6 +235,66 @@ let g:vimrc_tasks[getcwd()] = {
         self.assertEqual(fixture.capture(editor, "len(popup_list())"), 0)
         print(f"{host}: peek, cancel, run selected test and jump to exact failure OK", flush=True)
 
+    def test_native_file_actions(self):
+        fixture = bridge.VimrcWorkbenchTests()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        path = fixture.root / "test_login.py"
+        path.write_text("def test_control(): pass\ndef test_second():\n    assert False\n")
+        selected = fixture.root / "selected.json"
+        runner = [sys.executable, "-c",
+                  ("import json,sys; from pathlib import Path; "
+                   "Path('selected.json').write_text(json.dumps(sys.argv[1:])); "
+                   "print('test_login.py:3:5: error: second failed'); sys.exit(1)")]
+        editor = fixture.editor(
+            plugins=(*bridge.PLUGINS, "simplefinder", "simpleline"),
+            extra_setup="set cmdheight=3\nlet g:vimrc_tests = {}\nlet g:vimrc_tests[getcwd()] = "
+                        + json.dumps({"pytest": runner}) + "\n")
+        editor.ex("edit test_login.py | call setqflist([{'bufnr':bufnr(),'lnum':1,'text':'keep'}])")
+        state = editor.snapshot()
+        self.assertIn("simple_file_actions", state["capabilities"])
+        origin = source_identity(state)
+
+        def selected_target(snapshot, actions):
+            item = next(row for row in snapshot["file_items"] if row["label"] == "test_second")
+            self.assertEqual(item["actions"], actions)
+            self.assertNotIn("selected.json", json.dumps(snapshot))
+            return dict(origin, query="[test second", file_item={"fingerprint": item["fingerprint"]})
+
+        target = selected_target(state, ["run"])
+        for conflict in ({"operation": "debug"}, {"operation": "log"}, {"query": "[test control"},
+                         {"query": "[test | quit"}, {"line": 2}):
+            args = dict(target, operation="run")
+            editor.request("workbench_file_action", ok=False, **dict(args, **conflict))
+        editor.ex("let g:vimrc_native_file_actions = 0")
+        editor.request("workbench_file_action", operation="run", ok=False, **target)
+        self.assertNotIn("actions", editor.snapshot()["file_items"][0])
+        editor.ex("unlet g:vimrc_native_file_actions")
+        self.assertFalse(selected.exists())
+        editor.request("workbench_file_action", operation="run", **target)
+        failed = editor.state_where(lambda s: s["workbench"]["task"].get("phase") == "failed")
+        self.assertEqual(json.loads(selected.read_text()), ["test_login.py::test_second"])
+        self.assertEqual(source_identity(failed), origin)
+        self.assertEqual(failed["quickfix"], state["quickfix"])
+        self.assertEqual(fixture.capture(editor, "len(popup_list())"), 0)
+        editor.request("workbench_file_action", operation="run", ok=False, **target)
+        result = selected_target(failed, ["run", "failure", "log"])
+        editor.request("workbench_file_action", operation="log", **result)
+        self.assertEqual(editor.snapshot()["filetype"], "vimrctask")
+        self.assertIn("second failed", fixture.capture(editor, "getline(2)"))
+        editor.ex("close")
+        self.assertEqual(source_identity(editor.snapshot()), origin)
+        editor.request("workbench_file_action", operation="failure", **dict(result, query="[failed"))
+        jumped = editor.snapshot()
+        self.assertEqual((jumped["line"], jumped["column"]), (3, 5))
+        self.assertEqual(jumped["quickfix"], state["quickfix"])
+        self.assertEqual(jumped["workbench"]["task"]["id"], 1)
+        editor.keys(b"\x0f")
+        editor.state_where(lambda s: source_identity(s) == origin)
+        editor.ex("let g:vimrc_tests[getcwd()].pytest = ['false']")
+        editor.request("workbench_file_action", operation="run", ok=False, **result)
+        self.assertEqual(editor.snapshot()["workbench"]["task"]["id"], 1)
+
     def test_inspector(self):
         for host in HOSTS:
             with self.subTest(term=host):
