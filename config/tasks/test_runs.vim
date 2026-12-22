@@ -29,6 +29,18 @@ export def Complete(prefix: string, _: string, _: number): list<string>
   return filter(sort(keys(PRESETS)) + ['off'], (_, key) => stridx(key, prefix) == 0)
 enddef
 
+export def Choices(): list<dict<any>>
+  var result: list<dict<any>> = []
+  var ext = expand('%:e')
+  for [i, name] in items(sort(keys(PRESETS)))
+    add(result, {name: name, matches: index(EXTENSIONS[name], ext) >= 0,
+      display: printf(' %d.  %-8s  %s', i + 1, name, join(PRESETS[name]))})
+  endfor
+  add(result, {name: 'off', matches: false,
+    display: printf(' %d.  关闭临时设置', len(result) + 1)})
+  return result
+enddef
+
 export def Setup(root: string, choice: string): bool
   if empty(root) || !g:VimrcLocalProjectSource()
     g:VimrcWarn('请在可信的本地项目文件中选择测试运行器')
@@ -36,16 +48,14 @@ export def Setup(root: string, choice: string): bool
   endif
   var runner = choice
   if empty(runner)
-    var names = sort(keys(PRESETS))
-    var choices = mapnew(names, (i, name) => printf('%d. %s   %s', i + 1, name, join(PRESETS[name])))
-    add(names, 'off')
-    add(choices, printf('%d. 关闭本项目的临时设置', len(names)))
-    var selected = inputlist(['只对可信项目启用，本会话有效，0 取消', root] + choices)
-    if selected < 1 || selected > len(names) || !g:VimrcLocalProjectSource()
+    var choices = Choices()
+    var selected = inputlist(['只对可信项目启用，本会话有效，0 取消', root]
+      + mapnew(choices, (_, item) => item.display))
+    if selected < 1 || selected > len(choices) || !g:VimrcLocalProjectSource()
         || g:VimrcProjectRoot('', true) !=# root
       return false
     endif
-    runner = names[selected - 1]
+    runner = choices[selected - 1].name
   endif
   if runner ==# 'off'
     if has_key(sessions, root)
@@ -63,7 +73,7 @@ export def Setup(root: string, choice: string): bool
     return false
   endif
   sessions[root] = runner
-  g:VimrcInfo(printf('%s · %s · 本会话有效，Space Tn 运行当前测试', root, runner))
+  g:VimrcInfo(printf('%s · 本会话有效，Space Tn 运行当前测试', runner))
   return true
 enddef
 
@@ -127,24 +137,47 @@ def IndexKey(root: string, runner: string, argv: list<any>): list<any>
   return [root, expand('%:p'), b:changedtick, runner, sha256(string(argv))]
 enddef
 
-export def Index(root: string, records: list<dict<any>>): dict<any>
+# A familiar filename can select a read-only parser. No executable,
+# project configuration, filesystem probe or trusted runner is involved.
+def PreviewParser(relative: string): string
+  if !get(g:, 'vimrc_discover_tests', true)
+    return ''
+  elseif relative =~# '\m\%(^\|/\)\%(test[^/]*\|[^/]*_test\)\.py$'
+    return 'pytest'
+  elseif relative =~# '\m_test\.go$'
+    return 'go'
+  elseif relative =~# '\m\.rs$'
+    return 'cargo'
+  elseif relative =~# '\m\%(\.spec\|\.test\|/__tests__/[^/]*\|^__tests__/[^/]*\)\.[cm]\?[jt]sx\?$'
+    # Jest and Vitest share this static parser. Execution is never inferred.
+    return 'jest'
+  endif
+  return ''
+enddef
+
+export def Index(root: string, records: list<dict<any>>, preview: bool = false): dict<any>
   if empty(root) || !g:VimrcLocalProjectSource()
     return {}
   endif
   var runners = Config(root)
   var runner = Select(runners, false)
   var prefix = root ==# '/' ? '/' : root .. '/'
-  if empty(runner) || stridx(expand('%:p'), prefix) != 0
+  if stridx(expand('%:p'), prefix) != 0
     return {}
   endif
-  var key = IndexKey(root, runner, runners[runner])
   var relative = strpart(expand('%:p'), strlen(prefix))
+  var parser = empty(runner) && preview ? PreviewParser(relative) : runner
+  if empty(parser)
+    return {}
+  endif
+  var key = IndexKey(root, runner, get(runners, runner, []))
   var buf = string(bufnr())
   if !has_key(indexes, buf) || indexes[buf].key !=# key
     revision += 1
-    indexes[buf] = {key: key, revision: revision, items: Discovery.Index(runner, relative)}
+    indexes[buf] = {key: key, revision: revision, items: Discovery.Index(parser, relative)}
   endif
   var phases: dict<string> = {}
+  var runs: dict<number> = {}
   for record in records
     if record.root !=# root || !has_key(record, 'test')
       continue
@@ -153,12 +186,16 @@ export def Index(root: string, records: list<dict<any>>): dict<any>
     if test.runner ==# runner && test.scope ==# 'nearest' && test.relative ==# relative
         && !has_key(phases, test.label)
         && (record.phase ==# 'running' ? record.argv ==# runners[runner] + test.args : CanRepeat(record))
-      phases[test.label] = record.phase
+      # A pass for an older file revision must not be shown as current.
+      phases[test.label] = get(test, 'source_buf', 0) == bufnr() && get(test, 'source_tick', -1) == b:changedtick
+        ? record.phase : 'stale'
+      runs[test.label] = record.id
     endif
   endfor
   return {runner: runner, revision: indexes[buf].revision,
     items: mapnew(indexes[buf].items, (_, item) => {
-      return {lnum: item.lnum, label: item.label, phase: get(phases, item.label, '')}
+      return {lnum: item.lnum, label: item.label, phase: empty(runner) ? 'setup' : get(phases, item.label, ''),
+        run_id: get(runs, item.label, 0)}
     })}
 enddef
 
@@ -197,7 +234,8 @@ export def Plan(root: string, scope: string, last: dict<any> = {}, row: dict<any
     if empty(last) || last.root !=# root || !CanRepeat(last)
       return {error: '本项目没有可重跑的测试，或测试配置已变化'}
     endif
-    spec = last.test
+    # Keep the archived record immutable when refreshing its source revision.
+    spec = copy(last.test)
     if !empty(spec.relative) && !Saved(root, spec.relative)
       return {error: '原测试文件未保存、被移动或已不在项目中'}
     endif
@@ -237,6 +275,12 @@ export def Plan(root: string, scope: string, last: dict<any> = {}, row: dict<any
       spec.args = target.args
       spec.label = strcharpart(target.label, 0, 160)
     endif
+  endif
+  if spec.scope ==# 'nearest'
+    var full = root .. (root ==# '/' ? '' : '/') .. spec.relative
+    var source = get(filter(getbufinfo({bufloaded: 1}), (_, info) => info.name ==# full), 0, {})
+    spec.source_buf = get(source, 'bufnr', 0)
+    spec.source_tick = get(source, 'changedtick', -1)
   endif
   return {test: spec, name: 'test:' .. spec.runner .. ':' .. spec.scope,
     argv: runners[spec.runner] + spec.args}

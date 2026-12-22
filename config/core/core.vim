@@ -6,6 +6,25 @@ var C = g:vimrc_context
 # 核心选项
 # ============================================================================
 set nocompatible
+
+# The GTK pane can resize its PTY between startup and the first paint.
+# A startup scroll region ending at the old bottom row can leave file text
+# behind the tabline and split separators. Defer this optimization for the
+# first layout, then give Vim its normal scroll-region capability back.
+if !v:vim_did_enter && g:VimrcNativeIde() && index(['Forge', 'Anvil'], g:VimrcTerminalHost()) >= 0
+    && !empty(&t_cs)
+  var startup_scroll_region = &t_cs
+  &t_cs = ''
+  def RestoreScrollRegion()
+    if empty(&t_cs)
+      &t_cs = startup_scroll_region
+    endif
+  enddef
+  augroup vimrc_native_first_grid
+    autocmd!
+    autocmd VimEnter * ++once call RestoreScrollRegion()
+  augroup END
+endif
 set encoding=utf-8
 set fileencodings=ucs-bom,utf-8,utf-16,gb18030,gbk,latin1
 set nolangremap
@@ -41,7 +60,10 @@ if !g:VimrcNativeIde()
 endif
 set display=lastline
 set laststatus=2
-set showtabline=2
+# Preserve SimpleLine's current one-file layout on :JVideReload.
+if &g:tabline !=# '%!simpleline#Tabline()'
+  set showtabline=2
+endif
 set showmode
 set cmdheight=1
 set pumheight=12

@@ -7,6 +7,7 @@ const TOOLS = [
   ['simple_quick_open', '快速导航'],
   ['simple_actions', '命令面板'],
   ['simple_problems', '项目问题'],
+  ['simple_test_setup', '配置测试运行器'],
   ['simple_test_results', '测试结果与日志'],
   ['simple_task_log', '任务输出'],
   ['simple_finder_loclist', '窗口位置列表'],
@@ -68,7 +69,7 @@ enddef
 
 const MARKS = {error: 'E', warning: 'W', info: 'I', hint: 'H'}
 const STYLES = {error: 'VimrcInspectorError', warning: 'WarningMsg', info: 'Type', hint: 'Comment'}
-const PHASES = {running: '…', done: '✓', failed: '✗', timeout: '!', cancelled: '–'}
+const PHASES = {setup: '○', stale: '↻', running: '…', done: '✓', failed: '✗', timeout: '!', cancelled: '–'}
 
 # The same projection is used again at dispatch, even when changedtick
 # is identical. Diagnostics and hunk boundaries can change independently.
@@ -87,8 +88,8 @@ export def Section(key: string): dict<any>
     data = Snapshot('simplegit#HunkSnapshot', [bufnr(), LIMIT])
     title = 'Git 改动'
   elseif key ==# 't'
-    data = g:VimrcTestIndex()
-    title = '测试 · ' .. get(data, 'runner', '')
+    data = g:VimrcTestIndex(true)
+    title = '测试 · ' .. (empty(get(data, 'runner', '')) ? '未配置' : data.runner)
   else
     data = Snapshot('simpletreesitter#SymbolSnapshot', [bufnr(), LIMIT])
     title = '符号'

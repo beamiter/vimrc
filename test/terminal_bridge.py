@@ -8,12 +8,12 @@ optional live-symbol test requires Pyright and a built jvide-daemon.
 
 import json
 import os
-from pathlib import Path
 import re
 import sys
-import time
 import tempfile
+import time
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = Path(os.environ.get("JTERM_CORE_ROOT", ROOT.parent / "jterm_core")) / "runtime/vim9"
@@ -36,11 +36,11 @@ os.environ["VIM9_TEST_SIMPLE_ROOT"] = _suite.name
 DAEMON = next((path for profile in ("release", "debug")
                if (path := ROOT / "target" / profile / "jvide-daemon").is_file()), None)
 
-import test_vimrc_workbench as bridge  # noqa: E402
+import test_vimrc_workbench as bridge
 
 HOSTS = ("anvil", "forge", "ember", "frost", "aether")
-QUICK_ACTIONS = {"simple_quick_open", "simple_actions", "simple_buffers", "simple_problems",
-                 "simple_finder_windows", "simple_changes"}
+QUICK_ACTIONS = {"simple_quick_open", "simple_actions", "simple_problems",
+                 "simple_finder_windows", "simple_changes", "simple_file_items"}
 
 
 def source_identity(state):
@@ -119,6 +119,122 @@ let g:vimrc_tasks[getcwd()] = {
         observed(3, "check", "failed")
         self.assertEqual(fixture.capture(editor, "g:VimrcTaskState().id"), 3)
 
+    def test_native_single_file_tabs(self):
+        fixture = bridge.VimrcWorkbenchTests()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        editor = fixture.editor(plugins=(*bridge.PLUGINS, "simpleline"),
+                                extra_env={"TERM_PROGRAM": "forge"})
+        editor.snapshot()
+        self.assertTrue(fixture.capture(editor, "!empty(&t_cs)"), "restore Vim scroll regions after startup")
+        self.assertEqual(fixture.capture(editor, "[g:simpleline_nerdfont, g:simpletree_use_nerdfont]"), [0, 0])
+        self.assertEqual(fixture.capture(editor, "&showtabline"), 1)
+        editor.ex("badd other.txt")
+        editor.pump(0.1)
+        self.assertEqual(fixture.capture(editor, "&showtabline"), 2)
+        editor.ex("bdelete other.txt")
+        editor.pump(0.1)
+        self.assertEqual(fixture.capture(editor, "&showtabline"), 1)
+        editor.ex("let g:vimrc_native_compact_tabs = 0 | SimpleLineReload")
+        self.assertEqual(fixture.capture(editor, "&showtabline"), 2)
+        editor.ex("let g:vimrc_native_compact_tabs = 1 | set showtabline=0 | badd other.txt")
+        editor.pump(0.1)
+        self.assertEqual(fixture.capture(editor, "&showtabline"), 0)
+
+    def test_file_peek(self):
+        for host in HOSTS:
+            with self.subTest(term=host):
+                fixture = bridge.VimrcWorkbenchTests()
+                fixture.setUp()
+                try:
+                    self.exercise_file_peek(fixture, host)
+                finally:
+                    fixture.tearDown()
+
+    def exercise_file_peek(self, fixture, host):
+        path = fixture.root / "test_login.py"
+        text = ("# 登陆\n"
+                "def test_first(): pass\n"
+                "def test_second():\n"
+                "    assert False  # 具体原因\n")
+        path.write_text(text, encoding="utf-8")
+        selected = fixture.root / "selected.json"
+        runner = [sys.executable, "-c",
+                  ("import json,sys; from pathlib import Path; "
+                   "Path('selected.json').write_text(json.dumps(sys.argv[1:])); "
+                   "print('test_login.py:4:5: error: test failed'); sys.exit(1)")]
+        editor = fixture.editor(
+            authenticate=False, extra_env={"TERM_PROGRAM": host},
+            plugins=(*bridge.PLUGINS, "simplefinder", "simpleline"),
+            extra_setup="let g:vimrc_tests = {}\nlet g:vimrc_tests[getcwd()] = "
+                        + json.dumps({"pytest": runner}) + "\n")
+        editor.send({"action": "auth", "token": editor.token, "protocol": 1, "render_protocol": 9})
+        editor.wait(lambda m: m.get("event") == "state")
+        editor.ex("edit test_login.py | call setqflist([{'bufnr':bufnr(),'lnum':1,'text':'keep'}])")
+        state = editor.snapshot()
+        self.assertTrue({"simple_file_items", "simple_file_peek"} <= set(state["capabilities"]))
+        self.assertNotIn("simple_test_setup", state["capabilities"])  # explicit user config
+        self.assertNotIn("具体原因", json.dumps(state, ensure_ascii=False))
+        self.assertNotIn("selected.json", json.dumps(state))
+        origin = source_identity(state)
+        second = next(r for r in state["file_items"] if r["label"] == "test_second")
+        peek = dict(origin, query="[test", file_item={"fingerprint":second["fingerprint"]})
+        self.assertTrue(editor.gui_frame()["supported"])
+        editor.screen.clear()
+        editor.request("workbench_peek", **peek)
+        fixture.assert_pty_text(editor, "具体原因".encode())
+        active = editor.gui_frame()
+        self.assertTrue(active["supported"], active.get("fallback_reason"))
+        self.assertEqual(["picker"], [p["kind"] for p in active["popups"]])
+        card = "".join(r["text"] for r in active["popups"][0]["runs"])
+        self.assertIn("具体原因", card)
+        self.assertIn("test_second", card)
+        self.assertTrue(all(not win["native_pointer"] and not win["native_scroll"]
+                            for win in active["windows"]))
+        self.assertEqual(source_identity(editor.snapshot()), origin)
+        editor.request("workbench_peek", ok=False, **peek)
+        editor.request("workbench", command="simple_test_nearest", ok=False, **origin)
+        self.assertFalse(selected.exists())
+        editor.keys(b"\x1b")
+        deadline = time.monotonic() + 3
+        while True:
+            editor.pump(0.08)
+            closed = editor.gui_frame()
+            if not closed.get("popups") or time.monotonic() >= deadline:
+                break
+        self.assertTrue(closed["supported"])
+        self.assertEqual(len(closed["popups"]), 0)
+        self.assertEqual(source_identity(editor.snapshot()), origin)
+        self.assertFalse(selected.exists())
+        editor.request("workbench_peek", **peek)
+        editor.keys(b"\x12")
+        failed = editor.state_where(lambda s: s["workbench"]["task"].get("phase") == "failed")
+        self.assertEqual(json.loads(selected.read_text()), ["test_login.py::test_second"])
+        self.assertEqual(source_identity(failed), origin)
+        self.assertEqual(failed["quickfix"], state["quickfix"])
+        fixture.assert_pty_text(editor, "失败位置".encode())
+        editor.keys(b"\x05")
+        jumped = editor.state_where(lambda s: (s["line"], s["column"]) == (4, 5))
+        self.assertEqual(jumped["quickfix"], state["quickfix"])
+        self.assertTrue(editor.gui_frame()["supported"])
+        editor.keys(b"\x0f")
+        editor.state_where(lambda s: source_identity(s) == origin)
+        # Matching cursor and source text by themselves cannot revive the old
+        # row, since it had no test result when the preview was requested.
+        editor.request("workbench_peek", ok=False, **peek)
+        self.assertEqual(path.read_text(encoding="utf-8"), text)
+        self.assertEqual(fixture.capture(editor, "len(popup_list())"), 0)
+        # Compatibility paint must still give Vim exclusive input ownership.
+        editor.ex("let g:vimrc_native_picker = 0")
+        quick_query(editor, "[test second")
+        self.assertFalse(editor.gui_frame()["supported"])
+        editor.request("workbench", command="simple_test_nearest", ok=False, **origin)
+        editor.keys(b"\x03")
+        editor.wait(lambda m: m.get("event") == "render" and m.get("supported"))
+        self.assertEqual(source_identity(editor.snapshot()), origin)
+        self.assertEqual(fixture.capture(editor, "len(popup_list())"), 0)
+        print(f"{host}: peek, cancel, run selected test and jump to exact failure OK", flush=True)
+
     def test_inspector(self):
         for host in HOSTS:
             with self.subTest(term=host):
@@ -136,8 +252,8 @@ let g:vimrc_tasks[getcwd()] = {
         source.write_text(content, encoding="utf-8")
         # Use the real asynchronous job path without requiring pytest. Only
         # user configuration supplies this argv recorder, never the project.
-        runner = [sys.executable, "-c", "import sys, json; from pathlib import Path; "
-                  "Path('selected.json').write_text(json.dumps(sys.argv[1:]))"]
+        runner = [sys.executable, "-c", ("import sys, json; from pathlib import Path; "
+                  "Path('selected.json').write_text(json.dumps(sys.argv[1:]))")]
         selected = fixture.root / "selected.json"
         editor = fixture.editor(
             authenticate=False, extra_env={"TERM_PROGRAM": host},
@@ -161,7 +277,33 @@ let g:vimrc_tasks[getcwd()] = {
         editor.ex("edit test_math.py")
         initial = editor.snapshot()
         self.assertEqual(initial["window_count"], 1)
-        editor.keys(" vi")
+        self.assertTrue({"simple_inspector", "simple_quick_query_v3", "simple_file_results"}
+                        <= set(initial["capabilities"]))
+        # Jump to the second declaration straight from native Quick Open.
+        # This must not start the runner or change any user lists.
+        tests = [item for item in initial["file_items"] if item["kind"] == "test"]
+        self.assertEqual([item["line"] for item in tests], [2, 5])
+        self.assertNotIn("selected.json", json.dumps(tests))
+        pick = dict(query="[test other", file_item={"fingerprint": tests[1]["fingerprint"]},
+                    **source_identity(initial))
+        editor.request("workbench_pick", **pick)
+        jumped = editor.snapshot()
+        self.assertEqual((jumped["line"], jumped["column"]), (5, 5))
+        self.assertEqual(jumped["quickfix"], initial["quickfix"])
+        editor.request("workbench_pick", ok=False, **pick)
+        editor.keys(b"\x0f")
+        editor.state_where(lambda s: source_identity(s) == source_identity(initial))
+        editor.ex("let g:vimrc_native_file_items = 0")
+        self.assertNotIn("file_items", editor.snapshot())
+        editor.request("workbench_pick", ok=False, **pick)
+        quick_query(editor, "[test sum")
+        editor.keys("\r")
+        editor.state_where(lambda s: s["line"] == 2 and s["column"] == 9)
+        editor.keys(b"\x0f")
+        editor.state_where(lambda s: source_identity(s) == source_identity(initial))
+        editor.ex("let g:vimrc_native_file_items = 1")
+        self.assertFalse(selected.exists())
+        fixture.workbench(editor, "simple_inspector", state=initial)
         panel = editor.state_where(lambda s: s["filetype"] == "vimrcinspector")
         self.assertEqual(panel["window_count"], 2)
         frame = editor.gui_frame()
@@ -303,6 +445,7 @@ let g:vimrc_tasks[getcwd()] = {
         initial = editor.snapshot()
         self.assertTrue(initial["workbench"]["native"])
         self.assertTrue(QUICK_ACTIONS.issubset(initial["capabilities"]))
+        self.assertIn("simple_buffers", initial["capabilities"])
         self.assertIn("simple_quick_query", initial["capabilities"])
         self.assertIn("simple_quick_query_v2", initial["capabilities"])
         self.assertIn("simple_key_search", initial["capabilities"])
@@ -348,8 +491,8 @@ let g:vimrc_tasks[getcwd()] = {
                 self.assertFalse(frame["supported"])
             quick_query(editor, "~other", source, ok=False)
             editor.keys(b"\x1b")
-            editor.wait(lambda msg: msg.get("event") == "render" and msg.get("supported")
-                        and msg["revision"] > frame["revision"], timeout=5)
+            editor.wait(lambda msg, rev=frame["revision"]: msg.get("event") == "render" and msg.get("supported")
+                        and msg["revision"] > rev, timeout=5)
             ordinary(2, 4)
         self.assertEqual(fixture.capture(editor, "exists('g:injected')"), 0)
         for offered in ("simple_problems", "simple_finder_windows"):
@@ -364,8 +507,8 @@ let g:vimrc_tasks[getcwd()] = {
                     editor.keys(key)
                     fixture.assert_pty_text(editor, title)
             editor.keys(b"\x1b")
-            editor.wait(lambda msg: msg.get("event") == "render" and msg.get("supported")
-                        and msg["revision"] > frame["revision"], timeout=5)
+            editor.wait(lambda msg, rev=frame["revision"]: msg.get("event") == "render" and msg.get("supported")
+                        and msg["revision"] > rev, timeout=5)
             ordinary(2, 4)
         # Launch from the real host's existing closed vocabulary. In a
         # compatibility frame Vim must still receive the user's next key.
@@ -563,8 +706,8 @@ let g:vimrc_tasks[getcwd()] = {
                     editor.screen.clear()
                     editor.keys(b"\x12")
             editor.keys(b"\r")
-            picked = editor.state_where(lambda s: s["buffer"] == start["buffer"]
-                                        and (s["line"], s["column"]) == (line, column))
+            picked = editor.state_where(lambda s, target=(line, column): s["buffer"] == start["buffer"]
+                                        and (s["line"], s["column"]) == target)
             for key in ("window", "changedtick"):
                 self.assertEqual(start[key], picked[key], text)
             self.assertTrue(editor.gui_frame()["supported"])
@@ -580,6 +723,19 @@ let g:vimrc_tasks[getcwd()] = {
             editor.pump(0.2)
         self.assertEqual((issue["line"], issue["column"]), (6, 7))
         origin = source_identity(state)
+        # The direct file picker uses the same Tree-sitter and Pyright data
+        # as the Vim pickers above, including UTF-8 byte columns.
+        for query, kind, name, position in (
+                ("[error missing_value", "diagnostic", "missing_value", (6, 7)),
+                ("@render", "symbol", "render", (1, 5))):
+            item = next(row for row in state["file_items"]
+                        if row["kind"] == kind and name in row["label"] and row["line"] == position[0])
+            editor.request("workbench_pick", query=query,
+                           file_item={"fingerprint": item["fingerprint"]}, **origin)
+            jumped = editor.snapshot()
+            self.assertEqual((jumped["line"], jumped["column"]), position)
+            editor.keys(b"\x0f")
+            editor.state_where(lambda s: source_identity(s) == origin)
         editor.request("workbench_pick", query="=missing_value", diagnostic=issue, **origin)
         jumped = editor.snapshot()
         self.assertEqual((jumped["buffer"], jumped["line"], jumped["column"]), (start["buffer"], 6, 7))

@@ -21,7 +21,7 @@ enddef
 
 # Keep control bytes out of the card. Convert tabs only after locating the
 # target in the original text, whose column is a one-based byte position.
-def Display(text: string): string
+export def Display(text: string): string
   return strtrans(substitute(text, '\t', '  ', 'g'))
 enddef
 
@@ -49,7 +49,7 @@ enddef
 
 # Slice a bounded neighborhood even on very long lines. Group combining
 # marks with their base character, including for byte offsets inside a glyph.
-def Focus(text: string, column: number, width: number): dict<any>
+export def Focus(text: string, column: number, width: number): dict<any>
   var index = empty(text) ? 0 : charidx(text, min([column - 1, strlen(text) - 1]))
   var start = max([0, index - width])
   var left = Display(strcharpart(text, start, index - start, true))

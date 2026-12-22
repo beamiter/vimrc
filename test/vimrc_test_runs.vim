@@ -36,17 +36,17 @@ def Actions(): list<string>
   return sort(filter(g:VimrcWorkbenchCapabilities(), (_, id) => id =~# '^simple_test_'))
 enddef
 
-assert_equal([], Actions())
+assert_equal(['simple_test_setup'], Actions())
 assert_equal(['pytest'], getcompletion('VimrcTestSetup py', 'cmdline'))
 VimrcTestSetup pytest
-assert_equal(['simple_test_file', 'simple_test_nearest', 'simple_test_project'], Actions())
+assert_equal(['simple_test_file', 'simple_test_nearest', 'simple_test_project', 'simple_test_setup'], Actions())
 assert_false(exists('g:vimrc_tests'))
 assert_equal('idle', g:VimrcTaskState().phase)
 execute 'edit ' .. fnameescape(OTHER .. '/outside.py')
-assert_equal([], Actions())
+assert_equal(['simple_test_setup'], Actions())
 execute 'edit ' .. fnameescape(FILE)
 VimrcTestSetup off
-assert_equal([], Actions())
+assert_equal(['simple_test_setup'], Actions())
 assert_false(g:VimrcTest('nearest'))
 assert_false(g:VimrcTest('last'))
 for [key, command] in items({s: 'Setup', n: 'Nearest', f: 'File', p: 'Project', l: 'Last', j: 'Next', k: 'Prev', r: 'Results'})
@@ -116,7 +116,7 @@ assert_equal(ID, getqflist({context: 0}).context.task_id)
 cclose
 # No implicit retry via changed argv, another workspace or a dirty source.
 execute 'edit ' .. fnameescape(OTHER .. '/outside.py')
-assert_equal([], Actions())
+assert_equal(['simple_test_setup'], Actions())
 assert_false(g:VimrcTest('last'))
 assert_equal('', g:VimrcTaskStatusline())
 execute 'edit ' .. fnameescape(ROOT .. '/src.py')

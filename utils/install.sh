@@ -11,11 +11,13 @@ usage() {
   cat <<'EOF'
 Usage: utils/install.sh [options]
 
-Safely link this repository's Vim configuration.
+Link the selected JVide entry point to this checkout.
 
 Options:
-  --profile core|full       core: ~/.vimrc only (default)
+  --profile core|full|launcher
+                            core: ~/.vimrc only (default)
                             full: also install the global SimpleCC config
+                            launcher: only ~/.local/bin/jvide
   --build                   build the shared JVide daemon with Cargo
   --dry-run                 print the plan without changing files or networking
   -h, --help                show this help
@@ -68,7 +70,7 @@ while (($# > 0)); do
 done
 
 case "$profile" in
-  core|full) ;;
+  core|full|launcher) ;;
   *) die_usage "unknown profile: $profile" ;;
 esac
 
@@ -99,7 +101,10 @@ source -- "$script_dir/path-utils.sh"
 sources=("$repo_root/.vimrc")
 targets=("$install_home/.vimrc")
 
-if [[ "$profile" == "full" ]]; then
+if [[ "$profile" == "launcher" ]]; then
+  sources=("$script_dir/jvide")
+  targets=("$install_home/.local/bin/jvide")
+elif [[ "$profile" == "full" ]]; then
   config_home="${XDG_CONFIG_HOME:-"$install_home/.config"}"
   [[ "$config_home" == /* ]] || {
     printf 'error: XDG_CONFIG_HOME must be an absolute path\n' >&2
@@ -274,6 +279,8 @@ fi
 
 transaction_committed=1
 
-if ((dry_run == 0 && build_daemon == 0)); then
+if [[ "$profile" == "launcher" ]] && ((dry_run == 0)); then
+  printf '\nRun %s --doctor to list available terminal hosts.\n' "${targets[0]}"
+elif ((dry_run == 0 && build_daemon == 0)); then
   printf '\nOpen Vim to use JVide. Run :JVideBuild to build the shared Rust backend.\n'
 fi

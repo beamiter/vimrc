@@ -44,6 +44,52 @@ assert_false(g:VimrcInspector())
 execute 'edit ' .. fnameescape(FILE)
 const WIN = win_getid()
 g:src = bufnr()
+var fileItems = g:VimrcWorkbenchFileItems()
+assert_true(g:VimrcWorkbenchFileItemsEnabled())
+assert_true(!empty(fileItems))
+assert_true(len(fileItems) <= 128)
+assert_equal(fileItems, g:VimrcWorkbenchFileItems())
+for item in fileItems
+  assert_match('^[0-9a-f]\{64}$', item.fingerprint)
+  assert_true(item.line > 0 && item.column > 0)
+  assert_true(strchars(item.label) <= 256)
+endfor
+g:vimrc_native_file_items = false
+assert_equal([], g:VimrcWorkbenchFileItems())
+g:vimrc_native_file_items = true
+assert_true(index(mapnew(fileItems, (_, item) => item.kind), 'symbol') >= 0)
+var keepPosition = getcurpos()
+assert_true(g:VimrcWorkbenchQueryV3('['))
+assert_equal(keepPosition, getcurpos())
+feedkeys("\<Esc>", 'xt')
+assert_true(empty(popup_list()))
+g:vimrc_native_file_items = false
+assert_true(g:VimrcWorkbenchQueryV3('[symbol'))
+feedkeys("\<CR>", 'xt')
+assert_equal(4, line('.'))
+g:vimrc_native_file_items = true
+cursor(1, 1)
+assert_true(g:VimrcWorkbenchQueryV3('[symbol'))
+g:symbols[0].name = 'changed'
+feedkeys("\<CR>", 'xt')
+assert_equal(1, line('.'))
+g:symbols[0].name = '函数' .. repeat('字', 100)
+cursor(1, 1)
+VimrcGo [
+feedkeys("函数\<BS>数\<CR>", 'xt')
+assert_equal(4, line('.'))
+cursor(1, 1)
+g:vimrc_workbench_disabled_actions = ['simple_inspector']
+assert_false(g:VimrcWorkbenchFileItemsEnabled())
+assert_false(g:VimrcWorkbenchQueryV3('['))
+unlet g:vimrc_workbench_disabled_actions
+g:simpleremote_workspace = {id: 1}
+assert_equal([], g:VimrcWorkbenchFileItems())
+assert_false(g:VimrcWorkbenchQueryV3('['))
+unlet g:simpleremote_workspace
+setpos('.', keepPosition)
+g:reads = 0
+
 b:simplegit_status_dict = {head: 'main', changed: 1}
 g:vimrc_tests = {}
 g:vimrc_tests[ROOT] = {pytest: ['sh', '-c', 'printf "%s" "$1" > chosen', 'fixture']}

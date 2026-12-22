@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Open the JVide checkout in a terminal workbench or the current Vim shell.
+
+    jvide src/app.py:42:8
+    jvide --host frost .
+    jvide --host forge --workspace .
+    jvide --here README.org
+    jvide --doctor
+
+Positions use one-based lines and Vim UTF-8 byte columns. An existing
+literal filename wins, including one ending in a colon and digits.
+"""
+import argparse
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HOSTS = ("forge", "anvil", "ember", "frost", "aether")
+VIMRC = ROOT / ".vimrc"
+
+
+def executable(path):
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+def binary(host):
+    local = ROOT / "target" / "terminals" / host / "current" / host
+    if executable(local):
+        return str(local), "local"
+    installed = shutil.which(host)
+    return (installed, "PATH") if installed else (None, "missing")
+
+
+def position(value):
+    if not value.isascii() or not value.isdecimal() or len(value) > 10 or not 1 <= int(value) <= 2147483647:
+        raise ValueError("Expected a positive line or byte column up to 2147483647")
+    return int(value)
+
+
+def location(value, literal):
+    path = Path(value)
+    if any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in value):
+        raise ValueError("A path must fit on one line")
+    if literal or path.exists() or path.is_symlink():
+        return path, None
+    left, sep, right = value.rpartition(":")
+    if sep and left and right.isdecimal():
+        if Path(left).is_file():
+            return Path(left), (position(right), 1)
+        prefix, sep, line = left.rpartition(":")
+        if sep and prefix and line.isdecimal() and Path(prefix).is_file():
+            return Path(prefix), (position(line), position(right))
+    return path, None
+
+
+def managed_shell(env):
+    return (sys.stdin.isatty() and sys.stdout.isatty()
+            and env.get("JTERM_VIM9_HOST_SOCKET") and env.get("JTERM_VIM9_HOST_TOKEN")
+            and env.get("JTERM_VIM9_FRONTEND") and env.get("JTERM_VIM9_SHIM_DIR"))
+
+
+def in_place(path, at, env):
+    vim = shutil.which("vim")
+    if not vim:
+        raise ValueError("Install Vim 9.1 or newer")
+    args = [vim, "-N", "-u", str(VIMRC)]
+    if at:
+        # These are validated decimal integers. No path or query is interpolated.
+        args.extend([f"+call cursor({at[0]}, {at[1]})", "+normal! zvzz"])
+    if path.is_dir():
+        os.chdir(path)
+    else:
+        args.extend(["--", str(path.absolute())])
+    os.execve(vim, args, env)
+
+
+def doctor(host):
+    print("JVide", ROOT)
+    print("Vim", shutil.which("vim") or "missing")
+    daemon = next((p for mode in ("release", "debug")
+                   if executable(p := ROOT / "target" / mode / "jvide-daemon")), None)
+    print("Backend", daemon or shutil.which("jvide-daemon") or "not built")
+    for name in HOSTS:
+        program, source = binary(name)
+        print("*" if name == host else " ", name.ljust(7), source.ljust(7), program or "")
+    print("Check the live connection with :VimrcWorkbench in the editor.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("-H", "--host", choices=HOSTS, help="open a dedicated host window")
+    target.add_argument("--here", action="store_true", help="use vim on PATH including managed shell routing")
+    parser.add_argument("--workspace", action="store_true", help="open a terminal workspace in a directory")
+    parser.add_argument("--literal", action="store_true", help="treat a location suffix as part of the filename")
+    parser.add_argument("--doctor", action="store_true", help="show local host and runtime paths")
+    parser.add_argument("path", nargs="?", default=".")
+    args = parser.parse_args()
+    env = os.environ.copy()
+    hinted = env.get("TERM_PROGRAM", "").lower().removesuffix("-kitty")
+    host = args.host or env.get("JVIDE_HOST") or (hinted if hinted in HOSTS else "forge")
+    if host not in HOSTS:
+        parser.error("JVIDE_HOST must be one of " + ", ".join(HOSTS))
+    if args.doctor:
+        doctor(host)
+        return
+    if not VIMRC.is_file():
+        parser.error(f"JVide checkout missing at {ROOT}")
+    if args.here and args.workspace:
+        parser.error("--here and --workspace are different launch modes")
+    try:
+        path, at = location(args.path, args.literal)
+        if args.workspace and not path.is_dir():
+            raise ValueError("--workspace needs an existing directory")
+        if path.exists() and not (path.is_dir() or path.is_file()):
+            raise ValueError("Choose a regular file or a project directory")
+        env.pop("JVIDE_OPEN_AT", None)
+        graphical = env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")
+        if args.here or (not args.workspace and not args.host and not env.get("JVIDE_HOST")
+                         and (managed_shell(env) or not graphical)):
+            in_place(path, at, env)
+        program, source = binary(host)
+        if not program:
+            raise ValueError(f"Could not find {host}. Run {ROOT}/utils/terminal-dev.py {host} bundle")
+        env["JTERM_VIM9_VIMRC"] = str(VIMRC)
+        if source == "PATH":
+            # Existing installed builds may predate the child-local profile.
+            env["VIMINIT"] = "execute 'source ' . fnameescape($JTERM_VIM9_VIMRC)"
+        if at:
+            env["JVIDE_OPEN_AT"] = json.dumps([str(path.resolve(strict=True)), *at], ensure_ascii=False)
+        argv = [program, str(path.absolute())] if args.workspace else [program, "--ide", "--", str(path.absolute())]
+        os.execve(program, argv, env)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

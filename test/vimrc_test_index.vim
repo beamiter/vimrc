@@ -18,6 +18,16 @@ def Rows(): list<any>
   return mapnew(g:VimrcTestIndex().items, (_, item) => [item.lnum, item.label, item.phase])
 enddef
 
+def Discover(name: string, text: string, label: string)
+  Source(name, [text])
+  assert_equal({}, g:VimrcTestIndex())
+  var data = g:VimrcTestIndex(true)
+  assert_equal('', data.runner, name)
+  assert_equal([{lnum: 1, label: label, phase: 'setup', run_id: 0}], data.items, name)
+  assert_equal({}, g:VimrcTestState(), name)
+  assert_false(filereadable(LOG))
+enddef
+
 def Run(runner: string, lnum: number, label: string, args: list<string>)
   var index = g:VimrcTestIndex()
   assert_equal(runner, index.runner)
@@ -37,6 +47,17 @@ def Run(runner: string, lnum: number, label: string, args: list<string>)
   assert_true(indexof(Rows(), (_, row) => row ==# [lnum, label, 'done']) >= 0)
 enddef
 
+Discover('api_test.py', 'def test_api(): pass', 'test_api')
+Discover('src/read_test.go', 'func TestRead(t *testing.T) {}', 'TestRead')
+Discover('src/lib.rs', '#[test] fn parse() {}', 'parse')
+Discover('api.spec.ts', "it('read', () => {})", 'read')
+Discover('ui.test.jsx', "test('render', () => {})", 'render')
+mkdir(ROOT .. '/__tests__')
+Discover('__tests__/api.js', "test('fetch', () => {})", 'fetch')
+Source('implementation.py', ['def test_sample(): pass'])
+assert_equal({}, g:VimrcTestIndex(true))
+Source('regular.js', ["it('production', () => {})"])
+assert_equal({}, g:VimrcTestIndex(true))
 Source('test_api.py', ['"""', 'def test_fake(): pass', '"""', 'class TestClass:',
   '    async def test_fetch(self):', '        def test_nested(): pass',
   'def test_plain(): pass', 'def helper(): pass'])
@@ -73,6 +94,10 @@ assert_false(filereadable(LOG))
 Run('pytest', 5, 'TestClass::test_fetch', ['test_api.py::TestClass::test_fetch'])
 Run('pytest', 7, 'test_plain', ['test_api.py::test_plain'])
 assert_equal(['done', 'done'], mapnew(Rows(), (_, row) => row[2]))
+setline(8, 'def helper(): return 42')
+assert_equal(['stale', 'stale'], mapnew(Rows(), (_, row) => row[2]))
+edit!
+assert_equal(['stale', 'stale'], mapnew(Rows(), (_, row) => row[2]))
 g:vimrc_tests[ROOT].pytest = ['sh', '-c', 'exec sleep 30', 'fixture']
 assert_equal(PYTHON, Rows())
 assert_true(g:VimrcRunIndexedTest('pytest', 7, 'test_plain'))

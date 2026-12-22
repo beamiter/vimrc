@@ -133,6 +133,29 @@ g:vimrc_workbench_disabled_actions = []
 # Two suggestions share an exact position. Only the matching rule is valid.
 var fixes = [Fix(6, 'T101', '11'), Fix(11, 'OTHER', '99'), Fix(11, 'T102', '33')]
 writefile([json_encode(fixes)], OUT)
+# Pick a diagnostic away from the cursor. Previewing, requesting an
+# action or cancelling a review must leave the source untouched.
+cursor(1, 2)
+JVideFile warning T102
+feedkeys("\<C-A>", 'xt')
+assert_equal([SOURCE, DIAG], get(g:, 'requested', []))
+assert_equal([ORIGIN, SOURCE, 1, 2], [win_getid(), bufnr(), line('.'), col('.')])
+unlet g:requested
+JVideFile warning T102
+g:samples[SOURCE] = [FIRST]
+feedkeys("\<C-A>", 'xt')
+assert_false(exists('g:requested'))
+assert_equal([], popup_list())
+g:samples[SOURCE] = [FIRST, DIAG]
+VimrcGo [warning T102
+feedkeys("\<C-X>", 'xt')
+Wait()
+assert_equal('vimrcdiskdiff', &filetype)
+assert_equal('中文 = 10 + 33', getline(2))
+feedkeys('q', 'xt')
+assert_equal([ORIGIN, SOURCE, 1, 2], [win_getid(), bufnr(), line('.'), col('.')])
+assert_equal(TEXT, getline(1, '$'))
+assert_equal(TICK, b:changedtick)
 VimrcGo =#T102
 feedkeys("\<C-X>", 'xt')
 Wait()

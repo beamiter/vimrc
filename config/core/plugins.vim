@@ -70,12 +70,15 @@ ManagedDefault('simplefinder_root_markers', get(g:, 'vimrc_root_markers', ['.git
 Default('simpletree_set_default_mapping', 0)
 Default('simpletree_width', 40)
 Default('simpletree_auto_refresh_interval', 5000)
-Default('simpletree_use_nerdfont', 1)
+# Hosts choose their own font. Private-use icons would show up as missing
+# glyphs in a stock terminal font. Explicit plugin preferences still win.
+var icons = g:VimrcNativeIde() ? 0 : 1
+Default('simpletree_use_nerdfont', icons)
 
 # SimpleLine：Git 仅由事件驱动刷新，避免常驻轮询。
 Default('simpleline_enable_default_mappings', 0)
 Default('simpleline_separator', 'arrow')
-Default('simpleline_nerdfont', 1)
+Default('simpleline_nerdfont', icons)
 Default('simpleline_git_interval', 0)
 Default('simpleline_compact_width', 88)
 # Keep remote identity and editing indicators in narrow IDE splits. Don't

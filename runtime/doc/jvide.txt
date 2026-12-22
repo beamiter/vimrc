@@ -26,6 +26,42 @@ symlinks, reads ~/.vimrc.before, loads the modules in config/, then reads
                                                         *:JVideBuildStop*
 :JVideBuildStop         Cancel the build.
 
+Current file                                             *:JVideFile*
+
+:JVideFile [filter]     Browse tests, diagnostics, Git hunks and symbols in
+                        this local source buffer.  Press Space vf in Normal
+                        mode.  Try :JVideFile test login or :JVideFile failed
+                        The equivalent Quick Open filter starts with [.
+
+In a matching Forge, Anvil, Ember, Frost or Aether host, press Ctrl-Shift-P
+and type [test, [error, [git or @name.  Enter jumps to a result.  Ctrl-Enter
+opens the selected item in JVide without moving the source cursor.
+
+  Up / Down, CTRL-P / CTRL-N    Select a different item
+  CTRL-U, CTRL-G, Esc           Clear the query, refresh, close
+  Enter, CTRL-V                 Jump here or in a vertical split
+  CTRL-T                        Choose a session runner for a trusted project
+  CTRL-R                        Run just this test in the saved file
+  CTRL-E, CTRL-L                Visit its first failure or read its own log
+  CTRL-X, CTRL-A                Preview a fix or request a code action
+  CTRL-D                        Show the selected Git hunk
+
+A test result belongs to the revision that ran.  The preview can show the
+failed line in the current buffer.  CTRL-E opens the run log if no location
+is available.  If the source or provider changed, reopen the picker.
+
+                                                    *:VimrcTestSetup*
+:VimrcTestSetup [name]  Choose pytest, go, cargo, jest, vitest or off.
+                        Confirmation never runs a command.  Only enable a
+                        runner in a trusted checkout.  Personal settings in
+                        g:vimrc_tests take precedence over session presets.
+
+Settings for ~/.vimrc.before (optional) ~
+  g:vimrc_discover_tests = 0        Skip discovery without a runner
+  g:vimrc_native_file_items = 0     Keep the file list in Vim
+  g:vimrc_native_picker = 0         Use Vim compatibility paint for pickers
+  g:vimrc_native_compact_tabs = 0   Always show the SimpleLine tab bar
+
 Shared Rust backend                                      *jvide-daemon*
 
 Set |g:jvide_daemon_path| before startup to use a different build. Use >

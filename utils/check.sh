@@ -47,7 +47,7 @@ sh -n "$repo_root/runtime/bin/simpleremote-agent.sh"
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck -s sh \
     "$repo_root/runtime/bin/simpleremote-agent.sh"
-  shellcheck \
+  shellcheck -x -P "$repo_root" \
     "$repo_root/utils/deps.sh" \
     "$repo_root/utils/path-utils.sh" \
     "$repo_root/utils/build.sh" \
@@ -66,6 +66,9 @@ else
 fi
 
 "$repo_root/test/install_smoke.sh"
+if command -v python3 >/dev/null 2>&1; then
+  VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/launcher.py"
+fi
 "$repo_root/test/simpleremote_agent.sh"
 
 tmp="$(mktemp -d)"
@@ -109,7 +112,7 @@ for suite in editing workflow search replace_scan replace_edit replace \
     timeline_git timeline_undo timeline timeline_keys hunk_plan restore_git restore restore_keys \
     update reports native_ide workbench \
     workbench_services suite_actions list_history refine_results result_actions palette quick_open problems todos diagnostic_actions peek_request peek_target peek tasks task_results test_discovery test_runs \
-    inspector inspector_card test_index save save_ack buffers zoom batch_save remote_reopen; do
+    inspector inspector_card file_items test_index save save_ack buffers zoom batch_save remote_reopen; do
   mkdir -p "$tmp/$suite-home" "$tmp/$suite-state"
   if HOME="$tmp/$suite-home" \
     XDG_STATE_HOME="$tmp/$suite-state" \

@@ -193,8 +193,9 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
   var scope = entry.scope
   if scope ==# 'zoom'
     return winnr('$') > 1 && empty(getcmdwintype())
-  elseif scope ==# 'inspector'
+  elseif scope ==# 'inspector' || scope ==# 'file-items'
     return cache.file && !&diff && g:VimrcLocalProjectSource()
+      && (scope !=# 'file-items' || (has('popupwin') && exists('*sha256') && exists(':VimrcInspector') == 2))
   elseif scope ==# 'windows'
     return empty(get(g:, 'vimrc_remote_workspace', {})) && empty(get(g:, 'simpleremote_workspace', {}))
       && get(g:, 'simpleremote_status', '') !~# '^connecting '
@@ -254,6 +255,8 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
       cache.changes = g:VimrcChangesState()
     endif
     return cache.changes[strpart(scope, strlen('changes-'))]
+  elseif scope ==# 'test-setup'
+    return cache.file && g:VimrcCanSetupTests()
   elseif stridx(scope, 'test-') == 0
     if !has_key(cache, 'tests')
       cache.tests = g:VimrcTestState()
@@ -493,7 +496,8 @@ def AvailableActions(entries: list<dict<string>> = Catalog.ACTIONS, cache: dict<
   var result: list<dict<string>> = []
   cache.file = FileBuffer()
   for entry in entries
-    if filter_ids && index(disabled, entry.id) >= 0
+    if filter_ids && (index(disabled, entry.id) >= 0
+        || (entry.id ==# 'simple_file_items' && index(disabled, 'simple_inspector') >= 0))
       continue
     endif
     var requires = get(entry, 'requires', '')
@@ -781,6 +785,10 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
       elseif action ==# 'simple_terminal_send_line'
         call('simpleterminal#SendWorkbenchLine',
           [TerminalRoot(), g:VimrcSourceWorkspace(), getline('.')])
+      elseif action ==# 'simple_file_items'
+        if !g:JVideFile()
+          return false
+        endif
       elseif action ==# 'simple_inspector'
         if !g:VimrcInspector()
           return false
@@ -896,7 +904,7 @@ const REPORT_VIEWS = [
   ['simple_buffers', '% Buffers'], ['simple_problems', '= Problems'],
   ['simple_finder_windows', '~ Windows'],
   ['simple_changes', 'c Changes'],
-  ['simple_inspector', 'i Inspector'],
+  ['simple_file_items', '[ This file'], ['simple_inspector', 'i Inspector'],
 ]
 
 # :close alone can focus a neighbouring split instead of the window that
@@ -959,6 +967,8 @@ def g:VimrcWorkbenchReport()
   var native_popups = state.native && type(render_protocol) == v:t_number && render_protocol >= 6
   var native_cards = state.native && Flag('jterm_vim9_popup_cards', false)
     && Flag('simplecc_popup_cards')
+  var native_picker = state.native && Flag('jterm_vim9_popup_keys', false)
+    && Flag('vimrc_native_picker')
   # This is an explicit, authenticated capability. Older protocol-6 bridges
   # support popups but still fall back for every virtual text property.
   var native_after = state.native && Flag('jterm_vim9_virtual_text_after', false)
@@ -981,6 +991,7 @@ def g:VimrcWorkbenchReport()
     'Quick open: :VimrcGo  ·  : line   > actions   @ document   # project   = problems   + changes   & results   ^ TODO',
     "            ~ windows   , edits   * related   ] compare   $ commits   ; tasks   ! text   % buffers   ' recent   ? keys",
     'Editor: ' .. (state.native ? 'authenticated native Vim bridge' : 'ordinary Vim / bridge disconnected'),
+    'This file: :JVideFile  ·  Space vf  ·  ' .. (native_picker ? 'native picker' : 'Vim picker'),
     'Popups: ' .. (native_popups ? 'native text surfaces from opted-in plugins; complex popups use Vim compatibility'
       : 'Vim compatibility view'),
     'LSP cards: ' .. (native_cards ? 'native rounded documentation cards; Ctrl-F/Ctrl-B scroll, Space lq closes'
@@ -1037,6 +1048,15 @@ def g:VimrcWorkbenchReport()
     if Flag('jterm_vim9_quickfix_results', false) && g:VimrcWorkbenchResultsV2()
         && index(action_ids, 'simple_finder_quickfix') >= 0
       add(filters, '&text')
+    endif
+    if Flag('jterm_vim9_file_results', false) && g:VimrcWorkbenchFileItemsEnabled()
+      add(filters, '[test')
+      if index(action_ids, 'simple_treesitter_pick') >= 0
+        add(filters, '@symbol')
+      endif
+      if Flag('jterm_vim9_popup_keys', false)
+        add(filters, '·  Ctrl+Enter preview')
+      endif
     endif
     if !empty(filters)
       insert(lines, 'Native results: Ctrl+Shift+P  ' .. join(filters, '  ') .. '  ·  Ctrl-O back', 2)
@@ -1099,6 +1119,7 @@ def g:VimrcWorkbenchReport()
   nnoremap <buffer> <silent> = <ScriptCmd>FromReport('simple_problems')<CR>
   nnoremap <buffer> <silent> ~ <ScriptCmd>FromReport('simple_finder_windows')<CR>
   nnoremap <buffer> <silent> c <ScriptCmd>FromReport('simple_changes')<CR>
+  nnoremap <buffer> <silent> [ <ScriptCmd>FromReport('simple_file_items')<CR>
   nnoremap <buffer> <silent> i <ScriptCmd>FromReport('simple_inspector')<CR>
   nnoremap <buffer> <silent> <CR> <ScriptCmd>FromReport()<CR>
 enddef

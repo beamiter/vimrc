@@ -58,6 +58,8 @@ var s_saved_window_statuslines: dict<string> = {}
 var s_capturing_existing_windows: bool = false
 var s_owns_statusline: bool = false
 var s_owns_tabline: bool = false
+var s_tabline_visibility = 2
+var s_tabline_timer = -1
 var s_changed_laststatus: bool = false
 
 # ----------- Nerd Font icon map -----------
@@ -1873,6 +1875,35 @@ def ListedNormalBuffers(): list<dict<any>>
   return res
 enddef
 
+# In a native pane the workspace already names the file. Let Vim show a
+# single tab page only when there are multiple buffers to switch between.
+# A user-set showtabline=0 or a replacement renderer always takes priority.
+export def SyncTablineVisibility()
+  if !s_enabled || !s_owns_tabline || &g:tabline !=# '%!simpleline#Tabline()'
+      || &showtabline != s_tabline_visibility
+    return
+  endif
+  var compact = get(g:, 'jterm_vim9_connected', false)
+    && get(g:, 'vimrc_native_compact_tabs', true) && !s_pick_mode
+    && len(ListedNormalBuffers()) <= 1
+  var wanted = compact ? 1 : 2
+  if &showtabline != wanted
+    s_tabline_visibility = wanted
+    &showtabline = wanted
+  endif
+enddef
+
+# BufDelete runs before the buffer leaves the list. Coalesce events from
+# :edit, :bdelete and transient plugin windows before counting files.
+export def ScheduleTablineVisibility()
+  if s_tabline_timer == -1 && s_owns_tabline && get(g:, 'jterm_vim9_connected', false)
+    s_tabline_timer = timer_start(0, (_) => {
+      s_tabline_timer = -1
+      SyncTablineVisibility()
+    })
+  endif
+enddef
+
 def RawBufDisplayName(b: dict<any>): string
   var n = bufname(b.bufnr)
   if n ==# ''
@@ -2552,6 +2583,7 @@ export def BufferPick()
   SetupSeparators()
   InitPickChars()
   s_pick_mode = true
+  SyncTablineVisibility()
   s_char_to_bufnr = {}
   try
     # Populate the visible key map before waiting. getcharstr() avoids touching
@@ -2581,6 +2613,7 @@ export def CancelPick()
     return
   endif
   s_pick_mode = false
+  SyncTablineVisibility()
   s_char_to_bufnr = {}
   ForceRedrawTabline()
   echo ''
@@ -3348,11 +3381,15 @@ export def Enable()
   endif
   if s_owns_tabline
     &g:tabline = '%!simpleline#Tabline()'
+    s_tabline_visibility = 2
     &showtabline = 2
+    SyncTablineVisibility()
   endif
 
   augroup SimpleLineAutoUpdate
     autocmd!
+    autocmd User JTermVim9Ready,JTermVim9Disconnected simpleline#SyncTablineVisibility()
+    autocmd BufAdd,BufDelete,BufWinEnter * simpleline#ScheduleTablineVisibility()
     autocmd WinEnter,BufEnter,BufWinEnter * simpleline#ActivateWindow()
     autocmd WinLeave * simpleline#DeactivateWindow()
     autocmd WinClosed * simpleline#ForgetWindow(expand('<amatch>'))
@@ -3428,7 +3465,11 @@ export def Disable()
   if s_owns_tabline && &g:tabline ==# '%!simpleline#Tabline()'
     &g:tabline = s_saved_global_tabline
   endif
-  if s_owns_tabline && &showtabline == 2
+  if s_tabline_timer >= 0
+    timer_stop(s_tabline_timer)
+    s_tabline_timer = -1
+  endif
+  if s_owns_tabline && &showtabline == s_tabline_visibility
     &showtabline = s_saved_showtabline
   endif
   if s_changed_laststatus && &laststatus == 2

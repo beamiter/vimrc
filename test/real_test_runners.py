@@ -8,10 +8,10 @@ VIMRC_TEST_JEST or VIMRC_TEST_VITEST to override an executable on PATH.
 import argparse
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path
 
 VIMRC = Path(__file__).resolve().parents[1] / ".vimrc"
 JS = """describe('other', () => {
@@ -44,7 +44,7 @@ mod api {
     "jest": (["--runInBand", "--no-colors"], "package.json", "{}", "ui/sample price.test.js", 6, JS),
     "vitest": (["run", "--globals", "--no-color"], "package.json", "{}", "ui/sample price.test.js", 6, JS),
 }
-SCRIPT = """vim9script
+SCRIPT = r"""vim9script
 set nomore
 g:vimrc_tests = {}
 g:vimrc_tests[getcwd()] = json_decode($RUN_CONFIG)
@@ -55,6 +55,29 @@ while g:VimrcTaskState().running
   sleep 10m
 endwhile
 assert_equal('failed', g:VimrcTaskState().phase)
+var run = g:VimrcTaskState().id
+cursor(1, 1)
+# Re-run the failed declaration from the file picker with the cursor
+# outside that test. The other case deliberately fails somewhere else.
+JVideFile failed
+feedkeys("\<C-R>", 'xt')
+while g:VimrcTaskState().running
+  sleep 10m
+endwhile
+assert_equal(run + 1, g:VimrcTaskState().id)
+assert_equal('failed', g:VimrcTaskState().phase)
+assert_equal(1, line('.'))
+assert_equal([], getqflist())
+assert_equal(1, len(popup_list()))
+for attempt in range(200)
+  if !empty(popup_list()) && join(getbufline(winbufnr(popup_list()[0]), 1, '$'), "\n") =~# '失败位置'
+    break
+  endif
+  sleep 10m
+endfor
+feedkeys("\<C-E>", 'xt')
+assert_equal([], popup_list())
+assert_equal([$SOURCE, str2nr($ROW)], [expand('%:p'), line('.')])
 cursor(1, 1)
 VimrcTestNext
 assert_equal([$SOURCE, str2nr($ROW)], [expand('%:p'), line('.')])

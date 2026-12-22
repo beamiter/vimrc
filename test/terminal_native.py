@@ -1,0 +1,450 @@
+#!/usr/bin/env python3
+"""Drive JVide through a real host window, Vim, PTY and test runner.
+
+Run e.g. python3 -B test/terminal_native.py forge --output /tmp/jvide-forge-check
+Requires the matching local host, Vim 9.1+, pytest, Xvfb, dbus-run-session,
+xdotool and ImageMagick import. Aether also uses pyatspi and xprop. Uses
+neither the current display nor user state.
+"""
+import argparse
+import contextlib
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HOSTS = ("anvil", "forge", "ember", "frost", "aether")
+SOURCE = '''"""Discounts are calculated from the original price."""
+
+
+def price(total, discount):
+    return total - discount
+
+
+def test_control():
+    raise AssertionError("A focused run must skip this test")
+
+
+def test_discount():
+    assert price(20, 5) == 16
+'''
+# Record state via the loaded user configuration, never by evaluating editor
+# commands from the host. Narrow immutable samples are published by rename.
+RECORDER = r"""
+set nomore
+if empty($TEST_SETUP)
+  let g:vimrc_tests = {}
+  let g:vimrc_tests[$TEST_ROOT] = {'pytest': [$TEST_PYTHON, '-m', 'pytest', '-q', '--tb=short']}
+endif
+function! TestObserve(timer) abort
+  let menu = get(filter(popup_list(), {_,id -> getwinvar(id, 'vimrc_file_items', 0)}), 0, 0)
+  let setup = get(filter(popup_list(), {_,id -> getwinvar(id, 'vimrc_test_setup', 0)}), 0, 0)
+  let picker = menu ? menu : setup
+  let body = menu ? getbufline(winbufnr(menu),1,'$') : []
+  let snap = {'connected': get(g:, 'jterm_vim9_connected', 0), 'mode':mode(1),
+        \ 'file':expand('%:t'), 'win':win_getid(), 'buf':bufnr(), 'tick':b:changedtick,
+        \ 'line':line('.'), 'column':col('.'), 'modified':&modified, 'tabs':&showtabline,
+        \ 'windows':winnr('$'), 'task':VimrcTaskSummary(), 'qf':getqflist({'id':0, 'changedtick':0}),
+        \ 'native':picker ? getwinvar(picker, 'jterm_native_popup_keys', 0) : 0, 'setup':!!setup,
+        \ 'selection':menu ? get(getbufline(winbufnr(menu), line('.', menu)),0,'') : '',
+        \ 'preview':filter(copy(body), {_,txt -> stridx(txt,'│') >= 0}),
+        \ 'actions':get(body,-1,''), 'error':v:errmsg}
+  call writefile([json_encode(snap)], $TEST_STATE . '.tmp')
+  call rename($TEST_STATE . '.tmp', $TEST_STATE)
+endfunction
+autocmd VimEnter * call timer_start(80, function('g:TestObserve'), {'repeat':-1})
+autocmd VimLeavePre * call writefile([], $TEST_STATE . '.exit')
+"""
+
+
+@contextlib.contextmanager
+def child(command, env, cwd, log, **options):
+    with log.open("w") as handle:
+        proc = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True,
+                                stdout=handle, stderr=subprocess.STDOUT, **options)
+        try:
+            yield proc
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait(timeout=4)
+
+
+def close_private_host(out, binary):
+    """The workspace host deliberately detaches from the GUI's process group."""
+    workspace = out / "state/jterm/agent-workspace"
+    lock = workspace / "run/host.lock"
+    if lock.exists():
+        stop_lease_owner(lock, workspace, binary)
+
+
+def stop_lease_owner(lock, workspace, binary):
+    with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+        pid, started = json.loads(lock.read_text())
+        proc = Path("/proc", str(pid))
+        with os.fdopen(os.pidfd_open(pid), "rb", buffering=0) as handle:
+            # Bind the signal to the live process and verify the private
+            # profile, executable, start time and sole command-line flag.
+            if ((proc / "stat").read_text().rsplit(") ", 1)[1].split()[19] == str(started)
+                    and (proc / "exe").samefile(binary)
+                    and (proc / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")[1:] == [b"--jterm-session-host"]
+                    and os.fsencode(f"JTERM_WORKSPACE_STATE_DIR={workspace}")
+                    in (proc / "environ").read_bytes().split(b"\0")):
+                signal.pidfd_send_signal(handle.fileno(), signal.SIGTERM)
+
+
+class Window:
+    def __init__(self, args, out, env):
+        self.host = args.host
+        self.embedded = args.embedded
+        self.shell_launcher = args.shell_launcher
+        self.launcher = args.launcher
+        self.setup = args.setup
+        self.out = out
+        self.env = env
+        self.window = None
+        self.choices = None
+        self.project = out / "project"
+        self.file = self.project / "test_cart.py"
+        self.state = out / "vim.json"
+        self.file.write_text(SOURCE)
+        (self.project / "pyproject.toml").touch()
+        (out / "home/.vimrc.before").write_text(
+            "let g:simplecc_auto_start = 0\nlet g:simplegit_auto_enable = 0\n")
+        (out / "home/.vimrc.local").write_text(RECORDER)
+        if self.host == "aether" and self.embedded:
+            # Aether keeps shell routing opt-in. Apply that preference only
+            # to this private test profile, never to the user's installation.
+            settings = out / "config/aether/workbench.json"
+            settings.parent.mkdir(mode=0o700)
+            settings.write_text('{"vim_workbench":true,"shared_eva":false}')
+            settings.chmod(0o600)
+        if self.host == "ember":
+            # Xvfb has no shared desktop companion coordinator to acknowledge
+            # a window withdrawal. Keep that service out of this fixture.
+            config = out / "config/ember/config.toml"
+            config.parent.mkdir(mode=0o700)
+            config.write_text("eva_companion_enabled = false\nascii_organism_enabled = false\n")
+            config.chmod(0o600)
+        self.env.update(TEST_ROOT=str(self.project), TEST_PYTHON=sys.executable, TEST_STATE=str(self.state),
+                        TEST_SETUP="1" if self.setup else "")
+        self.checks = []
+
+    def xdo(self, *args):
+        return subprocess.run(["xdotool", *map(str, args)], env=self.env, capture_output=True,
+                              check=args[0] != 'search', text=True, timeout=6).stdout.strip()
+
+    def key(self, chord):
+        self.xdo("key", "--clearmodifiers", chord)
+
+    def type(self, text):
+        self.xdo("type", "--clearmodifiers", "--delay", 35, text)
+
+    def capture(self, name):
+        time.sleep(0.75 if self.host == "aether" else 0.25)
+        subprocess.run(["import", "-window", self.window or "root", str(self.out / f"{name}.png")],
+                       env=self.env, check=True, timeout=6)
+
+    def observe(self):
+        try:
+            return json.loads(self.state.read_text())
+        except (FileNotFoundError, json.JSONDecodeError):
+            return {}
+
+    def wait(self, label, predicate, timeout=12):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.app.poll() is not None:
+                raise RuntimeError(f"Exited with {self.app.returncode} while waiting for {label}")
+            state = self.observe()
+            if predicate(state):
+                self.checks.append(label)
+                print(self.host, label, flush=True)
+                return state
+            time.sleep(0.05)
+        raise RuntimeError(f"Timed out waiting for {label}, last state {self.observe()}")
+
+    def mapped(self, _):
+        for window in self.xdo("search", "--onlyvisible", "--name", ".").splitlines():
+            geometry = self.xdo("getwindowgeometry", "--shell", window)
+            size = dict(line.split("=", 1) for line in geometry.splitlines() if "=" in line)
+            if int(size.get("WIDTH", 0)) > 500 and int(size.get("HEIGHT", 0)) > 320:
+                self.window = window
+                return True
+        return False
+
+    def aether_choices(self):
+        # Wait for WebKit to actually expose a choice before sending Enter.
+        # Use the accessibility bus of this private display exclusively.
+        prop = subprocess.check_output(["xprop", "-root", "AT_SPI_BUS"], env=self.env, text=True)
+        if '"' not in prop:
+            raise RuntimeError("Missing AT-SPI bus on the private display")
+        os.environ.update(self.env, AT_SPI_BUS_ADDRESS=prop.split('"')[1])
+        import pyatspi
+        from gi.repository import GLib
+
+        desktop = pyatspi.Registry.getDesktop(0)
+        collection = pyatspi.Collection
+        match = collection.MATCH_ALL
+        document = None
+
+        def read():
+            nonlocal document
+            try:
+                if document is None:
+                    element = next(app for app in desktop if app.name.lower() == "aether")
+                    for _ in range(16):
+                        if element.getRole() in (pyatspi.ROLE_DOCUMENT_WEB, pyatspi.ROLE_DOCUMENT_TEXT):
+                            document = element.queryCollection()
+                            break
+                        element = element[0]
+                    else:
+                        return []
+                rule = document.createMatchRule(pyatspi.StateSet(), match, {}, match, [pyatspi.ROLE_LIST_ITEM],
+                                                collection.MATCH_ANY, [], match, False)
+                return [row.name for row in document.getMatches(rule, collection.SORT_ORDER_CANONICAL, 18, True)]
+            except (GLib.Error, IndexError, StopIteration):
+                # The WebKit process may still be attaching its document.
+                document = None
+                return []
+
+        return read
+
+    def palette(self, query):
+        self.key("ctrl+shift+p")
+        time.sleep(0.55)
+        self.type(query)
+        if self.host != "aether":
+            time.sleep(0.45)
+            return
+        if self.choices is None:
+            time.sleep(0.8)
+            self.choices = self.aether_choices()
+        expected = "Rerun last test selection" if query == ">tests last" else "test_discount"
+        self.wait(f"WebKit shows {query}", lambda _: any(expected in row for row in self.choices()))
+
+    def exercise(self):
+        self.wait("mapped window", self.mapped, 30)
+        self.xdo("windowfocus", "--sync", self.window)
+        if self.embedded:
+            # A mapped WebKit window can precede PTY attachment. Require a
+            # positive acknowledgement before sending the editor command.
+            if self.host == "aether":
+                ready = self.project / ".jvide-session-ready"
+                for _ in range(4):
+                    if ready.exists():
+                        break
+                    self.type("  mkdir .jvide-session-ready")
+                    self.key("Return")
+                    deadline = time.monotonic() + 1.5
+                    while not ready.exists() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                self.wait("interactive shell ready", lambda _: ready.exists(), 2)
+            else:
+                time.sleep(2)
+            self.type("jvide test_cart.py:4:5" if self.shell_launcher else "vim test_cart.py")
+            self.key("Return")
+        initial = self.wait("authenticated editor", lambda s:
+                            s.get("connected") and s["file"] == self.file.name and s["mode"] == "n", 30)
+        origin = {k: initial[k] for k in ("file", "win", "buf", "tick", "line", "column", "qf", "windows")}
+        unchanged = lambda s: all(s.get(k) == v for k, v in origin.items())
+        assert initial["windows"] == 1 and initial["tabs"] == 1, initial
+        if self.shell_launcher or (self.launcher and not self.embedded):
+            assert (initial["line"], initial["column"]) == (4, 5), initial
+            self.checks.append("launched at exact byte position")
+        time.sleep(0.55)
+        self.capture("01-editor")
+        self.palette("[test")
+        self.key("Down")
+        self.capture("02-results")
+        self.key("ctrl+Return")
+        self.wait("preview on the selected test", lambda s:
+                  unchanged(s) and s["native"] and "test_discount" in s["selection"]
+                  and any("price(20" in line for line in s["preview"]))
+        self.capture("03-peek")
+        self.key("ctrl+g")
+        self.key("ctrl+p")
+        self.wait("refresh and previous item", lambda s: unchanged(s) and "test_control" in s["selection"])
+        self.key("ctrl+n")
+        self.wait("next item", lambda s: unchanged(s) and "test_discount" in s["selection"])
+        assert not self.observe()["task"].get("id")
+        self.key("Escape")
+        self.wait("cancel without moving", lambda s: unchanged(s) and not s["preview"])
+        self.palette("[test discount")
+        self.key("ctrl+Return")
+        self.wait("reopen preview", lambda s: unchanged(s) and "test_discount" in s["selection"])
+        if self.setup:
+            state = self.observe()
+            assert "setup" in state["selection"] and "选择测试运行器" in state["actions"], state
+            self.key("ctrl+t")
+            self.wait("preset selection in Vim", lambda s: unchanged(s) and s["setup"] and s["native"])
+            self.capture("03-setup")
+            # The explicit pytest preset is the fourth choice. Choosing it
+            # cannot run a test or edit a user configuration.
+            self.type("4")
+            self.key("Return")
+            self.wait("configured runner without execution", lambda s:
+                      unchanged(s) and "test_discount" in s["selection"] and "setup" not in s["selection"]
+                      and "运行" in s["actions"] and not s["task"].get("id"))
+        self.key("ctrl+r")
+        self.wait("exact test failed in place", lambda s:
+                  unchanged(s) and s["task"].get("phase") == "failed"
+                  and "failed" in s["selection"] and "失败位置" in s["actions"]
+                  and any("▶" in line and "price(20" in line for line in s["preview"]), 25)
+        self.capture("04-failure")
+        self.key("ctrl+e")
+        self.wait("jump to the assertion", lambda s:
+                  s.get("line") == 13 and not s["preview"] and s["qf"] == initial["qf"])
+        self.capture("05-assertion")
+        self.type("$r5")
+        self.wait("edit in Vim", lambda s: s.get("line") == 13 and s["modified"])
+        self.key("ctrl+s")
+        self.wait("save through host", lambda s:
+                  s.get("line") == 13 and not s["modified"] and self.file.read_text() == SOURCE.replace("16", "15"))
+        self.palette(">tests last")
+        self.key("Return")
+        self.wait("same test passed", lambda s:
+                  s.get("task", {}).get("id") == 2 and s["task"]["phase"] == "done", 25)
+        self.palette("[done")
+        self.capture("06-passed")
+        self.key("Return")
+        final = self.wait("jump to passed declaration", lambda s:
+                          s.get("line") == 12 and s["column"] == 5 and s["qf"] == initial["qf"])
+        assert not final["modified"] and final["windows"] == 1
+        self.capture("07-return")
+        self.type(" vf")
+        self.wait("Vim file shortcut", lambda s: s.get("native") and s["line"] == 12)
+        self.type("test control")
+        self.wait("filter in Vim", lambda s: s.get("native") and "test_control" in s["selection"])
+        if shutil.which("xclip", path=self.env["PATH"]):
+            # Ctrl-V in the picker must still open a split with a nonempty
+            # clipboard. This selection lives solely on the private display.
+            subprocess.run(["xclip", "-selection", "clipboard"], env=self.env, input=b"wrong-paste",
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
+        self.key("ctrl+v")
+        self.wait("open selected declaration in a split", lambda s:
+                  s.get("windows") == 2 and s["win"] != initial["win"] and s["line"] == 8
+                  and s["column"] == 5 and not s["preview"] and s["task"]["id"] == 2)
+        self.capture("08-split")
+        self.type(":close")
+        self.key("Return")
+        final = self.wait("restore original split", lambda s:
+                          s.get("windows") == 1 and s["win"] == initial["win"] and s["line"] == 12
+                          and s["column"] == 5 and not s["modified"] and s["qf"] == initial["qf"])
+        self.type(":qa!")
+        self.key("Return")
+        exit_marker = Path(str(self.state) + ".exit")
+        deadline = time.monotonic() + 5
+        while not exit_marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert exit_marker.exists(), "Vim did not acknowledge quit"
+        self.checks.append("Vim quit")
+        (self.out / "result.json").write_text(json.dumps({
+            "host": self.host, "embedded": self.embedded, "shell_launcher": self.shell_launcher,
+            "checks": self.checks,
+            "final": final}, indent=2, ensure_ascii=False))
+
+    def run(self, binary):
+        if self.launcher:
+            args = ["--workspace", str(self.project)] if self.embedded else [str(self.file) + ":4:5"]
+            command = ["dbus-run-session", "--", str(ROOT / "utils/jvide"), "--host", self.host, *args]
+        else:
+            args = [str(self.project)] if self.embedded else ["--ide", str(self.file)]
+            command = ["dbus-run-session", "--", str(binary), *args]
+        with child(command, self.env, self.project, self.out / "host.log") as self.app:
+            try:
+                self.exercise()
+                if self.host == "ember" and self.app.poll() is None:
+                    self.close_ember(binary)
+            except Exception:
+                with contextlib.suppress(Exception):
+                    self.capture("failure")
+                raise
+
+    def close_ember(self, binary):
+        # VimLeavePre fires before Vim has released its PTY. Let the
+        # frontend reap it before requesting shutdown of its UI loop.
+        time.sleep(1.5)
+        if self.app.poll() is not None:
+            return
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError, subprocess.CalledProcessError):
+            pid = int(self.xdo("getwindowpid", self.window))
+            with os.fdopen(os.pidfd_open(pid), "rb", buffering=0) as handle:
+                if Path("/proc", str(pid), "exe").samefile(binary):
+                    signal.pidfd_send_signal(handle.fileno(), signal.SIGTERM)
+                    assert self.app.wait(timeout=20) == 0, "Ember exited unsuccessfully"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host", choices=HOSTS)
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--binary", type=Path)
+    target.add_argument("--launcher", action="store_true", help="use the optimized local JVide host")
+    parser.add_argument("--setup", action="store_true", help="start without test configuration")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--embedded", action="store_true", help="type vim in a managed shell")
+    parser.add_argument("--shell-launcher", action="store_true", help="type jvide in a managed shell")
+    args = parser.parse_args()
+    if args.shell_launcher:
+        args.embedded = True
+    if not __debug__:
+        parser.error("Assertions must be enabled")
+    out = args.output.resolve()
+    cache = Path(os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache")
+    name = "tauri-terminal-lab" if args.host == "aether" else args.host
+    binary = args.binary or cache / "jvide/terminal-dev" / args.host / "debug" / name
+    if args.launcher:
+        binary = ROOT / "target/terminals" / args.host / "current" / args.host
+    binary = binary.resolve(strict=True)
+    out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    for folder in ("home", "config", "state", "data", "cache", "runtime", "project"):
+        (out / folder).mkdir(mode=0o700)
+    vim = os.getenv("VIM9_TEST_VIM") or shutil.which("vim", path="/usr/local/bin:/usr/bin:/bin")
+    if not vim:
+        parser.error("Set VIM9_TEST_VIM to an absolute Vim 9.1+ binary")
+    env = {
+        "HOME": str(out / "home"), "SHELL": "/bin/bash", "PATH": f"{Path(vim).parent}:/usr/local/bin:/usr/bin:/bin",
+        "LANG": "C.UTF-8", "XDG_CONFIG_HOME": str(out / "config"), "XDG_DATA_HOME": str(out / "data"),
+        "XDG_RUNTIME_DIR": str(out / "runtime"), "XDG_CACHE_HOME": str(out / "cache"),
+        "XDG_STATE_HOME": str(out / "state"), "JTERM_VIM9_BIN": vim,
+        "VIMRC_SKIP_UPDATE_CHECK": "1", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "GDK_BACKEND": "x11", "GSK_RENDERER": "cairo", "GTK_A11Y": "none",
+        "WGPU_BACKEND": "gl", "LIBGL_ALWAYS_SOFTWARE": "1", "WINIT_UNIX_BACKEND": "x11",
+        "WEBKIT_DISABLE_DMABUF_RENDERER": "1",
+    }
+    if not args.launcher:
+        env.update(VIMINIT="execute 'source ' . fnameescape($JTERM_VIM9_VIMRC)", JTERM_VIM9_VIMRC=str(ROOT / ".vimrc"))
+    if args.shell_launcher:
+        env["PATH"] = f"{ROOT}/utils:" + env["PATH"]
+    subprocess.run([sys.executable, "-m", "pytest", "--version"], env=env, cwd=out, check=True)
+    with (contextlib.ExitStack() as cleanup, tempfile.TemporaryFile() as display,
+          child(["Xvfb", "-displayfd", str(display.fileno()), "-nolisten", "tcp", "-screen", "0",
+                 "1600x1000x24"], env, out, out / "display.log", pass_fds=(display.fileno(),)) as server):
+        cleanup.callback(close_private_host, out, binary)
+        for _ in range(100):
+            number = os.pread(display.fileno(), 24, 0).strip()
+            if number.isdigit():
+                break
+            if server.poll() is not None:
+                raise RuntimeError("Xvfb failed to start")
+            time.sleep(0.05)
+        else:
+            raise RuntimeError("No private X display")
+        env["DISPLAY"] = ":" + number.decode()
+        Window(args, out, env).run(binary)
+
+
+if __name__ == "__main__":
+    main()

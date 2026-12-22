@@ -139,8 +139,10 @@ command! SimpleMarkdown call Called('markdown')
 command! SimpleWhichKey call Called('keys')
 
 var capabilities = g:VimrcWorkbenchCapabilities()
-assert_equal(54, len(capabilities), 'named source in a Git repository')
+assert_equal(56, len(capabilities), 'named source in a Git repository')
 assert_true(index(capabilities, 'simple_inspector') >= 0)
+assert_true(index(capabilities, 'simple_file_items') >= 0)
+assert_true(index(capabilities, 'simple_test_setup') >= 0)
 assert_true(index(capabilities, 'simple_todos') >= 0)
 assert_true(index(capabilities, 'simple_restore_index') >= 0)
 assert_true(index(capabilities, 'simple_restore_head') >= 0)
@@ -427,10 +429,15 @@ assert_equal(source_text, getline(1, '$'))
 assert_false(get(maparg('%', 'n', 0, 1), 'buffer', false))
 
 g:jterm_vim9_quick_results = 1
+g:jterm_vim9_file_results = true
+g:jterm_vim9_popup_keys = true
 assert_equal('', Run('VimrcWorkbench'))
 assert_match('Native results: Ctrl+Shift+P  %name', getline(3))
+assert_match('Ctrl+Enter preview', getline(3))
+assert_match('Space vf  ·  native picker', join(getline(1, '$'), "\n"))
 assert_match(b:vimrc_workbench_rows[0], getline(b:vimrc_workbench_first))
 close
+unlet g:jterm_vim9_file_results g:jterm_vim9_popup_keys
 g:vimrc_workbench_disabled_actions = ['simple_grep', 'definition', 'simple_buffers']
 assert_equal('', Run('VimrcWorkbench'))
 assert_notmatch('% Buffers', getline(2))

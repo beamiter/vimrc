@@ -5,6 +5,7 @@ vim9script
 # Queries are data throughout, including pasted bars, quotes and backslashes.
 const ROUTES = [
   ['', '文件   文件名或路径:行:列', 'simple_files', 'simplefinder#Files'],
+  ['[', '当前文件诊断、测试、改动与符号', 'simple_file_items', 'JVideFile'],
   [':', '跳到行列   :42:8 或 :+5', '', 'line'],
   ['>', '动作面板', '', 'actions'],
   ['@', '当前文件符号', 'simple_treesitter_pick', 'simpletreesitter#PickSymbol'],
@@ -57,6 +58,7 @@ def Choices(native: bool = false): list<list<string>>
 enddef
 
 def Close()
+  g:VimrcCloseFileItems()
   if has('popupwin')
     for win in popup_list()
       if getwinvar(win, 'vimrc_go', false)
@@ -146,6 +148,10 @@ def Dispatch(prefix: string, query: string, native: bool = false): bool
     if empty(query) && !empty(route[2])
       # The regular action already wakes the picker and refreshes the host.
       return g:VimrcWorkbenchAction(route[2])
+    elseif prefix ==# '['
+      if !g:JVideFile(query)
+        return false
+      endif
     elseif route[3] ==# 'actions'
       g:VimrcOpenActions(query)
     elseif route[3] ==# 'problems'
@@ -206,6 +212,10 @@ enddef
 
 def g:VimrcWorkbenchQueryV2(input: string): bool
   return WorkbenchQuery(input, QUERY_PREFIXES_V2)
+enddef
+
+def g:VimrcWorkbenchQueryV3(input: string): bool
+  return WorkbenchQuery(input, QUERY_PREFIXES_V2 .. '[')
 enddef
 
 def Select(menu: dict<any>, win: number, key: string): bool

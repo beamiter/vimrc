@@ -96,7 +96,7 @@ g:vimrc_context = {
 
 # Close transient UI before replacing its script-local callbacks.
 for cleanup in [
-  'VimrcCloseProblems', 'VimrcClosePeek', 'VimrcCancelRename',
+  'VimrcCloseFileItems', 'VimrcCloseProblems', 'VimrcClosePeek', 'VimrcCancelRename',
   'VimrcCancelDocument', 'VimrcCloseMerge', 'VimrcCancelReplace',
   'VimrcCloseChanges', 'VimrcCloseTimeline', 'VimrcCloseGitReview',
 ]
@@ -171,6 +171,7 @@ Load('git/timeline_undo.vim')
 Load('git/timeline.vim')
 
 Load('workbench/palette.vim')
+Load('workbench/file_items.vim')
 Load('workbench/quick_open.vim')
 Load('workbench/inspector.vim', 'VimrcConfigureInspector')
 Load('workbench/mappings.vim')

@@ -30,6 +30,33 @@ vim
 - =rg= 支持项目搜索与替换，=ruff= 和 =shellcheck= 支持快速修复，Nerd Font
   提供界面图标。各语言服务器按需安装。用 =:JVideHealth!= 查看本机状态。
 
+** 单独启动 JVide
+
+如需保留原有 Vim 配置，安装 Python 3.10+ 后可只链接启动器。
+把 =~/.local/bin= 放入 PATH，或直接运行检出目录的 =./utils/jvide=。
+
+#+begin_src sh
+./utils/install.sh --profile launcher
+jvide --doctor
+jvide --host forge --workspace .
+jvide --host ember src/app.py:42:8
+jvide --here README.org
+#+end_src
+
+=--workspace= 打开目录对应的终端工作区。用 =--host= 指定 forge、anvil、
+ember、frost 或 aether，直接传文件会打开独立编辑窗口。行号、UTF-8 字节列
+从 1 开始，已有同名文件优先。=--literal --= 后的参数始终作为路径。
+不指定宿主时，在托管的交互式 shell 和无图形显示环境中沿用当前 Vim 入口，
+其他情况下优先识别终端，默认 Forge。也可用 =JVIDE_HOST= 指定宿主。
+=--here= 明确调用 PATH 中的 vim，沿用所在终端的交互式 Vim 路由设置。
+
+启动器先找本地构建的宿主，再查找 PATH。=--doctor= 列出实际路径。
+旧宿主只提供其已支持的功能。完整预览请使用
+[[file:test/snapshots/vim9-hosts-v19.json][五个已发布的宿主提交及对应共享核心]] 或后续兼容版本。
+Aether 若要在新建的 shell 内接管 =vim=，请在设置里开启
+=Open interactive vim in Vim9 Workbench=。直接使用 =jvide --host aether 文件名=
+无需更改此设置。
+
 ** 从 vimrc 迁移
 
 原仓库保留提交历史。已有检出可就地更新，目录名称可以自选。
@@ -456,6 +483,76 @@ let g:vimrc_action_favorites = ['simple_files', 'simple_git_project_hunks', 'sim
 
 ** 五终端快速导航
 
+*** 在五端搜索当前文件
+
+Forge 和 Anvil 的嵌入编辑器默认从工作区栏下方直接显示代码。字体与行距设置在
+=Ctrl+Shift+P= 打开的面板右上角。单独启动的 =--ide= 窗口仍保留窗口控件。
+五端连接 JVide 后，单文件时自动收起 SimpleLine 标签行，打开第二个文件时恢复。
+若希望一直显示，在 =~/.vimrc.before= 加入 ~let g:vimrc_native_compact_tabs = 0~。
+原生编辑器的状态栏和文件树默认使用通用字符。已有 Nerd Font 时可设置
+~let g:simpleline_nerdfont = 1~ 和 ~let g:simpletree_use_nerdfont = 1~。
+
+在本地源码的普通模式下按 =Ctrl+Shift+P=，输入下列查询。原生列表需要支持
+文件导航的共享核心。普通 Vim 可用 =Space vf=、=:JVideFile= 或 =:VimrcGo [=。
+文件名以 =[= 开头时，请在前面加 =./=。
+
+| 输入 | 用途 |
+|-
+| =[= | 一起浏览本文件的诊断、测试、Git 改动和符号 |
+| =[test login= / =[failed= | 查看名称含 login 的测试或最近失败的项目 |
+| =[done= / =[running= | 查看当前版本通过的测试或正在运行的测试 |
+| =[git= / =[error= | 查看 Git 修改块或错误 |
+| =[symbol= / =@render= | 浏览符号或查找名含 render 的当前文件符号 |
+| =>inspector= | 打开或关闭当前文件侧栏 |
+
+原生面板最多显示 8 项匹配。回车跳转，=Ctrl-O= 返回。=Ctrl+Enter= 在当前文件
+或符号结果上打开所选项的浮窗，保留源窗口、光标和 quickfix。最后一行打开 Vim
+选择器。若文件、光标或目标已变，请重新搜索。各来源轮流提供数据，合计最多
+128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
+将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
+
+*** 在同一个浮窗中预览与修复
+
+例如搜索 =[test discount=，按 =Ctrl+Enter= 预览。没有运行器时，先按 =Ctrl-T=
+为可信项目选择预设并回车确认。此操作只在本次会话有效，按 =Ctrl-R= 才运行测试。
+失败时可在浮窗中看到本文件的失败行，按 =Ctrl-E= 跳转，修复并保存后从
+=>tests last= 重跑。=:JVideFile failed= 可回看仍适用于当前文本的失败项。
+
+| 浮窗按键 | 操作 |
+|-
+| 输入文字、上下键或 =Ctrl-N= / =Ctrl-P= | 筛选和移动选择，源码光标保持原位 |
+| =Ctrl-U= / =Ctrl-G= / =Esc= | 清空筛选、刷新或关闭 |
+| =Enter= / =Ctrl-V= | 在原窗口或垂直分屏跳到声明或目标 |
+| =Ctrl-T= / =Ctrl-R= | 选择本次会话的测试运行器，或只运行选中测试 |
+| =Ctrl-E= / =Ctrl-L= | 跳到该次运行的首个失败位置或查看该次日志 |
+| =Ctrl-X= / =Ctrl-A= | 预览选中诊断的安全修复或请求对应的代码操作 |
+| =Ctrl-D= | 查看选中的 Git 改动块 |
+
+未配置运行器时，按常见文件名识别 Python、Go、Rust、JavaScript 和 TypeScript
+测试，不执行项目代码。可用 ~let g:vimrc_discover_tests = 0~ 关闭这项识别。
+改动后的旧测试结果标记为 =stale=。历史日志只保留最近 8 次任务，若未报告
+可跳转的位置，=Ctrl-E= 会打开对应日志。原生浮窗需要支持键盘选择器的桥，
+也可用 ~let g:vimrc_native_picker = 0~ 选择 Vim 兼容渲染。两种方式都由 Vim 处理按键。
+
+*** 构建配套的五端宿主
+
+按 [[file:test/snapshots/vim9-hosts-v19.json][v19 五端清单]] 构建时，宿主的 Cargo 清单会直接解析到对应的公开共享核心。
+开发时，也可把 JVide、jterm_core 和各终端仓库放在同一父目录下，在对应终端的
+构建环境里执行以下命令。把 forge 换成 anvil、ember、frost 或 aether 即可切换宿主。
+
+#+begin_src sh
+./utils/terminal-dev.py forge bundle
+./utils/jvide --host forge --workspace "$PWD"
+#+end_src
+
+使用各终端自身的构建环境，依赖需已缓存。=bundle= 调用共享核心的
+=scripts/family-cargo.py=，使用临时清单和相邻的共享核心，保留正式发布的
+依赖与锁文件。构建和校验成功后切换 =target/terminals/<宿主>/current=。
+调试时也可依次运行 =./utils/terminal-dev.py forge build --offline= 和
+=./utils/terminal-dev.py forge launch "$PWD"=。两种方式都通过
+=JTERM_VIM9_VIMRC= 让宿主给 Vim 子进程加载当前检出，不改动原有终端或
+=~/.vimrc=。在启用交互式 Vim 路由的工作区里，输入 =vim 文件名= 可直接编辑。
+
 *** 在一个侧栏里看诊断、跑测试和浏览改动
 
 在 Anvil、Ember、Forge、Frost 或 Aether 中打开本地源码，按 =Space vi=
@@ -765,9 +862,9 @@ SimpleCC 工作区符号面板可用 =Ctrl-R= 刷新，=Ctrl-Q= 导出到 quickf
 按 =c= 审阅改动，按 =q= 关闭。在下方的动作行按回车，会返回源窗口并在动作面板中
 预选该项，再次按回车才执行。源窗口已切换文件、正文或光标有变化时请重新打开报告。
 仅有 =TERM_PROGRAM= 或 =-kitty= 后缀不代表认证完成。
-v17 的 =jterm_core= 支持 121 个 Simple 动作和 4 种语义操作。
+配套的 =jterm_core= 支持 124 个 Simple 动作和 4 种语义操作。
 认证桥只检查前 128 项。JVide 将这些操作中可用的部分排在前面，保留本地完整清单。
-交互弹窗由 Vim 接收输入，关闭后可恢复原生渲染。
+交互弹窗由 Vim 接收输入。已登记的文件选择器和运行器菜单可直接绘制在原生编辑区。
 
 在窄于 88 列的五端分屏中，SimpleLine 默认保留模式、远端身份、录制、多选、
 诊断、文件名与光标位置。可在 =~/.vimrc.before= 通过 =g:simpleline_sections_compact=
@@ -2041,12 +2138,25 @@ python3 -B test/pinned_preflight.py
 
 另一项可选的五端回归使用 =jterm_core/runtime/vim9= 的真实认证桥和伪终端。
 在 JVide 根目录执行 =python3 -B test/terminal_bridge.py=。默认查找相邻的
-=jterm_core=，也可以用 =JTERM_CORE_ROOT= 指定共享核心目录。基线见 [[file:test/snapshots/vim9-hosts-v17.json][v17 清单]]。测试覆盖五种终端标识、渲染协议 1 和 9、
+=jterm_core=，也可以用 =JTERM_CORE_ROOT= 指定共享核心目录。当前测试可使用
+[[file:test/snapshots/vim9-hosts-v19.json][v19 清单]] 复现。测试覆盖五种终端标识、渲染协议 1 和 9、
 协议 9 的 =-kitty= 别名、缓冲区与诊断直达、拒绝过期目标、=Ctrl-O= 返回、
 原生中文查询、快捷键和最近文件预填、任务停止与失败重跑、光标过期拒绝、弹窗首键、返回源码、
 收藏并再次执行动作、定位未保存的代码待办、对比两段选区及放大和还原分屏。
-=TerminalBridge.test_inspector= 另覆盖侧栏自动打开、原生预览、跳转、拒绝旧条目和单项运行。
+=TerminalBridge.test_inspector= 另覆盖侧栏自动打开、原生预览、直接跳到测试、禁用预览后的回退、拒绝旧条目和单项运行。
+=TerminalBridge.test_file_peek= 验证源码浮窗、取消、单项运行和精确失败位置。
 测试未启动各宿主图形界面。
+
+使用已构建的优化版，可在隔离的 Xvfb 显示中操作实际窗口。需要 pytest、Xvfb、
+dbus-run-session、xdotool 和 ImageMagick 的 import。Aether 另需 xprop 和
+pyatspi。装有 xclip 时还会在独立显示内用非空剪贴板验证
+=Ctrl-V= 分屏。输出目录须尚不存在。去掉 =--embedded= 可测独立编辑器。
+换成 =--shell-launcher= 可在托管 shell 中测试 =jvide test_cart.py:4:5= 入口。
+测试只在临时配置中为 Aether 工作区启用 Vim 接管，为 Ember 关闭依赖桌面协调器的共享伙伴。
+
+#+begin_src sh
+python3 -B test/terminal_native.py forge --launcher --embedded --setup --output /tmp/jvide-forge-check
+#+end_src
 
 运行器可单独联测。在已安装 pytest 的 Python 环境中执行
 ~VIMRC_TEST_PYTEST=1 python3 -B test/terminal_bridge.py TerminalBridge.test_pytest_quickfix~
@@ -2056,7 +2166,7 @@ python3 -B test/pinned_preflight.py
 
 构建 JVide 后还可运行 =python3 -B test/terminal_git.py=。
 该测试在临时 Git 仓库中用 =+TODO= 搜索未保存内容，再用 =&结果= 筛选并跳转，
-核对 UTF-8 字节列、缓冲区版本和磁盘内容。
+核对 UTF-8 字节列、缓冲区版本和磁盘内容。还会从第一个改动块预览第二个块的差异。
 
 如需用真实语言服务检验同名函数和方法的跳转，先构建 JVide 并确保
 =pyright-langserver= 在 PATH 中，然后在 JVide 根目录执行以下命令。
@@ -2073,6 +2183,10 @@ VIMRC_TEST_SYMBOLS=1 python3 -B test/terminal_bridge.py TerminalBridge.test_live
 =alternating_qf= 两项在每次打开动作面板前交替清空和填充 quickfix，用于衡量可用动作
 发生变化时的开销。=filter_simple_ms= 和 =filter_fnr_ms= 记录面板内输入 simple 或 fnr
 再按 =Ctrl-U= 清空的耗时中位数。计时截至 Vim 返回，不含图形界面绘制和用户键入间隔。
+同一脚本还在包含 128 个测试声明的文件上测量编辑后首次读取和再次读取列表
+的中位耗时（=file_changed_ms=、=file_cached_ms=），打开浮窗的中位和第 95
+百分位耗时（=file_open_ms=、=file_open_p95_ms=），以及输入 =test 42= 再清空
+的中位耗时（=file_filter_ms=）。
 
 #+begin_src sh
 VIMRC_SKIP_UPDATE_CHECK=1 vim -Nu .vimrc -n -i NONE -es \

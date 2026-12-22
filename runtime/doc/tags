@@ -4,6 +4,7 @@ $SIMPLECC_DEBUG	simplecc.txt	/*$SIMPLECC_DEBUG*
 :JVideBuild	jvide.txt	/*:JVideBuild*
 :JVideBuildStatus	jvide.txt	/*:JVideBuildStatus*
 :JVideBuildStop	jvide.txt	/*:JVideBuildStop*
+:JVideFile	jvide.txt	/*:JVideFile*
 :JVideHealth	jvide.txt	/*:JVideHealth*
 :JVideProfile	jvide.txt	/*:JVideProfile*
 :JVideReload	jvide.txt	/*:JVideReload*
@@ -384,6 +385,7 @@ $SIMPLECC_DEBUG	simplecc.txt	/*$SIMPLECC_DEBUG*
 :TsHlStatus	simpletreesitter.txt	/*:TsHlStatus*
 :TsHlSymbols	simpletreesitter.txt	/*:TsHlSymbols*
 :TsHlToggle	simpletreesitter.txt	/*:TsHlToggle*
+:VimrcTestSetup	jvide.txt	/*:VimrcTestSetup*
 <Plug>(SimpleCopyClear)	simpleclipboard.txt	/*<Plug>(SimpleCopyClear)*
 <Plug>(SimpleCopyFormat)	simpleclipboard.txt	/*<Plug>(SimpleCopyFormat)*
 <Plug>(SimpleCopyLocation)	simpleclipboard.txt	/*<Plug>(SimpleCopyLocation)*

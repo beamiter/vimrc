@@ -266,6 +266,9 @@ g:simplewhichkey_enable = 0
 assert_false(g:VimrcWorkbenchQueryV2('?paste'))
 g:simplewhichkey_enable = 1
 assert_equal([], g:called)
+VimrcGo ./[literal
+assert_equal(['Files', './[literal'], g:called)
+assert_false(g:VimrcWorkbenchQueryV2('[test'))
 VimrcGo ./?literal
 assert_equal(['Files', './?literal'], g:called)
 VimrcGo &关键字 | let g:injected=1

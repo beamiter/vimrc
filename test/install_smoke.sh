@@ -54,6 +54,18 @@ same_file_plan="$(HOME="$repo_root" "$installer" --dry-run)"
 [[ "$same_file_plan" == *"SKIP"*"already points to"* ]]
 [[ "$same_file_plan" != *"backup $repo_root/.vimrc"* ]]
 
+# A standalone launcher has no ownership of an existing Vim configuration.
+launcher_home="$tmp/launcher home"
+mkdir -p "$launcher_home"
+printf 'keep personal Vim\n' > "$launcher_home/.vimrc"
+HOME="$launcher_home" "$installer" --profile launcher --dry-run >/dev/null
+[[ ! -e "$launcher_home/.local" ]]
+HOME="$launcher_home" "$installer" --profile launcher >/dev/null
+[[ -x "$launcher_home/.local/bin/jvide" && "$launcher_home/.local/bin/jvide" -ef "$repo_root/utils/jvide" ]]
+[[ -f "$launcher_home/.vimrc" && ! -L "$launcher_home/.vimrc" ]]
+[[ "$(cat "$launcher_home/.vimrc")" == "keep personal Vim" ]]
+[[ ! -e "$launcher_home/.config/simplecc/simplecc.json" ]]
+
 # A failure immediately after moving an old target must still restore it.
 early_home="$tmp/early-home"
 mkdir -p "$early_home"

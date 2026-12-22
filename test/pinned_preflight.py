@@ -22,11 +22,17 @@ class PublishedSnapshot(unittest.TestCase):
         directory = ROOT / "test/snapshots"
         snapshots = sorted(directory.glob("vim9-hosts-v*.json"))
         self.assertIn(directory / "vim9-hosts-v17.json", snapshots)
+        self.assertIn(directory / "vim9-hosts-v19.json", snapshots)
         for path in snapshots:
             with self.subTest(snapshot=path.name):
-                self.assertTrue(path.with_name(path.name.replace("-hosts-", "-local-")).is_file())
                 snapshot = json.loads(path.read_text(encoding="utf-8"))
                 self.assertEqual(snapshot["version"], 1)
+                if int(path.stem.rsplit("-v", 1)[1]) <= 17:
+                    self.assertTrue(path.with_name(path.name.replace("-hosts-", "-local-")).is_file())
+                else:
+                    # The matching plugin code now travels with this checkout.
+                    self.assertEqual(snapshot["runtime"], "bundled")
+                    self.assertTrue(PREFLIGHT.declared_plugins())
                 self.assertEqual(set(snapshot["hosts"]), {"anvil", "forge", "ember", "frost", "aether"})
                 for name, source in [("jterm_core", snapshot["core"]), *snapshot["hosts"].items()]:
                     with self.subTest(repository=name):

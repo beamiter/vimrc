@@ -2,6 +2,7 @@ vim9script
 
 import './task_results.vim' as Results
 import './test_runs.vim' as Tests
+import '../workbench/picker_view.vim' as View
 
 # Only the user's explicit per-root argv lists are executable. Listing actions
 # uses the workbench's cached root, but execution always resolves it again.
@@ -766,11 +767,11 @@ def g:VimrcTestState(): dict<bool>
   return Tests.State(root, current.phase ==# 'running', LastTest(root))
 enddef
 
-def g:VimrcTestIndex(): dict<any>
-  if !Tests.Active() || !g:VimrcLocalProjectSource()
+def g:VimrcTestIndex(preview: bool = false): dict<any>
+  if (!preview && !Tests.Active()) || !g:VimrcLocalProjectSource()
     return {}
   endif
-  return Tests.Index(g:VimrcCachedRoot(), current.phase ==# 'running' ? [current] + history : history)
+  return Tests.Index(g:VimrcCachedRoot(), current.phase ==# 'running' ? [current] + history : history, preview)
 enddef
 
 def g:VimrcRunIndexedTest(runner: string, lnum: number, label: string, revision: number = 0): bool
@@ -827,7 +828,68 @@ def TestJump(rows: list<dict<any>>, backwards: bool): bool
   return true
 enddef
 
+def IndexedRecord(root: string, id: number, runner: string, label: string): dict<any>
+  var record = RecordFor(id, root)
+  if empty(root) || !g:VimrcLocalProjectSource() || empty(record)
+      || !has_key(record, 'test') || record.test.scope !=# 'nearest'
+      || record.test.runner !=# runner || record.test.label !=# label
+      || root .. (root ==# '/' ? '' : '/') .. record.test.relative !=# expand('%:p')
+      || !Tests.CanRepeat(record)
+    return {}
+  endif
+  return record
+enddef
+
+# Preview only an exact location in this revision of this buffer. No opening
+# files, checking paths emitted by the runner or exporting a list on redraw.
+def g:VimrcIndexedFailure(id: number, runner: string, label: string): dict<any>
+  var record = IndexedRecord(g:VimrcCachedRoot(), id, runner, label)
+  if empty(record) || record.phase !=# 'failed' || get(record.test, 'source_buf', 0) != bufnr()
+      || get(record.test, 'source_tick', -1) != b:changedtick
+    return {}
+  endif
+  for raw in record.lines
+    var issue = Results.Parse(Tests.Location(raw, record.test))
+    if !empty(issue)
+      if index([record.test.relative, './' .. record.test.relative, expand('%:p')], issue.path) < 0
+          || issue.lnum > line('$')
+        return {}
+      endif
+      return {lnum: issue.lnum, column: Results.ByteColumn(issue, getline(issue.lnum)),
+        text: strtrans(strcharpart(issue.text, 0, 160))}
+    endif
+  endfor
+  return {}
+enddef
+
+# The file picker binds a log to the exact run shown for this declaration.
+# Never replace the user's quickfix list or use another test's newer result.
+def g:VimrcIndexedTestResult(id: number, runner: string, label: string, failure: bool): bool
+  var record = IndexedRecord(SourceRoot(), id, runner, label)
+  if empty(record)
+    g:VimrcWarn('原测试记录已过期或运行器已更改')
+    return false
+  endif
+  if failure
+    var rows = Tests.Failures(record)
+    if !empty(rows)
+      return TestJump(rows[: 0], false)
+    endif
+  endif
+  return NewLog(record, false)
+enddef
+
+def g:VimrcCanSetupTests(): bool
+  var root = g:VimrcCachedRoot()
+  var all: any = get(g:, 'vimrc_tests', {})
+  return current.phase !=# 'running' && !empty(root) && g:VimrcLocalProjectSource()
+    && type(all) == v:t_dict && !has_key(all, root)
+enddef
+
 def g:VimrcTest(action: string): bool
+  if action ==# 'setup'
+    return g:VimrcChooseTests(true)
+  endif
   var root = SourceRoot()
   if empty(root) || !g:VimrcLocalProjectSource()
     g:VimrcWarn('测试需要本地项目文件')
@@ -855,10 +917,127 @@ def g:VimrcTest(action: string): bool
   return TestJump(rows, action ==# 'prev')
 enddef
 
-def TestSetup(choice: string)
-  if Tests.Setup(SourceRoot(), choice)
+# Select a session preset without starting a command. The picker owns input
+# until activation. A callback can then restore the original file selection.
+var setup: dict<any> = {}
+
+def SetupSource(): list<any>
+  return [win_getid(), bufnr(), b:changedtick, expand('%:p'), line('.'), col('.'), getcwd()]
+enddef
+
+def SetupClosed(id: number, _: any)
+  if id == get(setup, 'id', -1)
+    setup = {}
+    View.Changed()
+  endif
+enddef
+
+def DismissSetup()
+  if !empty(setup)
+    popup_close(setup.id)
+  endif
+enddef
+
+def SetupPaint(position: number)
+  setup.index = max([0, min([position, len(setup.rows) - 1])])
+  var rows: list<dict<any>> = [View.Line('只对可信项目启用 · 本会话有效', 'Title')]
+  for part in setup.path
+    add(rows, View.Line(part, 'Identifier'))
+  endfor
+  var cursor = len(rows) + setup.index + 1
+  for [index, runner] in items(setup.rows)
+    var selected = setup.index == index
+    var text = (selected ? '›' : ' ') .. runner.display
+    add(rows, selected ? View.Line(View.Pad(text, setup.width), 'PmenuSel') : View.Line(text))
+  endfor
+  add(rows, View.Line('↑↓ 选择   Enter 确认   Esc 取消', 'Type'))
+  View.Draw(setup.id, rows, cursor)
+enddef
+
+def SetupKey(id: number, key: string): bool
+  if id != get(setup, 'id', -1)
+    return true
+  endif
+  var cancel = index(["\<Esc>", "\<C-C>", '0', 'q'], key) >= 0
+  var index = setup.index
+  if !cancel && index(["\<CR>", "\<kEnter>"], key) < 0
+    if key =~# '^[1-9]$'
+      index = str2nr(key) - 1
+    elseif index(['j', "\<Down>", "\<C-N>", "\<Tab>"], key) >= 0
+      index += 1
+    elseif index(['k', "\<Up>", "\<C-P>", "\<S-Tab>"], key) >= 0
+      index -= 1
+    else
+      return true
+    endif
+    SetupPaint(index)
+    return true
+  endif
+  var choice = get(setup.rows, index, {})
+  var previous = setup
+  DismissSetup()
+  if previous.source !=# SetupSource() || previous.root !=# SourceRoot() || !g:VimrcCanSetupTests()
+      || (previous.gated && empty(g:VimrcWorkbenchCapabilities(['simple_test_setup'])))
+    g:VimrcWarn('来源、配置或任务已变化，取消选择运行器')
+    return true
+  endif
+  if !cancel
+    if index < 0 || empty(choice) || !Tests.Setup(previous.root, choice.name)
+      return true
+    endif
     TaskChanged()
   endif
+  if previous.Resume != null_function && previous.source ==# SetupSource()
+    call(previous.Resume, [cancel])
+  endif
+  return true
+enddef
+
+def g:VimrcChooseTests(gated: bool = false, Resume: func = null_function): bool
+  var root = SourceRoot()
+  if empty(root) || !g:VimrcCanSetupTests()
+      || (gated && empty(g:VimrcWorkbenchCapabilities(['simple_test_setup'])))
+    g:VimrcWarn('请从未配置个人运行器且没有运行中任务的可信本地项目打开')
+    return false
+  endif
+  if !has('popupwin')
+    return TestSetup('')
+  endif
+  DismissSetup()
+  var rows = Tests.Choices()
+  var width = View.Width(max([68, strwidth(strtrans(root))]))
+  # Show every character of the trusted path and the preset commands.
+  var path = ['']
+  for glyph in split(strtrans(root), '\zs')
+    if strwidth(path[-1]) + strwidth(glyph) > width
+      add(path, '')
+    endif
+    path[-1] ..= glyph
+  endfor
+  if width < max(mapnew(rows, (_, row) => strwidth('›' .. row.display)))
+      || &lines - 4 < len(rows) + len(path) + 2
+    g:VimrcWarn('请扩大窗口查看完整路径与运行器，或用 :VimrcTestSetup 指定运行器')
+    return false
+  endif
+  var id = View.Open('vimrc_test_setup', width, SetupKey, SetupClosed)
+  if id <= 0
+    return false
+  endif
+  setup = {id: id, root: root, source: SetupSource(), rows: rows, gated: gated,
+    path: path, width: width, Resume: Resume}
+  SetupPaint(indexof(rows, (_, row) => row.matches))
+  return true
+enddef
+
+def TestSetup(choice: string): bool
+  if empty(choice) && has('popupwin')
+    return g:VimrcChooseTests()
+  endif
+  if !Tests.Setup(SourceRoot(), choice)
+    return false
+  endif
+  TaskChanged()
+  return true
 enddef
 
 command! -nargs=? -complete=customlist,Tests.Complete VimrcTestSetup call TestSetup(<q-args>)
@@ -890,13 +1069,14 @@ command! -nargs=? -complete=customlist,CompleteRun VimrcTaskQuickfix call g:Vimr
 command! -nargs=? -complete=customlist,CompleteRun VimrcTaskLocations call g:VimrcTaskResults(true, <q-args>)
 
 def g:VimrcConfigureTasks()
+  DismissSetup()
   DismissFind()
   Stop()
   g:VimrcRegisterStatuslineSegment({fn: 'g:VimrcTaskStatusline', hl: 'SimpleLineDiagWarn'})
   augroup vimrc_tasks
     autocmd!
     autocmd BufUnload * call Tests.ForgetIndex(str2nr(expand('<abuf>')))
-    autocmd VimResized,BufLeave,WinLeave * call DismissFind()
+    autocmd VimResized,BufLeave,WinLeave * call DismissFind() | call DismissSetup()
     autocmd User SimpleRemoteConnected,SimpleRemoteWorkspaceChanged call DismissFind()
     autocmd VimLeavePre * call Stop()
   augroup END
