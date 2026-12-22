@@ -1,0 +1,739 @@
+*simpleminimap.txt*        Vim9 + Rust terminal code minimap · JVide
+
+==============================================================================
+CONTENTS                                              *simpleminimap-contents*
+
+  1. Introduction .............................. |simpleminimap-introduction|
+  2. Requirements .............................. |simpleminimap-requirements|
+  3. Commands .................................. |simpleminimap-commands|
+  4. Mappings .................................. |simpleminimap-mappings|
+  5. Options ................................... |simpleminimap-options|
+  6. Highlights ................................ |simpleminimap-highlights|
+  7. Design .................................... |simpleminimap-design|
+  8. Troubleshooting ........................... |simpleminimap-troubleshooting|
+  9. Remote workspaces ......................... |simpleminimap-simpleremote|
+
+==============================================================================
+1. INTRODUCTION                                   *simpleminimap-introduction*
+
+SimpleMinimap opens a fixed-width window at the far right (or configured left)
+of the current tab and renders a compact overview of the active normal buffer.
+Vim9 script owns window state, events, highlighting and navigation.  A
+long-running Rust job renders bounded line samples into Braille, block or ASCII
+density glyphs.
+
+The plugin supports Vim 9 only.  It does not support Neovim.
+
+==============================================================================
+2. REQUIREMENTS                                   *simpleminimap-requirements*
+
+- Vim 9.1 or newer.
+- Vim compiled with +job and +channel.
+- Rust 1.88 or newer and Cargo when building from source.
+- UTF-8 is recommended for the default Braille renderer.
+
+Run: >
+  :echo has('job')
+  :echo has('channel')
+<
+Both values must be 1. Run :JVideBuild to build |jvide-daemon|.
+
+==============================================================================
+3. COMMANDS                                           *simpleminimap-commands*
+
+:SimpleMinimap                                      *:SimpleMinimap*
+        Toggle the minimap for the current tab.
+
+:SimpleMinimapOpen                                  *:SimpleMinimapOpen*
+        Open the minimap.  Does nothing when this tab already owns one.
+
+:SimpleMinimapClose                                 *:SimpleMinimapClose*
+        Close the minimap in the current tab.
+
+:SimpleMinimapRefresh                               *:SimpleMinimapRefresh*
+        Render immediately, bypassing the normal edit debounce and the
+        render signature cache.
+
+:SimpleMinimapRefresh!
+        Force every live tab session to render, without changing the current
+        tab or window. Closed and invalid sessions are pruned, not reopened.
+
+:SimpleMinimapFocus                                   *:SimpleMinimapFocus*
+        Focus the minimap window.  Open it first when necessary.
+
+:SimpleMinimapPin                                       *:SimpleMinimapPin*
+        Lock this tab's minimap to its current source split.  Entering other
+        splits no longer changes the rendered source.
+
+:SimpleMinimapUnpin                                   *:SimpleMinimapUnpin*
+        Resume following the active eligible split.
+
+:SimpleMinimapTogglePin                         *:SimpleMinimapTogglePin*
+        Toggle the source lock.  A lost or ineligible pinned split is safely
+        unlocked and replaced by another eligible window.
+
+:SimpleMinimapResize [width]                         *:SimpleMinimapResize*
+        Set every open minimap to 6..80 columns. The option is global, so
+        background tab sessions change together and newly opened sessions use
+        the same width. With no argument, report the configured width.
+
+                                                     *:SimpleMinimapOverlay*
+:SimpleMinimapOverlay {name}
+        Toggle an overlay in all open minimaps and for future sessions.
+        Complete names with Tab, including registered providers. For example,
+        :SimpleMinimapOverlay quickfix shows or hides quickfix markers.
+        Provider-specific settings such as g:simpleminimap_show_signs apply.
+
+                                                   *:SimpleMinimapNextMarker*
+                                                   *:SimpleMinimapPrevMarker*
+:[count]SimpleMinimapNextMarker [overlay]
+:[count]SimpleMinimapPrevMarker [overlay]
+        Visit the next or previous marked band. From the tracked source,
+        jump to the line of the highest priority marker in each band. A
+        multiline marker contributes the first line it covers in each band.
+        From a focused split minimap, move only the minimap cursor.
+
+        Use Tab to complete enabled marker providers. For example, use
+        :2SimpleMinimapNextMarker quickfix to skip to the second following
+        quickfix band. An explicit provider is considered on its own, even
+        under another provider's highlight. Search uses |n| and |N|.
+        Honors 'wrapscan'. Leaves result lists and their indices alone.
+        Requires an open, current map. If a render is pending after edits,
+        wait for it or run |:SimpleMinimapRefresh| before retrying.
+        simpleminimap#CanMoveMarker() reports whether the current window
+        has a map with visible markers from a current source snapshot.
+        It does not start the renderer or call overlay providers.
+
+:SimpleMinimapStyle [style]                           *:SimpleMinimapStyle*
+        Set "braille", "blocks" or "ascii" and redraw all sessions.  With
+        no argument, cycle to the next style.
+
+:SimpleMinimapRestart                               *:SimpleMinimapRestart*
+        Restart the renderer while preserving all minimap sessions.
+
+:SimpleMinimapHealth                                *:SimpleMinimapHealth*
+        Show categorized Vim, daemon, protocol, session and configuration
+        checks: the daemon path and version, the negotiated protocol against
+        the one this plugin expects, the measured backend round-trip latency,
+        the request deadline and how many requests have expired, the restart
+        budget and crash-loop breaker state, search projection support,
+        per-session render statistics and the last backend error.
+
+        It never blocks: the daemon version is probed with a job and reported
+        as "probing…" while it runs.  A three-second deadline stops a wedged
+        probe and turns that line into a finite warning, so the diagnostic
+        neither hangs nor says "probing…" forever.  The probe is cached
+        against the binary's path, modification time and size, so the rebuild
+        this command recommends is picked up on the next
+        |:SimpleMinimapHealth| rather than reported from a cache for the rest
+        of the session;
+        |:SimpleMinimapRestart| discards the cache outright.
+
+        It also reports configuration problems: a 'encoding' that cannot
+        represent the configured render style, and any g:simpleminimap_*
+        variable that is not an option this plugin reads -- a misspelled option
+        name is otherwise ignored in silence for ever.
+        |simpleminimap#UnknownOptions()| returns that list on its own.
+
+                                          *simpleminimap#UnknownOptions()*
+                                          *simpleminimap#KnownOptions()*
+        simpleminimap#UnknownOptions() returns the sorted list of
+        g:simpleminimap_* variables this plugin does not read, without the
+        rest of the report -- useful from a configuration test of your own.
+        simpleminimap#KnownOptions() returns the sorted list of every option
+        name the plugin does read.
+
+:SimpleMinimapDebug                                 *:SimpleMinimapDebug*
+        Echo the complete internal state dictionary.
+
+==============================================================================
+4. MAPPINGS                                           *simpleminimap-mappings*
+
+The plugin exposes one target per command:      *<Plug>(simpleminimap-toggle)*
+
+  <Plug>(simpleminimap-toggle)        :SimpleMinimap
+  <Plug>(simpleminimap-open)          :SimpleMinimapOpen
+  <Plug>(simpleminimap-close)         :SimpleMinimapClose
+  <Plug>(simpleminimap-focus)                    *<Plug>(simpleminimap-focus)*
+  <Plug>(simpleminimap-pin)                        *<Plug>(simpleminimap-pin)*
+  <Plug>(simpleminimap-unpin)         :SimpleMinimapUnpin
+  <Plug>(simpleminimap-toggle-pin)          *<Plug>(simpleminimap-toggle-pin)*
+  <Plug>(simpleminimap-refresh)       :SimpleMinimapRefresh
+  <Plug>(simpleminimap-refresh-all)   :SimpleMinimapRefresh!
+  <Plug>(simpleminimap-next-marker)   :SimpleMinimapNextMarker
+  <Plug>(simpleminimap-prev-marker)   :SimpleMinimapPrevMarker
+  <Plug>(simpleminimap-style)         :SimpleMinimapStyle
+  <Plug>(simpleminimap-restart)       :SimpleMinimapRestart
+  <Plug>(simpleminimap-health)        :SimpleMinimapHealth
+  <Plug>(simpleminimap-log)           :SimpleMinimapLog
+
+The pin target is idempotent: invoking it while already pinned keeps the pin.
+Use the toggle-pin target for a mapping that alternates between both states.
+
+When |g:simpleminimap_set_default_mapping| is enabled and <Leader>mm is free,
+the plugin maps <Leader>mm to that <Plug> target.  Two characters, under a
+common letter, the way simplegit takes <Leader>g... and simplecc <Leader>c...:
+the default used to be a bare <Leader>m, which is a strict prefix of
+simplemarkdown's <Leader>md.  maparg() matches a sequence exactly, so neither
+plugin's guard could see the other's mapping and both installed; Vim then had
+to wait out 'timeoutlen' before it could tell <Leader>m from <Leader>md.
+
+Inside the minimap buffer:
+
+  <CR>        Jump to the midpoint of the represented source range.
+  <Space>     Preview the range while retaining minimap focus.
+  <LeftMouse> Jump to the clicked range.  Dragging from inside the viewport
+              band drags the band itself, so the minimap works as a scrollbar;
+              dragging from outside it previews continuously as before.
+  Mouse wheel Scroll the tracked source window.
+  r           Refresh immediately.
+  s           Cycle the render style.
+  p           Pin or unpin the current source split.
+  + / -       Grow or shrink every tab's minimap by two columns.
+  <Esc>       Return focus to the tracked source window.
+  q           Close the minimap.
+
+Mouse actions require the relevant Vim mouse events, normally via: >
+  set mouse=a
+<
+
+==============================================================================
+5. OPTIONS                                             *simpleminimap-options*
+
+All options must be set before the plugin is loaded.
+
+*g:simpleminimap_width*
+        Number, default 18. Minimap width, clamped to 6..80. Runtime resize
+        commands apply this global value to every open tab session.
+
+*g:simpleminimap_max_columns*
+        Number, default 120.  Maximum logical source columns analyzed per
+        sample, clamped to 20..1000. Vim composing marks share the cell
+        of their base character. Changing 'ambiwidth' or 'emoji' refreshes
+        the samples even when the source text has not changed.
+
+*g:simpleminimap_debounce*
+        Number, default 80.  Delay in milliseconds after edits, clamped to
+        0..2000.  Zero renders synchronously from the Vim event callback, while
+        the actual compression still runs in the Rust job.
+
+*g:simpleminimap_render_style*
+        String, default "braille".  Accepted values are "braille", "blocks"
+        and "ascii".  Unknown values fall back to "braille".
+        When block glyphs occupy two screen cells the renderer uses ASCII
+        for that display. The configured style remains intact.
+
+*g:simpleminimap_fill*
+        String, 'proportional' (default) or 'compact'.  How many minimap rows a
+        file gets.
+
+        'proportional' spends the window it has: one row per source line until
+        the rows run out, then bands lines together as before.  'compact' keeps
+        the historical fixed scale of four source lines per row.
+
+        The difference only shows on a file shorter than four times the minimap
+        height -- which is most files on a tall terminal.  Under 'compact' such
+        a file rendered into the top fraction of the window and left the rest
+        blank: the viewport highlight covered the whole drawn block wherever
+        the cursor was, the scroll position said nothing, and a jump aimed at
+        the blank tail did nothing at all.  A jump below the last drawn row now
+        resolves to that row in both modes.
+
+*g:simpleminimap_sampling*
+        String, default "adaptive".  "adaptive" samples the start, midpoint
+        and end of each vertical band and keeps the most informative line.
+        "uniform" always uses the midpoint.  Both modes remain bounded.
+
+*g:simpleminimap_display*
+        String, 'split' (default) or 'popup'.  Where the minimap is drawn.
+
+        'split' opens a real window at the edge of the tab page: it can be
+        entered, it has the key table below, a statusline title and mouse
+        navigation, and it costs |g:simpleminimap_width| columns of code width
+        for as long as it is open.
+
+        'popup' floats the minimap over the tracked window instead, flush
+        against its |g:simpleminimap_side| edge and exactly as tall, taking no
+        window at all.  Nothing that counts windows sees it, <C-w> navigation
+        is unaffected, and it follows the tracked window as splits open, close
+        and resize.
+
+        A popup cannot be entered -- that is a Vim rule, not a choice here --
+        so |:SimpleMinimapFocus| says so instead of doing nothing, and the
+        in-minimap mappings (|simpleminimap-mappings|) and the mouse
+        navigation that goes with them do not exist in this mode.  Everything that does not need the
+        cursor works the same: rendering, density shading, every overlay in
+        |g:simpleminimap_overlays|, the viewport and cursor bands,
+        |:SimpleMinimapResize|, |:SimpleMinimapStyle| and |:SimpleMinimapRefresh|.
+
+        Requires +popupwin; a Vim without it falls back to 'split' and
+        |:SimpleMinimapHealth| says so.
+
+*g:simpleminimap_side*
+        String, default "right".  Use "left" to create new minimap splits at
+        the far left of a tab.
+
+*g:simpleminimap_daemon_path*
+        String, default empty. Optional standalone minimap executable.
+        Empty uses |jvide-daemon|.
+
+*g:simpleminimap_show_statusline*
+        Boolean number, default 1.  Show a small SimpleMinimap statusline.
+        Narrow splits prioritize position and warnings. A pin can appear
+        as P and timing is shown only when the full status line fits.
+
+                                            *simpleminimap#StatuslineExpr()*
+        The minimap owns the window-local 'statusline', 'wincolor' and
+        'winfixwidth' of its own window and re-applies them on BufWinEnter and
+        WinEnter, so a statusline manager that rewrites &l:statusline for every
+        window cannot blank the minimap title.  A statusline manager that wants
+        to cooperate rather than be corrected can ask for the canonical value
+        instead of hard-coding it: >
+
+          if &filetype ==# 'simpleminimap'
+            &l:statusline = simpleminimap#StatuslineExpr()
+          endif
+<       It returns an empty string when |g:simpleminimap_show_statusline| is 0.
+
+*g:simpleminimap_overlays*
+        List of strings, default ['signs', 'search', 'selections'].  An overlay is drawn only when its name is in
+        this list; the built-in names are:
+
+          signs     signs placed in the tracked buffer, as before.  Also
+                    gated by |g:simpleminimap_show_signs|.
+          search    'hlsearch' matches of the last pattern.  Also gated by
+                    |g:simpleminimap_show_search|.
+          selections  SimpleMulti selection lines, updated on the
+                    SimpleMultiChanged User event. Errors and warnings take
+                    precedence over selections on the same row. This is
+                    empty when SimpleMulti is unavailable.
+          quickfix  |getqflist()| entries for the tracked buffer, with the
+                    entry type mapped to error / warning / info. Multiline
+                    entries cover all rows through end_lnum, inclusive.
+          loclist   |getloclist()| entries of the tracked *window*, mapped the
+                    same way.
+          marks     the marks you set on purpose: 'a-'z in the tracked buffer
+                    and 'A-'Z pointing at its file.  The automatic marks
+                    ('. '^ '" '[ ']) are ignored -- they move on every edit.
+          diff      changed lines while the tracked window is in 'diff' mode.
+                    Lines deleted relative to the other buffer are drawn as
+                    filler and have no line number, so they appear on neither
+                    side's minimap, exactly as in the diff itself.
+
+        SimpleCCDiagnosticsChanged refreshes signs even for an inactive
+        source. Selection and sign bursts share an overlay refresh, without
+        sending a new render request or scanning for search matches.
+        The quickfix and location list overlays refresh on |QuickFixCmdPost|
+        as well as on |CursorHold|, so a fresh :grep is visible immediately
+        rather than after 'updatetime'.
+        After setqflist() or setloclist(), a producer can notify open maps
+        with :doautocmd <nomodeline> User SimpleResultsChanged. Bursts share
+        one redraw. Each map reuses the projection until the list, source
+        buffer or row bands change. It retains at most one marker per band
+        for each list and keeps no result text. Consecutive hits with the
+        same range and type share one projection, even when their columns
+        differ. Unchanged marker bands keep their existing highlights.
+                                          *simpleminimap#RegisterOverlay()*
+                                          *simpleminimap#OverlayNames()*
+                                          *simpleminimap#OverlayEnabled()*
+        A plugin can add its own overlay instead of placing signs it does not
+        otherwise want: >
+
+          def LspDiagnostics(context: dict<any>): list<dict<any>>
+            # context.bufnr  the source buffer
+            # context.winid  the source window
+            # context.rows   the bands on screen, [{start, end}, ...]
+            return [{lnum: 42, end_lnum: 47, category: 'error'}]
+          enddef
+          simpleminimap#RegisterOverlay('lsp', LspDiagnostics)
+<
+        The optional end_lnum extends a marker through that line. Entries
+        starting outside the source are skipped.
+        The categories are error, warning, selection, info, delete, change,
+        add, mark and other; an unknown one degrades to "other".  When several entries -- from
+        one provider or from several -- land on the same minimap row, the most
+        severe category wins it.  A provider that throws is logged to
+        |:SimpleMinimapLog| and skipped, never allowed to break a redraw.
+
+        A registered overlay is inert until its name is added to this list, so
+        tell your users to do that.  simpleminimap#OverlayNames() returns every
+        registered name and simpleminimap#OverlayEnabled({name}) answers
+        whether one is currently active.
+
+*g:simpleminimap_show_signs*
+        Boolean number, default 1.  Project signs placed in the tracked buffer
+        by Git, LSP, lint and other integrations onto minimap rows.  Signs are
+        classified by name into error, warning, info, git add/change/delete
+        and other categories; when several signs share a minimap row the most
+        severe category wins.
+
+*g:simpleminimap_show_search*
+        Boolean number, default 1.  Project the active 'hlsearch' matches of
+        the last search pattern onto minimap rows.  Requires |matchbufline()|
+        (Vim 9.1.0009 or newer); silently disabled otherwise.
+
+        A minimap row is marked when any line in its range matches, so the
+        projection reads each row's range only until its first hit and stops
+        there; buffer size is no longer a reason to skip it.  A pattern that
+        matches nowhere in a buffer of several million lines exhausts the scan
+        budget instead: the rows decided so far are shown and the statusline
+        gains a "~" marker to say the overview is incomplete.
+        With 'ignorecase' and 'smartcase', simple lowercase ASCII searches
+        on large buffers scan in short timer slices. The same marker appears
+        while that projection is pending; only the current search publishes.
+
+*g:simpleminimap_incremental*
+        Boolean number, default 1.  Cache each band's sampled text and let a
+        |listener_add()| callback invalidate only the bands an edit touched.
+
+        A render reads up to twelve source lines per minimap row and normalises
+        each one into display cells, so a 60-row minimap reads 720 lines per
+        render -- and without this, typing one character paid all of it again
+        on every |g:simpleminimap_debounce| tick, on the main thread.  With it,
+        an edit inside one line re-samples that band only; adding or removing
+        lines moves every band and drops the cache wholesale.
+
+        The listener queue is flushed before the cache is read, so a cached
+        band can never be older than the edit that scheduled the render.
+        |:SimpleMinimapRefresh|! reaches past the cache as well.  Set to 0 to
+        re-read the whole buffer on every render.  |:SimpleMinimapHealth|
+        reports how many bands were reused and how many were resampled.
+
+        A buffer is watched only while a live session tracks it: editing
+        another file in the tracked window releases the previous buffer's
+        listener and its cache, so browsing accumulates neither.
+
+*g:simpleminimap_shading*
+        Boolean number, default 1.  Shade every rendered minimap cell by its
+        code density using text properties: sparse cells use
+        |SimpleMinimapShadeLow|, average cells |SimpleMinimapShadeMid| and
+        dense cells |SimpleMinimapShadeHigh|.  Requires +textprop; silently
+        disabled otherwise.
+
+*g:simpleminimap_colors*
+        Boolean number, default 0.  Colour rendered cells by syntax class as
+        well as by density, so a comment block, a string table and code are
+        told apart at a glance instead of all reading as "some ink".
+
+        Every sampled line is classified by the syntax item at its first
+        non-blank column, folded into one of comment, string, keyword, type or
+        none.  The daemon gives each rendered cell the class that put the most
+        ink into it, and the frontend paints that class:
+        |SimpleMinimapSynComment|, |SimpleMinimapSynString|,
+        |SimpleMinimapSynKeyword| or |SimpleMinimapSynType|.  A cell whose ink
+        is plain code keeps its density shade, so brightness still carries
+        where there is no hue to show.
+
+        Requires +syntax and |g:simpleminimap_shading| -- text properties are
+        how the colour is applied -- and |:SimpleMinimapHealth| says which one
+        is missing.  The cost is one syntax lookup per sampled line, at most
+        four per minimap row, and classes are cached alongside the sampled
+        text.  Syntax state propagates forward, so an edit drops the
+        classification of every band below it and keeps the bands above it;
+        editing near the top of a file therefore re-classifies most of the
+        minimap.  That is why this is off by default.
+
+*g:simpleminimap_ignore_filetypes*
+        List of strings, default empty.  Windows whose buffer 'filetype' is in
+        the list are not eligible source windows.
+
+*g:simpleminimap_auto_close*
+        Boolean number, default 0.  Close the minimap when its tab has no
+        eligible source window (see |simpleminimap-design|).  With zero, the
+        minimap remains and shows a message.
+
+*g:simpleminimap_auto_open*
+        Boolean number, default 0.  Open a minimap on VimEnter and TabEnter
+        when an eligible source window exists.
+
+*g:simpleminimap_auto_restart*
+        Boolean number, default 1.  Retry an unexpectedly exited backend up to
+        three times per rolling 60-second window, with 100/350/1000ms backoff.
+        Spending that budget trips the crash-loop breaker: the failure is
+        reported once and nothing is respawned again -- not on a timer and not
+        on the next render -- until |:SimpleMinimapRestart| re-arms it.  The
+        budget is deliberately NOT reset by a successful render, because a
+        daemon that crashes after every render makes progress every time and
+        would otherwise be respawned for ever.
+        This governs every automatic restart, including the one triggered by
+        repeated request timeouts (see |g:simpleminimap_request_timeout_ms|):
+        those spend the same budget, and setting this option to 0 leaves a
+        wedged daemon alone instead of silently replacing it.
+
+*g:simpleminimap_request_timeout_ms*
+        Number, default 5000, clamped to 100..600000.  How long to wait for a
+        render reply before giving up on it.  A daemon that accepts input and
+        stops answering -- wedged, stopped, blocked on a slow filesystem -- is
+        still a live process with a healthy |job_status()|, so without a
+        deadline the minimap keeps showing pre-edit content indefinitely.  On
+        expiry the request is dropped and the minimap says so; two consecutive
+        expiries restart the daemon, out of the same restart budget a crash
+        spends (see |g:simpleminimap_auto_restart|).  A daemon that answers the
+        handshake and then goes silent for ever is therefore given up on after
+        three restarts rather than replaced for the rest of the session, and
+        |:SimpleMinimapHealth| reports the breaker as tripped "(no response)".
+        Set to 0 to disable the deadline, which |:SimpleMinimapHealth| then
+        reports as a warning.
+
+*g:simpleminimap_mouse_scroll_lines*
+        Number, clamped to 1..50.  Source lines scrolled per mouse wheel event
+        over the minimap.  When left unset it follows the vertical component of
+        'mousescroll', so the wheel moves the source at the same rate over the
+        minimap as over the code; it falls back to 3 where 'mousescroll' does
+        not exist or is set to ver:0 ("half a window", which has no fixed line
+        count).
+
+*g:simpleminimap_drag_thumb*
+        Boolean number, default 1.  Pressing on the highlighted viewport band
+        and dragging scrolls the source window, like dragging a scrollbar
+        thumb; the source cursor is left where the scroll leaves it.  Pressing
+        anywhere else still jumps to that band, and a press that never becomes
+        a drag behaves the same either way.  Set to 0 to make every drag
+        preview the band under the pointer, as before this option existed.
+
+        Because Vim resolves mappings against the buffer that owns focus when
+        the key is typed, a click that arrives while the source window is
+        current is not delivered to the minimap; the gesture is then anchored
+        on the first drag event instead.
+
+*g:simpleminimap_set_default_mapping*
+        Boolean number, default 1.  Install <Leader>mm only when it is
+        unused.
+
+*g:simpleminimap_debug*
+        Boolean number, default 0.  Emit diagnostic messages to |:messages|.
+
+==============================================================================
+6. HIGHLIGHTS                                       *simpleminimap-highlights*
+
+*SimpleMinimapNormal*       Minimap text.  Defaults to Comment.
+*SimpleMinimapViewport*     Source viewport range.  Defaults to Visual.
+*SimpleMinimapCursor*       Source cursor range.  Defaults to Search.
+*SimpleMinimapSearch*       Rows containing search matches.  Defaults to
+                            IncSearch.
+*SimpleMinimapSelection*    SimpleMulti selections. Defaults to VisualNOS.
+*SimpleMinimapSign*         Uncategorized source signs.  Defaults to
+                            WarningMsg.
+*SimpleMinimapSignError*    Error-like signs.  Defaults to ErrorMsg.
+*SimpleMinimapSignWarning*  Warning-like signs.  Defaults to WarningMsg.
+*SimpleMinimapSignInfo*     Info/hint/note signs.  Defaults to MoreMsg.
+*SimpleMinimapSignAdd*      Added-line signs.  Defaults to DiffAdd.
+*SimpleMinimapSignChange*   Changed-line signs.  Defaults to DiffChange.
+*SimpleMinimapSignDelete*   Deleted-line signs.  Defaults to DiffDelete.
+*SimpleMinimapMark*         Rows holding a mark.  Defaults to Identifier.
+*SimpleMinimapShadeLow*     Sparse density cells.  Defaults to NonText.
+*SimpleMinimapShadeMid*     Average density cells.  Defaults to Comment.
+*SimpleMinimapShadeHigh*    Dense cells.  Defaults to Normal.
+*SimpleMinimapSynComment*   Cells inked by comments, with
+                            |g:simpleminimap_colors|.  Defaults to Comment.
+*SimpleMinimapSynString*    Cells inked by strings and other literals.
+                            Defaults to String.
+*SimpleMinimapSynKeyword*   Cells inked by keywords and preprocessor lines.
+                            Defaults to Statement.
+*SimpleMinimapSynType*      Cells inked by type and identifier declarations.
+                            Defaults to Type.
+*SimpleMinimapTitle*        Statusline title.  Defaults to Title.
+
+The defaults are recreated after |ColorScheme|.  Define the groups in your own
+ColorScheme autocommand to override them.
+
+==============================================================================
+7. DESIGN                                               *simpleminimap-design*
+
+One session is maintained per tab.  The session follows the most recently
+entered eligible window in that tab, unless pinned with |:SimpleMinimapPin|.
+A window is eligible when its buffer's 'buftype' is empty or "acwrite" -- a
+file, or a document read and written through BufReadCmd/BufWriteCmd such as
+a SimpleRemote remote:// buffer -- and its 'filetype' is not listed in
+|g:simpleminimap_ignore_filetypes|.  A pin belongs to the source window
+rather than its buffer: wiping that buffer keeps the pin when Vim loads
+another eligible buffer into the same window.  TextChanged, TextChangedI,
+BufWritePost, WinResized, WinScrolled, tabstop changes and SimpleRemote's
+User SimpleRemoteBufferRead schedule an update.  Re-entering the source
+window -- BufEnter, WinEnter, or an OptionSet on 'buftype' or 'filetype' --
+compares the buffer's line count and its b:changedtick with the ones the rows
+on screen were rendered from and re-renders when either differs, which
+catches a buffer that was filled from a job or timer callback without any
+TextChanged, including a fill that leaves the line count alone.  A buffer
+nobody touched matches on both and costs no request.
+
+The source is divided into at most one group per minimap screen row.  A group
+contains four representative source lines.  Adaptive mode chooses among three
+bounded candidates per vertical band.  Vim normalizes source characters to
+actual display cells, including tabs, CJK, emoji and zero-width combining
+characters.  The Rust daemon then maps non-whitespace content to a 2-by-4
+Braille cell or an equivalent density character.  Protocol size remains
+controlled by minimap height and g:simpleminimap_max_columns rather than total
+file length.
+
+Every request has a monotonically increasing ID.  Vim applies a response only
+when it is still the newest request for that session.  It waits for the READY
+handshake, validates response ranges and dimensions, and coalesces obsolete
+requests.  Unexpected backend exits use bounded automatic restart attempts.
+In the daemon a new begin record supersedes an unfinished request instead of
+failing, which keeps recovery simple after interrupted writes.
+
+Each request body is hashed (|sha256()|) before it is sent.  When the
+signature matches the last applied render, the daemon round-trip is skipped
+and only the viewport, cursor, sign and search overlays are refreshed.
+|:SimpleMinimapRefresh| bypasses this cache.
+
+Sign and search projection are overlays implemented with |matchaddpos()| in
+the minimap window; they never modify the rendered text and are recomputed
+lazily from cached state on cursor movement and |CursorHold|.
+
+The daemon reports one density digit per rendered cell alongside each row, and
+since protocol version 3 one syntax class per cell beside it.  Vim converts
+contiguous runs into text properties so that dense code appears brighter than
+sparse code and, with |g:simpleminimap_colors|, comments and strings appear in
+their own colour rather than as undifferentiated ink.  The minimap statusline
+additionally shows the cursor position as a percentage of the source buffer.
+
+==============================================================================
+8. TROUBLESHOOTING                             *simpleminimap-troubleshooting*
+
+"daemon not found"
+        Run :JVideBuild and restart Vim. If you use a standalone executable,
+        check |g:simpleminimap_daemon_path|.
+
+Blank or missing Braille glyphs
+        Set: >
+          let g:simpleminimap_render_style = 'blocks'
+<       Use "ascii" for terminals without Unicode block characters.
+
+The minimap does not follow a window
+        Only buffers whose 'buftype' is empty or "acwrite" are followed:
+        files, and documents that a plugin reads and writes itself, such as
+        SimpleRemote's remote:// buffers or netrw's scp:// buffers.  Help,
+        terminal, quickfix, prompt and plugin scratch (nofile) windows are
+        intentionally skipped, as is any 'filetype' listed in
+        |g:simpleminimap_ignore_filetypes|.
+
+Inspect state
+        Run |:SimpleMinimapHealth| and |:SimpleMinimapDebug|.  Enable
+        g:simpleminimap_debug and inspect |:messages| for job diagnostics.
+
+Backend stopped or protocol mismatch
+        Run |:SimpleMinimapHealth| and check the reported executable.
+        Rebuild with :JVideBuild and restart Vim.
+
+"daemon is out of date"
+        The plugin files were updated without rebuilding the daemon, so the
+        two no longer agree on the protocol.  Health reports it as
+        "[FAIL] daemon protocol: daemon vN, plugin expects vM".  Run
+        :JVideBuild and restart Vim.
+
+The minimap froze but the daemon looks fine
+        A daemon that accepts input and stops answering is a live process.
+        Health reports the expired-request count next to the deadline; see
+        |g:simpleminimap_request_timeout_ms|.  Repeated crashes -- and repeated
+        timeouts -- trip the crash-loop breaker, which Health reports as
+        tripped, with the reason, and |:SimpleMinimapRestart| clears.
+
+==============================================================================
+9. REMOTE WORKSPACES                               *simpleminimap-simpleremote*
+
+|simpleremote| opens SSH and Docker
+workspaces in Vim.  SimpleMinimap needs no configuration to work in one, and
+nothing here requires SimpleRemote to be installed: every hook is inert when
+nothing fires it.
+
+Projected modes (sshfs, docker-bind, local-map) open ordinary local files
+under the workspace's local root, which the minimap follows unchanged.
+
+Virtual mode opens each remote file as a buffer named remote:///abs/path.
+Such a buffer starts empty; SimpleRemote fills it asynchronously from a
+channel callback, sets its 'buftype' to "acwrite" -- writes go back through
+BufWriteCmd rather than to a local path -- detects the filetype and fires
+User SimpleRemoteBufferRead with g:simpleremote_event = {bufnr, path,
+workspace, ...}.  Two things follow from that:
+
+- "acwrite" is an eligible 'buftype' (see |simpleminimap-design|), so a
+  remote:// buffer is followed like a file: |:SimpleMinimapOpen| works in a
+  tab whose only window shows one, |g:simpleminimap_auto_open| opens for it,
+  and the 'buftype' flip after the read neither blanks the minimap with
+  "no editable window" nor closes it under |g:simpleminimap_auto_close|.
+- The plugin listens for User SimpleRemoteBufferRead and schedules a
+  re-render of every session showing g:simpleremote_event.bufnr, so the
+  filled text appears without waiting for the next keypress (a callback's
+  setbufline() fires no TextChanged).  Independently of that event, any
+  BufEnter, WinEnter or 'buftype'/'filetype' OptionSet on the source window
+  re-renders when the buffer's line count or its b:changedtick no longer
+  matches what the rows on screen were rendered from.  That covers other
+  BufReadCmd-style plugins that fill a buffer from a callback and announce
+  nothing, and it does not depend on the fill changing how many lines there
+  are -- a one-line file replacing an empty buffer is caught as well.
+
+SimpleRemote's tree window ([SimpleRemote], 'buftype' nofile) is never a
+source, and entering it does not move the minimap away from the file beside
+it.  Overlays (signs, search, quickfix, marks, diff) work on remote://
+buffers exactly as on local ones: they read buffer state, not the
+filesystem.
+
+==============================================================================
+DAEMON SUPERVISION                                    *simpleminimap-daemon*
+
+The minimap shares |jvide-daemon| with the other editor services. Its
+supervisor in runtime/autoload/simpleminimap.vim handles the custom
+tab-separated protocol, checks deadlines and restarts its own session.
+
+What the supervision guarantees:
+
+- Liveness is always read from |job_status()|. job_start() returns a job
+  object even when the exec itself failed, so a daemon that cannot start is
+  never mistaken for one that is running.
+- A superseded daemon's late exit callback cannot clear the state of the
+  replacement that already took its place.
+- Output still queued when you stop the daemon is discarded, so an explicit
+  stop cannot be undone by an event that was already in flight.
+- A daemon that dies is restarted automatically with 100/350/1000ms backoff,
+  at most three times per rolling 60-second window.  Spending that budget
+  trips the crash-loop breaker: the failure is reported once and no further
+  process is started, by any path, until |:SimpleMinimapRestart| re-arms it.
+  See |g:simpleminimap_auto_restart|.
+- Requests are correlated to replies by id and time out, so a daemon that
+  accepts input and stops answering cannot leave the minimap stale behind a
+  healthy-looking process.  See |g:simpleminimap_request_timeout_ms|.
+- A restart forced by repeated timeouts spends the same budget as one forced
+  by a crash, so "stops answering" is as bounded as "keeps dying": there is one
+  budget, not one per failure mode, and it is never refunded by switching
+  between them.
+
+:SimpleMinimapHealth
+        Report daemon path and version, run state, protocol version, measured
+        round-trip latency, the request deadline and how many requests have
+        expired, the restart budget and whether the crash-loop breaker has
+        tripped, plus per-session render statistics and the last backend
+        error.
+
+:SimpleMinimapRestart
+        Stop the daemon and start a fresh one. Clears the crash-loop breaker,
+        so this is the way back after repeated failures.
+
+                                                      *:SimpleMinimapLog*
+:SimpleMinimapLog
+        Open the daemon transcript in a scratch buffer: start and exit events,
+        restarts, protocol handshakes, send failures and stderr.
+
+
+==============================================================================
+DAEMON COMMAND LINE                                 *simpleminimap-daemon-cli*
+
+The minimap service uses a line-oriented, TAB-separated protocol. It
+announces "READY <protocol>", answers "P <id>" with "PONG <id> <protocol>", and
+answers a render request (a "B" header, one "G" record per row band, then "E")
+with a "B" header, one "R" record per rendered row, and "E"; a request it
+cannot serve is answered with "X <id> <reason>".  For diagnosis it also
+answers: >
+
+  ./target/release/jvide-daemon simpleminimap --version
+  ./target/release/jvide-daemon simpleminimap --help
+  ./target/release/jvide-daemon simpleminimap --self-test
+<
+--self-test checks the daemon can run and prints "ok".
+
+SHARED RUNTIME                                    *simpleminimap-simplecore*
+
+See |jvide-daemon| for the shared runtime and service lifecycle.
+
+vim:tw=78:ts=8:noet:ft=help:norl:

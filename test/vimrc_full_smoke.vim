@@ -11,16 +11,8 @@ doautocmd VimEnter
 sleep 150m
 
 assert_equal(1, get(g:, 'vimrc_plugins_ready', 0))
-var plugin_home = g:vimrc_context.plugin_home
-var plugin_prefix = substitute(plugin_home, '/\+$', '', '') .. '/'
-for runtime_entry in split(&runtimepath, ',')
-  if stridx(runtime_entry, plugin_prefix) == 0
-    var relative = strpart(runtime_entry, strlen(plugin_prefix))
-    var plugin_name = split(relative, '/')[0]
-    assert_match('^simple', plugin_name,
-      'non-simple plugin reached runtimepath: ' .. runtime_entry)
-  endif
-endfor
+assert_equal(1, count(split(&runtimepath, '\\\@<!,'), escape(ROOT .. '/runtime', ',*?[{$')))
+assert_equal([], filter(split(&runtimepath, ','), (_, path) => path =~# '/plugged/simple'))
 for command_name in [
       'PlugStatus',
       'SimpleFinderFiles',
@@ -55,14 +47,12 @@ endfor
 assert_equal('<Plug>(simplemarkdown-toggle)', maparg('<Space>pp', 'n'))
 assert_equal('<Plug>(simplemarkdown-external)', maparg('<Space>pb', 'n'))
 
-# The pinned smoke gate builds only SimplePlug. Every plugin entry and
-# diagnostic command must still be present, including pure Vim providers.
+# Every diagnostic command must exist even on a source-only checkout.
 for [name, row] in items(g:VimrcPluginHealth())
   assert_equal(2, exists(':' .. row.command), name .. ': ' .. row.command)
   assert_true(index(['ready', 'backend'], row.reason) >= 0, name .. ': ' .. row.detail)
 endfor
 # Exercise the bridge's 128-item input limit in a real plugin environment.
-# Older pinned snapshots may expose fewer than 128 commands.
 var original_ft = &filetype
 setlocal filetype=markdown
 var issue = {bufnr: bufnr(), lnum: 1, text: 'match'}

@@ -5,7 +5,7 @@ umask 077
 
 profile="core"
 dry_run=0
-bootstrap_simpleplug=0
+build_daemon=0
 
 usage() {
   cat <<'EOF'
@@ -16,13 +16,12 @@ Safely link this repository's Vim configuration.
 Options:
   --profile core|full       core: ~/.vimrc only (default)
                             full: also install the global SimpleCC config
-  --bootstrap-simpleplug    eagerly download and build the latest SimplePlug
+  --build                   build the shared JVide daemon with Cargo
   --dry-run                 print the plan without changing files or networking
   -h, --help                show this help
 
-The installer itself is offline by default: it never runs git, cargo, Vim,
-sudo, or a package manager. On the first Vim launch, the vimrc automatically
-bootstraps SimplePlug and continues with :PlugUpdate in the same session.
+The default installation is offline. Vim loads the bundled runtime directly.
+Use --build or :JVideBuild for the Rust services. Cargo may fetch dependencies.
 EOF
 }
 
@@ -43,8 +42,8 @@ while (($# > 0)); do
       profile="$2"
       shift 2
       ;;
-    --bootstrap-simpleplug)
-      bootstrap_simpleplug=1
+    --build)
+      build_daemon=1
       shift
       ;;
     --dry-run)
@@ -132,7 +131,7 @@ backup_paths=()
 transaction_committed=0
 install_lock="$install_home/.vimrc.install.lock"
 lock_owned=0
-bootstrap_pid=""
+build_pid=""
 
 unique_backup_path() {
   local target="$1"
@@ -214,18 +213,15 @@ install_link() {
   log "LINK" "$target -> $source_path"
 }
 
-bootstrap_simpleplug_fn() {
-  local plugin_target="$install_home/.vim/plugged/simpleplug"
-
+build_daemon_fn() {
   if ((dry_run)); then
-    log "DRY-RUN" "fetch and build the latest SimplePlug"
-    log "DRY-RUN" "transactionally activate $plugin_target"
+    log "DRY-RUN" "build $repo_root/target/release/jvide-daemon"
     return
   fi
-  "$script_dir/bootstrap-simpleplug.sh" --force "$plugin_target" &
-  bootstrap_pid=$!
-  wait "$bootstrap_pid"
-  bootstrap_pid=""
+  "$script_dir/build.sh" &
+  build_pid=$!
+  wait "$build_pid"
+  build_pid=""
 }
 
 cleanup_transaction() {
@@ -233,9 +229,9 @@ cleanup_transaction() {
   trap '' INT TERM HUP
   set +e
 
-  if [[ -n "$bootstrap_pid" ]]; then
-    kill -TERM "$bootstrap_pid" 2>/dev/null
-    wait "$bootstrap_pid" 2>/dev/null
+  if [[ -n "$build_pid" ]]; then
+    kill -TERM "$build_pid" 2>/dev/null
+    wait "$build_pid" 2>/dev/null
   fi
   if ((status != 0 && transaction_committed == 0)); then
     rollback_links
@@ -266,8 +262,8 @@ for index in "${!sources[@]}"; do
   install_link "${sources[index]}" "${targets[index]}"
 done
 
-if ((bootstrap_simpleplug)); then
-  bootstrap_simpleplug_fn
+if ((build_daemon)); then
+  build_daemon_fn
 fi
 
 if ((dry_run)); then
@@ -278,8 +274,6 @@ fi
 
 transaction_committed=1
 
-if ((bootstrap_simpleplug)); then
-  printf '\nLatest SimplePlug installed. Open Vim; remaining plugins will install automatically.\n'
-else
-  printf '\nOpen Vim once; it will bootstrap SimplePlug and install all plugins automatically.\n'
+if ((dry_run == 0 && build_daemon == 0)); then
+  printf '\nOpen Vim to use JVide. Run :JVideBuild to build the shared Rust backend.\n'
 fi

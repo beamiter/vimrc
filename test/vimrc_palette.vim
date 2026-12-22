@@ -343,7 +343,7 @@ VimrcActions
 assert_equal([], popup_list())
 g:vimrc_workbench_enable = true
 nnoremap <leader>vA <Cmd>echo 'personal'<CR>
-execute 'source ' .. fnameescape(ROOT .. '/config/mappings.vim')
+execute 'source ' .. fnameescape(ROOT .. '/config/workbench/mappings.vim')
 assert_equal("<Cmd>echo 'personal'<CR>", maparg(g:mapleader .. 'vA', 'n'))
 
 def Has(id: string): bool

@@ -1,0 +1,131 @@
+*simplecomment.txt*  Comment operator for Vim9 · JVide
+
+SimpleComment toggles comments with the buffer's 'commentstring', and asks
+Vim's syntax engine first so that a region written in another language gets
+that language's markers instead.
+
+                                                *:SimpleCommentToggle*
+:SimpleCommentToggle     Toggle the current line or supplied range.
+                                                *:SimpleCommentAdd*
+:[range]SimpleCommentAdd[!]
+        Comment only lines missing their markers. Skip blank lines and
+        preserve indentation. The default range is the current line.
+                                                *:SimpleCommentRemove*
+:[range]SimpleCommentRemove[!]
+        Remove all recognized comment layers from each line. Use
+        |:SimpleCommentToggle| on a commented block to peel off one layer.
+
+        For either command, ! targets only active SimpleMulti lines and
+        cannot be combined with a range. One undo restores all changes.
+        Repeating the same action on unchanged text creates no undo entry.
+        Map <Plug>(simplecomment-add) and <Plug>(simplecomment-remove)
+        in Normal or Visual mode for the current line or visual range.
+
+                                                *:SimpleCommentSelections*
+:SimpleCommentSelections Toggle the unique lines selected in SimpleMulti.
+                         Each contiguous block has its own syntax context.
+                         Uncomment when every nonblank line is commented,
+                         otherwise comment the selection. One undo restores
+                         all blocks. Requires SimpleMulti. The optional
+                         <Plug>(simplecomment-selections) has no default key.
+                                                *:SimpleCommentHealth*
+:SimpleCommentHealth     Show the active comment configuration, including the
+                         region detected on the current line.
+
+                                                *simplecomment-mappings*
+[count]gcc               Toggle [count] lines starting at the cursor.
+                         The Normal add and remove mappings also accept a
+                         count. All stop at the last line of the buffer.
+gc{motion}               Toggle the operated lines.
+{Visual}gc               Toggle the selected lines.
+
+                         *simplecomment-block* *<Plug>(simplecomment-block)*
+gc      In Operator-pending mode, select the contiguous block of complete
+        comment lines at the cursor. For example, ygc copies the block and
+        dgc removes it. Uses the current line's region markers and stops at
+        blank lines. Boundary folds open to exclude nearby code.
+        In Normal mode <Plug>(simplecomment-block) selects the same lines
+        in Visual mode. It has no default Normal key.
+
+While gc waits for a motion, a changed window, buffer or buffer text cancels
+the pending comment. Start the operator again to use the new context. Normal
+dot-repeat is preserved. Even an unrelated edit in the same buffer cancels.
+
+Set g:simplecomment_default_mappings to zero before loading to disable the
+default keys.  The <Plug> mappings remain available.
+
+Existing user mappings are never replaced.  Each default key is installed only
+when |maparg()| says it is still free and |hasmapto()| says the <Plug> target
+it points at is not already bound to a key of your own, so a `gc` set in your
+vimrc survives the plugin loading after it, and putting the operator on a key
+you picked does not also claim `gc`.
+
+                                                *simplecomment-regions*
+REGIONS
+
+'commentstring' is buffer-local, so it describes the buffer and nothing else.
+In an HTML file that meant a line of JavaScript inside <script> came out as
+`<!-- let x = 1; -->`, a CSS rule inside <style> the same, and a line inside a
+```rust fence in a Markdown file too.  None of those compile.
+
+Before commenting a range, SimpleComment asks |synstack()| what region the
+range sits in.  When every non-blank line of the range is inside one region
+whose language is not the buffer's own, that language's markers are used;
+otherwise the buffer's 'commentstring' is, exactly as before.  Markdown fences
+are read from the fence line, since Markdown's syntax file does not name the
+language of a fenced block.
+
+"Not the buffer's own" covers more than the file type's name.  syntax/cpp.vim
+sources syntax/c.vim, so C++ code is highlighted with cType and cStatement, and
+syntax/scss.vim and syntax/less.vim source syntax/css.vim the same way.  That
+is the buffer writing itself, not a region inside it, so C in C++ and CSS in
+SCSS or Less keep the buffer's 'commentstring' -- a C++ file where you set it
+to // by hand goes on getting //, and a line that already reads /* ... */ gets
+commented rather than mistaken for one of ours and stripped.
+
+The whole range has to agree, and that is deliberate.  A range covering a whole
+<script> element would otherwise come back as >
+
+    <!-- <script> -->
+    // let x = 1;
+    <!-- </script> -->
+<
+where the JavaScript line is no longer inside a script element at all and
+renders on the page as text.  A range that crosses a region boundary is being
+edited as the enclosing language, so it gets the enclosing markers.  Keeping
+the whole range in one region is also what makes `gc` its own inverse: the
+region's delimiters are left alone, so toggling again finds the same region.
+
+A context that cannot be told is never guessed at.  Vim's own JavaScript syntax
+says nothing about JSX markup, for instance, so a JSX child keeps the buffer's
+'commentstring' rather than a made-up `{/* */}`; a syntax plugin that marks the
+markup (jsxRegion and friends) makes it work.  Likewise a fence whose language
+has no entry in the table below, or no language at all.
+
+                                                *g:simplecomment_commentstrings*
+A dict of language name to 'commentstring'-shaped format, merged over the
+built-in table, so overriding one language leaves the others alone: >
+
+    g:simplecomment_commentstrings = {javascript: '/* %s */'}
+<
+Set an entry to an empty string to put that language back on the buffer's
+'commentstring'.  Languages known out of the box: c, cpp, css, go, html, java,
+javascript, jsx, lua, markdown, perl, php, python, ruby, rust, scss, sh, sql,
+toml, tsx, typescript, vim, xml and yaml, plus the usual short spellings (js,
+py, rb, rs, ts, yml, bash, c++ ...).  JSON is deliberately absent: it has no
+comment syntax, so there is no right answer to record.  Alias keys are
+canonicalized too, and an invalid table or non-string entry is ignored.
+
+                                                *g:simplecomment_context_lines*
+How many lines a range may have before detection is skipped.  Default 2000.
+Asking the syntax engine costs 6 to 31 microseconds a line, which is more than
+everything else a toggle does, so a very long range keeps the buffer's
+'commentstring' rather than stalling.  Set it to zero to turn detection off
+altogether and get the pre-region behaviour back.  A negative value is treated
+as zero; an invalid type falls back to 2000.
+
+In practice the limit rarely bites: the first non-blank line settles the answer
+for any range that starts in the buffer's own language, so an ordinary file
+pays for one |synID()| call however long the range is.
+
+vim:tw=78:ts=8:noet:ft=help:norl:

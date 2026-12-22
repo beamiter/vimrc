@@ -1,0 +1,88 @@
+*simplepairs.txt*  Auto pairs for Vim9 · JVide
+
+SimplePairs inserts (), [], {}, quotes and backticks, skips an existing closing
+character, removes empty pairs with Backspace and expands paired delimiters on
+Enter. In Replace and Virtual Replace mode these mappings delegate to Vim
+without pairing, skipping, or paired deletion, preserving replaced source text.
+
+:SimplePairsEnable      Enable the current buffer.
+:SimplePairsDisable     Disable the current buffer.
+:SimplePairsToggle      Toggle the current buffer.
+:SimplePairsHealth      Show current state.
+
+                                                        *:SimplePairsChange*
+:SimplePairsChange {old} {new}
+        Replace the innermost matching pair around the cursor on this line.
+        For example, :SimplePairsChange ( 【 turns (word) into 【word】.
+        Uses the delimiters from :SimplePairsSurround. Escaped delimiters
+        are skipped. Quotes are paired from the left, without syntax parsing.
+        A change preserves the cursor on the same character or delimiter.
+        Choosing the current pair leaves the buffer and undo history intact.
+                                                *:SimplePairsUnwrap*
+:SimplePairsUnwrap {old}
+        Remove just the delimiters. Unmatched text is left alone. From the
+        closing delimiter the cursor moves to the last enclosed character,
+        if any.
+
+                                                *:SimplePairsSurround*
+:[range]SimplePairsSurround [pair]
+        Wrap active SimpleMulti selections or the word under the cursor.
+        Pass a bracket, quote or full pair, e.g. ] or []. Without an
+        argument press a delimiter, or Escape to cancel. This action also
+        accepts <>, （）, 【】, 《》, 「」, 『』, “” and ‘’.
+
+        Map <Plug>(simplepairs-surround) in Normal or Visual mode to
+        prompt for the pair. Characterwise selections can cross lines.
+        A linewise range is wrapped once after the first line's indentation.
+        A block wraps the text on each intersecting line, including whole
+        tabs and wide characters, without padding short lines. One undo
+        restores the original text. The registers are preserved.
+
+:[range]SimplePairsSurround! [pair]       *<Plug>(simplepairs-surround-lines)*
+        Wrap each nonblank line separately. Spaces and tabs at both ends
+        stay outside the pair. For example, :3,12SimplePairsSurround! "
+        quotes the values on lines 3 through 12. Without a range, wrap
+        each SimpleMulti line once or the current line if none are active.
+        The Normal and Visual mapping prompts for a pair. A Normal count
+        targets that many lines from the cursor and takes precedence over
+        active selections. Counts stop at end of file. One undo restores
+        all lines, including disjoint selections.
+
+                                                        *simplepairs-mappings*
+By default simplepairs maps eleven insert-mode keys: ( [ { " ' ` ) ] } <BS>
+and <CR>.  Each is installed only if nothing is mapped to it already and its
+<Plug> target is not bound elsewhere, so a key that belongs to your vimrc or
+to another plugin -- a completion plugin's <CR>, typically -- is left alone.
+:SimplePairsHealth lists all eleven and says who holds each one.
+
+Every key has a <Plug> target, defined whether or not the defaults are
+installed, so one key can be moved without switching the other ten off:
+
+    <Plug>(simplepairs-open-paren)          <Plug>(simplepairs-close-paren)
+    <Plug>(simplepairs-open-bracket)        <Plug>(simplepairs-close-bracket)
+    <Plug>(simplepairs-open-brace)          <Plug>(simplepairs-close-brace)
+    <Plug>(simplepairs-open-double-quote)   <Plug>(simplepairs-backspace)
+    <Plug>(simplepairs-open-single-quote)   <Plug>(simplepairs-enter)
+    <Plug>(simplepairs-open-backtick)
+
+Set g:simplepairs_default_mappings to zero before loading to install none of
+them.  The expression functions simplepairs#Open(), #Close(), #Backspace() and
+#Enter() are public integration points; #Enter() returns a plain <CR> while a
+completion popup is open, so it never expands a pair into a visible menu.
+
+g:simplepairs_disabled_filetypes defaults to help, qf, terminal, simpletree,
+simpleminimap and simpleplug.  Configuration values are type-checked; a bad
+later assignment cannot throw from an expression mapping.
+
+Only a bounded cursor neighborhood is inspected.  An escape-backslash run
+longer than that bound leaves a quote unpaired rather than guessing its parity.
+
+Paired backspace requires 'backspace' to include start or nostop (legacy 2 or
+3). With a restrictive value it delegates to Vim's ordinary backspace, even
+for newly typed pairs, so a rejected deletion cannot erase only the closer.
+
+In Julia buffers an apostrophe immediately after an expression such as A,
+A[:, 1] or f(x) is typed without an automatic closer. A character literal
+such as x = 'z' still pairs and can skip its existing closing quote.
+
+vim:tw=78:ts=8:noet:ft=help:norl:

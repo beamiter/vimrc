@@ -1,0 +1,1363 @@
+*simplemarkdown.txt*  Markdown preview rendered in Vim by a Rust daemon · JVide
+
+Author:   beamiter
+License:  MIT
+Requires: Vim 9.1 with +job, +channel and +textprop; Rust 1.88 to build
+
+==============================================================================
+CONTENTS                                             *simplemarkdown-contents*
+
+    1. Introduction ................ |simplemarkdown-introduction|
+    2. Installation ................ |simplemarkdown-installation|
+    3. Usage ....................... |simplemarkdown-usage|
+    4. Commands .................... |simplemarkdown-commands|
+    5. Mappings .................... |simplemarkdown-mappings|
+    6. Configuration ............... |simplemarkdown-configuration|
+    7. Highlighting ................ |simplemarkdown-highlighting|
+    8. Supported Markdown .......... |simplemarkdown-markdown|
+    9. External preview ............ |simplemarkdown-external|
+   10. Remote workspaces ........... |simplemarkdown-remote|
+   11. Architecture ................ |simplemarkdown-architecture|
+   12. Troubleshooting ............. |simplemarkdown-troubleshooting|
+
+==============================================================================
+1. INTRODUCTION                                  *simplemarkdown-introduction*
+
+SimpleMarkdown renders a Markdown buffer into a second Vim window, laid out
+and styled as prose rather than shown as source.  Headings get rules, lists
+get bullets, quotes get bars, tables get boxes with aligned columns, and
+fenced code blocks are drawn in a labelled frame with syntax highlighting.
+
+No browser, no HTTP server, no external viewer.  The preview is an ordinary
+Vim buffer, so it works over SSH, inside tmux, and in any terminal Vim runs
+in — and the cursor in the source follows the cursor in the preview.
+
+The layout work happens in a Rust daemon: CommonMark parsing with
+pulldown-cmark, display-width-correct line breaking with unicode-width
+(so CJK text wraps at the right column), and syntax highlighting with syntect.
+The daemon returns rows plus text-property spans; Vim only has to place them.
+
+==============================================================================
+2. INSTALLATION                                  *simplemarkdown-installation*
+
+|jvide| includes SimpleMarkdown. Run :JVideBuild once to build the shared
+|jvide-daemon|, then restart Vim. Use :JVideUpdate to update the checkout
+and rebuild all services together.
+
+==============================================================================
+3. USAGE                                                *simplemarkdown-usage*
+
+Open a Markdown file and run: >
+
+    :SimpleMarkdown
+<
+A preview window opens beside it and re-renders as you type, debounced by
+|g:simplemarkdown_debounce| milliseconds.  Move the cursor in the source and
+the preview scrolls to the matching row; the mapping is per source line, not
+per block, so a cursor in the middle of a long paragraph lands in the middle
+of the rendered paragraph.
+
+There is one preview per tab page.  Switching to another Markdown buffer in
+the same tab re-points the existing preview at it rather than opening a
+second one.
+
+==============================================================================
+4. COMMANDS                                          *simplemarkdown-commands*
+
+                                                              *:SimpleMarkdown*
+:SimpleMarkdown         Toggle the preview for the current tab page.
+
+                                                          *:SimpleMarkdownOpen*
+:SimpleMarkdownOpen     Open the preview.  Does nothing if one is already open.
+
+                                                         *:SimpleMarkdownClose*
+:SimpleMarkdownClose    Close this tab page's preview.
+:SimpleMarkdownClose!   Close every in-Vim preview without visiting its tab.
+                        Browser preview servers are unaffected.
+
+                                                       *:SimpleMarkdownRefresh*
+:SimpleMarkdownRefresh[!]
+                        Re-render now, skipping the debounce. Without [!],
+                        refresh every tab previewing the current source; with
+                        [!], refresh every open preview. Useful after an edit
+                        made by a plugin, which may not fire |TextChanged|, or
+                        after changing a global renderer option.
+
+                                                         *:SimpleMarkdownFocus*
+:SimpleMarkdownFocus    Move the cursor into the preview window, opening one
+                        first if needed.
+
+                                                           *:SimpleMarkdownToc*
+:SimpleMarkdownToc      Show the document's headings in a popup menu; choosing
+                        one moves to it.  With a preview open both windows go
+                        there; with no preview the outline is asked of the
+                        backend directly and only this cursor moves — asking
+                        what is in a document does not open a window.  Falls
+                        back to the location list when +popupwin is missing.
+
+                                              *:SimpleMarkdownSelectSection*
+                                                *:SimpleMarkdownCopySection*
+:[count]SimpleMarkdownSelectSection
+:[count]SimpleMarkdownCopySection
+                        In Markdown source, select or copy the whole section
+                        from its heading through all nested sections. A count
+                        of 2 takes the parent, 3 the grandparent. The preamble
+                        belongs to no section. Selection enters linewise
+                        Visual mode. Copy requires SimpleClipboard, preserves
+                        registers and uses the same line joins as a range copy.
+
+                                                *:SimpleMarkdownSectionPath*
+:SimpleMarkdownSectionPath[!]
+                        Show the ancestor headings and current title. Add !
+                        to copy this path with SimpleClipboard. A newer copy
+                        takes priority with simpleclipboard#CopyRevision().
+
+                                               *:SimpleMarkdownNextSection*
+                                               *:SimpleMarkdownPrevSection*
+:[count]SimpleMarkdownNextSection
+:[count]SimpleMarkdownPrevSection
+                        Jump to a sibling of the same heading level without
+                        crossing a parent boundary. If there are too few
+                        siblings the cursor stays put. CTRL-O returns.
+                        All section actions use a parsed outline. Changing
+                        windows, moving the cursor or editing cancels a
+                        pending action. Fenced examples stay inside the body.
+
+                                                    *:SimpleMarkdownTaskList*
+:SimpleMarkdownTaskList[!]
+                        Open a location list of unfinished tasks in Markdown
+                        source. Add ! for completed tasks too. Rows include
+                        the nearest heading and jump to the source checkbox.
+                        A new list preserves forward history. An empty result
+                        leaves the current list alone. Changing the source,
+                        cursor, window or list cancels an outstanding result.
+                        Requires the parser but no picker.
+
+                                                    *:SimpleMarkdownNextTask*
+                                                    *:SimpleMarkdownPrevTask*
+:[count]SimpleMarkdownNextTask[!]
+:[count]SimpleMarkdownPrevTask[!]
+                        Jump to the next or previous open task in Markdown
+                        source, excluding the current line. Add ! to include
+                        checked tasks. A count selects the Nth match without
+                        wrapping or moving part-way. Opens folds around the
+                        marker. Use CTRL-O to return. No picker required.
+
+                                                    *:SimpleMarkdownPickTask*
+:SimpleMarkdownPickTask[!] [query]
+                        Search open tasks in the current Markdown source by
+                        task text and heading. Add ! for completed tasks too.
+                        Requires SimpleFinder. The parser sees unsaved edits
+                        and ignores code samples. Enter jumps to the marker.
+                        Changed buffers invalidate the picker, even on resume.
+                        Run :JVideBuild and restart Vim after manual updates.
+
+                                                *:SimpleMarkdownProjectTasks*
+:SimpleMarkdownProjectTasks[!] [query]
+                        Find open tasks across loaded, listed project
+                        Markdown buffers. Add ! for completed tasks too.
+                        Run from any named local file. Uses Vimrc's project
+                        root when available, otherwise the nearest Git root
+                        or the current file's directory. Follows symlinks to
+                        check membership. Skips remote buffers, binary files
+                        and files marked as large by Vimrc.
+
+                        Requires SimpleFinder with picker validation.
+                        Search by relative path, heading or task text.
+                        Enter jumps to the checkbox. CTRL-Q exports to
+                        quickfix and CTRL-L to the location list. If a
+                        target changes, rerun the command for fresh results.
+
+                        Includes hidden buffers and unsaved edits. Ignores
+                        code blocks. Stops without partial results above
+                        64 documents, 32768 lines or 2 MiB per document,
+                        8 MiB total or 2000 tasks including completed ones.
+
+                                                   *:SimpleMarkdownCheckTask*
+:[range]SimpleMarkdownCheckTask[!]
+                        Mark parsed tasks in the source range complete.
+                        Add ! to reopen tasks. Defaults to the cursor line.
+                        Preserves matching markers and skips code samples.
+                        All changes share one undo step. A range with nothing
+                        to change leaves the undo history intact.
+
+                                                  *:SimpleMarkdownToggleTask*
+:[range]SimpleMarkdownToggleTask                  *simplemarkdown-task-range*
+                        With a source range, invert each parsed task in one
+                        undo step. Fenced examples are skipped. The Visual
+                        <Plug>(simplemarkdown-toggle-task) uses this range.
+
+                        Check or uncheck the task under the cursor. From the
+                        preview it follows the exact preview-to-source mapping;
+                        from the source it acts on the current line. Nested,
+                        ordered, and block-quoted task items are supported. A
+                        preview map is valid only for the exact source revision
+                        it rendered: a stale action is refused and immediately
+                        refreshed. Every tab previewing that source refreshes
+                        after the edit. Without a preview, or after a change
+                        to the surrounding Markdown, the parser checks the
+                        task asynchronously unless a fresh task index is
+                        available. Moving the cursor, changing windows or
+                        editing the source discards an outstanding answer.
+
+                                                        *:SimpleMarkdownFollow*
+:SimpleMarkdownFollow   Follow the link under the cursor.  In the preview that
+                        is what `gx` does; in the Markdown source the link is
+                        found by pattern — inline, reference, autolink or bare
+                        URL — so no preview window has to be open: >
+
+                            autocmd FileType markdown
+                              \ nmap <buffer> gf <Plug>(simplemarkdown-follow)
+<
+                        With the cursor on no link the line's leftmost link is
+                        taken, which is what pressing the key on a line with one
+                        link means.  See |simplemarkdown-links|.
+
+                                                   *:SimpleMarkdownFormatTable*
+:SimpleMarkdownFormatTable
+                        Realign the GFM table the cursor is in.  Every column
+                        is padded to its widest cell and the delimiter row is
+                        rebuilt from the alignments it declares, so `|:-|` and
+                        `| :--- |` come out the same.  A row short of a cell is
+                        padded rather than truncated: a formatter should not
+                        delete text.  Cell contents are moved, never reflowed
+                        and never deleted, so the table goes on saying what it
+                        said.
+
+                        That is not the same as a whitespace-only change, and
+                        `git diff -w` of a run is not reliably empty: a table
+                        written without outer pipes gains them, a row short of
+                        a cell gains the `|` it was missing, and the delimiter
+                        row's dashes are re-run to the new column widths.  What
+                        the command promises is that no cell's text changes,
+                        not that `-w` sees nothing.
+
+                        How many columns the table has is the delimiter row's
+                        to declare, and that is not changed either.  A row
+                        carrying a cell past the last declared column keeps it,
+                        unpadded, on the end of its row: GFM was already not
+                        rendering it, and widening the table to make it a
+                        column would make it appear — an edit to what the
+                        document says, which this command does not make.  The
+                        row is still a `ragged-table-row` to
+                        |:SimpleMarkdownLint| afterwards, because it still is
+                        one.
+
+                        Column widths are display columns, measured by the
+                        backend with the same tables the preview is laid out
+                        with.  That is the point of asking it: a Vimscript
+                        aligner measures with |strdisplaywidth()|, which
+                        answers for the terminal it is running in rather than
+                        for the file, so a table of CJK or emoji cells lines up
+                        for its author and for nobody else.
+
+                        Which lines are the table is decided by the parser, not
+                        by a pattern: a `|` inside a fenced code block is not a
+                        table row, and a table inside a block quote keeps its
+                        `> `.  Only the table's own lines are rewritten, in one
+                        undo step.
+
+                        Run it in the Markdown source — it edits the document,
+                        so the preview refuses it.  With the cursor outside any
+                        table it says so and changes nothing.  Needs a backend
+                        advertising the format capability.
+
+                                                       *:SimpleMarkdownPromote*
+                                                        *:SimpleMarkdownDemote*
+:[range]SimpleMarkdownPromote
+:[range]SimpleMarkdownDemote
+                        Move heading levels one step shallower or deeper: `##`
+                        becomes `#` or `###`.
+
+                        With no range — the usual case — the whole section the
+                        cursor is in moves: the heading at or above the cursor
+                        and every heading nested under it, so demoting a chapter
+                        takes its subsections with it and the document keeps the
+                        tree it had.  With a range of more than one line exactly
+                        the headings inside it move and nothing else.  (A
+                        one-line range is what a bare command gives, so it keeps
+                        the section meaning.)
+
+                        A setext heading stays one where it can: its underline
+                        changes between `=` and `-`.  There is no setext H3, so
+                        demoting an H2 past it rewrites the two lines as one
+                        `### heading`.  ATX headings keep their text, their
+                        indent and their trailing `##`.
+
+                        Refused whole, naming the heading, when any heading it
+                        would move would pass H1 or H6 — half a shift leaves a
+                        document restructured in a way nothing records.
+
+                        What is a heading is decided by the parser: a `#` at the
+                        start of a line in a fenced shell block is a comment, and
+                        a setext underline makes a heading of a line with no `#`
+                        on it at all.  Run it in the Markdown source — it edits
+                        the document, so the preview refuses it.  Needs a backend
+                        advertising the edit capability.
+
+                                                      *:SimpleMarkdownRenumber*
+:[range]SimpleMarkdownRenumber
+                        Renumber the ordered lists the range touches, from the
+                        number each list declares.  A list written `1.` `1.` `1.`
+                        — which is what GFM renders as 1, 2, 3 — becomes `1.`
+                        `2.` `3.`; one starting at `5)` stays starting at `5)`
+                        and keeps its `)`.  Nested lists are numbered on their
+                        own, bullets are left alone, and everything after the
+                        marker is untouched.
+
+                        With no range the list the cursor is in is renumbered,
+                        including any list nested inside it.  `1.` lines inside a
+                        fenced code block are a code sample, not a list.
+
+                                                          *:SimpleMarkdownLint*
+:SimpleMarkdownLint     Check the document and put what is wrong with it in the
+                        |location-list|, opening it when there is anything to
+                        show and closing it when there is not.  `W` entries are
+                        something a reader will notice; `I` entries are advice.
+
+                        The checks are the ones a parser can be certain about,
+                        and deliberately not the fifty style rules markdownlint
+                        ships: a linter opinionated about trailing spaces is one
+                        people switch off, and once it is off the broken link
+                        goes unreported too.  Nothing inside a fenced code block
+                        is checked — a `# comment` in a shell sample is not a
+                        heading and `[x](#nowhere)` in it is not a broken link.
+
+                        Codes, as printed by `./target/release/jvide-daemon simplemarkdown --codes`: >
+
+    broken-anchor       a #anchor link that matches no heading
+    duplicate-anchor    two headings share one anchor
+    empty-link          a link or image with no destination
+    heading-skip        a heading level was skipped
+    ragged-table-row    a table row has fewer or more cells than its header
+    undefined-footnote  a footnote reference with no definition
+    unused-footnote     a footnote definition nothing refers to
+<
+                        `broken-anchor` is only ever about an anchor in this
+                        document: `other.md#section` names a heading in a file
+                        the backend has never seen, and whether `./api.md`
+                        exists at all is not checked.
+
+                        Run it in the Markdown source.  Needs a backend
+                        advertising the lint capability.
+                        See |g:simplemarkdown_lint_on_write|.
+
+                                                        *:SimpleMarkdownResize*
+:SimpleMarkdownResize [{columns}]
+                        Resize the preview window.  With no argument, re-apply
+                        the configured width — handy after the terminal itself
+                        has been resized.
+
+                        With an argument, |g:simplemarkdown_width| is set to it,
+                        so the width outlives the window it was applied to.  It
+                        is stored through the same validation a value in your
+                        |vimrc| goes through: below |g:simplemarkdown_min_width|
+                        or above the range |g:simplemarkdown_width| declares,
+                        the number is clamped and the command says so.  No
+                        command of this plugin leaves an option holding
+                        something |:SimpleMarkdownHealth| would then report
+                        against you.
+
+                                                         *:SimpleMarkdownStyle*
+:SimpleMarkdownStyle [unicode|ascii]
+                        Switch decoration alphabets and re-render.  With no
+                        argument, cycle to the next one, so the command is
+                        worth binding to a single key.  See
+                        |g:simplemarkdown_style|.
+
+                                                       *:SimpleMarkdownRestart*
+:SimpleMarkdownRestart  Restart the backend and clear the crash-loop breaker.
+
+                                                        *:SimpleMarkdownHealth*
+:SimpleMarkdownHealth   Report on the backend: where it was found, whether it
+                        is running, the negotiated protocol version and
+                        capabilities, restart counts and the last render time.
+                        If the protocol is outdated, run :JVideBuild and
+                        restart Vim to use the new shared daemon.
+
+                        It also lists every `g:` option that does not hold what
+                        it says it holds, and every `g:simplemarkdown_`
+                        variable that is not an option at all — the report
+                        after a vimrc change, and the one place the corrections
+                        made at load can still be seen.  See
+                        |simplemarkdown-config-validation|.
+
+                                                           *:SimpleMarkdownLog*
+:SimpleMarkdownLog      Open the backend log in a scratch buffer.  The log is a
+                        ring buffer that is always recording, so the interesting
+                        startup and crash entries are there even if
+                        |g:simplemarkdown_debug| was off at the time.
+
+                                                         *:SimpleMarkdownDebug*
+:SimpleMarkdownDebug    Echo a dictionary of internal state, including how many
+                        of the recent renders were applied as patches rather
+                        than as whole documents.  A patch that failed one of the
+                        render checksums counts as a whole document, not as a
+                        patch: resynchronising is what it cost.
+
+The commands below drive the external preview — a browser, served by the same
+daemon, alongside the in-Vim one rather than instead of it.  See
+|simplemarkdown-external|.
+
+                                                      *:SimpleMarkdownExternal*
+:SimpleMarkdownExternal Toggle the browser preview for this buffer.
+
+                                                  *:SimpleMarkdownExternalOpen*
+:SimpleMarkdownExternalOpen
+                        Serve this buffer and open the browser at it.  If one
+                        is already serving this buffer, just re-open the
+                        browser there.
+
+                                                 *:SimpleMarkdownExternalClose*
+:SimpleMarkdownExternalClose[!]
+                        Stop this buffer's server.  With `!`, stop every one.
+
+                                                *:SimpleMarkdownExternalStatic*
+:SimpleMarkdownExternalStatic
+                        Write one self-contained HTML file and open it, with no
+                        server and no live reload.  The page carries its own
+                        stylesheet, so it keeps working when it is moved,
+                        mailed or opened next year.
+
+==============================================================================
+5. MAPPINGS                                          *simplemarkdown-mappings*
+
+Global, installed only if the key is still free and
+|g:simplemarkdown_set_default_mapping| is on: >
+
+    <leader>md      toggle the preview
+<
+Plugs, for your own bindings: >
+
+    <Plug>(simplemarkdown-toggle)
+    <Plug>(simplemarkdown-focus)
+    <Plug>(simplemarkdown-toc)
+    <Plug>(simplemarkdown-select-section)
+    <Plug>(simplemarkdown-copy-section)
+    <Plug>(simplemarkdown-next-section)
+    <Plug>(simplemarkdown-prev-section)
+    <Plug>(simplemarkdown-section-path)
+    <Plug>(simplemarkdown-pick-task)
+    <Plug>(simplemarkdown-project-tasks)
+    <Plug>(simplemarkdown-task-list)
+    <Plug>(simplemarkdown-next-task)
+    <Plug>(simplemarkdown-prev-task)
+    <Plug>(simplemarkdown-toggle-task)
+    <Plug>(simplemarkdown-follow)
+    <Plug>(simplemarkdown-format-table)
+    <Plug>(simplemarkdown-promote)          also in Visual mode
+    <Plug>(simplemarkdown-demote)           also in Visual mode
+    <Plug>(simplemarkdown-renumber)         also in Visual mode
+    <Plug>(simplemarkdown-lint)
+    <Plug>(simplemarkdown-next-heading)
+    <Plug>(simplemarkdown-prev-heading)
+    <Plug>(simplemarkdown-external)
+    <Plug>(simplemarkdown-preview-close)
+    <Plug>(simplemarkdown-preview-refresh)
+    <Plug>(simplemarkdown-preview-activate)
+    <Plug>(simplemarkdown-preview-help)
+<
+Inside the preview window, unless |g:simplemarkdown_default_mappings| is off: >
+
+    q       close the preview
+    r       re-render this document in every tab now
+    <CR>    follow the link on this row; with no link, jump the source window
+            to the line this row came from
+    gx      follow the link on this row
+    gO      show the table of contents
+    x       check/uncheck the task on this row in the Markdown source
+    ]]      next heading
+    [[      previous heading
+    g?      show this list, with whatever keys are actually in force
+<
+Each of those is a buffer-local |:nmap| onto the corresponding <Plug>, so any
+one of them can be moved or dropped on its own — see
+|g:simplemarkdown_preview_mappings|.
+
+`<CR>` and `gx` resolve a link the same way: the one under the cursor, or —
+when the cursor is not on one — the row's leftmost link.
+
+`]]` and `[[` work in a Markdown source buffer as well, where they move that
+buffer's cursor between headings.  Nothing binds them there by default; bind
+`<Plug>(simplemarkdown-next-heading)` and `<Plug>(simplemarkdown-prev-heading)`
+if you want them: >
+
+    autocmd FileType markdown
+      \ nmap <buffer> ]] <Plug>(simplemarkdown-next-heading)
+    autocmd FileType markdown
+      \ nmap <buffer> [[ <Plug>(simplemarkdown-prev-heading)
+<
+
+                                                        *simplemarkdown-links*
+A link to `http:`, `https:`, `ftp:` or `mailto:` is handed to
+`netrw#BrowseX()`, or to `xdg-open`/`open` if netrw is not loaded.  A relative
+link is resolved against the source file's directory and opened in the source
+window.
+
+A `#anchor`, alone or after a file name, is matched against GitHub's heading
+slug: the heading lower-cased, with everything that is not a letter, digit,
+`_` or `-` removed and each remaining space turned into `-`, so `## Notes:
+part one!` answers to `#notes-part-one`.  A heading repeated in one document
+is numbered as GitHub numbers it, `#notes`, `#notes-1`, `#notes-2`.
+Already-used IDs are skipped, including literal numbered headings such as
+`Notes-1`, so generated suffixes cannot collide with another heading. A link
+that matches no slug falls back to matching the heading's words, which is what
+this did before slugs existed.  `other.md#section` opens the file and then
+moves to that section; an anchor that names no heading says so and stays put.
+
+Following a link is not limited to the preview window — see
+|:SimpleMarkdownFollow| for the source-buffer side of it.
+
+==============================================================================
+6. CONFIGURATION                                *simplemarkdown-configuration*
+
+                                             *simplemarkdown-config-validation*
+Every option below has a type, and each numeric one a range.  A value outside
+either is corrected rather than obeyed: a number is clamped into its range,
+anything else falls back to the documented default, and an entry of the wrong
+type is dropped from a list or a dictionary.  Refusing instead would be worse
+than it sounds — the render options are serialised into JSON that the daemon
+deserialises into typed fields, so a `'4'` where a 4 was meant is a rejected
+request and, from where you are sitting, a preview that stops updating.
+
+The check runs twice.  Once when the plugin loads, which is where a documented
+default comes from; and again on every read, which is what covers a `:let` from
+a later `:source`, a modeline or a |FileType| autocommand — none of which the
+load-time pass can see.
+
+Nothing is corrected quietly.  |:SimpleMarkdownHealth| lists every option that
+had to be changed, including the ones changed at load, where `g:` now holds the
+corrected value and the mistake would otherwise have left nothing to find it
+by; and the first use of the backend in a session says the same list once — not
+at load, where a message is scrolled away by whatever loads next, and not on
+every render either.  A `g:simplemarkdown_` variable that is not an option at
+all is reported too, named alongside the option it is closest to when one is
+close enough to be a slip: a misspelt option name is otherwise perfectly
+silent, because nothing ever reads it.
+
+Three functions expose that to a vimrc that wants to ask.
+
+                                                     *simplemarkdown#Setting()*
+simplemarkdown#Setting({name})
+        The validated value of one option — exactly what the plugin itself
+        would use for it, whatever `g:` currently holds.  Throws for a {name}
+        that is not an option.
+
+                                              *simplemarkdown#ValidateConfig()*
+simplemarkdown#ValidateConfig()
+        Everything wrong with the configuration right now, as a list of
+        `[WARN]` and `[INFO]` lines — the same ones |:SimpleMarkdownHealth|
+        shows.  Empty when there is nothing to say.
+
+                                                *simplemarkdown#SettingNames()*
+simplemarkdown#SettingNames()
+        Every option name.  The same set this section documents: the test
+        suite holds the two against each other, so an option implemented and
+        not documented, or documented and not implemented, fails the build.
+
+                                                       *g:simplemarkdown_width*
+Preview window width in columns.  0 means half the Vim window.
+Range: 0..400
+Default: 0
+
+                                                   *g:simplemarkdown_min_width*
+Floor for the computed width.
+Range: 12..400
+Default: 30
+
+                                              *g:simplemarkdown_max_text_width*
+Cap on the text column inside the preview, independent of the window width.
+Prose is hard to read at 200 columns even when the window offers them; set
+this to 80 or 100 and the window can stay as wide as you like.  0 disables it.
+Range: 0..400
+Default: 0
+
+                                                        *g:simplemarkdown_side*
+`'right'` or `'left'`.
+Default: 'right'
+
+                                                    *g:simplemarkdown_debounce*
+Milliseconds to wait after the last change before re-rendering.  The background
+heading refresh behind |g:simplemarkdown_folding| waits the same amount, for the
+same reason: both send the whole document.  A value outside the range is clamped
+on every read, so a "never" written as 100000 is 5000 rather than never.
+Range: 0..5000
+Default: 120
+
+                                                       *g:simplemarkdown_style*
+`'unicode'` draws with box-drawing characters and geometric bullets.
+`'ascii'` draws with `+-|#*` only.  Use ASCII if your terminal treats
+East Asian Ambiguous width characters as double width — box-drawing lives in
+that category, and a terminal that renders it two columns wide will misalign
+every table and code frame.
+Default: 'unicode'
+
+                                                      *g:simplemarkdown_syntax*
+Syntax-highlight fenced code blocks.  Turning this off makes the first render
+of a document containing code noticeably faster, because the syntax
+definitions are then never loaded.
+Default: 1
+
+                                                        *g:simplemarkdown_wrap*
+Reflow prose to the preview width.  With this off, each paragraph becomes one
+long row and the preview scrolls horizontally.
+Default: 1
+
+                                                   *g:simplemarkdown_code_wrap*
+Wrap over-long code lines onto a continuation row marked with `⤷`.  With this
+off they are clipped at the frame edge and marked with `›`.
+Default: 1
+
+                                                   *g:simplemarkdown_show_urls*
+Append a link's or image's target after its text, dimmed: `docs (./x.md)`.
+For an image this is often the only thing that says which file it is.
+Default: 0
+
+                                                   *g:simplemarkdown_link_hint*
+While the cursor moves through the preview, echo the target of the link it is
+on.  This answers "where does this go" without |g:simplemarkdown_show_urls|
+spending a row on every URL in the document.
+Default: 1
+
+                                                *g:simplemarkdown_code_numbers*
+Number the lines inside fenced code blocks.  The gutter comes out of the code's
+own columns rather than widening the frame, so a narrow preview buys the
+numbers with more wrapping — which is why this is off by default, and why it is
+most useful in a wide window or when you are quoting line numbers to someone.
+Default: 0
+
+                                                 *g:simplemarkdown_table_zebra*
+Tint every other table body row.  A row whose cells wrapped onto three lines is
+one stripe, not three.  Off by default because it depends on your colour scheme
+having a `CursorLine` that is visible but not loud; see
+|SimpleMarkdownTableRowAlt| to point it somewhere else.
+Default: 0
+
+                                               *g:simplemarkdown_task_progress*
+Close a task list of two or more checkboxes with a `2/5 done` line, at the
+list's own indent.  A nested checklist summarises itself where it sits.
+Default: 1
+
+                                                *g:simplemarkdown_focus_block*
+Wash the whole block the source cursor is in, rather than marking one preview
+row with 'cursorline'.  A preview row is not a unit of anything — a paragraph
+is six of them — so the row the cursor lands on says little about which block
+you are editing.  See |SimpleMarkdownFocusBlock|.
+Default: 1
+
+                                                 *g:simplemarkdown_incremental*
+Let the daemon answer a render with just the rows that changed.  Typing in a
+paragraph then repaints two rows instead of the whole document.  Turning it off
+makes every render a full one; the only reason to is to rule the patch path out
+while diagnosing something.  |:SimpleMarkdownHealth| reports how many of the
+recent renders went each way.
+Default: 1
+
+                                                 *g:simplemarkdown_frontmatter*
+Render a YAML or TOML front-matter block as a labelled code frame.  With this
+off, front matter is omitted from the preview entirely.
+Default: 1
+
+                                                   *g:simplemarkdown_tab_width*
+Columns a tab expands to inside code blocks.
+Range: 1..16
+Default: 4
+
+                                                 *g:simplemarkdown_sync_scroll*
+Scroll the preview to follow the source cursor.
+Default: 1
+
+                                                   *g:simplemarkdown_sync_back*
+Also move the source cursor when the cursor moves inside the preview.  Off by
+default: it makes browsing the preview move the file you are editing.
+Default: 0
+
+                                                   *g:simplemarkdown_auto_open*
+Open a preview automatically whenever a Markdown buffer is entered.
+Default: 0
+
+                                                  *g:simplemarkdown_auto_close*
+Close the preview when the buffer it was previewing goes away and no other
+Markdown buffer in the tab page can take over.
+Default: 1
+
+                                                   *g:simplemarkdown_filetypes*
+Filetypes treated as Markdown.  A file with no filetype at all is still
+previewed if its name ends in a Markdown extension.
+Default: ['markdown', 'markdown.pandoc', 'pandoc', 'rmd', 'vimwiki',
+          'ghmarkdown']
+
+                                            *g:simplemarkdown_default_mappings*
+Install the buffer-local mappings listed under |simplemarkdown-mappings|.
+Default: 1
+
+                                            *g:simplemarkdown_preview_mappings*
+Per-key overrides for the preview window, keyed by action name: `close`,
+`refresh`, `activate`, `open-link`, `toc`, `toggle-task`, `next-heading`,
+`prev-heading`, `help`.  An empty string drops that one mapping and leaves the
+rest alone, which used to mean turning all of them off: >
+
+    " keep everything, but do not put `x` on task toggling
+    let g:simplemarkdown_preview_mappings = {'toggle-task': ''}
+
+    " and move `q` out of the way
+    let g:simplemarkdown_preview_mappings = {'close': '<Leader>q'}
+<
+`g?` in the preview lists the keys that are actually in force, so it follows
+whatever you set here.
+Default: {}
+
+                                        *g:simplemarkdown_set_default_mapping*
+Install the global `<leader>md` mapping.
+Default: 1
+
+                                                 *g:simplemarkdown_daemon_path*
+Optional standalone Markdown executable. Empty uses |jvide-daemon|.
+Default: ''
+
+                                                *g:simplemarkdown_auto_restart*
+Restart the backend automatically if it dies, with exponential backoff and a
+crash-loop breaker.
+Default: 1
+
+                                                     *g:simplemarkdown_folding*
+Fold Markdown source buffers by heading.  Sets 'foldmethod' to `expr` on a
+Markdown buffer, with a fold per section running from its heading to the line
+before the next heading of the same level or shallower, so an H2 contains its
+H3s.  The levels come from the backend's parse rather than from a pattern over
+`^#`, which is what makes a `# comment` inside a fenced shell block stop being
+a heading — the thing every Markdown foldexpr in the wild gets wrong.
+
+The levels are cached per buffer and refreshed in the background after an edit,
+debounced on |g:simplemarkdown_debounce| the way a preview render is: the
+refresh carries the whole document and buys a whole parse, so a burst of typing
+sends one of them rather than one per keystroke, and a refresh a newer edit has
+overtaken is withdrawn rather than left to finish.  While a refresh is in flight
+the previous levels stand, so folds do not flap open on a keystroke.  When one
+lands it invalidates Vim's fold cache and
+nothing else: a fold you closed by hand stays closed, and no other window on
+the buffer has its folds opened around its cursor.  'foldlevel' is set to 99,
+i.e. everything open: `zM` closes them all, `zR` opens them again.
+Default: 0
+
+                                              *g:simplemarkdown_lint_on_write*
+Run |:SimpleMarkdownLint| on every write of a Markdown buffer, silently: the
+location list is filled and nothing is opened, so `:lopen` (or `:lnext`) shows
+what the last save found.  A save that grabs the screen is a save people stop
+making, which is why the window is left alone.
+Default: 0
+
+                                                       *g:simplemarkdown_debug*
+Echo backend log entries as they happen.  The log is recorded either way; see
+|:SimpleMarkdownLog|.
+Default: 0
+
+The rest configure the external preview; none of them do anything unless a
+|:SimpleMarkdownExternal| command is used.
+
+                                                     *g:simplemarkdown_browser*
+Open the browser when a server starts.  With this off the URL is echoed
+instead, which is what you want over SSH with a forwarded port.
+Default: 1
+
+                                                *g:simplemarkdown_browser_host*
+Address the server binds.  `'0.0.0.0'` makes the preview reachable from other
+machines on the network; the browser is still pointed at the loopback address.
+Bind a wildcard address only on a network you trust: the page serves files from
+the document's directory, and everyone who can reach the port can read them.
+Default: '127.0.0.1'
+
+                                                *g:simplemarkdown_browser_port*
+The first port tried.  A port already in use moves the search up rather than
+failing, so several buffers can be previewed at once.
+Range: 1024..65500
+Default: 3030
+
+                                               *g:simplemarkdown_browser_theme*
+`'auto'` follows the reader's system setting and changes with it; `'light'` and
+`'dark'` pin the page.  Whatever this says, the button in the corner of the
+page overrides it for that browser, and is remembered there.
+Default: 'auto'
+
+                                                *g:simplemarkdown_browser_live*
+Update the page as the buffer changes, debounced by
+|g:simplemarkdown_debounce|.  With this off the page follows `:w` instead,
+which is what you want when a half-written sentence on a second monitor is a
+distraction rather than a preview.
+Default: 1
+
+                                                *g:simplemarkdown_browser_sync*
+Scroll the page to follow the cursor, and wash the block the cursor is in.
+Default: 1
+
+                                           *g:simplemarkdown_browser_sync_back*
+Let the page move the cursor when the reader scrolls it.  Off by default: it
+writes to a buffer somebody may be typing in, from a window that does not have
+focus.
+Default: 0
+
+                                                *g:simplemarkdown_browser_math*
+How to typeset `$...$` and `$$...$$`: `'katex'`, `'mathjax'` or `'off'`.  This
+is the one thing on the page that is not served from this machine — the engine
+is loaded from a CDN — so `'off'` is the setting for a page that must reach
+nowhere at all.  When the engine cannot be loaded the maths stays on screen as
+its own source rather than disappearing.
+Default: 'katex'
+
+                                            *g:simplemarkdown_browser_math_url*
+Where to load that engine from, for a mirror or a copy on your own network.
+Empty uses jsDelivr.
+Default: ''
+
+                                                *g:simplemarkdown_browser_root*
+A second directory the preview may serve files from, in addition to the
+document's own — the repository, for prose in `docs/` that says
+`![](../assets/logo.png)`.  A browser resolves that against the page's address
+and clamps it, so what it asks for is `/assets/logo.png`, and only a directory
+with an `assets` in it can answer: name the tree, not the picture directory.
+
+Ignored, with a warning, unless |g:simplemarkdown_browser_host| is a loopback
+address: widening the tree is a reasonable thing to want on your own machine
+and a poor thing to do by accident on one the office can reach.
+Default: ''
+
+                                           *g:simplemarkdown_browser_max_width*
+The page's text column, in CSS pixels.  Prose is hard to read at 200 columns in
+a browser for the same reason it is in a terminal, and a maximised window
+offers rather more than 200.
+Range: 480..2400
+Default: 900
+
+==============================================================================
+7. HIGHLIGHTING                                  *simplemarkdown-highlighting*
+
+Every element is drawn with a text property whose highlight group is
+`SimpleMarkdown` followed by the element name.  All of them are linked with
+`highlight default link`, so a colour scheme or your vimrc can override any of
+them: >
+
+    highlight link SimpleMarkdownH1 Todo
+    highlight SimpleMarkdownCodeBlock guibg=#1c1c1c
+<
+Structure: >
+
+    SimpleMarkdownH1 .. SimpleMarkdownH6   heading text
+    SimpleMarkdownHeadMark                 the marker before a heading
+    SimpleMarkdownHeadRule                 the rule under H1 and H2
+    SimpleMarkdownRule                     a thematic break
+    SimpleMarkdownBullet                   • ◦ ▪
+    SimpleMarkdownNumber                   1. 2. 3.
+    SimpleMarkdownTask                     ☐
+    SimpleMarkdownTaskDone                 ☑
+    SimpleMarkdownTerm                     a definition-list term
+<
+Inline: >
+
+    SimpleMarkdownBold
+    SimpleMarkdownItalic
+    SimpleMarkdownBoldItalic
+    SimpleMarkdownStrike
+    SimpleMarkdownCode                     `inline code`
+    SimpleMarkdownLink                     link text
+    SimpleMarkdownLinkUrl                  the target, with show_urls on
+    SimpleMarkdownImage
+    SimpleMarkdownFootnote                 [1]
+    SimpleMarkdownHtml                     raw HTML, inline or block
+<
+Blocks: >
+
+    SimpleMarkdownQuote                    quoted prose
+    SimpleMarkdownQuoteBar                 the ▏ bar
+    SimpleMarkdownAlertNote                > [!NOTE]
+    SimpleMarkdownAlertTip                 > [!TIP]
+    SimpleMarkdownAlertImportant           > [!IMPORTANT]
+    SimpleMarkdownAlertWarning             > [!WARNING]
+    SimpleMarkdownAlertCaution             > [!CAUTION]
+    SimpleMarkdownCodeBlock                the code frame's background
+    SimpleMarkdownCodeBorder               the frame
+    SimpleMarkdownCodeLang                 the language label
+    SimpleMarkdownCodeCont                 the ⤷ continuation marker
+    SimpleMarkdownCodeNumber               the line-number gutter -> LineNr
+    SimpleMarkdownTableBorder
+    SimpleMarkdownTableHead
+    SimpleMarkdownTableRowAlt              the zebra stripe -> CursorLine
+<
+                                                    *SimpleMarkdownFocusBlock*
+                                                  *SimpleMarkdownTableRowAlt*
+Two of these are washes drawn behind everything else rather than marks on the
+text, so they are linked to `CursorLine` by default and want a background, not
+a foreground: >
+
+    SimpleMarkdownFocusBlock               the block the source cursor is in
+    SimpleMarkdownTableRowAlt              every other table body row
+
+They are applied at priority 0 and 1 respectively, under every content class,
+and with `combine` on, so syntax colours show through them.  To make the focus
+wash its own thing rather than a second cursorline: >
+
+    highlight SimpleMarkdownFocusBlock guibg=#22252a ctermbg=236
+<
+Code inside a fence is highlighted with sixteen coarse groups rather than with
+syntect's own colours.  Emitting RGB from a theme would look wrong against
+every terminal palette that theme was not authored for; linking to the groups
+your colour scheme already defines cannot: >
+
+    SimpleMarkdownSynKeyword      -> Keyword
+    SimpleMarkdownSynString       -> String
+    SimpleMarkdownSynComment      -> Comment
+    SimpleMarkdownSynNumber       -> Number
+    SimpleMarkdownSynBoolean      -> Boolean
+    SimpleMarkdownSynType         -> Type
+    SimpleMarkdownSynFunction     -> Function
+    SimpleMarkdownSynConstant     -> Constant
+    SimpleMarkdownSynOperator     -> Operator
+    SimpleMarkdownSynPunct        -> Delimiter
+    SimpleMarkdownSynVariable     -> Identifier
+    SimpleMarkdownSynProperty     -> Identifier
+    SimpleMarkdownSynPreProc      -> PreProc
+    SimpleMarkdownSynTag          -> Tag
+    SimpleMarkdownSynEscape       -> SpecialChar
+    SimpleMarkdownSynInvalid      -> Error
+<
+==============================================================================
+8. SUPPORTED MARKDOWN                                *simplemarkdown-markdown*
+
+CommonMark, plus the GitHub extensions that matter in practice:
+
+    - ATX and Setext headings
+    - paragraphs, hard breaks, thematic breaks
+    - bullet, ordered and task lists, nested to any depth, tight and loose
+    - block quotes, nested, and GFM alerts (`> [!NOTE]` and friends)
+    - fenced and indented code blocks, with syntect highlighting
+    - tables, with per-column alignment and automatic column fitting
+    - links, autolinks, images, reference links
+    - footnotes, numbered consistently between reference and definition
+    - definition lists
+    - strikethrough, superscript, subscript
+    - inline and block HTML, shown as dimmed source
+    - YAML and TOML front matter
+
+Ordered list markers are right-aligned to the widest number in the list, so
+`9.` and `10.` put their text in the same column.  Table columns that do not
+all fit are shrunk in proportion to what they asked for, so one prose column
+does not squeeze three short ones to nothing.
+
+Not rendered: images (the alt text and a marker are shown instead), LaTeX
+maths (shown verbatim as code), and Mermaid diagrams (shown as a code block).
+A terminal cannot do better with any of them.
+
+==============================================================================
+9. EXTERNAL PREVIEW                                  *simplemarkdown-external*
+
+The in-Vim preview and the browser one answer different questions, so the
+plugin offers both and neither replaces the other.
+
+The buffer preview is for reading and navigating a document while you write
+it: over SSH, inside tmux, with the two cursors tied together and the block
+you are editing washed in the preview.  The browser preview is for seeing what
+the document will actually look like — proportional type, images that are
+images, and LaTeX that is typeset rather than shown as source.
+
+The browser side is the daemon you are already running.  It renders the
+document to HTML, serves it from a hand-rolled HTTP loop on a port of its own,
+and pushes changes down an event stream — one server per source buffer, all of
+them stopped when Vim exits, the buffer is wiped or the daemon does.  Nothing
+else has to be installed.
+
+It was an external binary until v0.4.0, and stopped being one for a reason
+worth knowing: that binary's stylesheet was compiled into it, so the whole
+appearance of this plugin's browser preview — the typeface, the colours,
+whether it followed your system's light or dark setting — belonged to another
+project.  A preview you cannot restyle is not a preview you own.
+
+                                                *simplemarkdown-external-theme*
+The page is styled for reading a long document: a measured text column, type
+that has CJK and Latin fall on the same baseline, GitHub's palette in both
+light and dark, a real syntax theme in fenced blocks, GitHub's five alert
+callouts, and tables and images that scroll inside themselves rather than
+pushing the page sideways.  It follows the system's light/dark setting unless
+|g:simplemarkdown_browser_theme| says otherwise, and the button in the corner
+overrides both for that browser.
+
+The corner also carries a contents rail (for a document with three headings or
+more) and a switch for whether the page follows the cursor.  `t`, `f` and `d`
+toggle the three from the keyboard.  Fenced blocks grow a copy button when the
+pointer is over them.
+
+                                                 *simplemarkdown-external-save*
+The page follows the buffer, not the file: what is served is the text in Vim,
+debounced by |g:simplemarkdown_debounce|, so it updates as you type and shows
+changes you have not written yet.  Set |g:simplemarkdown_browser_live| to 0 to
+follow `:w` instead.
+
+A buffer that has never been written is fine — it only needs a name, since its
+directory is what `![](./diagram.png)` resolves against and its name is what
+the tab is called.
+
+                                            *simplemarkdown-external-increment*
+What goes down the stream on a keystroke is the blocks that moved, not the
+document.  The daemon keeps the page it last sent, compares the new one block by
+block, and pushes a splice — the same shape, and for the same reason, as the
+patch the in-Vim preview is drawn from.  Measured on a 1,800-line document:
+typing inside a paragraph moved 264,130 bytes before and 327 after.
+
+Two things make that hold for the edits that matter.  Blocks are compared with
+their source lines *excluded*, so pressing `<CR>` — which renumbers every block
+below it and changes nothing else about any of them — is a splice of nothing
+plus one integer, rather than the whole document; and the page checks both that
+a patch names the document it is holding and that the splice left it with the
+number of blocks the daemon says it should have.  When either check fails the
+page reloads itself, which is the only way it has to ask for a fresh copy.
+
+The page the browser is served already carries the document, so the stream is
+told which one it is holding and opens by sending nothing rather than a copy of
+what is already on screen.
+
+Raw HTML blocks and inline HTML are displayed as escaped source, not executed.
+Documents containing raw HTML blocks retain conservative whole-page updates.
+
+                                                 *simplemarkdown-browser-safety*
+Browser preview treats Markdown as untrusted content. Raw HTML, event handlers,
+iframes and SVG markup cannot introduce active elements. Links permit relative
+paths and http, https and mailto schemes; other explicit schemes are disabled.
+A hash-based Content Security Policy permits the preview's own scripts, blocks
+inline event handlers, frames, objects and form submissions, and disables the
+referrer header. The same policy is included in static exports.
+
+There is no arbitrary trusted-HTML bypass. Use ordinary Markdown instead of raw
+HTML badges, layout or embedded widgets. Explicitly enabled math engines are
+trusted external code; only their configured script URL is permitted. MathJax
+features requiring extra dynamically loaded scripts may not work. External
+images and math resources can still contact their providers. This is not an
+anonymity boundary or a guarantee against browser vulnerabilities.
+
+                                                 *simplemarkdown-external-sync*
+The cursor and the page are tied together the same way the two Vim windows are:
+moving in the source scrolls the page to the matching block and washes it for a
+moment.  |g:simplemarkdown_browser_sync_back| ties the other direction too.
+
+Only supported passive assets (PNG, JPEG, GIF, WebP, AVIF, ICO, MP4, WebM,
+WOFF, WOFF2 and TTF) are served from the document directory and configured
+|g:simplemarkdown_browser_root|. Hidden paths, source/config files, HTML, SVG
+and JavaScript are not served. Paths leaving the root, including symlink
+escapes or aliases to disallowed files, are refused. Responses use nosniff.
+This is not access control: anyone who can reach the preview can read its
+rendered document and allowed assets. Keep the default loopback binding unless
+you explicitly intend to share them; wildcard binding exposes them to others.
+
+|:SimpleMarkdownExternalStatic| embeds supported images within the document
+root as data URIs. The same path, symlink and asset restrictions apply. Oversize,
+missing or disallowed images remain links rather than being read into exports.
+
+|:SimpleMarkdownHealth| reports whether the daemon can serve and lists every URL
+currently being served.
+
+A document opened through SimpleRemote lives on another host, so its pictures
+are fetched before the page is served; see |simplemarkdown-remote-images|.
+
+==============================================================================
+10. REMOTE WORKSPACES                                  *simplemarkdown-remote*
+
+|simpleremote| opens SSH and Docker
+workspaces in Vim.  Previewing a document in one needs no configuration, and
+nothing here requires SimpleRemote to be installed: every hook is
+feature-detected and inert when nothing fires it.
+
+Projected workspaces (sshfs, docker-bind, local-map) open ordinary local files
+under the workspace's local root, and nothing below applies to them — they are
+files, and this plugin previews files.
+
+A virtual workspace opens each remote file as a buffer named
+`remote:///abs/path` with 'buftype' "acwrite" — read and written by an
+autocommand rather than by Vim — and `b:vimrc_remote` = {path, uri,
+generation}.  SimpleMarkdown treats such a buffer as a document:
+
+- "acwrite" is an eligible 'buftype'.  |:SimpleMarkdown|,
+  |g:simplemarkdown_auto_open|, |g:simplemarkdown_folding|,
+  |:SimpleMarkdownToc|, |:SimpleMarkdownLint|, the authoring commands and both
+  previews all work on a remote:// buffer.  Every other 'buftype' — nofile,
+  quickfix, help, terminal, and this plugin's own preview window — is still
+  refused.  netrw's `scp://` buffers and other BufReadCmd-based providers are
+  covered by the same rule; nothing here is specific to SimpleRemote.
+- The plugin listens for |User| SimpleRemoteBufferRead, which SimpleRemote
+  fires with the buffer number in `g:simpleremote_event` once a remote://
+  buffer has been (re)filled.  That is what makes the text that has just
+  arrived reach the previews: SimpleRemote fills the buffer from a channel
+  callback, whose setbufline() fires no TextChanged, and a re-read keeps the
+  'filetype', so no FileType fires either.
+- Nothing is rendered on the remote host.  The daemon is fed getbufline(),
+  never a path, so layout, syntax highlighting, the outline, the linter, the
+  table formatter and the structural edits all run locally on the buffer's
+  text.  Writes go back through SimpleRemote's BufWriteCmd and are none of
+  this plugin's business.
+
+                                                 *simplemarkdown-remote-links*
+Following a link ~
+
+|:SimpleMarkdownFollow| — and <CR> or `gx` in the preview — resolves a link
+written in a remote document against the remote path rather than against this
+machine's filesystem.  Beside `/srv/docs/main.md`, `./other.md` opens
+`remote:///srv/docs/other.md`; an absolute `/srv/top.md` names the remote
+filesystem, not the local one.  `.` and `..` are collapsed with the scheme
+stripped off, so a link through a parent directory cannot end up as a second
+buffer for a file that is already open.  Nothing is checked for local
+readability — there is none to check — and a target that is not there is
+reported by SimpleRemote's own read.
+
+`other.md#section` still means that section.  The buffer that has just been
+opened is filled asynchronously, so the anchor jump is owed until
+SimpleRemoteBufferRead says the headings have arrived, and then made.  A link
+into the document you are already reading is a jump: the buffer is not
+re-read, which would throw away unwritten changes and fetch the file again.
+
+                                                *simplemarkdown-remote-images*
+Pictures in the browser preview ~
+
+The browser preview (|simplemarkdown-external|) serves the directory the
+document is in, and for a remote document that directory is on another host.
+So every picture the document refers to — `![](img/one.png)`, a reference
+image, a raw `<img src=...>` tag with its value quoted or not — is downloaded
+into a staging directory of its own under Vim's temporary directory with
+`g:SimpleRemoteDownload()`, and the daemon is pointed at that directory
+instead.  Pictures inside a fenced code block are text and are not fetched.
+
+The staging directory is laid out as the URLs the browser will ask for, not as
+the remote tree.  A browser resolves `../assets/logo.png` against the page's
+URL and clamps it at `/`, so what reaches the server is `/assets/logo.png` and
+that is where the copy of `<document dir>/../assets/logo.png` is staged.
+Percent escapes are decoded, because the server decodes them before it looks
+in the directory: `my%20plot.png` in the document is the file `my plot.png` on
+the host.  Nothing outside the staging directory is served, whatever the
+document says.
+
+At most 64 pictures and 64 MB are fetched for one document; anything past that
+is left unstaged and its `<img>` is a clean 404.  What is fetched is what the
+document referred to when the preview opened plus whatever it names later — an
+edit that adds a picture fetches it before the update that would show it is
+pushed, since a browser that asks for a file too early keeps the broken image
+it got.  A picture already staged is not fetched again while the preview is
+open; reopen the preview to pick up one that changed on the host.  A preview
+closed while its pictures were still coming and reopened at once waits for its
+own transfers: the withdrawn round lands in nobody's account, so the page is
+not opened on a document whose pictures have not arrived.
+
+|:SimpleMarkdownExternalStatic| stages the same way and the daemon then
+inlines the staged pictures into the page as `data:` URIs, so the one-shot
+page of a remote document is as self-contained as a local one's.
+
+Without a SimpleRemote that can download — an older one, or a workspace not
+connected — the document is still served, from an empty staging directory, so
+a picture is a clean 404 rather than a path on the wrong machine.
+|:SimpleMarkdownHealth| names the remote path of each served document and how
+many of its pictures are on this machine.
+
+                                                *simplemarkdown-remote-titles*
+Which host a document is on ~
+
+The preview window of a document in a workspace is titled with what
+`g:SimpleRemoteStatusline()` names — `[SimpleMarkdown] README.md
+@ssh:box:docs@9ms` — so a remote README.md is not titled like the local one.
+|:SimpleMarkdownHealth| names it the same way.
+
+The browser preview is sent that name too, in the `serve` and `html` requests:
+it is what the page reports itself as, and what the tab is called when the
+document has no heading of its own to take a title from — the same rule a
+local document's file name follows.  The daemon cannot work it out on its own,
+because the path it is handed for a remote document is a copy in a staging
+directory called after the file and nothing else.  A daemon older than this
+plugin ignores the name and falls back to that file name. Run :JVideBuild
+and restart Vim to update it.
+
+Projected buffers get the suffix too, through `b:simpleremote_path`.
+
+==============================================================================
+11. ARCHITECTURE                                 *simplemarkdown-architecture*
+
+The preview service exchanges JSON lines over a session in |jvide-daemon|.
+JVide tracks callbacks, retries after unexpected exits with exponential
+backoff and enforces request timeouts.
+
+A render request carries the whole buffer, the preview window's width, the
+current options, and which preview window is asking.  The reply carries:
+
+    - either every row, or — see below — just the ones that changed.  A row is
+      its text, its text-property spans as [column, length, class] with 1-based
+      byte columns, and the 1-based source line it came from
+    - the table of contents, with both source line and preview row
+    - every link, with its row, column, length and target
+    - every top-level block, as its rendered extent and the source lines it
+      came from, which is what lets the preview wash the block you are in
+
+Vim groups the property spans by class and adds each group with one
+|prop_add_list()| call.  A document with tens of thousands of spans therefore
+costs about fifty calls, not tens of thousands.
+
+                                              *simplemarkdown-incremental*
+Most renders do not send the whole document at all.  The daemon remembers the
+rows it last sent for a window and replies with the splice that turns them into
+the new ones, found by trimming the common prefix and then the common suffix —
+which is exactly the shape of an edit, since typing in a paragraph reflows that
+paragraph and leaves everything above and below it identical.  A keystroke in a
+five-thousand-row document then moves one row over the wire instead of five
+thousand, and Vim repaints one row's properties instead of all of them.
+
+A daemon advertising `render_source_delta` also accepts a small input splice
+against the exact source revision it acknowledged for that preview. It still
+parses the entire reconstructed document. Edits beyond the splice budget,
+unacknowledged or evicted revisions, and restarts use the full source; an older
+v4 daemon keeps receiving the original full-source requests. The browser,
+outline, lint, and authoring commands do not use this input cache.
+
+Two rows count as the same row when they *look* the same.  The source line a
+row came from is deliberately not part of that comparison: it moves on every
+row below an inserted line while nothing on screen moves at all, and comparing
+it left no common suffix for `Enter`, `o`, `dd` or any paste — half of all
+editing — so those edits used to send the whole document.  The row → source map
+is repaired instead by its own correction, which for an insertion or a deletion
+is a single number ("everything from row N on moved by two") whatever the size
+of the document.
+
+The outline, the link table and the block index are sent only when they
+change.  Each describes the whole document however little of it moved, so on a
+one-word edit they were the reply and the patch was a rounding error beside
+them — and Vim parses that JSON on the main thread on every keystroke.  Absent
+means "keep what you have"; a preview that has thrown its copies away asks for
+a full render, which always carries all three.
+
+The reply carries two checksums, the row count and the sum of the source map,
+because the rows and the map are spliced independently and a map that has
+drifted while the text has not would otherwise stay invisible until it moved
+the cursor — or an `x` — to the wrong line.  If either disagrees after a splice
+Vim asks for a whole document rather than redrawing something already wrong.
+|g:simplemarkdown_incremental| turns the whole mechanism off.
+
+Three more details worth knowing if you are reading the source:
+
+Renders are cancellable.  A keystroke burst queues one render per debounce
+window; each new one cancels the last, both in Vim's pending-request table and
+in the daemon, which drops the work before starting it.
+
+A render is discarded if the window has been resized since it was requested.
+Layout is width-specific; a reply for the old width would show a ragged right
+edge until the next keystroke.  Discarding it also drops the session's claim to
+be holding what the daemon last sent — the daemon computes the next patch
+against exactly that — and asks for a whole document, so a resize costs one
+extra round trip rather than a splice into the wrong rows.
+
+The preview-to-source row map is bound to the source buffer's |changedtick|
+and to the render generation that produced it. Editing through an older map
+could target a different checkbox after lines were inserted, so preview `x`
+fails closed and requests a fresh render instead. Source edits schedule every
+preview session for that buffer, including sessions in other tab pages.
+
+Fenced blocks are highlighted once and memoised on their content, so editing a
+paragraph does not re-run syntect over every code block in the file.  Syntax
+highlighting is the most expensive thing in a render by a wide margin, and it
+is almost never what changed.
+
+==============================================================================
+12. TROUBLESHOOTING                           *simplemarkdown-troubleshooting*
+
+Daemon missing or incompatible protocol
+    Run :JVideBuild and restart Vim. Check |g:simplemarkdown_daemon_path|
+    if you use a standalone executable.
+
+Tables and code frames are misaligned
+    Your terminal renders East Asian Ambiguous width characters as double
+    width.  Set >
+        let g:simplemarkdown_style = 'ascii'
+<   or configure the terminal to treat them as single width.
+
+Nothing happens on :SimpleMarkdown
+    The buffer's filetype is not in |g:simplemarkdown_filetypes| and its name
+    does not look like Markdown.  Check with `:set filetype?`.
+
+A setting seems to be ignored
+    Run |:SimpleMarkdownHealth|.  A value of the wrong type, or a number
+    outside its range, is corrected rather than obeyed, and the health report
+    is where that is said; `:echo g:simplemarkdown_...` is not, because the
+    variable was rewritten with the corrected value.  A misspelt option name
+    is listed there too — nothing else can notice one, since nothing reads it.
+    See |simplemarkdown-config-validation|.
+
+A code block is not highlighted
+    syntect does not bundle a definition for every language; `toml` and `vim`
+    are two it lacks.  The code is still shown, just uncoloured.
+
+The preview stops updating
+    Run |:SimpleMarkdownHealth|.  If the crash-loop breaker is open, the
+    backend died repeatedly; |:SimpleMarkdownLog| has the reason and
+    |:SimpleMarkdownRestart| clears the breaker.
+
+Editing a very large document does not live-update
+    Above 20000 lines the preview stops re-rendering on every keystroke and
+    updates on write and on |:SimpleMarkdownRefresh| instead.
+
+"this daemon cannot serve"
+    Browser preview requires a service with browser support. Check
+    |:SimpleMarkdownHealth|, run :JVideBuild and restart Vim.
+
+The browser preview does not follow my typing
+    |g:simplemarkdown_browser_live| is 0, so it follows `:w` instead.  See
+    |simplemarkdown-external-save|.
+
+Pictures are missing in the browser preview of a remote document
+    They are downloaded from the host before the page is served, and
+    |:SimpleMarkdownHealth| says how many arrived.  A workspace that is not
+    connected, a SimpleRemote without `g:SimpleRemoteDownload()`, and a
+    document past the 64-picture or 64 MB cap all end the same way: a clean
+    404 in the page.  See |simplemarkdown-remote-images|.
+
+A picture replaced on the remote host still shows the old one
+    A staged copy lives as long as the preview does, because re-fetching every
+    picture on every keystroke is a transfer per keystroke.  Close the browser
+    preview and open it again.
+
+Maths shows as `$x^2$` in the browser
+    The typesetting engine is loaded from a CDN and did not arrive.  The page
+    itself is not held up by it — the stylesheet is fetched without blocking
+    the first paint — so this is the only symptom.  Point
+    |g:simplemarkdown_browser_math_url| at a mirror, or set
+    |g:simplemarkdown_browser_math| to `'off'` and stop waiting for it.  The
+    source stays on screen either way, which is the point of rendering it that
+    way round.
+
+|:SimpleMarkdownHealth| says every render is full, none incremental
+    Something is resetting the preview between renders — |:SimpleMarkdownLog|
+    says which.  The two common causes are a window that keeps being resized
+    (layout is width-specific, so those renders cannot be patches) and a
+    document being rewritten wholesale rather than edited, where a patch would
+    be no smaller than the document and the daemon sends the document.
+
+
+==============================================================================
+DAEMON COMMAND LINE                                *simplemarkdown-daemon-cli*
+
+The simplemarkdown service exchanges JSON lines with Vim.  One UTF-8 request line is limited to 64 MiB;
+an oversized record is rejected without losing the next record.  For
+diagnosis it also answers: >
+
+  ./target/release/jvide-daemon simplemarkdown --version
+  ./target/release/jvide-daemon simplemarkdown --help
+  ./target/release/jvide-daemon simplemarkdown --self-test
+<
+--self-test renders a fixture and checks the result and prints "ok".
+
+The renderer also supports these commands. >
+
+  ./target/release/jvide-daemon simplemarkdown --classes
+  ./target/release/jvide-daemon simplemarkdown --codes
+  ./target/release/jvide-daemon simplemarkdown --preview FILE [WIDTH]
+  ./target/release/jvide-daemon simplemarkdown --html FILE [THEME]
+  ./target/release/jvide-daemon simplemarkdown --bench FILE [WIDTH] [RUNS]
+<
+--classes lists the text-property classes. --codes lists the diagnostics
+that |:SimpleMarkdownLint| can report. --preview writes a terminal rendering
+to stdout. --html emits a page with the auto, light or dark theme.
+--bench times a cold render, subsequent renders and a one-word edit.
+
+SHARED RUNTIME                                    *simplemarkdown-simplecore*
+
+See |jvide-daemon| for the shared runtime and service lifecycle.
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

@@ -12,15 +12,10 @@ case "${1:-}" in
     shift
     exec python3 "$repo_root/utils/pinned-preflight.py" "$@"
     ;;
-  --pinned-full)
-    shift
-    exec python3 "$repo_root/utils/pinned-preflight.py" --run-full "$@"
-    ;;
   -h|--help)
     printf 'Usage: utils/check.sh [--full]\n'
     printf '       utils/check.sh --pinned-preflight SNAPSHOT PRIVATE_HOME\n'
-    printf '       utils/check.sh --pinned-full SNAPSHOT PRIVATE_HOME\n'
-    printf '  --full  also test the locally installed plugin stack\n'
+    printf '  --full  also test the bundled runtime with a built jvide-daemon\n'
     exit 0
     ;;
   *)
@@ -36,30 +31,29 @@ command -v vim >/dev/null 2>&1 || {
 
 # 测试保持离线：不让配置的更新检查在 CI 里访问网络。
 export VIMRC_SKIP_UPDATE_CHECK=1
+unset VIMRC_SKIP_PLUGINS
 
 for script in \
   "$repo_root/utils/deps.sh" \
   "$repo_root/utils/path-utils.sh" \
-  "$repo_root/utils/bootstrap-simpleplug.sh" \
+  "$repo_root/utils/build.sh" \
   "$repo_root/utils/install.sh" \
   "$repo_root/utils/check.sh" \
   "$repo_root/test/install_smoke.sh" \
-  "$repo_root/test/bootstrap_smoke.sh" \
   "$repo_root/test/simpleremote_agent.sh"; do
   bash -n "$script"
 done
-sh -n "$repo_root/utils/simpleremote-agent.sh"
+sh -n "$repo_root/runtime/bin/simpleremote-agent.sh"
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck -s sh \
-    "$repo_root/utils/simpleremote-agent.sh"
+    "$repo_root/runtime/bin/simpleremote-agent.sh"
   shellcheck \
     "$repo_root/utils/deps.sh" \
     "$repo_root/utils/path-utils.sh" \
-    "$repo_root/utils/bootstrap-simpleplug.sh" \
+    "$repo_root/utils/build.sh" \
     "$repo_root/utils/install.sh" \
     "$repo_root/utils/check.sh" \
     "$repo_root/test/install_smoke.sh" \
-    "$repo_root/test/bootstrap_smoke.sh" \
     "$repo_root/test/simpleremote_agent.sh"
 fi
 
@@ -72,11 +66,7 @@ else
 fi
 
 "$repo_root/test/install_smoke.sh"
-"$repo_root/test/bootstrap_smoke.sh"
 "$repo_root/test/simpleremote_agent.sh"
-
-# SimpleRemote 的传输与集成测试由 beamiter/simpleremote 仓库自带；本仓库只保留
-# agent 字节协议测试（上面的 simpleremote_agent.sh）。
 
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
@@ -117,7 +107,7 @@ for suite in editing workflow search replace_scan replace_edit replace \
     format_request format_plan document_preview fix_request fix_preview fix_keys \
     changes diskdiff compare selected_save git_status git_diff git_review merge_plan merge merge_keys \
     timeline_git timeline_undo timeline timeline_keys hunk_plan restore_git restore restore_keys \
-    update plughelp reports native_ide workbench \
+    update reports native_ide workbench \
     workbench_services suite_actions list_history refine_results result_actions palette quick_open problems todos diagnostic_actions peek_request peek_target peek tasks task_results test_discovery test_runs \
     inspector inspector_card test_index save save_ack buffers zoom batch_save remote_reopen; do
   mkdir -p "$tmp/$suite-home" "$tmp/$suite-state"
@@ -166,22 +156,20 @@ VIMRC_SKIP_PLUGINS=1 \
 printf 'vimrc local-override smoke: OK\n'
 
 mkdir -p "$tmp/bootstrap-home" "$tmp/bootstrap-state"
-cp "$repo_root/test/fixtures/vimrc.bootstrap.before" \
-  "$tmp/bootstrap-home/.vimrc.before"
 HOME="$tmp/bootstrap-home" \
 XDG_STATE_HOME="$tmp/bootstrap-state" \
-VIMRC_TEST_PLUGIN_HOME="$tmp/bootstrap-plugins" \
-VIMRC_TEST_BOOTSTRAP_SCRIPT="$repo_root/test/fixtures/bootstrap-simpleplug-fixture.sh" \
-VIMRC_TEST_SIMPLEPLUG_FIXTURE="$repo_root/test/fixtures/simpleplug" \
+XDG_CONFIG_HOME="$tmp/bootstrap-config" \
   vim -Nu "$repo_root/.vimrc" -n -i NONE -es \
   -S "$repo_root/test/vimrc_bootstrap.vim"
-printf 'vimrc one-launch bootstrap smoke: OK\n'
+printf 'JVide bundled runtime smoke: OK\n'
 
 if ((run_full)); then
-  mkdir -p "$tmp/full-state"
-  XDG_STATE_HOME="$tmp/full-state" \
-    vim --cmd 'let g:simpleplug_auto_install = 0 | let g:vimrc_simpleplug_auto_bootstrap = 0' \
-    -Nu "$repo_root/.vimrc" -n -i NONE -es \
+  mkdir -p "$tmp/full-state" "$tmp/full-home"
+  export HOME="$tmp/full-home" XDG_CONFIG_HOME="$tmp/full-config" XDG_STATE_HOME="$tmp/full-state"
+  vim -Nu "$repo_root/.vimrc" -n -i NONE -es -V1"$tmp/daemon.log" \
+    -S "$repo_root/test/jvide_daemon.vim" || { cat "$tmp/daemon.log" >&2; exit 1; }
+  printf 'JVide shared daemon: OK\n'
+  vim -Nu "$repo_root/.vimrc" -n -i NONE -es \
     -S "$repo_root/test/vimrc_full_smoke.vim"
   printf 'vimrc full smoke: OK\n'
 
@@ -193,9 +181,7 @@ if ((run_full)); then
   live_hold=$!
   live_status=0
   VIMRC_TEST_ERRORS="$tmp/live-errors.log" \
-  XDG_STATE_HOME="$tmp/full-state" \
-    vim --not-a-term --cmd 'let g:simpleplug_auto_install = 0 | let g:vimrc_simpleplug_auto_bootstrap = 0' \
-    -Nu "$repo_root/.vimrc" -n -i NONE \
+    vim --not-a-term -Nu "$repo_root/.vimrc" -n -i NONE \
     -S "$repo_root/test/vimrc_live_smoke.vim" \
     <"$tmp/live-stdin" >/dev/null 2>&1 || live_status=$?
   kill "$live_hold" 2>/dev/null || true

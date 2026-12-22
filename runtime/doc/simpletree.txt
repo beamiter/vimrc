@@ -1,0 +1,1080 @@
+*simpletree.txt*        Asynchronous file tree for Vim 9 · JVide
+
+==============================================================================
+CONTENTS                                                *simpletree-contents*
+
+1. Introduction........................................|simpletree|
+2. Requirements........................................|simpletree-requirements|
+3. Installation........................................|simpletree-install|
+4. Commands............................................|simpletree-commands|
+5. Mappings............................................|simpletree-mappings|
+6. Options.............................................|simpletree-options|
+7. Persisted state.....................................|simpletree-width-state|
+8. Backend diagnostics.................................|simpletree-backend|
+9. File-operation semantics............................|simpletree-safety|
+10. Tab pages..........................................|simpletree-tabpages|
+11. Troubleshooting....................................|simpletree-troubleshooting|
+
+==============================================================================
+1. INTRODUCTION                                             *simpletree*
+
+SimpleTree is a Vim 9 file tree backed by an asynchronous Rust directory
+scanner.  It provides a collapsible workspace root, active-file reveal,
+modified-buffer marks, path-stable selection, editor-window reuse, and file
+operations.
+
+The backend bounds concurrent blocking scans, emits chunked results, understands
+Git ignore rules, and supports version and capability discovery.  The user
+interface and messages are currently primarily Chinese.  SimpleTree uses Vim9
+script and does not support Neovim.
+
+==============================================================================
+2. REQUIREMENTS                              *simpletree-requirements*
+
+- Vim 9.1 or newer with +job, +channel, and +float.
+- Rust 1.88 or newer and Cargo to build the backend.
+- Bash to build the shared JVide executable.
+- A Nerd Font and a system trash provider are optional.
+
+Check Vim with: >
+
+  :echo has('job')
+  :echo has('channel')
+  :echo has('float')
+<
+All three values must be 1.
+
+==============================================================================
+3. INSTALLATION                                  *simpletree-install*
+
+|jvide| includes SimpleTree. Run :JVideBuild once to build the shared
+|jvide-daemon|, then restart Vim. Use :JVideUpdate to update the checkout
+and rebuild all services together.
+
+==============================================================================
+4. COMMANDS                                      *simpletree-commands*
+
+                                                     *:SimpleTree*
+:SimpleTree [directory]
+        Open or close the tree in the current tab page.  An optional directory
+        becomes the root.  See |simpletree-tabpages|.
+
+                                                     *:SimpleTreeRefresh*
+:SimpleTreeRefresh
+        Clear the tree cache and rescan.
+
+                                                     *:SimpleTreeReveal*
+:SimpleTreeReveal [path]
+        Reveal the current active file, or an explicit file/directory below
+        the existing root. A relative path is always resolved against the tree
+        root, independent of :pwd or :lcd. Required ancestors are expanded
+        asynchronously and only the newest reveal may move the selection.
+        The lexical path and every ancestor after symlink resolution must stay
+        inside the workspace, including paths that escape and later re-enter;
+        missing or escaping paths leave selection, expansion state and render
+        epoch unchanged. Completion enumerates relative paths from the tree
+        root (not :lcd), escapes spaces, and refuses outside/symlink-escaping
+        parents and candidates before directory traversal.
+        A buffer or path with a URL scheme (`remote:///srv/app/x`, the
+        SimpleRemote virtual-mode files) has no local row: when a projection
+        maps it to a readable local file that file is revealed, otherwise the
+        request is handed to a provider through User SimpleTreeRevealForeign
+        without an error.  With no provider listening either, an argumentless
+        reveal falls back to the active file as it always did, so an unclaimed
+        acwrite buffer (fugitive's index buffers, say) never costs you the
+        reveal.  See |simpletree-suite-integration|.
+
+                                                     *:SimpleTreeClose*
+:SimpleTreeClose
+        Flush the current width state and close the current tab page's tree
+        window, or every tree window when this tab page has none.
+
+                                                     *:SimpleTreeDebug*
+:SimpleTreeDebug
+        Print root, window, backend, pending-request, cache state, and a compact
+        rendering-statistics summary.
+
+                                                     *:SimpleTreeStats*
+:SimpleTreeStats[!]
+        Report session-local render count, last/maximum/average duration,
+        visible and actually rewritten lines, successful setbufline() /
+        deletebufline() calls, subtree-cache hit/miss ratio, epoch
+        invalidations, and discarded cache slices. With [!] reset only the
+        counters. Reading or resetting never renders, advances the epoch, or
+        invalidates a subtree, so observation does not manufacture misses.
+
+                                                     *:SimpleTreeHealth*
+:SimpleTreeHealth
+        Check required Vim features, normalized configuration ranges, the
+        backend executable, and detected trash and clipboard providers.
+
+        Also reported are the outcome of the most recent git-status query,
+        including any backend error, and the live session with its root,
+        tree windows, pending scans, in-flight callbacks and first failed
+        scan. Git status is reported from
+        that last outcome, not from the capability bit, so a root outside any
+        repository now says why instead of claiming to be active.
+
+                                                     *:SimpleTreeColumns*
+:SimpleTreeColumns [{column}...]
+        Set |g:simpletree_columns| for this session.  With no argument it
+        toggles between "size mtime" and none; "none" (or "off") clears it.
+        An unknown column name is refused and changes nothing.
+
+                                                     *:SimpleTreeVersion*
+:SimpleTreeVersion
+        Run the discovered backend with --version and display the result.
+
+                                      *:SimpleTreeToggleAutoRefresh*
+:SimpleTreeToggleAutoRefresh
+        Toggle |g:simpletree_auto_refresh| for the current Vim session.
+
+                                       *:SimpleTreeToggleAutoFollow*
+:SimpleTreeToggleAutoFollow
+        Toggle |g:simpletree_auto_follow| for the current Vim session.
+
+                                                *:SimpleTreePickBookmark*
+                                   *<Plug>(simpletree-pick-bookmark)*
+:SimpleTreePickBookmark [query]
+        Fuzzy-search bookmarked names and parent paths with SimpleFinder.
+        Use Enter, CTRL-V, CTRL-X or CTRL-T to open a file normally, in a
+        vertical or horizontal split, or in a tab. Selecting a directory
+        opens the tree there or changes the root of an unlocked tree. A
+        locked tree can only reveal directories below its current root.
+        This picker skips unavailable marks without pruning them. Use
+        :SimpleTreeBookmarks to prune and populate quickfix instead.
+
+                                                *:SimpleTreeSearch*
+:SimpleTreeSearch {query}
+        Ask the backend for a recursive filename search below the current
+        root and put the matches into the quickfix list.  Requires a backend
+        that advertises the "search" capability.  Substring matching is the
+        default; call simpletree#Search({query}, 'fuzzy') for ordered
+        subsequence matching.  Only the newest search may write the quickfix
+        list: starting another one cancels the previous walk, so a slow earlier
+        search can no longer replace the results being read. Changing or
+        switching quickfix lists during a search also discards its reply.
+        If you move to another window or buffer, the search can still
+        populate the list, but leaves the window layout and focus alone.
+
+                                                 *:SimpleTreeMarkQuickfix*
+:SimpleTreeMarkQuickfix[!]                  *<Plug>(simpletree-mark-quickfix)*
+        With a tree open in this tab, add files from the current quickfix
+        list to its marks. Use ! for the current window's location list.
+        Duplicate and invalid entries, directories, unreadable files,
+        symlinks and paths outside the root are skipped. Existing marks
+        survive. Importing does not open files, move focus or edit the list.
+
+                                             *:SimpleTreeFilterQuickfix*
+:SimpleTreeFilterQuickfix[!]
+        With a tree open in this tab, show just the files from quickfix and
+        their parent directories. Use ! in the source window to read its
+        location list instead. The tree expands ancestors temporarily. It
+        keeps the current window, lists and marks, including marks outside
+        the filtered view. Batch actions still act on all marks.
+
+        The tree takes a snapshot of distinct paths. The same exclusions
+        as |:SimpleTreeMarkQuickfix| apply. Empty results or more files
+        than |g:simpletree_filter_max_results| leave the view alone.
+        Existing dotfile and ignore settings still apply. Tabs showing
+        the same tree share this view. Refreshing the tree retains the
+        paths. Repeat the command to read newer results.
+
+                                             *:SimpleTreeFilterGit*
+:SimpleTreeFilterGit[!]
+        In a local tree, asynchronously show Git changes below the tree
+        root, including untracked files. Use ! to show only staged files,
+        including partially staged ones. Git reads the worktree on disk.
+        Unsaved edits, submodule contents, deleted paths and symlinks are
+        omitted. This works even when Git decorations are off. It requires
+        a local Git executable and a provider that allows Git for the root.
+
+        As with |:SimpleTreeFilterQuickfix|, marks and result lists stay
+        intact. Empty or excessive results, errors, a timeout (10 seconds)
+        or over 4 MiB of output leave the previous view alone. Run again
+        to update the snapshot. simpletree#GitFilterPending() reports
+        whether the job is still running.
+
+                                             *:SimpleTreeClearFilter*
+:SimpleTreeClearFilter
+        Cancel any pending Git filter and restore manual expansion.
+        simpletree#FilterSource() returns 'quickfix', 'location', 'git',
+        'staged', 'daemon' or 'loaded' while filtering, otherwise ''.
+        The SimpleTreeFilterChanged event includes source, query and
+        count. For a list, count is the number of eligible files and the
+        query is empty. For a name filter, count is zero.
+
+                                                 *:SimpleTreeGrepMarked*
+:SimpleTreeGrepMarked[!] [pattern]          *<Plug>(simpletree-grep-marked)*
+        Search the marked files of this tab's tree for a Vim pattern.
+        Use ! for literal text. Omit the argument to enter it at a prompt.
+        Hidden buffers contribute their live text, including unsaved edits.
+        Other files are read directly. Directories, symlinks, files outside
+        the root and files containing NUL bytes are skipped.
+        The first match on each line goes to a new quickfix list. Focus,
+        marks and the search register stay put. An empty result, invalid
+        pattern or exceeded limit leaves the current list intact.
+        Limits are 128 marked paths, 8 MiB, 200000 lines and 2000 matching
+        lines in total. Use :copen to inspect matches.
+        Vim 9.0.1688 and newer keep quickfix user_data with each
+        nonempty match as a byte range. In an editable source buffer,
+        use :SimpleMultiFromQuickfix to select matches with SimpleMulti.
+        Lines longer than 4096 bytes, with more than 256 hits or any
+        empty match stay navigable and are flagged unsafe for import.
+
+                                                 *:SimpleTreeMarkedQuickfix*
+:SimpleTreeMarkedQuickfix                 *<Plug>(simpletree-marked-quickfix)*
+        Send marked readable files to a new quickfix list in path order.
+        Directories are skipped. Marks survive the export. An empty result
+        preserves the current list. Use :copen or :SimpleFinderQuickfix.
+        Marks, bookmarks and search results append after the newest list,
+        even when viewing older results. A successful export fires User
+        SimpleResultsChanged.
+
+                                              *:SimpleTreeMarkClear*
+:SimpleTreeMarkClear
+        Clear every mark.  Same as gM in the tree.
+
+                                            *:SimpleTreeStateClear*
+:SimpleTreeStateClear
+        Delete the persisted session state (the per-root expanded sets and the
+        last root).  The tree on screen is untouched; the session it belongs to
+        will record itself again when it closes.  See |simpletree-session-state|.
+
+                                                     *:SimpleTreeSort*
+:SimpleTreeSort [mode]
+        Set the tree order to name, extension, mtime or size.  With no mode,
+        cycle to the next one.  Directories always remain before files;
+        mtime and size default to newest/largest first.
+
+                                              *:SimpleTreeSortReverse*
+:SimpleTreeSortReverse
+        Reverse the current sort order while retaining directories first.
+
+==============================================================================
+5. MAPPINGS                                      *simpletree-mappings*
+
+GLOBAL MAPPING ~
+
+SimpleTree defines:                               *<Plug>(simpletree-toggle)*
+>
+  <Plug>(simpletree-toggle)
+<
+By default <Leader>e maps to this target only when the key is unused and
+|g:simpletree_set_default_mapping| is enabled.
+
+TREE-BUFFER MAPPINGS ~
+
+<CR>, o, double-click
+        Open a file or toggle a directory.
+
+l, Right
+        Expand a directory and enter its first child; open a file.
+
+h, Left, <BS>
+        Collapse the current directory or nearest expanded ancestor.
+
+R       Refresh.
+H       Toggle dotfiles.
+I       Toggle Git and .ignore filtering.
+s       Cycle name / extension / mtime / size sorting.
+gs      Reverse the current sorting mode.
+q       Close the tree.
+e       Use the selected directory as root; a file uses its parent.
+U       Move the root up one directory.
+C       Prompt for a root directory.
+.       Use Vim's current working directory as root.
+d       Use the active file's directory as root.
+L       Toggle root locking.
+c       Copy the selected path, or the whole marked set, to SimpleTree's
+        file clipboard.
+x       Cut the selected path, or the whole marked set.
+p       Paste into the selected directory, or a selected file's parent.  A
+        successful paste clears the marks.
+a, n    Create a file.
+A, N    Create a directory.
+r       Rename.
+D       Delete, preferring the system trash when available.  With marks set,
+        one confirmation covers the whole set; every path is then re-checked
+        individually and the failures are reported together.
+<Space> Mark or unmark the node under the cursor, then move down one line.
+        In Visual mode the same key marks every node in the selection, or
+        unmarks them when the selection is already fully marked.
+gm      Mark every visible node sharing the cursor node's parent directory.
+gM      Clear all marks.  Also available as |:SimpleTreeMarkClear|.
+P       Preview while keeping tree focus.
+V, <C-V>
+        Open in a vertical split.
+S, <C-X>
+        Open in a horizontal split.
+t, <C-T>
+        Open in a new tab.
+f       Reveal the active file.
+y       Copy the basename to Vim's unnamed register and optionally the system
+        clipboard.
+Y       Copy the absolute path to Vim's unnamed register and optionally the
+        system clipboard.
+gx      Open with the system default application.
+m       Toggle a bookmark on the node under the cursor.  Bookmarked entries
+        are marked in the tree and persist across sessions.
+'       List all bookmarks in the quickfix window.  Bookmarks pointing at
+        paths that no longer exist are dropped here.
+]b, [b  Jump to the next or previous bookmark visible in the tree, wrapping
+        around.
+z       Collapse all directories below the root.  Configure with
+        |g:simpletree_collapse_all_key|.
+F       Filter the tree by name; matching entries and the directories leading
+        to them stay visible.  An empty query clears the filter.  Matches are
+        found across the whole tree, including directories that have never
+        been expanded — see |simpletree-filter|.
+gG      Show local changes and untracked files. See |:SimpleTreeFilterGit|.
+gS      Show staged files only. See |:SimpleTreeFilterGit|.
+gQ      Show only the files in quickfix. See |:SimpleTreeFilterQuickfix|.
+gF      Clear the active filter. See |:SimpleTreeClearFilter|.
+/       Prompt for a name and jump to the next matching row.
+]f, [f  Jump to the next / previous match of the last / query.
+?       Toggle the mapping help window.
+
+The root is locked by default.  Press L before e, U, C, . or d when root
+changes are needed.
+
+CUSTOM MAPPINGS ~
+                                                *g:simpletree_mappings*
+Every tree-buffer key can be remapped or disabled through a dictionary of
+{key: action} pairs.  An empty action disables the key: >
+  let g:simpletree_mappings = {'X': 'refresh', 'q': ''}
+<
+Available actions: open, expand, collapse, collapse_all, refresh,
+toggle_hidden, toggle_git_ignore, close, root_here, root_up, root_prompt,
+root_cwd, root_current, toggle_root_lock, copy, cut, paste, new_file,
+new_folder, rename, delete, help, open_vsplit, open_split, open_tab,
+preview, reveal_active, yank_name, yank_path, system_open, filter,
+filter_quickfix, filter_git, filter_staged, clear_filter, find, find_next,
+find_prev, sort_cycle,
+sort_reverse, bookmark_toggle,
+bookmark_list, bookmark_next, bookmark_prev, mark_toggle, mark_siblings,
+mark_clear.
+
+The mark_toggle action installs a Visual-mode mapping on the same key as its
+Normal-mode one, so remapping it moves both.
+
+A value of the form "call:{function}" maps the key to a function of your own
+or of another plugin instead of a built-in action — {function} is a global
+(`g:Name`) or autoload (`plugin#Name`) function name that is called without
+arguments in the tree buffer, so it can inspect the selection through
+|simpletree#ExternalSelectedPath()| and friends: >
+  let g:simpletree_mappings = {'gu': 'call:g:SimpleRemoteUploadFromTree'}
+<
+Such keys are listed at the end of the ? help panel.  Malformed names, and
+unscoped ones ("call:Name", which the mapping could never reach), are dropped
+like unknown actions instead of being installed to fail on every keypress.
+A sibling plugin can also install its own
+buffer mapping from `autocmd FileType simpletree`, which is how SimpleRemote
+adds gu; SimpleTree only overrides keys it maps itself.
+
+|g:simpletree_collapse_all_key| is still honored as a compatibility alias
+for the collapse_all action.
+
+USER EVENTS ~
+                                                *simpletree-events*
+SimpleTree fires |User| autocommands around tree lifecycle and file
+operations.  Payload data is passed through g:simpletree_event: >
+  autocmd User SimpleTreeFileCreated echom g:simpletree_event.path
+<
+Events: SimpleTreeOpen, SimpleTreeClose, SimpleTreeRootChanged,
+SimpleTreeNodeOpened, SimpleTreeDirExpanded, SimpleTreeDirCollapsed,
+SimpleTreeFileCreated, SimpleTreeFileDeleted, SimpleTreeFileRenamed,
+SimpleTreePathsChanged, SimpleTreeGitStatusUpdated, SimpleTreeFilterChanged,
+SimpleTreeRevealForeign.
+
+SimpleTreeRootChanged is emitted by every root-changing entry point.  Its
+payload contains root (also available as path), old_root, and source.  Built-in
+sources include command, open, here, up, prompt, cwd, current, auto-follow,
+api, and external; integrations may pass their own stable source name through
+simpletree#ExternalSetRoot().
+
+SimpleTreePathsChanged describes filesystem entries affected by each item in
+a paste. Its payload is {paths: [absolute-path, ...]}, with one or two exact
+paths. Copies and cross-device moves that retain the source name only the
+destination; a completed move names source then destination. A failed
+transfer that could not restore a displaced destination names that destination
+as changed, without implying success. A failure leaving the destination
+untouched emits nothing. Other file operations keep their existing events.
+
+SimpleTreeRevealForeign is emitted when a reveal (f, |:SimpleTreeReveal|)
+targets a buffer or path with a URL scheme that no local file corresponds to.
+Its payload is {name, path, bufnr, winid}: the full buffer name
+(`remote:///srv/app/x`), the name without its scheme (`/srv/app/x`), and the
+buffer and window it was found in (0 when unknown).  A provider such as
+SimpleRemote answers by opening its own tree.
+
+The event fires with that window current whenever there is one, so a listener
+may read the current buffer and its buffer-local variables instead of the
+payload; the window switch skips autocommands, and when the listener opened no
+window of its own the cursor returns to where the reveal was requested.  With
+no such window (an explicit path for a buffer that is not loaded) the payload
+is all there is.  A listener that calls :SimpleTreeReveal again receives no
+second event, so a provider that cannot act cannot loop; that nested call
+falls back to the active file instead, which is what happens when SimpleRemote
+handles the event while it is disconnected.
+
+==============================================================================
+6. OPTIONS                                        *simpletree-options*
+
+Set options before plugin/simpletree.vim is loaded.  Boolean options use 0 or
+1.
+
+TREE, ROOT, AND REFRESH ~
+
+                                             *g:simpletree_width*
+g:simpletree_width
+        Number, default 45.  Requested tree width, clamped to 10..500.
+
+                                             *g:simpletree_persist_width*
+g:simpletree_persist_width
+        Boolean, default 1.  Persist manually adjusted tree width.
+
+                                             *g:simpletree_width_state_file*
+g:simpletree_width_state_file
+        String.  Width-state path.  See |simpletree-width-state|.
+
+                                      *g:simpletree_width_persist_delay*
+g:simpletree_width_persist_delay
+        Number, default 250.  Width-write debounce in milliseconds, clamped to
+        0..5000.  Zero writes synchronously.
+
+                                             *g:simpletree_show_root*
+g:simpletree_show_root
+        Boolean, default 1.  Display a collapsible workspace-root row.
+
+                                             *g:simpletree_root_locked*
+g:simpletree_root_locked
+        Boolean, default 1.  Set the initial root-lock state.
+
+                                             *g:simpletree_hide_dotfiles*
+g:simpletree_hide_dotfiles
+        Boolean, default 1.  Hide dotfiles.
+
+                                             *g:simpletree_git_ignore*
+g:simpletree_git_ignore
+        Boolean, default 1.  Follow Git ignore and .ignore rules for listings
+        and recursive search. Disabling this includes ignored entries; hidden
+        dotfiles are still controlled separately by the H toggle.
+
+                                             *g:simpletree_page*
+g:simpletree_page
+        Number, default 200.  Entries per response chunk, clamped to 1..1000.
+
+                                      *g:simpletree_scan_timeout*
+g:simpletree_scan_timeout
+        Number, default 15000.  Milliseconds a streaming directory scan may
+        wait for its final done record.  Positive values are clamped to
+        100..600000; 0 disables the deadline.
+
+                                             *g:simpletree_sort*
+g:simpletree_sort
+        String, default "name".  One of name, extension, mtime or size.  The
+        latter two request entry metadata and sort newest/largest first.
+        Metadata is retained with each cached directory snapshot, so later
+        switches between sort modes do not rescan the same snapshot.
+
+                                     *g:simpletree_sort_reverse*
+g:simpletree_sort_reverse
+        Boolean, default 0.  Reverse the current mode without moving files
+        ahead of directories.
+
+                                             *g:simpletree_auto_follow*
+g:simpletree_auto_follow
+        Boolean, default 1.  Reveal an ordinary file buffer entered in Vim.
+
+                                   *g:simpletree_auto_follow_change_root*
+g:simpletree_auto_follow_change_root
+        Boolean, default 0.  Change root for an active file outside the tree.
+        A locked root prevents this.
+
+                                             *g:simpletree_auto_refresh*
+g:simpletree_auto_refresh
+        Boolean, default 1.  Master switch for automatic refresh checks.
+
+                                    *g:simpletree_auto_refresh_on_focus*
+g:simpletree_auto_refresh_on_focus
+        Boolean, default 1.  Check expanded directories when Vim gains focus.
+
+                                     *g:simpletree_auto_refresh_on_idle*
+g:simpletree_auto_refresh_on_idle
+        Boolean, default 1.  Check expanded directories on CursorHold.
+
+                                    *g:simpletree_auto_refresh_interval*
+g:simpletree_auto_refresh_interval
+        Number, default 3000.  Minimum idle-refresh interval in milliseconds,
+        clamped to 3000..600000.
+
+OPENING FILES AND WINDOWS ~
+
+                                             *g:simpletree_keep_focus*
+g:simpletree_keep_focus
+        Boolean, default 1.  Keep focus in the opened file.
+
+                                             *g:simpletree_choose_window*
+g:simpletree_choose_window
+        Boolean, default 1.  Prompt when several editor windows are candidates.
+
+                                             *g:simpletree_target_buftypes*
+g:simpletree_target_buftypes
+        List, default ['', 'acwrite'].  The 'buftype' values of windows the
+        tree opens files into and follows as the most recent editor window:
+        ordinary file buffers and acwrite buffers such as SimpleRemote's
+        virtual-mode remote:// files, so opening a local file from the tree
+        reuses that window instead of forcing a new split.  A window whose
+        buffer cannot be replaced in place (unsaved changes with 'hidden' off,
+        which is every remote:// buffer with a pending edit) is split instead,
+        so the open never fails half-way.  Set [''] for the historical
+        normal-buffers-only behavior.
+
+                                             *g:simpletree_split_force_right*
+g:simpletree_split_force_right
+        Boolean, default 1.  Put a new vertical editor split on the right.
+
+                                             *g:simpletree_split_below*
+g:simpletree_split_below
+        Boolean, default 1.  Put a horizontal split below its target window.
+
+                                             *g:simpletree_open_on_create*
+g:simpletree_open_on_create
+        Boolean, default 1.  Open a newly created file in the editor.
+
+DISPLAY AND ICONS ~
+
+                                             *g:simpletree_show_modified*
+g:simpletree_show_modified
+        Boolean, default 1.  Mark modified, unsaved buffers.
+
+                                             *g:simpletree_modified_symbol*
+g:simpletree_modified_symbol
+        String, default '●'.  Modified-buffer marker.
+
+g:simpletree_show_bookmarks                          *g:simpletree_show_bookmarks*
+  Show the bookmark marker in the tree.  Default 1.
+
+g:simpletree_bookmark_symbol                        *g:simpletree_bookmark_symbol*
+  Marker appended to a bookmarked entry.  Default "★".
+
+g:simpletree_bookmarks_file                          *g:simpletree_bookmarks_file*
+  Where bookmarks are stored.  Empty (the default) uses
+  $XDG_STATE_HOME/simpletree/bookmarks.json, falling back to
+  ~/.local/state/simpletree/bookmarks.json.  The file is a JSON array of
+  absolute paths, so it can be edited or version-controlled by hand.
+
+g:simpletree_mark_symbol                                *g:simpletree_mark_symbol*
+  Marker appended to a marked entry.  Default "✓".  See |simpletree-marks|.
+
+g:simpletree_persist_state                            *g:simpletree_persist_state*
+  Remember which directories were expanded, per root, and restore them the
+  next time that root is opened.  Default 1.  See |simpletree-session-state|.
+
+g:simpletree_state_file                                  *g:simpletree_state_file*
+  Where that state is stored.  Empty (the default) uses
+  $XDG_STATE_HOME/simpletree/state.json, falling back to
+  ~/.local/state/simpletree/state.json.
+
+g:simpletree_state_max_roots                        *g:simpletree_state_max_roots*
+  How many roots the file keeps, clamped to 0..1000.  Default 20.  When the
+  limit is reached the least recently saved root is dropped; the root of the
+  session doing the saving is never the one dropped.
+
+g:simpletree_state_max_dirs                          *g:simpletree_state_max_dirs*
+  How many expanded directories are recorded per root, clamped to 0..20000.
+  Default 500.  Shallower directories are kept first: dropping an ancestor
+  would keep its descendants from being shown anyway.
+
+g:simpletree_restore_last_root                    *g:simpletree_restore_last_root*
+  Make `:SimpleTree` with no argument reopen the root of the last session
+  instead of the directory of the current file.  Default 0.
+
+                                             *g:simpletree_use_nerdfont*
+g:simpletree_use_nerdfont
+        Boolean, default 1.  Use Nerd Font glyphs.
+
+                                             *g:simpletree_show_file_icons*
+g:simpletree_show_file_icons
+        Boolean, default 1.  Display an icon based on file extension.
+
+                                             *g:simpletree_folder_suffix*
+g:simpletree_folder_suffix
+        Boolean, default 1.  Display a slash suffix on directory names.
+
+                                             *g:simpletree_icons*
+g:simpletree_icons
+        Dictionary, default {}.  Override dir, dir_open, file, and loading.
+
+                                             *g:simpletree_file_icon_map*
+g:simpletree_file_icon_map
+        Dictionary, default {}.  Override file icons by lowercase extension.
+
+                                                  *g:simpletree_columns*
+g:simpletree_columns
+        List, default [].  Detail columns rendered to the right of the name,
+        in the given order.  Accepts 'size', 'mtime' and 'symlink'; unknown
+        names are dropped.  Enabling any column makes directory listings ask
+        the backend for metadata, exactly as sorting by mtime or size does, so
+        turning them on may cost one re-scan.  Directories show "-" for size.
+        The block is right-aligned to the tree width and carries the
+        SimpleTreeColumn highlight group (`highlight default link` to Comment).
+
+                                       *g:simpletree_column_time_format*
+g:simpletree_column_time_format
+        String, default '%m-%d %H:%M'.  |strftime()| format for the mtime
+        column.
+
+                                             *g:simpletree_column_sep*
+g:simpletree_column_sep
+        String, default '  '.  Separator between two detail columns.
+
+                                             *g:simpletree_collapse_all_key*
+g:simpletree_collapse_all_key
+        String, default 'z'.  Key for collapsing all directories below root.
+
+FILE OPERATIONS, BACKEND, AND DIAGNOSTICS ~
+
+                                             *g:simpletree_use_trash*
+g:simpletree_use_trash
+        Boolean, default 1.  Prefer a supported system trash command.
+
+                                             *g:simpletree_use_system_copy*
+g:simpletree_use_system_copy
+        Boolean, default 0.  Try an operating-system copy command first for
+        ordinary files.  Only consulted by the in-Vim fallback; see
+        |g:simpletree_async_fs_ops| and |simpletree-safety|.
+
+                                             *g:simpletree_async_fs_ops*
+g:simpletree_async_fs_ops
+        Boolean, default 1.  Perform copy and move in the backend rather than
+        in Vim, when the backend advertises the "fs-ops" capability.  See
+        |simpletree-fsops|.  Set to 0 to force the in-Vim implementation,
+        which blocks the editor for the whole duration of a copy.
+
+                                     *g:simpletree_use_system_clipboard*
+g:simpletree_use_system_clipboard
+        Boolean, default 1.  After y or Y writes Vim's unnamed register, also
+        try the + register or an external clipboard provider.
+
+                                             *g:simpletree_daemon_path*
+g:simpletree_daemon_path
+        String, default ''. Optional standalone SimpleTree executable.
+        Empty uses |jvide-daemon|.
+
+                                             *g:simpletree_debug*
+g:simpletree_debug
+        Boolean, default 0.  Emit additional messages visible in :messages.
+
+                                             *g:simpletree_set_default_mapping*
+g:simpletree_set_default_mapping
+        Boolean, default 1.  Install <Leader>e only when it is unused.
+
+                                             *g:simpletree_git_status*
+g:simpletree_git_status
+        Boolean, default 1.  Show per-file git status marks and colors.
+        Effective only when the backend advertises the "git-status"
+        capability and git is executable; otherwise the tree silently
+        behaves as if this were 0.  See |simpletree-git-repos| for what
+        happens when the root holds more than one repository, or sits inside
+        a very large one.  A provider can switch status off for a single
+        root through the opts argument of |simpletree#ExternalSetRoot()|.
+
+REPOSITORY DISCOVERY ~
+                                                   *simpletree-git-repos*
+The tree root is not assumed to be a repository, nor to be inside exactly one.
+
+When the root is inside a repository, status is asked for that repository and
+restricted to the root's own subtree with a pathspec.  A tree rooted at
+`<monorepo>/services/api` therefore does not re-run status over ten thousand
+unrelated files on every save, and does not ship their statuses over the
+protocol either.
+
+When the root is not inside a repository, every repository below it is found
+instead, so a directory of checkouts (`~/projects`, `~/work`) shows marks in
+each one.  The search descends at most three levels, stops at the first
+repository on each branch, ignores dotted directories and symbolic links, and
+covers at most 32 repositories.  Each repository answers with its own event and
+the frontend merges them; a repository that fails does not cost the others
+their marks, and |:SimpleTreeHealth| reports how many were found.
+
+A `.git` entry only counts as a repository when it is a file (a worktree or
+submodule pointer) or a directory containing HEAD.  An empty `.git` directory
+above your project no longer turns every status query into git's own "not a
+git repository" error reported against your tree root.
+
+When no repository is found at all, that is reported through
+|:SimpleTreeHealth| rather than silently producing an unmarked tree.
+
+                                             *g:simpletree_git_status_symbols*
+g:simpletree_git_status_symbols
+        Dictionary, default {}.  Override status symbols keyed by the codes
+        M (modified), S (staged), U (untracked), C (conflict), D (deleted).
+        Defaults follow |g:simpletree_use_nerdfont|.
+
+        Highlight groups (all `highlight default link`):
+        SimpleTreeGitModified, SimpleTreeGitStaged, SimpleTreeGitUntracked,
+        SimpleTreeGitConflict, SimpleTreeGitDeleted.
+
+                                             *g:simpletree_use_watcher*
+g:simpletree_use_watcher
+        Boolean, default 1.  Subscribe expanded directories to backend
+        filesystem watching and refresh from pushed fs_event records.
+        Directories whose watch registration fails, and backends without
+        the "watch" capability, fall back to mtime polling.  A provider can
+        switch watching off for a single root through the opts argument of
+        |simpletree#ExternalSetRoot()| (network mounts never report remote
+        changes through inotify); |:SimpleTreeHealth| says so.
+        A backend advertising "watch-ignore-policy" also subscribes to
+        inherited ignore files above the visible root (up to 32 ancestors)
+        and the enclosing Git repository's existing info directory. This
+        includes common info/exclude in a linked worktree; it does not
+        subscribe to a global Git excludes file. It never recursively
+        watches outside the tree and only reacts to known rule filenames.
+
+==============================================================================
+7. PERSISTED STATE                         *simpletree-width-state*
+
+When |g:simpletree_persist_width| is enabled, a resize updates the in-session
+width immediately.  Disk writes are debounced by
+|g:simpletree_width_persist_delay|; only the latest resize is written.  Closing
+the tree or exiting Vim forces a final write.
+
+Default paths:
+
+- $XDG_STATE_HOME/simpletree/width when $XDG_STATE_HOME is set.
+- ~/.local/state/simpletree/width on Unix otherwise.
+- ~/vimfiles/simpletree/width on Windows otherwise.
+
+                                                *simpletree-session-state*
+The set of expanded directories is persisted the same way, per root, in
+|g:simpletree_state_file|.  It is written when the tree closes, when the root
+changes and on |VimLeavePre|, and read back the first time a root is opened in
+a session: reopening a project comes up with the directories you had open
+rather than a bare root.
+
+Restoring writes nothing to disk and starts no extra work.  Directories that
+have since been deleted or moved out of the root are dropped, and a directory
+you already touched in this session is never overwritten - collapsing one and
+reopening the same root keeps it collapsed.
+
+Only expansion is restored.  The tree root itself still follows the current
+file unless |g:simpletree_restore_last_root| is set, and neither the sort mode,
+the filter, the marks nor the hidden-file toggles survive a session.  The file
+is JSON and safe to delete by hand; |:SimpleTreeStateClear| does it for you,
+and :SimpleTreeHealth reports how many roots it holds.
+
+One file, many Vim instances.  Two windows open on two projects is the normal
+case, so a save re-reads the file and replaces only the record for its own
+root, leaving every other root exactly as it found it: whoever quits last no
+longer erases what the others recorded.  The write goes through a temporary
+sibling and a rename, so an instance reading the file at that moment sees
+either the whole old content or the whole new content, never half a JSON
+object.
+
+==============================================================================
+8. BACKEND DIAGNOSTICS                         *simpletree-backend*
+
+The backend supports: >
+
+  ./target/release/jvide-daemon simpletree --version
+  ./target/release/jvide-daemon simpletree --help
+  ./target/release/jvide-daemon simpletree --self-test
+<
+--self-test scans a directory in-process and checks the handshake, then prints
+"ok".
+
+Protocol mode uses one JSON object per line.  A client may send: >
+
+  {"type":"ping","id":1}
+<
+The pong event includes protocol_version (currently 2), daemon_version, and
+capabilities.  Protocol v2 adds: a `meta` flag on list requests (size, mtime,
+is_symlink per entry), watch/unwatch requests with pushed fs_event records,
+git_status requests with per-file codes and directory aggregation,
+streaming search requests, and fs_op requests (|simpletree-fsops|).
+When "watch-ignore-policy" is advertised, watch_policy sets the absolute
+visible root or clears the subscription with a null root.
+Unreadable children degrade to warnings on the final chunk instead of failing
+the listing, and non-UTF-8 names are listed lossily with a non_utf8 flag.  Existing list and cancel requests remain
+compatible; old clients ignore unknown event types.  Use
+|:SimpleTreeVersion| for the executable discovered by Vim.
+
+The daemon bounds concurrent blocking scans and keeps accepted requests
+cancelable while waiting for a scan slot.  Protocol writes remain serialized;
+queued records are coalesced before stdout is flushed.
+
+==============================================================================
+9. FILE-OPERATION SEMANTICS                       *simpletree-safety*
+
+- The workspace root cannot be cut, renamed, or deleted from the tree.
+- Nested create names must remain relative to the selected destination.
+- A directory cannot be pasted into itself or its descendants.
+- Write targets, rename, and delete are constrained by the resolved workspace
+  root, including symbolic-link boundaries.
+- A copied symbolic link is recreated as a link, never dereferenced.  The
+  backend does this itself; the in-Vim fallback needs cp -a on Unix and refuses
+  the copy when no safe provider exists.
+- Delete always asks for confirmation and prefers a supported trash command.
+- Copy, overwrite, atomic move, and rename use sibling staging or backup paths
+  and attempt restoration after failure.
+- Unsaved buffers associated with source, target, or a directory subtree block
+  destructive operations.
+- y and Y always write Vim's unnamed register first.
+
+These protections reduce data-loss risk but are not a cross-platform
+transaction or crash-consistency guarantee.  SimpleTree does not currently
+provide undo for file operations.
+
+BACKEND FILE OPERATIONS ~
+                                                        *simpletree-fsops*
+Copying used to move every byte through Vimscript on the main thread, so
+pasting a large directory froze the editor — no redraw, no CTRL-C, no progress
+— until it finished.  When the backend advertises the "fs-ops" capability and
+|g:simpletree_async_fs_ops| is on, c/x + p instead send one fs_op request per
+item and return immediately; the tree updates as each reply arrives.
+
+Only the byte moving is delegated.  Workspace containment, the unsaved-buffer
+refusal, the conflict prompts and the post-prompt re-validation described in
+|simpletree-safety| all still run in Vim, and every prompt for a batch is
+answered before the first transfer starts, so an operation in flight cannot be
+interrupted by a question.  The backend applies the same sibling
+staging/backup discipline, and never follows a symbolic link: a copied link is
+recreated as a link, which is why cp -a is no longer needed for them.
+
+Items are transferred one at a time, in the order they were marked.  A backend
+that exits mid-batch, and one that refuses a transfer outright, both fail the
+outstanding item with a message and move on to the next, rather than leaving
+the paste silently unfinished.  Delete and rename remain in Vim: both are a
+single system call, not a walk.
+
+When a transfer fails after the old target has already been displaced and the
+restore fails too, the message names the backup path the original is preserved
+at.  That path is a dotted sibling of the target, which |g:simpletree_hide_dotfiles|
+then hides, so the message is the only thing naming it.
+
+Without the capability (an older backend, or the option off) the previous
+in-Vim implementation runs unchanged, including
+|g:simpletree_use_system_copy|.
+
+TREE FILTER ~
+                                                       *simpletree-filter*
+F prompts for a substring and narrows the tree to the entries whose name
+contains it, plus the directories on the way to them, which are expanded for
+as long as the filter is active.  That expansion is a rendering decision only:
+clearing the filter restores exactly the directories you had open, not the
+ones the filter needed.
+
+Matches come from the backend's recursive walk, the same one |:SimpleTreeSearch|
+uses, so a filter finds a file in a directory you have never expanded.  Results
+stream in, and the statusline shows filter:{query} followed by "…" while more
+are still arriving, or by "(N+)" when the walk stopped at
+|g:simpletree_filter_max_results|.  Retyping the filter supersedes the previous
+walk; a chunk from an abandoned query cannot put its matches back on screen.
+An explicit |:SimpleTreeRefresh| re-runs the walk, because a refresh means the
+filesystem changed.
+
+Set |g:simpletree_filter_mode| to 'loaded' for the historical behaviour, in
+which the filter only inspects directories whose listing is already cached.
+That is also the automatic fallback against a backend that does not advertise
+the "search" capability, where the filter cannot see beyond what is loaded.
+
+                                            *g:simpletree_filter_mode*
+g:simpletree_filter_mode
+        String, default 'auto'.  One of 'auto', 'daemon', 'loaded'.  'auto'
+        uses the backend when it advertises "search" and falls back to
+        'loaded' otherwise.
+
+                                     *g:simpletree_filter_max_results*
+g:simpletree_filter_max_results
+        Number, default 500, clamped to 1..5000.  Upper bound on the matches a
+        single filter collects.
+
+MARKED NODES ~
+                                                        *simpletree-marks*
+Marks are a transient "the next operation applies to these" set, unlike
+bookmarks, which are a persistent "I care about this path" set.  <Space> marks
+the node under the cursor and moves down a line; in Visual mode the same key
+marks the whole selection (and unmarks it when it is already fully marked).
+gm marks every visible node sharing the cursor node's parent directory, and gM
+clears the set.  The count appears in the tree's statusline as marked:N and
+each marked line ends with |g:simpletree_mark_symbol|.
+
+While anything is marked, c, x and D act on the whole marked set instead of the
+node under the cursor; every other key is unaffected.  Delete asks once, listing
+up to five names plus "(and N more)", and then re-runs every per-path guard
+described in |simpletree-safety| individually — an unsaved buffer or a path that
+changed while the prompt was open fails that item only, and the failures are
+reported together.
+
+The workspace root can never be marked.  Marks are cleared whenever the root
+changes — by a tree key (., d, C, root-up), by auto-follow, or by |:SimpleTree|
+{dir} from any tab page — and after a successful paste; a refresh keeps them but
+drops any whose path no longer exists.
+
+==============================================================================
+10. TAB PAGES                                       *simpletree-tabpages*
+
+One tree may be shown in several tab pages at once.  |:SimpleTree| always acts
+on the current tab page: it opens a tree window there when the tab has none,
+and closes only that window when it has one.  Every tab page shows the same
+tree buffer, so the root, the expanded directories, the scan cache, marks and
+Git status are shared and a second tab costs no extra scanning.
+
+Because the tree is shared, |:SimpleTree| without an argument does not re-root
+an already open tree when you open it in another tab; pass a directory or use
+|:SimpleTreeReveal| to change what is shown.  Closing the last tree window ends
+the session; closing one of several leaves the others working.
+
+|:SimpleTreeClose| closes the current tab page's tree window, or every tree
+window when the current tab page has none.  Width persistence
+(|simpletree-width-state|) measures the tree window in the current tab page
+only.
+
+==============================================================================
+11. TROUBLESHOOTING                      *simpletree-troubleshooting*
+
+BACKEND NOT FOUND ~
+
+Run :JVideBuild, restart Vim and verify the tree service. >
+
+  :SimpleTreeVersion
+  :SimpleTreeHealth
+<
+A nonstandard backend can be selected with |g:simpletree_daemon_path|.
+
+INLINE SCAN ERROR ~
+
+Fix the permission, path, or backend problem, then press R or run
+|:SimpleTreeRefresh|.  Failed directories stop automatic retry storms until an
+explicit refresh or a real directory timestamp change.
+
+WIDTH IS NOT SAVED ~
+
+Check that the parent of |g:simpletree_width_state_file| is writable.  Setting
+|g:simpletree_width_persist_delay| to zero is useful for synchronous diagnosis.
+
+DEFAULT MAPPING IS MISSING ~
+
+SimpleTree does not overwrite an existing <Leader>e mapping.  Inspect it with
+:nmap <Leader>e or map |<Plug>(simpletree-toggle)| explicitly.
+
+
+==============================================================================
+DAEMON SUPERVISION                                    *simpletree-daemon*
+
+This service runs in |jvide-daemon|. Each session has its own request IDs,
+timeouts and restart state. Restarting a service leaves other sessions alone.
+Use :JVideHealth to check the process and active services.
+
+                                                  *simpletree-simplecore*
+The shared editor transport lives in runtime/autoload/jvide/ in this checkout.
+
+What it guarantees:
+
+- Liveness is always read from |job_status()|. job_start() returns a job
+  object even when the exec itself failed, so a daemon that cannot start is
+  never mistaken for one that is running.
+- A superseded daemon's late exit callback cannot clear the state of the
+  replacement that already took its place.
+- Output still queued when you stop the daemon is discarded, so an explicit
+  stop cannot be undone by an event that was already in flight.
+- A daemon that dies is restarted automatically with exponential backoff.
+  If it keeps crashing, the supervisor reports it once and stops trying
+  rather than respawning forever; :SimpleTreeRestart re-arms it.
+- Requests are correlated to replies by id and can time out, so a wedged
+  daemon never leaves a callback hanging.
+
+:SimpleTreeHealth
+        Report daemon path, run state, negotiated protocol and capabilities,
+        uptime, crash and restart counts, and whether the crash-loop breaker
+        has tripped, alongside this plugin's own diagnostics.
+
+                                                      *:SimpleTreeRestart*
+:SimpleTreeRestart
+        Stop the daemon and start a fresh one. Clears the crash-loop breaker,
+        so this is the way back after repeated failures.
+
+                                                      *:SimpleTreeLog*
+:SimpleTreeLog
+        Open the daemon transcript in a scratch buffer: start and exit events,
+        restarts, protocol handshakes, send failures and stderr.
+
+vim:tw=78:ts=8:noet:ft=help:norl:
+
+SUITE INTEGRATION                                  *simpletree-suite-integration*
+
+Everything below is optional and feature-detected by both sides; SimpleTree
+never requires a sibling plugin.
+
+                                        *simpletree#ExternalDropDirectory()*
+simpletree#ExternalDropDirectory()
+        Return the selected directory, the selected file's parent, or the
+        current tree root.  SimpleRemote uses this optional API as the local
+        destination for copied remote files.
+
+                                        *simpletree#ExternalSelectedPath()*
+simpletree#ExternalSelectedPath()
+        Return the path of the node under the cursor of the current tab
+        page's tree window — a file or a directory — or '' when this tab has
+        no tree window or the row is a loading/error placeholder.
+        SimpleRemote offers it as the default source of its gu upload.
+
+                                        *simpletree#ExternalSelectedNode()*
+simpletree#ExternalSelectedNode()
+        The same node as a fresh {path, is_dir} dictionary, or {} when
+        nothing is selected.  Never the tree's live index entry.
+
+                                        *simpletree#ExternalMarkedPaths()*
+simpletree#ExternalMarkedPaths()
+        The marked set (<Space>, gm) as a fresh list sorted by path; [] when
+        nothing is marked.  Marks belong to the tree session, not to a tab
+        page.
+
+                                        *simpletree#MarkedCount()*
+simpletree#MarkedCount()
+        Return the number of marked paths, including directories. This reads
+        the current count without copying, sorting or checking any paths.
+
+                                        *simpletree#ExternalSetRoot()*
+simpletree#ExternalSetRoot({path} [, {source} [, {opts}]])
+        Switch the visible root to an existing local directory and return
+        true.  The normal cache, watcher, persistence, and RootChanged event
+        behavior is preserved.  {source} defaults to "external" and is copied
+        into g:simpletree_event.source so providers can ignore their own echo.
+        Returns false for an invalid directory.
+        {opts} is a dictionary with the keys "watch" and "git" (both default
+        true).  false switches backend filesystem watching, respectively git
+        status, off for this root only, on top of |g:simpletree_use_watcher|
+        and |g:simpletree_git_status|; with watching off the idle refresh
+        falls back to mtime polling.  SimpleRemote passes both as false for
+        an sshfs projection, where inotify never reports remote-side changes
+        and status walks the network.  The flags belong to that root: any
+        other root change (keys, commands, auto-follow, a later
+        ExternalSetRoot without opts) restores the defaults.
+
+Foreign buffers ~
+        A buffer whose name carries a URL scheme (`remote:///path`, the
+        SimpleRemote virtual-mode files, 'buftype' acwrite) is never a local
+        row.  Revealing it (f, |:SimpleTreeReveal|) first asks
+        g:SimpleRemoteLocalPath() for a projected local path and reveals
+        that when it is readable; otherwise it fires
+        User SimpleTreeRevealForeign (see |simpletree-events|) and returns
+        quietly, with the foreign buffer's own window current so the provider
+        can decide from the current buffer.  With neither a projection nor a
+        listener the reveal falls back to the active file, so a plain local
+        setup keeps the behaviour it had before foreign names were understood.
+        The d key resolves such a window the same way before falling back to
+        the current directory.  acwrite windows are also edit targets, see
+        |g:simpletree_target_buftypes|.
+
+Custom keys ~
+        Sibling plugins add tree keys either through the "call:" form of
+        |g:simpletree_mappings| (listed in the ? help) or with their own
+        `autocmd FileType simpletree nnoremap <buffer> ...`; the filetype is
+        set before SimpleTree installs its own maps, so only colliding keys
+        are overridden.
+
+When SimpleClipboard is loaded, y/Y path copies use
+simpleclipboard#CopyText().  Native clipboard providers remain the fallback.

@@ -1,0 +1,338 @@
+*simpleterminal.txt*  Local and remote popup terminals for Vim9 · JVide
+
+                                                *simpleterminal*
+SimpleTerminal keeps any number of terminal sessions and shows one of them at
+a time in a centred popup.  A session is either a shell on this machine or a
+shell in the SimpleRemote workspace (SSH host or Docker container) that was
+active when it was opened; both are driven through the same commands.
+
+1. Commands                                     |simpleterminal-commands|
+2. Mappings                                     |simpleterminal-mappings|
+3. Options                                      |simpleterminal-options|
+4. Remote workspaces (SimpleRemote)             |simpleterminal-remote|
+5. API                                          |simpleterminal-api|
+
+Requires Vim 9.1 with |+terminal| and |+popupwin|.
+
+==============================================================================
+1. COMMANDS                                     *simpleterminal-commands*
+
+                                                *:SimpleTerminalNew*
+:SimpleTerminalNew[!] [command]
+                Start a new session and show it.  Without [!] the shell is
+                chosen by the active workspace: a SimpleRemote workspace that
+                is ready gets a remote shell, otherwise a local one in the
+                project root (see |simpleterminal-remote|).  With [command]
+                the shell runs that command instead of being interactive.
+                With [!] the session is a LOCAL shell regardless of any
+                workspace or provider hook -- for a `git push` from the
+                laptop while the workspace is a container, say.
+
+                                                *:SimpleTerminalToggle*
+:SimpleTerminalToggle
+                Show the current session's popup, or hide it if it is up.
+                Inside the popup <F8> does the same, <F7> and <S-F7> cycle.
+
+:SimpleTerminalShow                             *:SimpleTerminalShow*
+:SimpleTerminalHide                             *:SimpleTerminalHide*
+                Show / hide the popup.  :SimpleTerminalShow with no session
+                starts one like |:SimpleTerminalNew|.
+
+:SimpleTerminalNext                             *:SimpleTerminalNext*
+:SimpleTerminalPrev                             *:SimpleTerminalPrev*
+                Make the next / previous session current and show it.
+
+                                                *:SimpleTerminalSelect*
+:SimpleTerminalSelect {name|buffer|@alias}
+                Make the named session current and show it. Its old name
+                still works after detaching if unique. With a shared name,
+                no session is selected: use the buffer number or an @alias.
+                A bare number selects only that buffer; @ selects only an
+                alias. Completion offers unambiguous live targets.
+
+                                                *:SimpleTerminalProject*
+:SimpleTerminalProject [@alias]
+                Return to the most recently viewed live terminal of this
+                source project. An explicit @alias selects only that session
+                and must belong to the current project. Tab completes matching
+                aliases. Closed sessions and detached terminals are skipped.
+                No match leaves the popup unchanged. This command sends no
+                text and starts no job.
+
+:SimpleTerminalProject! [query]
+                Search only this project's terminals with SimpleFinder.
+                The picker checks the selected job, alias and source project
+                again on Enter. Escape leaves the popup hidden. Use
+                |:SimpleTerminalPick| to search across all projects.
+
+                Local matching uses the startup cwd recorded for the shell
+                and the local project root, or |getcwd()| without Vimrc. A cd
+                inside a running shell does not move it to a new project.
+                A remote:// buffer requires g:VimrcSourceWorkspace() to
+                verify the workspace kind, target, root and connection id.
+                A global connection alone does not select a remote shell.
+
+                                                *:SimpleTerminalAlias*
+:SimpleTerminalAlias [@alias]
+                Label the current live session, e.g. @julia, @tests or @shell.
+                Use @ followed by a letter, then up to 31 letters, digits,
+                underscores or hyphens (ASCII, case sensitive). Aliases must
+                be unique within this Vim instance. Omit the argument to
+                clear it. This changes display/selection only: it neither
+                starts a process nor changes the execution target. A session
+                keeps its alias when detached or reattached.
+
+:SimpleTerminalKill                             *:SimpleTerminalKill*
+                Stop the current session's job and wipe its buffer.
+
+                                                *:SimpleTerminalSend*
+:[range]SimpleTerminalSend [text]
+                Type into the current session.  With [range] every line of
+                the range is sent, each followed by Enter -- so
+                `:'<,'>SimpleTerminalSend` runs the visual selection in the
+                shell.  [text] is sent (followed by Enter) after the lines,
+                or on its own when there is no range.  Note that a terminal
+                popup is the current window while it is up (see
+                |popup-terminal|), so hide it first when the lines live in
+                another buffer.
+
+:SimpleTerminalList                             *:SimpleTerminalList*
+                List the sessions, one per line: current marker, buffer
+                number, R for a remote / L for a local shell, name, target
+                (`kind:target` of the workspace, or "local") and whether the
+                shell is still running, followed by its alias and workspace
+                root (or working directory), when present.
+
+                                                   *:SimpleTerminalQuickfix*
+:SimpleTerminalQuickfix[!]                   *<Plug>(simpleterminal-quickfix)*
+        Parse retained output and visible rows of the current local terminal
+        with 'errorformat'. Only valid file locations go to a new quickfix
+        list. No matches leave the current list intact. Relative paths use
+        the launch directory. A later shell cd is not tracked.
+        Identical diagnostics from repeated builds appear once in order of
+        first occurrence. Different messages, ranges and severities survive.
+        With ! create a new location list for the current window, leaving
+        quickfix alone. Use |:lopen| or |:lnext|, and |:lolder| to go back.
+        Exports append after the newest list, even when viewing older
+        results. A successful export fires User SimpleResultsChanged.
+        The list context includes simpleterminal (the terminal buffer
+        number) and cwd (its launch directory). Reimporting identical
+        diagnostics into the same current list preserves its history
+        position and does not send a second notification.
+
+:SimpleTerminalPick [query]                     *:SimpleTerminalPick*
+                Filter existing terminals with SimpleFinder by name,
+                alias, buffer number, workspace target or directory. The
+                preview shows session metadata, excluding terminal output.
+                Enter rechecks the job and workspace and shows the chosen
+                shell. Escape leaves the popup hidden. No shell is started.
+                Optional mapping target <Plug>(simpleterminal-pick).
+
+:SimpleTerminalHealth                           *:SimpleTerminalHealth*
+                Report the terminal/popup features, the session count and
+                the SimpleRemote state: whether g:SimpleRemoteTerminalSpec()
+                exists, g:simpleremote_status, and whether the spec is ready
+                to hand out a workspace shell right now.
+
+==============================================================================
+2. MAPPINGS                                     *simpleterminal-mappings*
+
+No keys are bound by default.  Map the <Plug> targets yourself: >
+
+    nmap <F8>   <Plug>(simpleterminal-toggle)
+    nmap <F7>   <Plug>(simpleterminal-next)
+    nmap <S-F7> <Plug>(simpleterminal-prev)
+    nmap <F9>   <Plug>(simpleterminal-new)
+    nmap <S-F9> <Plug>(simpleterminal-new-local)
+<
+    <Plug>(simpleterminal-toggle)      |:SimpleTerminalToggle|
+    <Plug>(simpleterminal-new)         |:SimpleTerminalNew|
+    <Plug>(simpleterminal-new-local)   |:SimpleTerminalNew|! -- a local shell
+    <Plug>(simpleterminal-project)     |:SimpleTerminalProject|
+    <Plug>(simpleterminal-next)        |:SimpleTerminalNext|
+    <Plug>(simpleterminal-prev)        |:SimpleTerminalPrev|
+
+Inside the popup <F8> toggles it and <F7> / <S-F7> cycle, as terminal-mode
+buffer mappings.
+
+==============================================================================
+3. OPTIONS                                      *simpleterminal-options*
+
+g:simpleterminal_width          (default 82)   *g:simpleterminal_width*
+g:simpleterminal_height         (default 76)   *g:simpleterminal_height*
+                Popup size as a percentage of the Vim window (20-100).
+
+g:simpleterminal_border         (default 1)    *g:simpleterminal_border*
+                Draw a border; its highlight group is SimpleTerminalBorder
+                (linked to FloatBorder).
+
+g:simpleterminal_shell          (default '')   *g:simpleterminal_shell*
+                Shell for local sessions; empty means 'shell'.
+                Commands use 'shellcmdflag'; on Unix its whitespace-separated
+                flags are passed individually (for example, -e -c). The whole
+                command remains a single argument after those flags.
+
+                                            *g:simpleterminal_prefer_remote*
+g:simpleterminal_prefer_remote  (default 1)
+                When a SimpleRemote workspace is ready, open new sessions in
+                it.  With 0 every :SimpleTerminalNew is local; the workspace
+                shell then only comes through g:SimpleTerminalSpecProvider.
+
+                                    *g:simpleterminal_remote_on_disconnect*
+g:simpleterminal_remote_on_disconnect  (default 'keep')
+                What happens to the workspace's remote sessions when
+                SimpleRemote disconnects: 'keep' leaves the shells running
+                and labels them "(detached)"; 'kill' stops them and wipes
+                their buffers.  See |simpleterminal-remote|.
+
+                                                *g:SimpleTerminalSpecProvider*
+g:SimpleTerminalSpecProvider
+                Optional funcref, called as (command) and expected to return
+                {command: list<string>, cwd?: string, name?: string,
+                remote?: bool, workspace?: dict}.  A valid result (non-empty
+                command list) takes precedence over the SimpleRemote spec
+                and the local shell.  Invalid results refuse creation.  Not
+                consulted by |:SimpleTerminalNew|!.  The workspace id may be
+                any value -- it is only ever compared, as text.
+                Invalid results (including {}) and provider exceptions are
+                reported; no terminal is started and Run() returns -1.
+                A non-empty cwd must be an existing directory. If it is
+                missing or a file, creation is refused rather than executing
+                in the current directory; the existing terminal stays open.
+                An omitted or empty cwd still inherits the current directory.
+                Use :SimpleTerminalNew! to explicitly run locally.  All options above are type/range checked at load and
+                again when used.
+
+==============================================================================
+4. REMOTE WORKSPACES (SimpleRemote)             *simpleterminal-remote*
+
+Everything here is feature-detected; SimpleTerminal loads and works without
+SimpleRemote installed.
+
+Opening~
+Every new session -- |:SimpleTerminalNew|, and the first one opened by
+:SimpleTerminalToggle / :SimpleTerminalNext -- asks
+g:SimpleRemoteTerminalSpec([command]) for the shell of the active workspace.
+While a workspace is ready the shell runs there (SimpleRemote routes it
+through its runtime, sharing the SSH ControlMaster connection and PATH
+prelude when the runtime supports a tty); the session is named
+`kind:target:root` and marked remote.  When there is no active or connecting
+workspace, an empty SimpleRemote spec selects a local shell in the project root
+(g:VimrcProjectRoot() when defined, else the current directory), named
+`local:root`.  Connecting, active-but-unavailable or error states refuse to
+start: a command intended for another machine must not run locally.  A nonempty
+workspace snapshot also blocks fallback.  Malformed or throwing providers
+refuse creation regardless of status.  This applies to commands and interactive
+shells, leaves existing sessions unchanged, and makes Run() return -1.
+:SimpleTerminalNew! and <Plug>(simpleterminal-new-local) always open a local
+shell, bypassing both providers. For a local file, it asks Vimrc for
+the local project root even while SimpleRemote has another root. From a
+remote:// buffer it uses the local |getcwd()|.
+Setting g:simpleterminal_prefer_remote to 0
+bypasses SimpleRemote, but still consults a custom spec provider.
+
+What a session remembers~
+Each session records whether it is remote and, from the spec's workspace
+snapshot, the workspace identity {id, kind, target, root} -- available
+through simpleterminal#State() and, on the terminal buffer itself, as
+b:simpleterminal_remote (bool) and b:simpleterminal_workspace (that dict,
+{} for a local shell) so a sibling can recognise a SimpleTerminal buffer and
+where its shell runs.  The id is stored as it came and compared as text, so a
+provider that uses something other than a number for it works too.
+
+Disconnecting~
+On `User SimpleRemoteDisconnected` (any reason but 'reconnect') the remote
+sessions of the workspace that went away -- those whose stored workspace id
+is not the id of a still-connected workspace, or the id named in the event
+payload when it carries one -- are DETACHED: with
+g:simpleterminal_remote_on_disconnect = 'keep' (the default) the shell keeps
+running, its ssh/docker process being independent of the connection, and the
+session is renamed "name (detached)" (popup title, :SimpleTerminalList and
+completion follow); with 'kill' the job is stopped and its buffer wiped, as
+:SimpleTerminalKill would.  Local sessions, and remote sessions of a provider
+that gave no workspace identity, are never touched.
+
+Stopping sessions does not move you: the current session is followed by its
+buffer, not by its place in the list, so :SimpleTerminalToggle and
+:SimpleTerminalSend still reach the terminal you were on even when a session
+before it was stopped.  When the stopped one IS the current session, the
+session that takes its place in the list becomes current.
+
+A workspace switch fires Disconnected with reason 'reconnect' followed by
+Connecting and Connected; nothing happens on that Disconnected.
+
+Connecting~
+On `User SimpleRemoteConnected` nothing is ever stopped.  Sessions of the
+very same workspace (equal kind, target and root) are re-adopted: they take
+the new connection id, and one that had been labelled "(detached)" by an
+earlier disconnect gets its name back.  Remote sessions of any other
+workspace are labelled "(detached)", so after switching hosts the old shell
+stays recognisable in :SimpleTerminalNext and :SimpleTerminalList -- and is
+adopted back the next time that workspace is connected.
+
+The reverse direction~
+SimpleRemote's :SimpleRemoteTerminal and its popup menu use
+:SimpleTerminalNew when it exists, so a terminal asked for from SimpleRemote
+lands in the same popup and session list.
+
+==============================================================================
+5. API                                          *simpleterminal-api*
+
+For siblings and mappings; all in autoload/simpleterminal.vim.
+
+simpleterminal#New([command [, local]])
+                |:SimpleTerminalNew|; local (bool, default false) is the bang.
+simpleterminal#Run({command}): number
+                Like New({command}) and returns the new terminal's buffer
+                number, or -1 when nothing was started -- for a sibling that
+                wants to run `make` or `cargo test` in the workspace popup
+                and keep a handle on it (:SimpleTerminalSelect accepts the
+                number).
+simpleterminal#Send({text})
+                Type {text} followed by Enter into the current session.
+simpleterminal#SendRange({count}, {line1}, {line2}, {text})
+                |:SimpleTerminalSend|'s entry point: with {count} > 0 the
+                lines {line1}-{line2} of the current buffer, then {text} if
+                non-empty, each followed by Enter.
+simpleterminal#Select({name})           |:SimpleTerminalSelect|
+simpleterminal#Project([query [, pick]]): bool
+                |:SimpleTerminalProject| with pick set to true for the bang.
+                Returns true on showing the terminal or opening the picker.
+simpleterminal#HasProject(root, workspace): bool
+                True when a live, attached terminal matches this source.
+                Uses the same arguments as simpleterminal#WorkbenchTarget()
+                and can match a session that is not current. Does not select
+                a session, prune buffers or start any job.
+simpleterminal#Complete({arglead}, {cmdline}, {cursorpos})
+                The completion function behind :SimpleTerminalSelect
+                (substring match over session names).
+simpleterminal#Toggle() / #Show() / #Hide() / #Cycle({delta}) / #Kill()
+simpleterminal#List() / #Health()
+simpleterminal#State(): dict
+                {sessions, current, popup}; each session is {bufnr, name,
+                cwd, launch_dir, remote, workspace: {id, kind, target, root}
+                or {}, detached, running, status, visit} and an optional
+                alias. visit increases when the popup is shown.
+simpleterminal#OnRemoteDisconnected() / #OnRemoteConnected()
+                The `User SimpleRemoteDisconnected` / `SimpleRemoteConnected`
+                handlers, installed by the plugin in augroup
+                SimpleTerminalRemote and reading g:simpleremote_event.
+
+
+NATIVE SOURCE WORKFLOWS                       *simpleterminal-workbench*
+
+simpleterminal#WorkbenchTarget(root, workspace) returns an empty dictionary or
+{buffer: N} for the existing current, live, attached session owned by that
+source workspace. Reads do not prune sessions, select another shell, invoke a
+remote provider or start a process. Local ownership compares the session's
+recorded startup cwd; remote ownership compares kind, target, root and
+connection id. Callers must independently prove their source-buffer identity.
+
+simpleterminal#SendWorkbenchLine(root, workspace, text) is an explicit action:
+it rechecks the proof, retains its exact terminal buffer across pruning and
+sends the literal line followed by Enter. It never creates or chooses a
+replacement terminal. Empty/whitespace lines, lines over 4096 UTF-8 bytes and
+control characters other than Tab are refused before any bytes are sent.
+Existing Send(), SendRange() and user mappings retain their original behavior.
+
+vim:tw=78:ts=8:noet:ft=help:norl:

@@ -39,7 +39,7 @@ assert_equal(2, exists(':VimrcRoot'))
 assert_equal(2, exists(':VimrcLargeFile'))
 assert_equal(2, exists(':QFToggle'))
 assert_equal(2, exists(':LLToggle'))
-# Remote commands are provided by the external simpleremote plugin.
+# SimpleRemote only loads with the integrated runtime enabled.
 assert_equal(0, exists(':VimrcRemoteConnect'))
 assert_equal(0, exists(':VimrcRemoteDisconnect'))
 assert_equal(0, exists(':VimrcRemoteOpen'))
@@ -67,13 +67,12 @@ assert_equal(0, exists('*g:VimrcRemotePromptFind'))
 assert_match('SimpleRemote 尚未就绪', execute('call g:VimrcPromptRemoteFind()'))
 assert_equal(1, exists('*g:VimrcStopUpdateJobs'))
 
-# The plugin manifest is intentionally closed over beamiter/simple*: adding a
-# third-party Plug declaration must fail even though this smoke runs core-only.
-for declaration in readfile(ROOT .. '/config/plugins.vim')
-  if stridx(declaration, "simpleplug#Plug('") >= 0
-    assert_match("simpleplug#Plug('beamiter/simple", declaration,
-      'non-simple plugin declaration: ' .. trim(declaration))
-  endif
+assert_equal(ROOT, g:jvide_root)
+assert_equal(-1, index(split(&runtimepath, ','), ROOT .. '/runtime'))
+assert_equal(0, exists(':SimpleCCHealth'))
+for command in ['JVideBuild', 'JVideBuildStop', 'JVideBuildStatus', 'JVideReload',
+    'JVideUpdate', 'JVideUpdateCheck', 'JVideUpdateStop', 'JVideProfile', 'JVideHealth']
+  assert_equal(2, exists(':' .. command), command)
 endfor
 
 colorscheme habamax

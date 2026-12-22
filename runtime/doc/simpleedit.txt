@@ -1,0 +1,193 @@
+*simpleedit.txt*  Shared editing primitives for Vim9 · JVide
+
+SimpleEdit highlights yanked text and exposes Julia-compatible Unicode input.
+
+                                                        *:SimpleEditUnicode*
+:SimpleEditUnicode[!] [name]                      *<Plug>(simpleedit-unicode)*
+        Insert a symbol before the cursor in any filetype. Exact names like
+        alpha or \alpha work standalone. Tab completes up to 100 names
+        matching the case-sensitive prefix, with or without a backslash.
+        With SimpleFinder, omit the name or give a partial query to search
+        the bundled symbol table. Changing the buffer or cursor while
+        picking cancels insertion.
+
+        With !, replace the active SimpleMulti selections or insert the
+        symbol at each vertical cursor. The edit is a single undo step.
+        Requires a live selection and a version of SimpleMulti providing
+        simplemulti#SelectionSnapshot(). Changing the selected set while
+        picking cancels insertion, even if the cursor stays put. Example >
+            :SimpleMultiSearch ->
+            :SimpleEditUnicode! rightarrow
+<
+
+:SimpleEditUnicode[!] U+{hex} [U+{hex} ...]
+        Insert one or more code points, e.g. U+1F680 for 🚀 or
+        U+0065 U+0301 for e with a combining acute accent. Use four to
+        six hex digits per code point. Invalid input, C0/C1 controls, DEL
+        and surrogates cancel the whole edit. The ! form applies the same
+        sequence to each active SimpleMulti selection.
+
+                                                *:SimpleEditUnicodeInfo*
+:SimpleEditUnicodeInfo
+        Show the cursor character with its composing marks, code points
+        and any matching names from the symbol table. Use |:messages| to
+        review the results. The cursor and registers stay unchanged.
+
+:SimpleEditHealth       Show feature health.
+:SimpleEditClearYank    Remove the active yank highlight.
+
+                                                     *:SimpleEditMoveUp*
+:[range]SimpleEditMoveUp [distance]     Move the lines up.
+                                                     *:SimpleEditMoveDown*
+:[range]SimpleEditMoveDown [distance]   Move the lines down.
+                                                     *:SimpleEditDuplicateUp*
+:[range]SimpleEditDuplicateUp           Make a copy above.
+                                                     *:SimpleEditDuplicateDown*
+:[range]SimpleEditDuplicateDown         Make a copy below.
+
+The default range is the current line. A closed fold counts as one visible
+line. The default distance is one. Moves stop at the buffer edge. These
+commands use a single native move or copy and preserve registers.
+
+Add ! to any of the four line commands to target SimpleMulti lines.
+With ! omit the range. An empty or stale selection leaves the text alone.
+Repeated hits count once and adjacent lines form one block. Moves preserve
+all gaps, stopping every block when the first reaches an edge. Distances
+use physical lines, including those inside folds. One |u| undoes the whole
+move or copy. The selection follows the copied or moved text, so a second
+command acts only on those positions. Example >
+        :SimpleMultiSearch TODO
+        :SimpleEditDuplicateDown!
+        :SimpleMultiReplace DONE
+<
+Optional Normal mappings for these actions are
+<Plug>(simpleedit-move-selections-up)
+<Plug>(simpleedit-move-selections-down)
+<Plug>(simpleedit-duplicate-selections-up)
+<Plug>(simpleedit-duplicate-selections-down)
+
+Map <Plug>(simpleedit-move-up), <Plug>(simpleedit-move-down),
+<Plug>(simpleedit-duplicate-up) and <Plug>(simpleedit-duplicate-down)
+in Normal or Visual mode. The Visual mappings retain the selection on the
+moved lines or new copy. A count before a move mapping sets the distance.
+
+                                                        *:SimpleEditSort*
+:[range]SimpleEditSort[!] [i]
+        Sort whole lines in ascending order. Add ! for descending order.
+        Each ASCII digit run sorts by numeric value, regardless of length.
+        For example, item2 and item02 stay in input order before item10.
+        The i argument folds case. Both directions preserve ties.
+
+                                                      *:SimpleEditUnique*
+:[range]SimpleEditUnique [i]
+        Keep the first occurrence of each complete line, in input order.
+        Compare all whitespace and digits literally. Add i to ignore case.
+
+Without a range, these commands use adjacent visible nonblank lines with
+identical leading whitespace. If the last such line introduces an indented
+block, leave that line with its body. An explicit range includes blank lines
+and uses the full line, including indentation. A closed fold in an explicit
+range cancels the operation. Read-only or unmodifiable text is unchanged.
+
+In Normal mode follow the original line or the first retained copy. In
+Visual mode process all touched lines, then keep the entire changed result
+selected linewise with the same direction. Each change preserves registers
+and takes one undo step. Examples >
+        :2,20SimpleEditSort! i
+        :%SimpleEditUnique
+<
+Optional mappings for Normal and Visual mode:
+        <Plug>(simpleedit-sort)                         Ascending
+        <Plug>(simpleedit-sort-desc)                    Descending
+        <Plug>(simpleedit-unique)                       Keep first
+
+                                                   *:SimpleEditSortField*
+:[range]SimpleEditSortField[!] [number] [delimiter]
+        Sort whole records by the specified one-based field, or by the
+        field under the cursor. The default separates fields with runs
+        of spaces and tabs, skipping leading whitespace. The cursor must
+        be inside a field in the range when no number is given.
+
+        With a number, optionally give a case-sensitive literal delimiter
+        up to 128 bytes without whitespace or control characters. Use
+        <Tab> for a literal tab. Keep empty fields and surrounding spaces
+        when a delimiter is given. No special handling of quotes or escapes.
+        A missing field in any row cancels the sort. Examples >
+            :SimpleEditSortField
+            :2,20SimpleEditSortField! 3 ,
+            :%SimpleEditSortField 2 <Tab>
+<
+        The natural order, range and fold rules of |:SimpleEditSort| apply.
+        Add ! for descending order. Ties keep their original order in
+        both directions. Local letter marks follow the matching record.
+        Undo must be enabled. Maximum input is 10000 lines and 1 MiB.
+
+        Normal and Visual mappings use the field at the active cursor.
+        <Plug>(simpleedit-sort-field)                    Ascending
+        <Plug>(simpleedit-sort-field-desc)               Descending
+
+                                                       *:SimpleEditAlign*
+:[range]SimpleEditAlign [delimiter]              *<Plug>(simpleedit-align)*
+        Align the first literal delimiter on each line to the rightmost
+        such position, using Vim display widths. The default is =. Give
+        <Tab> for a tab or a token up to 128 bytes without whitespace or
+        control characters. Matching is case sensitive. Strings and
+        comments receive no special parsing.
+
+        Spaces are inserted immediately before the delimiter. Existing
+        whitespace and indentation are kept. Skip lines without a match
+        or with no text before the first match. Examples >
+            :SimpleEditAlign
+            :3,8SimpleEditAlign :
+            :'<,'>SimpleEditAlign //
+            :%SimpleEditAlign <Tab>
+<
+        By default, use consecutive visible lines with the same leading
+        whitespace as the cursor line and a matching field. A range or
+        Visual selection may span gaps. Open closed folds first. Both
+        Normal and Visual mappings use =. A changed selection remains
+        active linewise with the original direction.
+
+        One |u| restores the whole change. Requires editable text with
+        undo enabled. Limits are 10000 lines, 1 MiB of input, 4096 cells
+        before the delimiter, and 1 MiB of added spaces. Exceeding a
+        limit leaves all rows untouched.
+
+                                             *simpleedit#UnicodeTab()*
+simpleedit#UnicodeTab() returns an expression-mapping expansion for a complete
+LaTeX or emoji token before the cursor, or an empty string when it did not
+handle the key.  Completion plugins can therefore give it a well-defined
+fallback position.
+
+Expansion requires 'backspace' to allow crossing the start of Insert mode
+("start" or "nostop", also numeric 2 or 3). Otherwise it returns an empty
+string without editing, including for newly typed tokens. This conservative
+fallback prevents a refused deletion from leaving a partial token plus the
+Unicode symbol. SimpleEdit never changes your 'backspace' setting.
+
+Unicode expansion is declined in Replace and Virtual Replace mode. Their
+backspace restores overwritten text rather than deleting the token, so the
+caller receives an empty result and can use its normal fallback key.
+
+                                             *simpleedit#UnicodeComplete()*
+simpleedit#UnicodeComplete({findstart}, {base}) is the same table behind a
+'completefunc' / 'omnifunc' interface, for people who want a completion menu
+instead of a <Tab> expansion: >
+        setlocal completefunc=simpleedit#UnicodeComplete
+<
+It follows the |complete-functions| protocol.  On the second call it returns at
+most 100 entries, each of them the token, a space, and the symbol it expands
+to, in byte order.  SimpleEdit sets no mapping and no option for it; nothing in
+the Simple suite calls it either, so it is yours to wire up.
+
+OPTIONS                                                  *simpleedit-options*
+
+g:simpleedit_yank_highlight    Enable yank highlighting (default 1).
+g:simpleedit_yank_duration     Highlight duration in milliseconds (default
+                               220; must be a positive number).
+g:simpleedit_unicode_filetypes Filetypes where UnicodeTab() expands tokens
+                               (default ['julia']; must be a List).
+
+Invalid option types fall back to the defaults.
+
+vim:tw=78:ts=8:noet:ft=help:norl:

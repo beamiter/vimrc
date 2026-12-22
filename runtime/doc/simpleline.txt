@@ -1,0 +1,670 @@
+*simpleline.txt* *simpleline*  Responsive Vim9 statusline and buffer tabline · JVide
+
+===============================================================================
+CONTENTS                                                 *simpleline-contents*
+
+  1. Introduction ............... |simpleline-introduction|
+  2. Installation ............... |simpleline-installation|
+  3. Commands ................... |simpleline-commands|
+  4. Mappings ................... |simpleline-mappings|
+  5. Configuration .............. |simpleline-configuration|
+  6. Integrations ............... |simpleline-integrations|
+  7. Troubleshooting ............ |simpleline-troubleshooting|
+
+===============================================================================
+INTRODUCTION                                         *simpleline-introduction*
+
+Simpleline provides a Vim9script statusline and buffer-oriented tabline. The
+core UI requires Vim 9.1 with +vim9script. Git queries run in an asynchronous
+Rust daemon and additionally require +job, +channel, Git, and Rust/Cargo 1.88
+or newer for building. +timers is needed only for polling. Neovim is not
+supported.
+
+Dynamic text (filenames, refs, provider text) is escaped before it reaches the
+statusline parser. Disabling Simpleline restores the global and per-window
+options that it replaced.
+
+Beyond mode/file/Git/position, the statusline can show a search count while
+'hlsearch' highlighting is active, a REC @reg indicator while recording a
+macro, error/warning counts from an auto-detected diagnostics provider
+(coc.nvim, SimpleCC, ALE, or vim-lsp — first match wins), and the simpleremote
+workspace you are connected to (see |simpleline-simpleremote|). The tabline
+accepts mouse clicks: left click switches to the clicked buffer, middle click
+deletes it when it has no unsaved changes.
+
+The Git segment also names an operation that needs attention — REBASE, MERGE,
+CHERRY-PICK, REVERT, BISECT, or AM — and keeps it visible in compact windows.
+
+===============================================================================
+INSTALLATION                                         *simpleline-installation*
+
+|jvide| includes SimpleLine. Run :JVideBuild once to build the shared
+|jvide-daemon|, then restart Vim. Use :JVideUpdate to update the checkout
+and rebuild all services together.
+
+To disable Git integration, add this to ~/.vimrc.before. >
+
+  let g:simpleline_git_enabled = 0
+<
+===============================================================================
+COMMANDS                                                 *simpleline-commands*
+
+                                                    *:SimpleLine*
+:SimpleLine         Enable statusline/tabline management.
+
+                                                    *:SimpleLineDisable*
+:SimpleLineDisable  Disable and restore prior option values.
+
+                                                    *:SimpleLineToggle*
+:SimpleLineToggle   Toggle enabled state.
+
+                                                    *:SimpleLineReload*
+:SimpleLineReload   Apply changed configuration.
+
+                                                    *:SimpleLineGitRefresh*
+:SimpleLineGitRefresh
+                    Request Git data for the current buffer directory.
+
+                                                    *:SimpleLineHealth*
+:SimpleLineHealth   Report Vim features, daemon state, cache, and last error.
+
+                                                    *:SimpleLineDebug*
+:SimpleLineDebug    Health report plus the complete Git cache.
+
+                                                    *:BufferPick*
+:BufferPick         Show buffer hints and consume one key without remapping it.
+
+                                                    *:SimpleLineBufferJump*
+:SimpleLineBufferJump {0-9}
+                    Jump to a visible indexed buffer. The legacy commands
+                    :BufferJump1 through :BufferJump0 are also supported.
+
+===============================================================================
+MAPPINGS                                                 *simpleline-mappings*
+
+The defaults <Leader>bp and <Leader>bj are created only when those keys are
+unmapped. Disable them and use <Plug> mappings: >
+
+  let g:simpleline_enable_default_mappings = 0
+  nmap <Leader>b <Plug>(simpleline-buffer-pick)
+  nmap <Leader>1 <Plug>(simpleline-buffer-jump-1)
+<
+Jump targets exist for 0 through 9.
+
+===============================================================================
+CONFIGURATION                                       *simpleline-configuration*
+
+Set variables before plugin loading. Use :SimpleLineReload after visual/runtime
+changes. simpleline_auto_enable and simpleline_enable_default_mappings are
+load-time settings; restart Vim to apply them.
+
+                                           *g:simpleline_preserve_filetypes*
+g:simpleline_preserve_filetypes
+        Leave window-local statuslines alone for these filetypes. Defaults
+        to ['simpletree', 'simpleminimap', 'simpletreesitter_outline',
+        'simplemarkdown']. Set to [] to manage all windows. Selection changes
+        from SimpleMulti trigger an immediate status redraw. Closing a
+        managed window releases its saved option immediately, so opening
+        temporary pickers does not grow the restore list over time.
+
+CORE ~
+g:simpleline_auto_enable              1
+g:simpleline_statusline               1
+g:simpleline_tabline                  1
+g:simpleline_separator                'arrow' ('round', 'plain')
+g:simpleline_nerdfont                 1
+g:simpleline_compact_width            80 (0 disables compact mode)
+g:simpleline_show_filetype            1
+g:simpleline_show_encoding            1
+g:simpleline_show_fileformat          1
+g:simpleline_show_position            1 (active also shows percentage)
+g:simpleline_show_breadcrumb          1 (cached scope from SimpleTreesitter)
+g:simpleline_breadcrumb_width         36 (maximum text width in display cells)
+g:simpleline_show_lsp                 1
+g:simpleline_show_remote              1 (simpleremote workspace, see
+                                      |simpleline-simpleremote|)
+g:simpleline_show_search              1 (current/total while v:hlsearch)
+g:simpleline_search_maxcount          99 (0 counts every match)
+g:simpleline_search_timeout           20 ms (0 or less never gives up)
+g:simpleline_show_selections          1 (SimpleMulti SEL primary/total)
+g:simpleline_show_view                0 (tab, window and zoom state)
+g:simpleline_show_results             1 (visible QF / LL index and size)
+g:simpleline_show_hidden_results      0 (include closed lists in file windows)
+g:simpleline_show_result_history      0 (add the history position)
+g:simpleline_show_recording           1 (REC @reg while recording)
+g:simpleline_show_diagnostics         1 (E:n W:n from coc/SimpleCC/ALE/vim-lsp)
+g:simpleline_show_diagnostic_details  0 (also I:n H:n for information and hints)
+g:simpleline_filename_mode            'native' (native, tail, rel, abbr, abs)
+
+The default "native" keeps Vim's %f behavior.  "rel" and "abbr" use the
+current SimpleTree root when available, otherwise the current window's cwd;
+outside-root files fall back to their basename.  Unnamed and special buffers
+keep Vim's native labels.  The one exception is a simpleremote remote://
+buffer, which every mode — "native" included — renders relative to the
+remote workspace root (see |simpleline-simpleremote|).
+                                             *g:simpleline_filename_mode*
+g:simpleline_filetype_icons           {}
+g:simpleline_custom_left              [] (user segments, see below)
+g:simpleline_custom_right             [] (user segments, see below)
+g:simpleline_sections                 {} (segment layout, see below)
+g:simpleline_sections_compact         {} (layout for narrow splits)
+g:simpleline_sections_filetype        {} (per-kind layouts, see below)
+g:simpleline_debug                    0
+g:simpleline_enable_default_mappings  1
+
+When statusline management is enabled, Simpleline raises 'laststatus' to 2 if
+needed and restores the old value on disable. Compact mode keeps the branch and
+position while hiding file metadata, Git counts, and ahead/behind. Under
+'laststatus' = 3 the compact threshold is compared against &columns, because
+Vim draws a single statusline across the whole screen there; otherwise it is
+compared against the width of the window being drawn.
+
+REDRAW CACHES ~
+                                                 *simpleline-redraw-caches*
+'statusline' is a %! expression, so the whole line is rebuilt on every redraw
+— that is, on every cursor movement. Two segments used to do real work there
+and are now memoized:
+
+- The search count is cached on everything searchcount() reads: the buffer,
+  b:changedtick, @/, the cursor position, v:hlsearch, 'ignorecase',
+  'smartcase', and the two budget options above. A recompute that exceeds
+  g:simpleline_search_timeout is reported as no count, and that pattern is not
+  retried in that buffer — one pathological pattern degrades once instead of
+  on every frame. Clear the state with :SimpleLineReload.
+- The diagnostics cache tracks the buffer, b:changedtick and four numeric
+  counts from b:coc_diagnostic_info or b:simplecc_diag_counts. Other
+  provider data is never serialized during a redraw. The SimpleCC
+  event User SimpleCCDiagnosticsChanged also triggers a refresh. ALE and
+  vim-lsp cost a
+  function call and are not in the key; they publish asynchronously without
+  touching b:changedtick, so Simpleline listens for User CocDiagnosticChange,
+  ALELintPost, ALEJobStarted and lsp_diagnostics_updated. A provider that
+  publishes none of these can show a count that is stale until the next edit
+  or buffer switch.
+
+:SimpleLineDebug reports the hit rate of both caches.
+
+GIT ~
+g:simpleline_git_enabled              1
+g:simpleline_git_interval             2000 ms; minimum 250; 0 is event-only
+g:simpleline_git_watch                1 (let a capable daemon report changes)
+g:simpleline_git_show_status          1
+g:simpleline_git_show_operation       1 (show REBASE/MERGE/etc.)
+g:simpleline_git_provider             'auto' ('daemon', 'simplegit')
+g:simpleline_show_hunks               0 (per-file +/~/- lines from simplegit)
+g:simpleline_daemon_path              '' (use |jvide-daemon|)
+
+The Git segment shows the branch, ahead/behind, added/modified/deleted
+counts, conflicts as !n, and stashes as $n. Stash counting requires Git 2.15
+(--show-stash); the daemon probes `git --version` once and skips the flag on
+older installations. Compact windows keep the branch, operation, and
+conflicts. A `git status` that fails inside a repository is reported as an
+error, not as "not a repository", so a transient failure keeps the last
+known-good segment instead of blanking the branch and operation. Operation
+detection reads Git's sentinel files and starts no extra process. Directory symlinks are resolved before repository discovery; an
+unresolvable physical path reports no operation instead of consulting a
+possibly unrelated lexical parent repository.
+
+WATCHING                                            *simpleline-git-watch*
+
+A daemon advertising the "watch" capability is asked to report a directory's
+changes instead of being asked for them every g:simpleline_git_interval. A
+watched directory is not polled at all: the daemon watches the worktree,
+ignores read-only access, coalesces bursts of modifications, and pushes
+an unsolicited git_info event when the result changes. A submodule edit
+can affect the parent too, so both watched checkouts are refreshed
+independently if they contain the changed path. Buffer entry,
+write, directory change and focus still request a refresh, so a repository
+change is never waited for.
+
+Watching is refused — and the directory keeps being polled exactly as before
+— when the path is outside a repository, when the worktree has more than 4096
+directories (a recursive watch costs one inotify descriptor per directory, a
+finite per-user resource), when the platform watcher cannot start, or when
+Git metadata is outside the watched checkout or uses a separate common
+directory. This includes linked worktrees: polling catches branch or index
+changes that do not touch files in the checkout. When the daemon already
+watches 16 directories, it trades the oldest watch for a new one only after
+the new watch is granted. It reports the withdrawal, and the old directory
+goes back on the poll.
+A withdrawal is the price of a watch that is granted, and of nothing else: a
+refused watch withdraws no directory, so an over-sized or unwatchable worktree
+never costs a repository that is already watched. This matters because a
+refusal is not retried until the daemon restarts.
+
+Simpleline gives a watch back of its own accord in one case: a directory that
+turns out to be an sshfs projection of a SimpleRemote workspace (see
+|simpleline-simpleremote|). That withdrawal is this client's own request, not
+a refusal, so it is not remembered — the directory is watched again like any
+other once it is no longer a projection.
+
+Unsolicited events are the one exception to "every reply is correlated to its
+request by id". They carry id 0 and are correlated by path instead, against
+the directories this client asked to watch and the daemon confirmed; an event
+for anything else is discarded.
+
+A push answers no request, so whether the daemon should collect the per-file
+paths travels with the watch itself (see |simpleline-tabline-git-status|). A
+watched directory sends no further request that could carry a changed answer,
+so the watch is re-sent whenever g:simpletabline_git_status or
+g:simpleline_tabline turns the marks on or off — within one
+g:simpleline_git_interval at the latest, and without the watch being dropped.
+
+:SimpleLineHealth reports "git watch: on/negotiated, N dir(s) watched" and
+whether the current directory is watched or polled.
+
+Set g:simpleline_git_watch to 0 to keep the poll — worth doing on a
+filesystem whose change notifications are unreliable, such as some network
+and container mounts.
+
+TABLINE ~
+g:simpletabline_show_modified         1
+g:simpletabline_show_indexes          1
+g:simpletabline_superscript_index     1
+g:simpletabline_listed_only           1 (0 uses loaded normal buffers)
+g:simpletabline_path_mode             'abbr' (tail, rel, abbr, abs; rel/abbr
+                                      use basename outside the path root;
+                                      simpleremote remote:// buffers use
+                                      the remote workspace root)
+g:simpletabline_fallback_cwd_root     1
+g:simpletabline_newbuf_side           'right'
+g:simpletabline_clickable             1 (left click switches, middle deletes;
+                                      needs has('statusline_click'))
+g:simpletabline_pick_chars            'asdfjkl;ghqweruiopzxcvbnm'
+g:simpletabline_item_sep              ' | '
+g:simpletabline_key_sep               '  '
+g:simpletabline_ellipsis              ' … '
+g:simpletabline_git_status            1 (colour buffers by Git state)
+g:simpletabline_git_status_icons      {} ({'M': '●', 'A': '✚', ...})
+g:simpletabline_cyan_gui              '#00ffff'
+g:simpletabline_cyan_cterm            '14'
+
+PER-FILE GIT STATUS ~
+                                              *simpleline-tabline-git-status*
+With g:simpletabline_git_status the tabline colours each buffer by the state
+of its file in the repository the current buffer belongs to:
+
+  SimpleTablineGitModified   changed, linked to DiffChange
+  SimpleTablineGitAdded      untracked or newly added, linked to DiffAdd
+  SimpleTablineGitDeleted    deleted, linked to DiffDelete
+  SimpleTablineGitConflict   unmerged, linked to Error
+
+The current buffer keeps SimpleTablineActive: which buffer you are in matters
+more than its Git state. g:simpletabline_git_status_icons adds a glyph per
+state ('M', 'A', 'D', 'U') when a colour alone is not enough; it is empty by
+default because a glyph costs tabline width. Buffers belonging to another
+repository, and buffers with no file, carry no mark.
+
+With g:simpleline_separator 'arrow' or 'round', the wedge between two items is
+drawn in the left one's background over the right one's, so a marked buffer
+needs transitions the fixed SimpleTab*To* groups cannot express. Those pairs
+get a group synthesized from the two neighbours, named SimpleTabX<left>To<right>
+(for example SimpleTabXFillToGitModified), rebuilt on |ColorScheme|. Pairs that
+involve no Git group keep their own named group, so a hand-written override of
+SimpleTabActToInact and friends still applies.
+
+This needs a daemon that advertises the "git-status" capability, which means a
+binary built from this version. Run :JVideBuild and restart Vim. An
+older binary is never asked for the data and everything else keeps working;
+:SimpleLineHealth reports "git file status: on/unavailable" in that case. Paths
+are capped at 2000 per repository, after which health says "(truncated)".
+
+The paths are only requested while something can paint them. With
+g:simpletabline_git_status off — or with g:simpleline_tabline off, which means
+no tabline is rendered at all — the request carries no "want_files" and the
+daemon collects nothing; the Git segment of the statusline is unaffected.
+Turning either option on or off after the fact takes effect on a watched
+directory too: the watch is re-sent with the new answer (see
+|simpleline-git-watch|). The first half of health's "git file status:" line
+answers "would anything paint a mark", the second "can the daemon supply one".
+
+===============================================================================
+INTEGRATIONS                                         *simpleline-integrations*
+
+When simpletree#GetRoot() exists it supplies the path root. Otherwise cwd is
+used when g:simpletabline_fallback_cwd_root is enabled.
+
+                                                       *simpleline-simplegit*
+simplegit publishes b:simplegit_status_dict — {head, ahead, behind, added,
+changed, removed} — and simplegit#StatusDict() for the same data. When it is
+installed, Simpleline takes the branch and ahead/behind from it rather than
+having a second daemon run `git status` over the same worktree; its own daemon
+remains the fallback and keeps supplying the file counts, conflicts, stash and
+in-progress operation, which simplegit does not report. An empty head means
+"not resolved yet" as much as "no repository", so it falls back rather than
+blanking the segment. Simpleline redraws on User SimpleGitUpdate.
+
+g:simpleline_git_provider selects the source:
+
+  'auto'       (default) prefer simplegit, fall back to the daemon
+  'daemon'     ignore simplegit entirely
+  'simplegit'  ignore the daemon entirely (no file counts, conflicts,
+               stash or operation, since only the daemon reports those)
+
+Under 'auto' the daemon is still queried — it is the fallback, and it supplies
+everything simplegit does not report. 'simplegit' is the one that stops the
+second scan: the query is not sent, so no `git status` runs over the worktree
+and the daemon is never spawned at all. The single exception is the tabline's
+per-file marks (g:simpletabline_git_status), which read the daemon's reply
+directly and are its only remaining consumer under this provider; while they
+are on the query still runs, so the marks keep working. Turn them off — or
+turn off g:simpleline_tabline — and nothing scans the worktree twice.
+:SimpleLineHealth says which of the two it is as "daemon query: on/off" on the
+Git provider line.
+
+g:simpleline_show_hunks (default 0) adds a separate SimpleLineHunks segment
+with simplegit's added/changed/removed *lines* for the current file, for
+example `+12 ~3 -1`. It is off by default because it looks like the Git
+segment's [+n ~n -n], which counts *files* in the worktree instead. It hides
+in compact windows and renders nothing without simplegit.
+
+A non-empty g:simplecc_status string is shown as a compatibility LSP/provider
+segment. It is escaped and rendered literally.
+
+                                                    *simpleline-simpleremote*
+                                                    *g:simpleline_show_remote*
+simpleremote connects Vim to an SSH host or a Docker container. Simpleline
+needs nothing from it to load: every hook below is feature-detected at redraw
+time and renders nothing when simpleremote is absent, so the default layout
+is unchanged for everyone else.
+
+The default left layout places `remote` after `mode` and the optional
+`view` segment. It shows the workspace from g:SimpleRemoteStatusline(), e.g.
+`ssh:host:project@12ms`, the runtime latency arriving once the probe ran —
+in the SimpleLineRemote group. While the connection is being made it reads
+`connecting ssh:host:project`; disconnected, or with g:simpleline_show_remote
+set to 0, it is empty. Compact windows drop the `@NNms` suffix the way they
+drop ahead/behind. Simpleline redraws on the connection events (User
+SimpleRemoteConnecting, SimpleRemoteConnected, SimpleRemoteWorkspaceChanged,
+SimpleRemoteRuntimeReady, SimpleRemoteTreeRootChanged and
+SimpleRemoteDisconnected), so a transition shows at once rather than on the
+next cursor move. The segment is a layout entry like any other and can be
+moved or dropped through |g:simpleline_sections|.
+
+In simpleremote's virtual mode a remote file is a buffer named
+remote:///abs/path with 'buftype' acwrite and b:vimrc_remote. Such a buffer
+is treated as the file it stands for:
+
+- The filename segment shows the remote path relative to the workspace root
+  (g:simpleremote_workspace.tree_root, or root) in every
+  g:simpleline_filename_mode — "native" too, since %f would print the whole
+  URI; "tail" and "abs" apply as usual. A path outside the root, or a remote
+  buffer of a session that has not reconnected yet, shows the whole remote
+  path. %m and %r are kept.
+- The tabline lists it (an ordinary acwrite buffer is still left out) and
+  labels it under g:simpletabline_path_mode against the same remote root, so
+  it can be picked and jumped to like a local file. The label cache and the
+  render memo follow the remote root, so a workspace switch or a remote tree
+  re-root relabels at once; after a disconnect the buffers stay listed under
+  their basename.
+- The Git segment asks the daemon nothing: `remote:///...` is not a directory
+  anything local can run `git status` in, so no request is sent and no poll
+  runs while such a buffer is current — the daemon is not even spawned on its
+  account. What the segment shows is what simplegit publishes for the buffer
+  in b:simplegit_status_dict (|simpleline-simplegit|), if anything.
+
+In the projected modes (sshfs, docker-bind, local-map) remote files are
+ordinary local paths under g:simpleremote_workspace.local_root and everything
+works as it does locally, with one adjustment for sshfs: the mount is never
+asked to be watched (a FUSE mount delivers no inotify events for edits made
+on the remote side, so a granted watch would silence the poll for good) and
+the timer polls a directory on it at most every 10 s, or every
+g:simpleline_git_interval when that is longer — a `git status` there is a
+network round trip per file. Buffer entry, write, focus and
+:SimpleLineGitRefresh still ask at once.
+
+A watch may already have been granted before the workspace appeared: the
+mountpoint is a stable path SimpleRemote reuses between sessions, so a buffer
+under it can be opened — session restore, a jump to a recent file, a plain
+:edit — while nothing is connected. Such a watch is given back with an
+unwatch request as soon as the mount is known, and the directory returns to
+the slowed poll; declining to ask for a new one would otherwise leave the
+Git segment frozen until the next buffer entry, write or focus. Giving a
+watch back this way is not a refusal, so the directory can be watched again
+once it is an ordinary local directory (see |simpleline-git-watch|).
+
+:SimpleLineHealth prints "remote workspace:" — the status string the segment
+keys on, the workspace mode, whether the segment is on and whether the
+current buffer is remote — and says "remote, not queried" or "polled every
+10000ms, sshfs" on the Git interval line.
+
+                                                  *simpleline-custom-segments*
+g:simpleline_custom_left holds user segments after Git/diagnostics and before
+the filename. g:simpleline_custom_right renders between the LSP/provider
+segment and the file metadata. Both use the same entry format: >
+
+  let g:simpleline_custom_left = [
+        \ {'fn': 'MyProjectStatus', 'hl': 'SimpleLineGit'},
+        \ ]
+  let g:simpleline_custom_right = [
+        \ {'fn': 'MyVimrcStatus', 'hl': 'SimpleLineDiagWarn'},
+        \ ]
+<
+Each entry is a dictionary:
+
+  fn       Function name or Funcref taking no argument and returning a
+           string.  An empty string hides the segment.  Required; an unknown
+           function name is skipped silently, so a segment may be registered
+           before its provider loads.
+  hl       Highlight group, default SimpleLineMid on the left and
+           SimpleLineRight on the right. Names outside \w\+ use that default.
+  compact  1 (default) keeps the segment in compact windows; 0 hides it.
+
+The returned text is escaped like every other dynamic segment, so a provider
+cannot inject statusline format items.  A provider that throws is skipped and
+reported through g:simpleline_debug; it never breaks the statusline.
+Providers run on every statusline redraw, so they must be cheap — read a
+cached variable instead of shelling out.  :SimpleLineHealth reports the total
+registered/rendered count and the left/right registration split.
+
+                                                       *simpleline-sections*
+                                                       *g:simpleline_sections*
+The statusline is a walk over a section layout, so the order of the segments —
+and which of them appear at all — is configuration rather than code: >
+
+  let g:simpleline_sections = {
+        \ 'left':  ['mode', 'git', 'filename'],
+        \ 'right': ['metadata', 'position'],
+        \ }
+<
+"left" is packed against the left edge and "right" against the right; the %=
+between them is the only thing the walk itself contributes. A side that is not
+mentioned keeps its default, so overriding only "right" does not blank the
+left. An explicit empty list is a layout rather than a missing one and clears
+that side. A value that is not a dictionary, and a side that is not a list,
+are ignored in favour of the default instead of breaking a redraw.
+
+                                              *g:simpleline_sections_compact*
+In windows narrower than g:simpleline_compact_width, this dictionary
+overrides either side of g:simpleline_sections. Filetype or buffer-type
+layouts still take priority. An omitted side inherits the normal layout. >
+
+  let g:simpleline_sections_compact = {
+        \ 'left': ['mode', 'recording', 'diagnostics', 'filename'],
+        \ 'right': ['position'],
+        \ }
+<
+
+The built-in segment names, in default order:
+
+  left     mode, view, remote, recording, selections, git, hunks, diagnostics,
+           custom_left, filename, breadcrumb
+  right    search, results, lsp, custom_right, metadata, position
+
+                                              *g:simpleline_show_view*
+Set g:simpleline_show_view to 1 to include tab and window numbers in the
+active statusline. Add "view" to a custom layout to choose its position.
+SimpleLineView shows T2 W3 for window 3 in tab 2. A single tab drops T2
+and an unsplit tab drops W3. SimpleLineZoom shows ZOOM when VimrcZoom's
+saved split tree and screen size still match the target tab.
+
+The segment shows only ZOOM at widths of 32 to 55 columns. Below 32
+columns the segment stays empty. With 'laststatus' set to 3, the width
+of the whole screen determines which parts fit.
+
+                                              *g:simpleline_show_breadcrumb*
+                                              *g:simpleline_breadcrumb_width*
+The breadcrumb segment displays the current class and method after the
+filename, for example "Controller > render". Enable the source before
+loading SimpleTreesitter: >
+
+  let g:simpletreesitter_breadcrumb = 1
+<
+Only an already-loaded simpletreesitter#BreadcrumbParts(winid) cache is
+read. A statusline redraw never starts a parser or requests symbols.
+The segment stays empty in compact windows, with an older provider, and
+while waiting for a fresh scope. The separator follows
+g:simpletreesitter_breadcrumb_separator. Set g:simpleline_show_breadcrumb
+to 0 to hide just this segment.
+
+SimpleLineBreadcrumb highlights the path. Its text takes up to one quarter
+of the statusline, capped by g:simpleline_breadcrumb_width. Outer names
+drop first, then a long innermost name is clipped to fit the remaining
+cells. Percent signs and control characters display literally.
+
+The results segment shows the selected entry in an open quickfix window
+(QF 2/10) and the active window's open location list (LL 1/4). A list
+window shows only its own progress. Closing a list hides its count.
+Set g:simpleline_show_hidden_results to 1 to keep nonempty counts in file
+windows. Set g:simpleline_show_result_history to 1 to see which list is
+selected after :colder, :cnewer, :lolder or :lnewer. QF[2/3] 4/10 means
+the fourth entry of ten in the second of three quickfix lists. A single
+list has no bracketed history indicator.
+The segment reads metadata only, without fetching entries or list titles.
+Plugins can fire User SimpleResultsChanged after publishing new results.
+
+custom_left and custom_right render g:simpleline_custom_left and
+g:simpleline_custom_right in place, so the two mechanisms compose. Every
+segment carries its own highlight group and separator glyph, which is why the
+default layout renders exactly the line Simpleline drew before layouts existed.
+Each segment still honours its own option: dropping g:simpleline_show_position
+hides "position" wherever it is listed.
+
+A name that matches no segment is skipped, the rest of the layout still
+renders, and :SimpleLineHealth lists it under "segments unknown" — a typo is
+otherwise indistinguishable from a segment that had nothing to say.
+
+An entry can also be a segment dictionary in the |simpleline-custom-segments|
+format, which needs no registration: >
+
+  let g:simpleline_sections = {'left': [
+        \ 'mode', {'fn': 'MyTicket', 'hl': 'SimpleLineGit'}, 'filename']}
+<
+                                                *simpleline#RegisterSegment()*
+simpleline#RegisterSegment({name}, {spec}) gives such a dictionary a name a
+layout can refer to. {name} must match \w\+ and {spec} is the same
+{fn, hl, compact} dictionary, which must have an "fn". A registration cannot
+take the name of a built-in segment: built-ins emit Vim format items on
+purpose while a registered segment's text is always escaped, so shadowing one
+would turn a layout into a way to inject format items. Rejected registrations
+are reported through g:simpleline_debug.
+
+                                                   *simpleline#SegmentNames()*
+simpleline#SegmentNames() returns every name a layout can use, built-in and
+registered, sorted. :SimpleLineHealth prints the same list next to the layout
+it resolved for the current buffer.
+
+                                              *g:simpleline_sections_filetype*
+Per-buffer layouts are keyed by 'filetype' first and 'buftype' second, so one
+entry can cover every scratch buffer without naming each filetype: >
+
+  let g:simpleline_sections_filetype = {
+        \ 'qf':     {'left': ['mode'], 'right': ['position']},
+        \ 'nofile': {'left': [], 'right': ['position']},
+        \ }
+<
+The first of the two keys that matches wins, and it is merged over
+g:simpleline_sections side by side, exactly as that one is merged over the
+default layout.
+
+SimpleLine* highlight groups use `:highlight default`. Define them before
+Simpleline to override the built-in palette. Tabline transitions derive from
+TabLine, TabLineSel, and TabLineFill on ColorScheme.
+
+===============================================================================
+TROUBLESHOOTING                                   *simpleline-troubleshooting*
+
+No Git information        Run :SimpleLineHealth, :SimpleLineGitRefresh, then
+                          :JVideBuild if version/protocol stays unknown/0.
+No per-file tabline paint :SimpleLineHealth reports "git file status:
+                          on/unavailable" when the daemon predates the
+                          "git-status" capability. Run :JVideBuild and
+                          restart Vim.
+Broken icon glyphs        Install a Nerd Font or set simpleline_nerdfont to 0.
+Polling is unnecessary    Watched directories are not polled; check "git
+                          watch:" in :SimpleLineHealth. If it says
+                          "on/unavailable", run :JVideBuild and restart
+                          Vim. Otherwise set
+                          simpleline_git_interval to 0.
+Changes arrive late       Set simpleline_git_watch to 0 if the worktree is on
+                          a mount with unreliable change notifications; the
+                          poll then runs everywhere again.
+Need daemon errors        Set simpleline_debug to 1 and inspect :messages.
+No remote segment         :SimpleLineHealth prints "remote workspace:";
+                          "simpleremote absent" means the plugin is not
+                          loaded, "disconnected" that nothing is connected.
+                          The segment needs simpleline_show_remote (default
+                          1) and a layout that lists "remote".
+No visible statusline     Check 'laststatus' in :SimpleLineHealth; Simpleline
+                          raises values below 2 and restores them on disable.
+
+===============================================================================
+
+==============================================================================
+DAEMON SUPERVISION                                    *simpleline-daemon*
+
+This service runs in |jvide-daemon|. Each session has its own request IDs,
+timeouts and restart state. Restarting a service leaves other sessions alone.
+Use :JVideHealth to check the process and active services.
+
+What it guarantees:
+
+- Liveness is always read from |job_status()|. job_start() returns a job
+  object even when the exec itself failed, so a daemon that cannot start is
+  never mistaken for one that is running.
+- A superseded daemon's late exit callback cannot clear the state of the
+  replacement that already took its place.
+- Output still queued when you stop the daemon is discarded, so an explicit
+  stop cannot be undone by an event that was already in flight.
+- A daemon that dies is restarted automatically with exponential backoff.
+  If it keeps crashing, the supervisor reports it once and stops trying
+  rather than respawning forever; :SimpleLineRestart re-arms it.
+- Requests orphaned by the crash, plus the current directory, are re-issued
+  once the replacement has handshaked. Under g:simpleline_git_interval = 0
+  the restart is the only refresh that will happen, so nothing is left
+  showing pre-crash data.
+- Requests are correlated to replies by id and can time out, so a wedged
+  daemon never leaves a callback hanging.
+
+:SimpleLineHealth
+        Report daemon path, run state, negotiated protocol and capabilities,
+        uptime, crash and restart counts, and whether the crash-loop breaker
+        has tripped, alongside this plugin's own diagnostics.
+
+                                                      *:SimpleLineRestart*
+:SimpleLineRestart
+        Stop the daemon and start a fresh one. Clears the crash-loop breaker,
+        so this is the way back after repeated failures.
+
+                                                      *:SimpleLineLog*
+:SimpleLineLog
+        Open the daemon transcript in a scratch buffer: start and exit events,
+        restarts, protocol handshakes, send failures and stderr.
+
+
+==============================================================================
+DAEMON COMMAND LINE                                    *simpleline-daemon-cli*
+
+The simpleline service exchanges JSON lines with Vim.  For diagnosis it also answers: >
+
+  ./target/release/jvide-daemon simpleline --version
+  ./target/release/jvide-daemon simpleline --help
+  ./target/release/jvide-daemon simpleline --self-test
+<
+--self-test runs one request through the daemon in-process and prints "ok".
+
+SHARED RUNTIME                                    *simpleline-simplecore*
+
+See |jvide-daemon| for the shared runtime and service lifecycle.
+
+vim:tw=78:ts=8:noet:ft=help:norl:

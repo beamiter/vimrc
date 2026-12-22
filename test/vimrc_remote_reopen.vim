@@ -3,7 +3,7 @@ set nomore hidden
 const ROOT = expand('<sfile>:p:h:h')
 delete(ROOT .. '/test/remote-reopen-errors.log')
 if !exists('*g:VimrcReopenBuffer')
-  execute 'source ' .. fnameescape(ROOT .. '/config/buffers.vim')
+  execute 'source ' .. fnameescape(ROOT .. '/config/buffers/buffers.vim')
 endif
 var behavior = 'success'
 var request = 0

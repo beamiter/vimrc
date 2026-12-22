@@ -190,6 +190,16 @@ def RunTests()
   WaitFor(() => get(g:vimrc_update_status, 'behind', -1) == 2, 'successful pull')
   AssertNoNewTimers(timers_before, 'successful pull leaked a timer')
 
+  # Only explicit successful updates of the bundled runtime schedule a build.
+  mkdir(REPO .. '/utils', 'p')
+  writefile(['echo build >>"$VIMRC_UPDATE_FIXTURE/builds"'], REPO .. '/utils/build.sh')
+  g:vimrc_context.plugins_enabled = true
+  JVideUpdate
+  WaitFor(() => filereadable(FIXTURE .. '/builds') && !g:JVideBuilding(), 'build after pull')
+  assert_equal(['build'], readfile(FIXTURE .. '/builds'))
+  assert_match('build ready', execute('JVideBuildStatus'))
+  g:vimrc_context.plugins_enabled = false
+
   # Re-source the whole configuration while the real fetch is running. Its
   # exit callback must remain valid and must not clobber the next operation.
   for reload_command in [

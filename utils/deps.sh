@@ -3,14 +3,14 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 
 required=(vim git)
-build=(cargo rustc)
+build=(cargo rustc cc c++)
 optional=(rg jq wl-copy xclip xsel)
 failures=0
 check_build=0
 
 usage() {
   printf 'Usage: utils/deps.sh [--build]\n'
-  printf '  --build  also require Cargo and Rust for automatic plugin installation\n'
+  printf '  --build  also require Cargo, Rust and C/C++ compilers for JVide\n'
   printf '\nRead-only diagnostics; no packages or plugins are installed.\n'
 }
 
@@ -43,7 +43,7 @@ check_group() {
 }
 
 check_group "Required" 1 "${required[@]}"
-check_group "Plugin builds" "$check_build" "${build[@]}"
+check_group "JVide build" "$check_build" "${build[@]}"
 check_group "Optional providers" 0 "${optional[@]}"
 
 if command -v vim >/dev/null 2>&1; then
@@ -90,7 +90,7 @@ done
 
 printf '\nThis script is read-only and never installs packages.\n'
 if ((check_build == 0)); then
-  printf 'Use --build to require the Rust toolchain for plugin installation.\n'
+  printf 'Use --build to require the build toolchain for jvide-daemon.\n'
 fi
 printf 'Run ./utils/check.sh after the required dependencies are available.\n'
 

@@ -1,0 +1,619 @@
+*simpletreesitter.txt*  Tree-sitter highlighting and Outline for Vim9 · JVide
+
+===============================================================================
+CONTENTS                                                *simpletreesitter*
+
+1. Introduction.............................|simpletreesitter-introduction|
+2. Requirements.............................|simpletreesitter-requirements|
+3. Commands.................................|simpletreesitter-commands|
+4. Mappings.................................|simpletreesitter-mappings|
+5. Text objects.............................|simpletreesitter-textobjects|
+   Language injections......................|simpletreesitter-injections|
+6. Options..................................|simpletreesitter-options|
+   Remote workspaces........................|simpletreesitter-simpleremote|
+7. Troubleshooting..........................|simpletreesitter-troubleshooting|
+
+===============================================================================
+1. INTRODUCTION                              *simpletreesitter-introduction*
+
+simpletreesitter uses an asynchronous Rust daemon for Tree-sitter parsing,
+highlight queries, symbol extraction and incremental syntax-tree updates.  Vim
+renders namespaced text properties and an optional code Outline.  After the
+first full snapshot, edits are shipped as line-range deltas (edit_lines), so
+large buffers stay cheap to keep in sync.
+
+Supported filetypes: rust, c, cpp, cc, javascript, javascriptreact, jsx,
+typescript, typescriptreact, python, go, sh, bash, zsh, vim, vimrc, json,
+jsonc, yaml, toml, lua, html, css, markdown, julia and haskell.
+
+When |g:simpletreesitter_match_words| is enabled (the default), Vim's bundled
+|matchit| supplies %, g%, [%, ]% and a% block matching.  The plugin also ships
+its own Haskell layout indentation so neither vim-matchup nor haskell-vim is
+required.
+
+Markdown uses two grammars: the block grammar drives structure (headings,
+fences, lists, tables) and a second inline tree — parsed only inside the
+block tree's inline ranges — adds emphasis, code spans and links.  The
+Outline shows the heading hierarchy (h1..h6 map to distinct symbol kinds).
+
+===============================================================================
+2. REQUIREMENTS                              *simpletreesitter-requirements*
+
+Vim 9.1+ with +vim9script, +job, +channel, +textprop and +timers; UTF-8; and
+Rust 1.88+ when building the daemon.  Neovim is not supported.
+
+|jvide| includes SimpleTreeSitter. Run :JVideBuild once to build the shared
+|jvide-daemon|, then restart Vim. Use :JVideUpdate to update the checkout
+and rebuild all services together.
+
+===============================================================================
+3. COMMANDS                                  *simpletreesitter-commands*
+
+                                                *:TsHlEnable*
+:TsHlEnable             Enable highlighting and automatic synchronization.
+
+                                                *:TsHlDisable*
+:TsHlDisable            Disable, clear owned properties and stop the daemon.
+
+                                                *:TsHlToggle*
+:TsHlToggle             Toggle the plugin.
+
+                                                *:TsHlOutlineOpen*
+:TsHlOutlineOpen        Open or retarget the code Outline.
+
+                                                *:TsHlOutlineClose*
+:TsHlOutlineClose       Close the Outline.
+
+                                                *:TsHlOutlineToggle*
+:TsHlOutlineToggle      Toggle the Outline.
+
+                                                *:TsHlOutlineRefresh*
+:TsHlOutlineRefresh     Refresh symbols for the current Outline source.
+
+                                                *:TsHlOutlineFilter*
+:TsHlOutlineFilter [query]
+                        Filter the Outline by a case-insensitive literal
+                        substring of symbol name, kind, or container name.
+                        With no query, clear the filter. Filtering projects the
+                        last revision/request-validated raw symbols before the
+                        render limit, sends no request, and preserves a still
+                        visible selected symbol plus caller focus. A query set
+                        while symbols are in flight is applied when the guarded
+                        response arrives. Switching or closing the source
+                        clears both query and raw payload.
+
+                                                *:TsHlDumpAST*
+:TsHlDumpAST            Show the AST for the current buffer revision.
+
+                                                *:TsHlInspect*
+:TsHlInspect[!]         Report what the highlighter sees under the cursor:
+                        every capture matching that point, the highlight group
+                        each maps to, its priority, its span, and which one is
+                        actually drawn (marked with '*'); the 'highlight link'
+                        chain for that group, so you know the name to override;
+                        and the node chain from the innermost node up to the
+                        root with each node's field name in its parent.
+                        Captures that map to no group are listed as
+                        "(no group)" -- that is the answer when a token is not
+                        coloured at all.
+                        With !, resolve the link chain for every capture, not
+                        just the one drawn.
+                        The report is rendered in a popup at the cursor, or in
+                        a ts-hl-inspect scratch split when
+                        |g:simpletreesitter_inspect_popup| is zero.  Position
+                        is captured when you run the command, and the reply is
+                        validated against the buffer revision, so a report
+                        never describes text that has since changed.
+                        Requires a daemon advertising the "inspect" capability;
+                        run :JVideBuild and restart Vim otherwise.
+
+                                                *:TsHlSelect*
+:TsHlSelect {object}    Visually select a Tree-sitter text object at the
+                        cursor, e.g. :TsHlSelect function.inner.  Completion
+                        lists every object.  See
+                        |simpletreesitter-textobjects| for the full list and
+                        for why an object can decline to select anything.
+
+                                                *:TsHlStatus*
+:TsHlStatus             Show protocol, cache and parse statistics.  This
+                        command does not start a stopped daemon.
+
+                                                *:TsHlSymbols*
+:TsHlSymbols [kind]     Open a new symbol location list in the source split.
+                        Use :TsHlSymbols function for functions only or Tab
+                        to complete a kind. Filtering reuses the full symbol
+                        cache. No match leaves the existing list untouched.
+                        Switching splits, editing the source or replacing its
+                        list while waiting cancels the pending result. Use
+                        :lolder for previous lists. A successful publication
+                        triggers User SimpleResultsChanged.
+
+                                                *:TsHlPickSymbol*
+:TsHlPickSymbol [query] Search the current buffer's parsed symbols with
+                        SimpleFinder (optional). Search by name, kind and
+                        enclosing scopes. Try "Second render", or qualify
+                        the name as Second.Panel.render (ui::Panel::render
+                        in Rust and C++). SimpleFinder versions supporting
+                        exact_key rank exact names and paths first.
+                        Prefix a query with :kind to match a kind exactly,
+                        e.g. :TsHlPickSymbol :method render. Press Tab after
+                        the colon to complete kinds. Includes unsaved edits
+                        and defaults to all kinds. <CR> jumps, CTRL-V opens
+                        a vertical split. Lists are left untouched unless
+                        explicitly exported. Leaving the split or editing
+                        cancels a pending picker.
+                        A change of 'filetype' invalidates the parse even
+                        without a text edit. SimpleFinder versions with row
+                        validation reject resumed rows from another filetype.
+
+        Paths use the parser's declaration ranges and named owners. The
+        prefix includes up to eight enclosing ranges and at most 128 bytes,
+        dropping outer names as needed. At the 100,000-symbol limit a :kind
+        search retries with only that kind on protocol v4 and newer. This
+        can leave only the immediate owner in a path.
+
+                                                *:TsHlPickScope*
+:TsHlPickScope [query]                   *<Plug>(simpletreesitter-pick-scope)*
+        Pick an enclosing named symbol with SimpleFinder, innermost first.
+        For example, :TsHlPickScope :class shows just enclosing classes.
+        The :kind prefix and keys work as for |:TsHlPickSymbol|. CTRL-L
+        exports to the location list and CTRL-Q to the quickfix list.
+        A complete breadcrumb cache is reused when available. Otherwise
+        the picker requests symbols for this buffer within normal limits.
+        Breadcrumb display need not be enabled. Moving the source cursor
+        while waiting cancels the picker. SimpleFinder versions with row
+        validation also check the original split and cursor on resume.
+
+                                           *:TsHlScopeStart* *:TsHlScopeEnd*
+:[count]TsHlScopeStart [kind]           *<Plug>(simpletreesitter-scope-start)*
+:[count]TsHlScopeEnd [kind]               *<Plug>(simpletreesitter-scope-end)*
+        Jump to the first or last character of the enclosing syntax scope.
+        Count 1 uses the innermost scope, 2 its parent, and so on. Specify
+        function, class, parameter, block, call, comment, conditional or loop
+        to count only matching scopes. For example, :2TsHlScopeEnd function
+        jumps to the end of the second enclosing function. No matching
+        scope leaves the cursor in place. Use Tab to complete a kind. A cold
+        cache requests parsing without moving. Repeat after it is ready.
+
+                                                *:TsHlNextSymbol*
+:TsHlNextSymbol         Jump to the next configured structural symbol and
+                        wrap at the end.  A command count skips multiple
+                        symbols.  The originating window/cursor/revision is
+                        captured while the asynchronous request runs; moving
+                        it cancels the stale jump and switching windows does
+                        not steal focus.  Full results are cached per revision.
+
+                                                *:TsHlPrevSymbol*
+:TsHlPrevSymbol         Jump to the previous configured structural symbol and
+                        wrap at the beginning.  A command count is supported.
+
+                                                *:TsHlFoldsToggle*
+:TsHlFoldsToggle        Toggle Tree-sitter folds.  When enabled the window
+                        uses 'foldmethod' expr with fold levels computed from
+                        the syntax tree; toggling off restores the previous
+                        fold settings.
+
+===============================================================================
+4. MAPPINGS                                  *simpletreesitter-mappings*
+
+Default normal mappings are <Leader>th and <Leader>to.  Existing user mappings
+are never replaced.  For custom mappings use: >
+
+  nmap <Leader>x <Plug>(simpletreesitter-toggle)
+  nmap <Leader>s <Plug>(simpletreesitter-outline-toggle)
+  nmap <Leader>p <Plug>(simpletreesitter-pick-symbol)
+  nmap ]s <Plug>(simpletreesitter-next-symbol)
+  nmap [s <Plug>(simpletreesitter-prev-symbol)
+<
+Inside the Outline, <CR> jumps, o and za toggle a node, / prompts for a local
+filter (empty clears it), and q closes it.
+
+The Outline is per tabpage.  Each tabpage gets its own sidebar window, buffer,
+source buffer, filter, collapse state and jump map; opening one in a second
+tabpage leaves the first alone, and every :TsHlOutline* command acts on the
+tabpage you are in and never switches tabpages.  :TsHlDisable closes all of
+them.  The first sidebar is named ts-hl-outline and later ones are suffixed,
+because Vim buffer names must be unique.
+
+===============================================================================
+5. TEXT OBJECTS                            *simpletreesitter-textobjects*
+
+Tree-sitter text objects select by syntax node rather than by pattern.  Each
+object names a class and a half: >
+
+  function.outer    function.inner      the whole definition / its body
+  class.outer       class.inner         class, struct, enum, impl, trait, ...
+  parameter.outer   parameter.inner     one parameter or call argument
+  block.outer       block.inner         a lexical block or suite
+  call.outer        call.inner          a call expression / its arguments
+  comment.outer     comment.inner
+  conditional.outer conditional.inner   if / match / switch
+  loop.outer        loop.inner          for / while / loop
+<
+The outer half is the node; the inner half is its body with the delimiters and
+the whitespace they left behind removed.  A parameter is the exception: its
+outer half also takes the separator that would otherwise be left behind, so
+`daa` on the middle argument of f(a, b, c) leaves f(a, c).
+
+A node belongs to exactly one class.  A closure passed as an argument is a
+function, reachable with af/if, and not also a parameter.
+
+These mappings are installed by default in Visual and Operator-pending mode,
+and never replace a mapping you already have: >
+
+  af  function.outer      if  function.inner
+  ac  class.outer         ic  class.inner
+  aa  parameter.outer     ia  parameter.inner
+<
+                                        *g:simpletreesitter_textobjects*
+Change or extend the set with a dictionary of key to object, or set it to an
+empty dictionary to install none: >
+
+  let g:simpletreesitter_textobjects = {
+        \ 'af': 'function.outer', 'if': 'function.inner',
+        \ 'am': 'call.outer',     'im': 'call.inner',
+        \ }
+<
+                                *g:simpletreesitter_textobject_maps*
+Set to zero to install no default keys at all.  The <Plug> mappings exist
+either way, one per object: >
+
+  xmap am <Plug>(simpletreesitter-textobj-call-outer)
+  omap am <Plug>(simpletreesitter-textobj-call-outer)
+<
+INCREMENTAL SELECTION                        *simpletreesitter-selection*
+
+Start a selection at the innermost named node under the cursor, then grow it
+one syntax node at a time and shrink it back.  No keys are taken by default,
+because the natural ones already mean something in Visual mode: >
+
+  let g:simpletreesitter_selection_maps =
+        \ {'init': 'gnn', 'expand': '<CR>', 'shrink': '<BS>'}
+<
+'init' is a Normal-mode key; 'expand' and 'shrink' are Visual-mode keys.  The
+<Plug> mappings are <Plug>(simpletreesitter-select-init) in Normal mode and
+<Plug>(simpletreesitter-select-expand) / -shrink in Visual mode.  Ancestors
+covering exactly the same range are skipped, so a step always changes the
+selection.  A selection you made yourself restarts the walk from the cursor.
+
+WHEN AN OBJECT DECLINES                *simpletreesitter-textobject-cold*
+
+An operator cannot wait for the daemon, so a text object is answered from a
+cached scope chain and never blocks Vim.  The chain is prefetched when the
+cursor comes to rest, and one reply covers the whole token the cursor is in.
+
+If no chain is cached for the buffer's current text -- immediately after an
+edit, or before the first prefetch has landed -- the object selects nothing.
+So does an object whose class is nowhere in the chain, such as ac in a file
+with no type in it.
+
+In Operator-pending mode the operator is then abandoned with the buffer
+untouched; it never half-applies an edit.  In Visual mode the selection you
+already had is handed straight back, unchanged, exactly as Vim does when one
+of its own text objects has nothing to select.  Repeat the key in either mode
+and it will work.
+
+                                *g:simpletreesitter_scope_prefetch*
+                                *g:simpletreesitter_scope_debounce*
+Prefetching is g:simpletreesitter_scope_prefetch (default 1), debounced by
+g:simpletreesitter_scope_debounce milliseconds (default 50).  Setting the
+first to zero stops all prefetching; text objects then only work on a repeat.
+Nothing is prefetched while both g:simpletreesitter_textobjects and
+g:simpletreesitter_selection_maps are empty.
+
+Text objects need a daemon advertising the "scope" capability (protocol v6).
+Run :JVideBuild and restart Vim otherwise.
+
+===============================================================================
+6. OPTIONS                                   *simpletreesitter-options*
+
+Set global options before loading the plugin.  Defaults are shown below.
+
+g:simpletreesitter_auto_enable_filetypes     List of auto-start filetypes.
+                                             Matched against 'filetype' in
+                                             any buffer whose 'buftype' is
+                                             empty or "acwrite" -- see
+                                             |simpletreesitter-simpleremote|.
+g:simpletreesitter_auto_stop                 1
+g:simpletreesitter_daemon_path               ''
+g:simpletreesitter_debounce                  120
+g:simpletreesitter_scroll_debounce           300 (scroll coalescing interval in ms)
+g:simpletreesitter_max_buffer_bytes          5242880 (0 means unlimited)
+g:simpletreesitter_clear_props_on_disable    1
+g:simpletreesitter_incremental_sync          1 (line-delta sync, protocol v3)
+g:simpletreesitter_folds                     0 (Tree-sitter folds)
+
+g:simpletreesitter_view_margin               120
+g:simpletreesitter_symbols_view_margin       10000
+g:simpletreesitter_max_props                 20000
+g:simpletreesitter_rainbow_brackets          1
+
+g:simpletreesitter_outline_width             40
+g:simpletreesitter_outline_fancy             1
+g:simpletreesitter_outline_ascii             0
+g:simpletreesitter_outline_hide_icon         0
+g:simpletreesitter_outline_show_position     1
+g:simpletreesitter_outline_disable_props     0
+g:simpletreesitter_outline_max_items         1000
+g:simpletreesitter_outline_scan_max_items    5000
+g:simpletreesitter_outline_follow_cursor     1
+g:simpletreesitter_outline_foldable          1
+g:simpletreesitter_outline_spacing           1
+g:simpletreesitter_outline_hide_inner_functions  1
+g:simpletreesitter_outline_hide_fields       0
+g:simpletreesitter_outline_hide_variants     0
+g:simpletreesitter_outline_exclude_patterns  []
+g:simpletreesitter_symbol_jump_kinds         function, method, class, struct,
+                                             enum, namespace, type, module,
+                                             macro ([] means all)
+
+Scroll events keep an already scheduled refresh rather than restarting its
+wait. Continuous scrolling therefore refreshes periodically at the configured
+interval when the daemon keeps up; it does not wait indefinitely for scrolling
+to stop. Requests still coalesce while another highlight is in flight. Editing
+retains its separate trailing debounce and is not delayed by later scrolls.
+This interval is not a hard end-to-end latency guarantee.
+
+Navigation kind filtering is performed by a protocol-v4-or-newer daemon before
+its bounded result limit. Protocol v5 additionally correlates every symbols
+success/error with a monotonic request ID: a late partial/full response cannot
+clear a newer request, populate its full cache, or execute an old jump. A v4
+daemon omits this additive field and keeps using the existing revision, request
+class, and kind guards. Markdown and structured-data filetypes intentionally
+navigate all extracted levels. Rebuild the daemon after updating the plugin.
+
+                                        *g:simpletreesitter_inspect_popup*
+g:simpletreesitter_inspect_popup             1
+
+Render |:TsHlInspect| in a popup at the cursor.  Set to zero for a
+ts-hl-inspect scratch split you can search, yank and keep on screen.
+
+g:simpletreesitter_textobjects               af/if/ac/ic/aa/ia (see
+                                             |simpletreesitter-textobjects|)
+g:simpletreesitter_textobject_maps           1
+g:simpletreesitter_selection_maps            {} (see
+                                             |simpletreesitter-selection|)
+g:simpletreesitter_scope_prefetch            1
+g:simpletreesitter_scope_debounce            50
+
+g:simpletreesitter_indent_guides             0
+g:simpletreesitter_indent_guide_char         '│'
+g:simpletreesitter_breadcrumb                0
+g:simpletreesitter_breadcrumb_separator      ' > '
+
+Use this expression in 'statusline' when Vim has no 'winbar': >
+
+  %{simpletreesitter#Breadcrumb()}
+<
+'winbar' is set to that same fixed expression, never to the breadcrumb text.
+Both options are parsed as |'statusline'| formats, so a symbol name containing
+'%' or '%{...}' would otherwise be interpreted -- and evaluated -- on every
+redraw. Symbol names are always rendered as literal text.
+
+The breadcrumb belongs to the window whose cursor produced it.  Vim evaluates a
+%{} item with the window being drawn temporarily current (see |stl-%{|), so two
+windows showing the same file each report their own enclosing symbol, and a
+window keeps its own breadcrumb while you work in another one.
+
+                                         *simpletreesitter#BreadcrumbParts()*
+simpletreesitter#BreadcrumbParts([{winid}]) returns a copy of the cached
+enclosing names from outermost to innermost, e.g. ['Controller', 'render'].
+The default is the current window. A %! statusline should pass the window
+being drawn (g:statusline_winid) and escape any percent signs in the names
+before including them in the format. SimpleLine handles both automatically
+when g:simpletreesitter_breadcrumb is enabled before loading the plugin.
+
+Both accessors read memory only. They return an empty list or empty string
+while disabled, after edits or filetype changes and when the cursor leaves
+the cached scope. Motion inside the same scope reuses its range. Crossing
+a boundary coalesces updates for 60 ms. A jump outside the symbols viewport
+can trigger an asynchronous refresh from a cursor event. Neither accessor
+starts the daemon or requests symbols.
+
+With the Outline closed, a viewport larger than the symbol scan limit is
+centered around the cursor. This keeps dense files within the scan budget.
+A declaration outside that range may be absent from the path, for example
+when editing the middle of an exceptionally long function.
+
+                                          *simpletreesitter#SymbolSnapshot()*
+simpletreesitter#SymbolSnapshot({bufnr} [, {limit}]) reads cached declarations
+for a loaded buffer. It never starts a daemon, requests symbols, moves the
+cursor or changes a list. It prefers an unfiltered full-buffer result over
+the last viewport used by the Outline or breadcrumb. A kind-filtered result
+is a fallback. The returned dictionary contains:
+
+  available    False if disabled, stale or not yet cached.
+  total        Cached row count before applying {limit}.
+  partial      True for limited coverage, a kind filter, or omitted rows.
+  items        Copies of up to {limit} entries (default 128, maximum 256).
+               Each entry has lnum and column (one-based line and byte
+               column), name, kind and container_name. Treat names as
+               literal text, never as commands or statusline formats.
+
+User SimpleTreeSitterSymbolsChanged signals fresh data, including confirmation
+of an unchanged payload after an edit. A reply may belong to a background
+buffer. Read the snapshot for your own source buffer again on this event.
+With breadcrumbs enabled, a pending viewport refresh can finish while the
+Vimrc inspector has focus. The original source must still be visible.
+
+Disable one buffer with: >
+
+  let b:simpletreesitter_disable = 1
+  let b:simpletreesitter_max_buffer_bytes = 0
+<
+REMOTE WORKSPACES                          *simpletreesitter-simpleremote*
+
+The plugin only ever consumes buffer text -- the daemon is fed getbufline(),
+never a path -- so a buffer's origin does not matter.  What matters is
+'buftype': the empty value and "acwrite" are treated as files, everything
+else (nofile, nowrite, terminal, prompt, popup, and this plugin's own scratch
+views) is left alone.  "acwrite" is a buffer that some plugin reads and writes
+itself through BufReadCmd/BufWriteCmd: SimpleRemote's virtual remote://
+buffers, netrw's scp:// edits, and the like.  They get highlighting, the
+Outline, symbol navigation, folds and text objects like a local file, and
+auto-enable through g:simpletreesitter_auto_enable_filetypes.
+
+With |simpleremote|, which is
+optional and detected at runtime:
+
+- Projected workspaces (sshfs, docker-bind, local-map) open ordinary local
+  paths and need nothing special.
+- Virtual workspaces open remote:///path buffers with 'buftype' acwrite.  The
+  text arrives asynchronously; the FileType event that follows attaches the
+  buffer as usual.  When the read lands in a window the cursor is not in,
+  SimpleRemote detects the filetype with win_execute(), which makes that
+  window and buffer current while FileType runs; a reconnect re-reads every
+  visible remote:// buffer with win_execute(winid, 'silent! edit'), which
+  fires BufEnter there as well; and a buffer that is in no window at all is
+  brought up in Vim's hidden autocommand window.  The plugin anchors itself
+  to the cursor's own window through WinEnter and CursorMoved -- neither can
+  fire inside win_execute() -- and ignores anchoring events from windows the
+  cursor cannot be in, so any of those reads attaches and highlights the
+  background buffer without moving the Outline, the breadcrumb, the Outline's
+  per-tabpage context or the indent guides away from the buffer you are
+  actually editing.
+- The plugin listens for `User SimpleRemoteBufferRead`, which SimpleRemote
+  fires with the buffer number in g:simpleremote_event once a remote://
+  buffer has been (re)filled.  For the current buffer this resyncs the fresh
+  text at once -- a re-read keeps its 'filetype', so no FileType fires, and
+  TextChanged would wait for the next keystroke.  A buffer shown in another
+  window is resynced too, without moving the Outline or the breadcrumb off
+  the buffer the cursor is in.  A hidden buffer waits for BufEnter, which
+  compares buffer revisions and resyncs then.
+- Nothing is sent to the remote host: highlighting, symbols and folds run in
+  the local daemon on the buffer text.  Saves go through SimpleRemote's
+  BufWriteCmd and are none of this plugin's business.
+
+The autocmd is registered unconditionally; without SimpleRemote it never
+fires.
+
+LANGUAGE INJECTIONS                          *simpletreesitter-injections*
+
+Some documents embed another language.  Those regions are parsed with the
+embedded grammar and highlighted as that language, in the host document's own
+line and column coordinates:
+
+  markdown    prose runs (emphasis, links, code spans) and fenced code blocks
+              whose info string names a bundled grammar, e.g. ```rust
+  html        <script> bodies as javascript, <style> bodies as css
+
+A fence tag that does not resolve to a bundled grammar -- an unlabelled fence,
+or ```brainfuck -- is left alone and keeps the host's own literal highlighting.
+Common aliases are understood (rs, js, ts, py, sh, yml, c++, ...).
+
+Where an injected grammar owns the text, the host's own capture for the same
+text is dropped, so a rust fence is coloured like rust instead of being flooded
+with markdown's flat @text.literal.  |:TsHlInspect| reports which grammar a
+capture came from and applies the same rule, so it always names the colour the
+screen actually shows.
+
+Injection depth is one: a fence inside a fence belongs to the outer grammar.
+Each injected language is parsed once per sync over all of its ranges at once,
+so a document with forty rust fences costs one rust parse.
+
+Injections need a daemon advertising the "injections" capability.
+
+                                                *simpletreesitter-wire*
+THE EDIT LOOP
+
+Every accepted sync re-asks for symbols and folds, and most keystrokes change
+neither: typing inside a function body moves no symbol and no fold.  A daemon
+advertising the "payload_digest" capability (protocol v7) answers such a
+request with `unchanged` and no payload at all, so the symbol query result is
+neither serialised nor re-parsed nor re-rendered, and 'foldexpr' is not
+reassigned -- reassigning it makes Vim recompute the fold level of every line
+in the buffer, which is why folds used to be expensive to leave on.
+
+A digest is only offered while every consumer of that payload still holds it,
+so an Outline that has just been retargeted, or a breadcrumb that has followed
+the cursor into another buffer, always gets a full payload.
+
+The same daemon advertises "compact_spans": a highlight reply then carries one
+group-name table plus one fixed-width list per span instead of an object with
+six keys, which is roughly a third of the bytes and a cheaper decode.  Both are
+negotiated per request, so an older daemon keeps receiving and answering the
+protocol-v6 shape.
+
+A daemon advertising "highlight_ranges" accepts disjoint visible line ranges.
+Same-buffer splits query their own viewports plus margins, not the invisible
+text between distant windows. Overlapping/adjacent intervals are merged; the
+configured total span budget is shared equally between remaining intervals.
+Dense viewports can still reach that budget. More than 64 genuinely disjoint
+intervals fall back to the historical bounding range to keep query work bounded;
+that fallback can still exhaust the budget before later windows. Repeated or
+overlapping windows are merged before this limit. Older daemons keep the single
+bounding-range behavior; rebuild the daemon to obtain the split-view fix.
+
+
+===============================================================================
+7. TROUBLESHOOTING                          *simpletreesitter-troubleshooting*
+
+"daemon not found"          Run :JVideBuild or set the daemon path.
+"protocol is outdated"      Rebuild the daemon after updating the plugin.
+Wrong colour on a token     Run |:TsHlInspect| on it.
+Large buffer is skipped      Raise max_buffer_bytes or set it to zero.
+Icons look incorrect         Disable outline_fancy or enable outline_ascii.
+
+Daemon errors the plugin recovers from by itself -- "buffer not cached" after
+the daemon evicts a buffer from its own cache, and the two incremental-sync
+divergence checks -- are logged rather than echoed, because the resync has
+already been scheduled by the time you would read the message.  Enable
+g:simpletreesitter_debug and inspect g:simpletreesitter_log_file for those,
+for daemon stderr and for scheduling diagnostics.
+
+
+==============================================================================
+DAEMON SUPERVISION                                   *simpletreesitter-daemon*
+
+This service runs in |jvide-daemon|. Each session has its own request IDs,
+timeouts and restart state. Restarting a service leaves other sessions alone.
+Use :JVideHealth to check the process and active services.
+
+What it guarantees:
+
+- Liveness is always read from |job_status()|. job_start() returns a job
+  object even when the exec itself failed, so a daemon that cannot start is
+  never mistaken for one that is running.
+- A superseded daemon's late exit callback cannot clear the state of the
+  replacement that already took its place.
+- Output still queued when you stop the daemon is discarded, so an explicit
+  stop cannot be undone by an event that was already in flight.
+- A daemon that dies is restarted automatically with exponential backoff.
+  If it keeps crashing, the supervisor reports it once and stops trying
+  rather than respawning forever; :TsHlRestart re-arms it.
+- Requests are correlated to replies by id and can time out, so a wedged
+  daemon never leaves a callback hanging.
+
+                                                      *:TsHlHealth*
+:TsHlHealth
+        Report daemon path, run state, negotiated protocol and capabilities,
+        uptime, crash and restart counts, and whether the crash-loop breaker
+        has tripped, alongside this plugin's own diagnostics.
+
+                                                      *:TsHlRestart*
+:TsHlRestart
+        Stop the daemon and start a fresh one. Clears the crash-loop breaker,
+        so this is the way back after repeated failures.
+
+                                                      *:TsHlLog*
+:TsHlLog
+        Open the daemon transcript in a scratch buffer: start and exit events,
+        restarts, protocol handshakes, send failures and stderr.
+
+
+==============================================================================
+DAEMON COMMAND LINE                              *simpletreesitter-daemon-cli*
+
+The simpletreesitter service exchanges JSON lines with Vim.  For diagnosis it also answers: >
+
+  ./target/release/jvide-daemon simpletreesitter --version
+  ./target/release/jvide-daemon simpletreesitter --help
+  ./target/release/jvide-daemon simpletreesitter --self-test
+<
+--self-test compiles every bundled grammar's queries and prints "ok".
+
+SHARED RUNTIME                                    *simpletreesitter-simplecore*
+
+See |jvide-daemon| for the shared runtime and service lifecycle.
+
+vim:tw=78:ts=8:noet:ft=help:norl:

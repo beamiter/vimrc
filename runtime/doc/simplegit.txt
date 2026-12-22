@@ -1,0 +1,807 @@
+*simplegit.txt* *simplegit*  Git superpowers for Vim 9 (blame, history, diff) · JVide
+
+===============================================================================
+CONTENTS                                                   *simplegit-contents*
+
+  1. Introduction ............... |simplegit-introduction|
+  2. Installation ............... |simplegit-installation|
+  3. Commands ................... |simplegit-commands|
+  4. Mappings ................... |simplegit-mappings|
+  5. Configuration .............. |simplegit-configuration|
+  6. Statusline API ............. |simplegit-statusline|
+  7. Remote workspaces .......... |simplegit-remote|
+  8. Highlights ................. |simplegit-highlights|
+  9. Troubleshooting ............ |simplegit-troubleshooting|
+
+===============================================================================
+INTRODUCTION                                           *simplegit-introduction*
+
+Simplegit brings GitLens-style Git insight to Vim 9: an inline current-line
+blame annotation, a whole-file blame sidebar, file history, diff against any
+revision, commit inspection, a repository status window, and hunk handling —
+sign-column change markers with navigation, preview, stage and undo.
+
+Rendering stays in Vim9script. Git requests run asynchronously through the
+shared Rust service. The UI requires Vim 9.1 with +vim9script, +job and +channel.
+SimpleGit refuses to load with a message on a build without them. The
+inline annotation additionally needs the +textprop feature (virtual text,
+patch 9.0.0067 or later); popups need +popupwin; debouncing needs +timers.
+Neovim is not supported.
+
+===============================================================================
+INSTALLATION                                           *simplegit-installation*
+
+|jvide| includes SimpleGit. Run :JVideBuild once to build the shared
+|jvide-daemon|, then restart Vim. Use :JVideUpdate to update the checkout
+and rebuild all services together.
+
+===============================================================================
+COMMANDS                                                   *simplegit-commands*
+
+:SimpleGitBlame                                               *:SimpleGitBlame*
+  Toggle a blame sidebar for the current file. The sidebar scrolls in sync
+  with the file. Inside it: <CR> opens the commit under the cursor, `p` shows
+  a popup with its details, `q` closes the sidebar.
+
+:SimpleGitBlameLine                                       *:SimpleGitBlameLine*
+  Show a popup with commit, author, date and summary for the current line.
+  This blames only that line (`git blame -L`), so it is as fast on a large
+  file as on a small one; the result is cached per line.
+
+:SimpleGitToggleLineBlame                           *:SimpleGitToggleLineBlame*
+  Toggle the inline current-line blame annotation.
+
+:SimpleGitHistory                                           *:SimpleGitHistory*
+  Open the commit history of the current file. Inside the window: <CR> shows
+  the commit's changes to this file, `a` shows the whole commit, `q` closes.
+
+:SimpleGitLog                                                   *:SimpleGitLog*
+  Open the repository-wide commit graph (git log --graph) for the repository
+  containing the current file (or the working directory for unnamed
+  buffers). Inside the window: <CR> shows the commit under the cursor, `m`
+  loads the next page of commits, `q` closes.
+
+                                                      *:SimpleGitPickLog*
+:SimpleGitPickLog[!] [query]                       *<Plug>(simplegit-pick-log)*
+  Filter recent commits with SimpleFinder. Start in a readable file in a
+  local Git worktree. Without !, search the history reachable from HEAD.
+  With !, follow this file across renames using git log --follow. Examples: >
+    :SimpleGitPickLog parser
+    :SimpleGitPickLog! Alice
+<
+  Filter by subject, author, date or the displayed commit ID. Repository
+  history also includes refs. The preview shows commit metadata. Press
+  <CR> for the whole commit in a read-only split, even in file mode.
+  Press q there to return, or <Esc> in the picker to cancel. These rows
+  are commits without file positions, so CTRL-Q and CTRL-L leave lists
+  alone. Changing the original file, window directory or repository
+  invalidates the picker. Unsaved edits stay in the original buffer.
+
+  Requires SimpleFinder with picker validation. The daemon reads one page
+  asynchronously. |g:simplegit_log_limit| and |g:simplegit_history_limit|
+  control the respective limits (default 200, at most 1000 in this picker).
+  Use |:SimpleGitLog| and press m to see older repository commits.
+
+                                                     *:SimpleGitPickDiff*
+:SimpleGitPickDiff [query]                        *<Plug>(simplegit-pick-diff)*
+  Compare this buffer with the same path at a branch or tag. Example >
+    :SimpleGitPickDiff release
+<
+  The picker lists local branches, remote-tracking refs and tags from
+  up to 1000 refs ordered by creator date. Search by ref name or commit
+  ID. Press <CR> for a pair of read-only snapshots in a new tab. The left
+  side uses the commit selected in the picker even if the branch moves.
+  The right side includes unsaved text. Use ]c and [c for navigation.
+  Press q or <Esc> on either side to return to the source window.
+
+  Requires SimpleFinder with picker validation, +diff and a daemon with
+  ref_compare support. Run :JVideBuild after upgrading. Works offline
+  with regular files at the same path in a local worktree. Both sides
+  must be UTF-8 text below 2 MiB, 100000 lines and 20000 bytes per line.
+  Changing the source window, directory, repository or text invalidates
+  a pending comparison. Git leaves the index and working tree untouched.
+
+:SimpleGitDiff [rev]                                           *:SimpleGitDiff*
+  Diff the current file against [rev] (default HEAD) in a vertical split.
+  `q` in the revision buffer closes the diff. If you leave the originating
+  window before the revision arrives, the diff is discarded rather than
+  opening wherever you moved to.
+
+:SimpleGitShow [rev]                                           *:SimpleGitShow*
+  Show a commit (message, stats and patch). [rev] defaults to HEAD.
+
+:SimpleGitStatus                                             *:SimpleGitStatus*
+  Show the repository branch and changed files. The header adds `↑n`/`↓n`
+  when the branch has diverged from its upstream. Inside the window: <CR>
+  opens the file, `d` opens it and diffs it against HEAD, `a` stages it,
+  `u` unstages it, `A` stages every repository change, `U` unstages the
+  whole repository, `c` commits, `C` amends, `R` refreshes the list, `q`
+  closes. A commit started here uses the repository the status view is
+  showing, not the current working directory.
+  With |g:simplegit_status_auto_refresh| enabled, FocusGained and ShellCmdPost
+  changes are coalesced and refreshed in place after
+  |g:simplegit_status_refresh_delay|. The reply validates the same window,
+  buffer, repository, and generation and never changes the user's current
+  tab/window/buffer. Explicit opens and in-place refreshes advance the same
+  buffer generation, so a late reply of either kind cannot overwrite a newer
+  one. Repository matching resolves symlinks and discovers the nearest `.git`
+  directory or gitfile; sibling directories in one worktree therefore share
+  refreshes, while distinct repositories do not. `R` refreshes immediately.
+  Each refresh snapshots the selected path plus its fallback line. Reordered
+  rows keep the cursor on the same file, and a rename matches either its new
+  or original path. If that entry disappears, the nearest surviving row is
+  used. Header and clean-placeholder selections remain valid. This cursor
+  restoration is covered by the same target and generation checks, so a late
+  response cannot move the cursor.
+
+:SimpleGitStageAll                                   *:SimpleGitStageAll*
+:SimpleGitUnstageAll                               *:SimpleGitUnstageAll*
+  Stage or unstage every change in the repository containing the current
+  buffer. These are the command equivalents of `A` and `U` in the status
+  window; their scope is the repository root even from a nested directory.
+  This is an additive protocol-5 capability. An older protocol-5 daemon is
+  refused safely for these two commands only; rerun :JVideBuild to enable
+  them. All older operations remain available.
+
+:SimpleGitCommit[!]                                          *:SimpleGitCommit*
+  Commit what is staged. Opens a scratch buffer for the message; `:w`
+  commits and `q` aborts. Lines starting with # are stripped, so the help
+  text at the bottom never reaches the message. The message travels over the
+  daemon's stdin rather than as a command-line argument, so blank lines,
+  quotes and non-ASCII survive intact.
+  Only one :write may be pending. Text entered after :write is never erased
+  by the asynchronous success reply; it remains modified in the message
+  buffer for an intentional follow-up commit.
+  A message you have started but not written is never reopened over: while
+  one is unsaved, this command refuses and says which tab it is in, so
+  finish it with `:w` or abort it with `q` first.
+  With [!] the previous commit is amended; its existing message is fetched
+  and pre-filled, so amending edits the message rather than replacing it.
+
+:SimpleGitHunkNext                                         *:SimpleGitHunkNext*
+:SimpleGitHunkPrev                                         *:SimpleGitHunkPrev*
+  Jump to the next/previous hunk (working tree vs index) in the current file.
+  While the buffer is modified, hunks track the unsaved buffer contents,
+  debounced by |g:simplegit_hunk_delay|. Pressed before the buffer's first
+  refresh has answered, the jump is queued and runs as soon as it does, rather
+  than being lost.
+
+                                                      *:SimpleGitPickStatus*
+:SimpleGitPickStatus [query]                   *<Plug>(simplegit-pick-status)*
+        Search local Git status in SimpleFinder by path, status code or
+        keyword (staged, modified, conflict, untracked, renamed, deleted).
+        Preview and open available files without changing the index.
+        The picker and local status view reuse loaded buffers, including
+        hidden edits. If opening another file would abandon unsaved edits,
+        they open a split to keep the source visible.
+        In a status window the picker uses that window's repository.
+        A background refresh and a pending picker may finish in either order.
+        CTRL-Q exports to quickfix and CTRL-L to the source location list.
+        Each entry includes the status label and any original rename path.
+        Use :SimpleGitStatus for remote repositories.
+
+                                                   *:SimpleGitGrepChanged*
+:SimpleGitGrepChanged[!] [pattern]           *<Plug>(simplegit-grep-changed)*
+  Search changed files in the current local worktree. In a status window,
+  use its repository. Supply a Vim regular expression or use ! for literal,
+  case-sensitive text. Omit the pattern for a prompt. For example: >
+    :SimpleGitGrepChanged! TODO
+    :copen
+<
+  Git lists staged, unstaged and untracked files asynchronously, including
+  files in untracked directories. A tracked buffer edited only in Vim also
+  qualifies. Search reads each file in full from the working tree or its
+  loaded buffer, including hidden edits. A rename contributes its new path.
+  Deleted files, symlinks, special files and files with NUL bytes are skipped.
+  Rebuild the daemon with :JVideBuild for the changed_search capability.
+
+  Each matching line goes to a new quickfix list with its first byte range.
+  The list is appended after the latest entry. Success fires User
+  SimpleResultsChanged and keeps focus in the source window. No results, an
+  invalid pattern or an exceeded limit preserves the current list. So does
+  changing the list, window, repository or modified buffers while Git runs.
+  Search accepts up to 256 changed paths, 16 MiB, 500000 lines and 2000
+  matching lines. Paths must be UTF-8.
+
+  With SimpleMulti, run :SimpleMultiFromQuickfix in a source buffer to
+  select all matches on its result lines. The user_data field includes
+  the original line and zero-based, half-open byte ranges. Zero-width
+  matches, more than 256 hits on a line or a line longer than 4096 bytes
+  mark that result as truncated and unavailable for batch selection.
+
+                                                  *:SimpleGitProjectHunks*
+:SimpleGitProjectHunks                     *<Plug>(simplegit-project-hunks)*
+  Review unstaged changes across a local worktree. One quickfix item per
+  hunk shows the line, type, counts and a text summary. Pure deletions use
+  the sign column's anchor. The user_data fields old_start, old_count,
+  new_start and new_count preserve Git's original ranges. Try: >
+    :SimpleGitProjectHunks
+    :copen
+    :SimpleFinderQuickfix delete
+<
+  Wait for the quickfix count before opening the list. Use |:cnext| or
+  |:cprev| to move between hunks. The last example needs SimpleFinder.
+
+  Git compares tracked files against the index, including unsaved edits
+  in hidden buffers. A staged rename uses its destination. Untracked,
+  staged-only, conflicted and deleted files, symlinks, binary files and
+  submodules are outside this review. Use |:SimpleGitStatus| for those.
+  A status window uses its own worktree. Remote projects are unsupported.
+
+  The daemon must support changed_search (rerun :JVideBuild). Git status
+  may report up to 256 UTF-8 paths including untracked files. Review is
+  limited to 128 candidates, 250000 lines per file, 2 MiB per file on disk,
+  8 MiB on disk in total, and 2000 hunks. Live diffs use
+  |g:simplegit_live_max_bytes| with a hard limit of 2 MiB. Exceeding a
+  limit keeps the previous quickfix list.
+
+  Git checks one file at a time in the background. A newer request, window
+  switch, quickfix replacement or detected index, file or buffer change
+  cancels publication. No partial or empty list is published. Success
+  appends a quickfix list, keeps focus and fires User SimpleResultsChanged.
+  No files are staged, saved or reverted.
+
+                                                         *:SimpleGitHunkList*
+:SimpleGitHunkList                            *<Plug>(simplegit-hunk-list)*
+  Compare the current file against the Git index and append a new location
+  list in the requesting window. Use |:lopen| or |:lnext| to visit the hunks.
+  Each entry carries its range and the original Git line numbers and counts
+  in user_data. Pure deletions use the same anchor as the sign column.
+  This works without SimpleFinder. Unsaved text uses the live diff limit.
+  An empty result, oversized unsaved buffer, edit, window switch or change
+  to the target list leaves existing lists intact. Success fires User
+  SimpleResultsChanged without opening a window or modifying the index.
+
+:SimpleGitPickHunk [query]                               *:SimpleGitPickHunk*
+  Browse this file's unstaged changes with SimpleFinder. Search by hunk
+  type (add, change, delete), counts or first nonblank added/removed text.
+  The preview shows the diff against the index, including pure deletions.
+  Use <CR> to jump, <C-v> for a vertical split, <Tab> to mark hunks and
+  <C-q> for quickfix or <C-l> for the source window's location list.
+  Recent SimpleFinder versions preserve the same ranges and user_data as
+  :SimpleGitHunkList. The picker never stages or writes text.
+  Unsaved changes require the live diff to fit |g:simplegit_live_max_bytes|.
+  With a SimpleFinder that supports Validate, a hunk refresh invalidates
+  earlier picks, including resumed sessions. Run :SimpleGitPickHunk again
+  to jump or export from the refreshed diff.
+  A late response cannot open a panel in another window. Map the optional
+  <Plug>(simplegit-pick-hunk) target to choose a key.
+
+:[range]SimpleGitHunkPreview                            *:SimpleGitHunkPreview*
+  Show the diff of the hunk under the cursor in a popup. With a range (a
+  visual selection, `:10,20SimpleGitHunkPreview`), every hunk the range
+  touches is shown, in file order.
+
+  In Anvil/Forge/Ember/Frost with jterm render protocol 6, short fully visible
+  hunk and blame text popups can retain native GUI buffer rendering. The
+  plugin marks its mask-free passive text windows with w:jterm_native_popup=1
+  and requests User JTermVim9PopupChanged after setting the popup filetype.
+  Vim still owns content, input and lifetime; unsupported wrapping, scrolling
+  or decoration uses compatibility rendering. Ordinary Vim and older hosts
+  ignore the rendering hint. Remove it before adding masks/nonrectangular UI.
+
+:[range]SimpleGitSelectedLinesPreview           *:SimpleGitSelectedLinesPreview*
+  Preview only the selected saved lines in a read-only diff split. With no
+  range, preview the cursor line; for a Visual selection use the command or
+  map <Plug>(simplegit-selected-lines-preview). Press q to close the split.
+
+  Requires the current Linux x86-64 daemon and an unmodified ordinary local
+  UTF-8 tracked file (LF/CRLF, at most 256 KiB and 16,384 lines). If the saved
+  bytes no longer match the Vim buffer, reload first. Inserts can be selected
+  individually; select the entire postimage of a replacement or the preview
+  refuses to guess. Pure deletions do not select themselves. The split shows
+  captured Git blob IDs and a patch. For an ordinary index up to 8 MiB it
+  reports index-snapshot and refuses to show a result if any part of that
+  index changes during preview. In unsupported layouts, such as a linked
+  worktree or split index, no usable identifier is produced. A preview is
+  never a reservation of the index.
+  No staging operation is performed, and hunk commands are unchanged.
+
+  Leaving the requesting window/buffer or editing it discards a late result.
+  There is only one preview helper at a time. The helper finishes its work
+  and removes its temporary files even if Vim discards the result or quits.
+  If a preview gets stuck, restart Vim and check the installed helper.
+
+:[range]SimpleGitHunkStage                                *:SimpleGitHunkStage*
+  Stage the hunk under the cursor into the index (like git add -p for one
+  hunk). The buffer must be saved first; hunks reflect the file on disk.
+  With a range, every hunk the range touches is staged, as one patch: if any
+  part of it will not apply, nothing is staged. A pure deletion is touched
+  only through the line its sign sits on. Patch construction preserves CRLF
+  and mixed line endings; Git attributes/conversion rules still apply.
+  A range needs a daemon that advertises the `hunk_range` capability; against
+  an older one the command refuses rather than quietly staging only the first
+  hunk. |:SimpleGitHealth| reports it as "hunk ranges".
+
+:[range]SimpleGitHunkUndo                                  *:SimpleGitHunkUndo*
+  Revert the hunk under the cursor in the working tree and reload the
+  buffer. This discards the change; it is not confirmed. With a range, every
+  hunk the range touches is reverted together, under the same all-or-nothing
+  and capability rules as |:SimpleGitHunkStage|.
+
+:SimpleGitToggleSigns                                   *:SimpleGitToggleSigns*
+  Toggle the sign-column hunk markers.
+
+:SimpleGitEnable  :SimpleGitDisable  :SimpleGitToggle        *:SimpleGitEnable*
+  Control the whole plugin (daemon plus inline annotation).
+
+:SimpleGitHealth                                             *:SimpleGitHealth*
+  Print daemon path/version/protocol and feature support diagnostics.
+
+===============================================================================
+MAPPINGS                                                   *simplegit-mappings*
+
+<Plug> mappings (always defined): >
+  <Plug>(simplegit-blame)              :SimpleGitBlame
+  <Plug>(simplegit-blame-line)         :SimpleGitBlameLine
+  <Plug>(simplegit-history)            :SimpleGitHistory
+  <Plug>(simplegit-log)                :SimpleGitLog
+  <Plug>(simplegit-pick-log)           :SimpleGitPickLog
+  <Plug>(simplegit-pick-file-log)      :SimpleGitPickLog!
+                                             *<Plug>(simplegit-pick-file-log)*
+  <Plug>(simplegit-pick-diff)          :SimpleGitPickDiff
+  <Plug>(simplegit-diff)               :SimpleGitDiff
+  <Plug>(simplegit-status)             :SimpleGitStatus
+  <Plug>(simplegit-stage-all)          :SimpleGitStageAll
+  <Plug>(simplegit-unstage-all)        :SimpleGitUnstageAll
+  <Plug>(simplegit-toggle-line-blame)  :SimpleGitToggleLineBlame
+  <Plug>(simplegit-hunk-next)          :SimpleGitHunkNext
+  <Plug>(simplegit-hunk-prev)          :SimpleGitHunkPrev
+  <Plug>(simplegit-hunk-preview)       :SimpleGitHunkPreview
+  <Plug>(simplegit-selected-lines-preview)   :SimpleGitSelectedLinesPreview
+                                            (Visual; no default key)
+  <Plug>(simplegit-hunk-stage)         :SimpleGitHunkStage
+  <Plug>(simplegit-hunk-undo)          :SimpleGitHunkUndo
+<
+In visual mode, hunk-stage, hunk-undo and hunk-preview apply to every hunk the
+selection touches. Two text objects select one hunk, in both visual and
+operator-pending mode: >
+  <Plug>(simplegit-hunk-inner)         the lines of the hunk under the cursor
+  <Plug>(simplegit-hunk-around)        the same, plus the blank lines below it
+<
+A pure deletion has no lines in the buffer, so it selects the single line its
+sign sits on. Text objects cannot wait for anything: outside a hunk, or before
+this buffer's hunks have been read for the first time, they select nothing and
+say so.
+
+Default mappings (only when the key is unmapped, disable with
+g:simplegit_enable_default_mappings = 0): >
+  <leader>gb   blame sidebar        <leader>gm   line blame popup
+  <leader>gh   file history         <leader>gd   diff against HEAD
+  <leader>gs   repository status
+  ]g / [g      next/previous hunk   <leader>gp   preview hunk
+  <leader>ga   stage hunk           <leader>gu   undo hunk
+  ih / ah      hunk text objects (visual and operator-pending)
+<
+<leader>ga, <leader>gu and <leader>gp are mapped in visual mode too, where
+they act on the selection.
+
+===============================================================================
+CONFIGURATION                                         *simplegit-configuration*
+
+g:simplegit_auto_enable (default 1)                   *g:simplegit_auto_enable*
+  Start the plugin on VimEnter.
+
+g:simplegit_line_blame (default 1)                     *g:simplegit_line_blame*
+  Show the inline current-line blame annotation.
+
+g:simplegit_blame_delay (default 350)                 *g:simplegit_blame_delay*
+  Milliseconds after the cursor stops before the annotation appears. 0 asks
+  for the next pass of the event loop, i.e. no debounce.
+
+g:simplegit_blame_format (default '%a, %w • %s')     *g:simplegit_blame_format*
+  Layout of the inline annotation and of |simplegit#BlameAnnotation()|: >
+    %a  author name          %h  short commit sha
+    %e  author email         %d  commit date (YYYY-MM-DD)
+    %s  commit summary       %w  relative time ("3 days ago")
+    %%  a literal percent
+<
+  An unrecognised key is left as typed. Uncommitted lines always read
+  "Uncommitted changes" regardless of the format. Changing this takes effect
+  on the next annotation without refetching anything.
+
+g:simplegit_blame_width (default 34)                  *g:simplegit_blame_width*
+  Width of the :SimpleGitBlame sidebar.
+
+g:simplegit_history_limit (default 200)             *g:simplegit_history_limit*
+  Maximum commits fetched by :SimpleGitHistory.
+
+g:simplegit_history_height (default 15)            *g:simplegit_history_height*
+  Maximum height of the history window.
+
+g:simplegit_log_limit (default 200)                     *g:simplegit_log_limit*
+  Commits fetched per :SimpleGitLog page (`m` fetches the next page).
+
+g:simplegit_log_height (default 20)                    *g:simplegit_log_height*
+  Maximum height of the commit graph window.
+
+g:simplegit_signs (default 1)                               *g:simplegit_signs*
+  Show hunk markers in the sign column.
+
+g:simplegit_sign_added (default '+')                   *g:simplegit_sign_added*
+g:simplegit_sign_changed (default '~')               *g:simplegit_sign_changed*
+g:simplegit_sign_removed (default '_')               *g:simplegit_sign_removed*
+  Sign-column text for added, changed and removed lines.
+
+g:simplegit_sign_priority (default 10)              *g:simplegit_sign_priority*
+  Priority of the hunk signs.
+
+g:simplegit_max_signs (default 500)                     *g:simplegit_max_signs*
+  Above this many signs in one buffer none are placed.
+
+g:simplegit_hunk_delay (default 300)                   *g:simplegit_hunk_delay*
+  Milliseconds of typing rest before the live buffer-vs-index diff runs. 0
+  asks for the next pass of the event loop, i.e. no debounce.
+
+g:simplegit_status_refresh_delay (default 150)
+                                    *g:simplegit_status_refresh_delay*
+  Milliseconds to coalesce FocusGained and ShellCmdPost before refreshing an
+  already-open status view; 0 means no debounce. `R` and repository mutations issued from that
+  status view refresh their exact target immediately and exclude only that
+  repository from a pending global debounce; other repositories retain their
+  scheduled refresh. Same-repository mutations without a target coalesce once.
+
+g:simplegit_status_auto_refresh (default 1)
+                                      *g:simplegit_status_auto_refresh*
+  Refresh an existing status view after FocusGained and ShellCmdPost. Set to
+  0 to disable those automatic reads. Explicit status commands and targeted
+  refreshes after SimpleGit's own mutations remain available; disabling the
+  plugin is always a hard boundary and cannot restart the daemon.
+
+g:simplegit_watch (default 1)                                 *g:simplegit_watch*
+  Let the daemon watch each repository a buffer belongs to and report changes
+  made outside Vim -- a `git checkout`, `commit`, `rebase` or `add` in another
+  terminal -- so signs, blame and the branch update by themselves.
+  Without it those changes are only noticed on FocusGained or ShellCmdPost:
+  ShellCmdPost only covers commands Vim itself ran, and FocusGained never
+  fires at all in a terminal that does not report focus, which is exactly the
+  tmux-pane-next-to-Vim case.
+  The daemon polls the repository's git directory (HEAD, index, refs/heads,
+  packed-refs, logs/HEAD, MERGE_HEAD) -- never the worktree, whose changes
+  Vim already knows about. One watch is registered per repository, at most 32
+  per daemon. A change is applied only to the buffers of the repository that
+  reported it.
+  Requires a daemon advertising the `repo_watch` capability; against an older
+  one nothing is sent and |:SimpleGitHealth| says so.
+
+g:simplegit_watch_interval (default 2000)          *g:simplegit_watch_interval*
+  Milliseconds between polls of a watched repository. Values below 200 are
+  raised to 200 by the daemon. The cost of one poll is six stats.
+
+g:simplegit_live_max_bytes (default 1048576)       *g:simplegit_live_max_bytes*
+  Buffers larger than this fall back to the on-disk diff until saved.
+  Below it, the unsaved text is handed to git through a temporary file in a
+  private directory (0700, files 0600, refusing to write through an existing
+  path) created for that one diff and removed again, files and directory
+  alike, as soon as it returns.
+
+g:simplegit_remote_git (default 'auto')                *g:simplegit_remote_git*
+g:simplegit_remote_blame_delay (default 750)   *g:simplegit_remote_blame_delay*
+g:simplegit_remote_hunk_delay (default 750)     *g:simplegit_remote_hunk_delay*
+  Which buffers of a SimpleRemote workspace run git on the workspace host,
+  and how long their debounces are; 0 means no debounce. See
+  |simplegit-remote|.
+
+g:simplegit_daemon_path (default '')                  *g:simplegit_daemon_path*
+  Optional standalone SimpleGit executable. Empty uses |jvide-daemon|.
+
+g:simplegit_enable_default_mappings (default 1)
+                                            *g:simplegit_enable_default_mappings*
+  Install the <leader>g* default mappings.
+
+g:simplegit_debug (default 0)                               *g:simplegit_debug*
+  Echo daemon/protocol diagnostics with :echomsg.
+
+===============================================================================
+STATUSLINE API                                           *simplegit-statusline*
+
+A stable public surface for statusline plugins, so nothing has to run its own
+`git` to show a branch and a change count. Everything below reads caches
+Simplegit already maintains: the accessors are O(cached hunks), never dispatch
+a request and never block, which is what makes them safe in 'statusline',
+where they are re-evaluated on every redraw. They do not touch the filesystem
+either: which repository a buffer belongs to is resolved once for that buffer
+and remembered, then re-resolved only after |FocusGained| / |ShellCmdPost|,
+where a clone or `git init` could have moved the answer. A repository change
+pushed by the daemon (see |g:simplegit_watch|) does not move it: a checkout
+cannot change which repository a file belongs to.
+
+simplegit#StatusLine([{bufnr}])                        *simplegit#StatusLine()*
+  A ready-made segment for {bufnr} (default: the current buffer), for
+  example: >
+    main ↑2 ↓1 +12 ~3 -1
+<
+  `↑`/`↓` are commits ahead of and behind the upstream; `+`/`~`/`-` are added,
+  changed and removed lines in this buffer against the index. Zero values are
+  omitted. The result is empty while the branch is still unknown and for a
+  buffer that belongs to no repository, so it can be concatenated
+  unconditionally: >
+    set statusline+=%{simplegit#StatusLine()}
+<
+simplegit#StatusDict([{bufnr}])                        *simplegit#StatusDict()*
+  The same information as a dictionary, for a custom renderer: >
+    {'head': 'main', 'ahead': 2, 'behind': 1,
+     'added': 12, 'changed': 3, 'removed': 1}
+<
+  Every key is always present. An unknown branch is an empty `head`, never a
+  missing key.
+
+simplegit#Head([{bufnr}])                                    *simplegit#Head()*
+  The branch name of {bufnr}'s repository, the short sha when HEAD is
+  detached, or an empty string while it is still unknown.
+
+simplegit#HunkSummary([{bufnr}])                      *simplegit#HunkSummary()*
+  `{'added': n, 'changed': n, 'removed': n}` — line counts folded from the
+  same hunks that drive the sign column, so they track unsaved edits exactly
+  as the signs do.
+
+simplegit#HunkSnapshot({bufnr} [, {limit}])          *simplegit#HunkSnapshot()*
+  Read cached hunk positions for one loaded buffer. Returns {available,
+  total, items}. Each item has lnum, end_lnum, old_count and new_count.
+  Deletions use the sign's anchor. The default limit is 128, maximum 512.
+  Unavailable, stale and disk-only results for unsaved edits yield no rows.
+  User SimpleGitHunksChanged signals a fresh reply even if counts are equal.
+
+simplegit#BlameAnnotation([{bufnr} [, {lnum}]])  *simplegit#BlameAnnotation()*
+  The inline blame annotation for one line, rendered through
+  |g:simplegit_blame_format| — the same string the virtual text shows. Empty
+  while that line's blame is still unknown. {lnum} defaults to the cursor
+  line of the current buffer. Like the other accessors it only reads caches,
+  so it never fetches a line that has not been annotated yet.
+
+b:simplegit_status_dict                              *b:simplegit_status_dict*
+  Every file buffer carries the |simplegit#StatusDict()| result, updated
+  whenever its hunks or its branch change. This is the
+  `b:gitsigns_status_dict` equivalent. It is published from the buffer
+  lifecycle, so it is there with |g:simplegit_signs| off and on
+  |:SimpleGitToggleSigns| alike — with the sign column off the line counts
+  stay at zero until something else reads that buffer's hunks, such as
+  `]g` or |:SimpleGitHunkPreview|, because nothing refreshes them for signs.
+
+User SimpleGitUpdate                                    *SimpleGitUpdate*
+  Fired after b:simplegit_status_dict changes, so a consumer can redraw: >
+    autocmd User SimpleGitUpdate redrawstatus!
+<
+  It carries no payload; read b:simplegit_status_dict of the buffer being
+  rendered. The event is raised only when something is listening for it.
+
+The branch is read once per repository — not per buffer — by a `branch`
+request that reads two refs and never walks the worktree, issued from the
+buffer lifecycle and re-read after |FocusGained| and |ShellCmdPost|, or as
+soon as the daemon reports a change to that repository (|g:simplegit_watch|).
+It is an
+additive protocol-5 capability: against an older daemon that does not
+advertise `branch_summary`, `head` stays empty and |simplegit#StatusLine()|
+returns an empty string rather than sending a request the daemon cannot
+answer. |:SimpleGitHealth| reports which. The hunk counts do not depend on
+that capability.
+
+===============================================================================
+REMOTE WORKSPACES                                            *simplegit-remote*
+
+SimpleRemote opens an SSH host or a Docker container as a workspace. Its files
+reach Vim in one of two shapes:
+
+  virtual     buffers named `remote:///abs/path` with 'buftype' acwrite,
+              filled asynchronously and marked with b:vimrc_remote
+  projected   ordinary local files under the workspace's local_root (sshfs, a
+              Docker bind mount, an explicit mapping), marked with
+              b:simpleremote_path
+
+Local git can say nothing at all about a virtual buffer -- there is no file on
+this machine -- and about a projected one only by walking the mount. SimpleGit
+therefore runs git *on the workspace host*: each request carries the argv
+prefix from `g:SimpleRemoteExecArgv()` and the directory git must run in, and
+the daemon executes >
+
+  <prefix> git -C <remote dir> <arguments>
+<
+instead of its own local git. The daemon still runs here and still owns the
+timeouts, the concurrency and the parsing; only the git process moves, which
+is why nothing has to be reimplemented for a workspace. Prefixed requests draw
+from their own, smaller concurrency pool and their own index queue, so a
+connection that has stalled cannot hold up the local repositories.
+
+Everything that works in a local buffer works in a remote one: the inline
+annotation, the blame sidebar, |:SimpleGitHistory|, |:SimpleGitLog|,
+|:SimpleGitDiff|, |:SimpleGitShow|, the sign column with hunk navigation,
+preview, stage and undo, |:SimpleGitStatus| (whose entries open the remote
+file, or the projected one where there is a mount), |:SimpleGitCommit| and the
+statusline API. |b:simplegit_status_dict| and |SimpleGitUpdate| are published
+for remote buffers exactly as for local ones.
+
+Two things differ:
+
+- The repository watch (|g:simplegit_watch|) is refused for a remote
+  workspace: the daemon would have to poll a git directory it has no
+  filesystem for. It says so once per repository and SimpleGit does not ask
+  again. Remote buffers are instead re-read on User SimpleRemoteFilesChanged
+  -- what SimpleRemote's tree, uploads and API writes report -- on top of the
+  usual FocusGained and ShellCmdPost.
+- The debounces are longer, because every request is a round trip:
+  |g:simplegit_remote_blame_delay| and |g:simplegit_remote_hunk_delay| stand
+  in for |g:simplegit_blame_delay| and |g:simplegit_hunk_delay|. The live
+  buffer-vs-index diff reads the index through the workspace and diffs the two
+  sides locally, so an unsaved buffer is never shipped across.
+
+Repository identity is namespaced: a remote directory is remembered as
+`remote://<dir>`, so a checkout at /home/me/app on the host never shares a
+branch, a watch or a status view with one at the same path here.
+
+Which buffers use it:
+
+g:simplegit_remote_git (default 'auto')
+  'auto'    remote:// buffers run git on the workspace host; projected files
+            keep local git over the mount.
+  'always'  projected buffers go to the host as well, so `git status` and the
+            live diff stop walking the mount. Their paths are translated with
+            SimpleRemote's own mapping, and a status entry still opens the
+            local file behind it.
+  'never'   nothing is ever routed to a workspace; a remote:// buffer then
+            simply has no git, as before this existed.
+
+g:simplegit_remote_blame_delay (default 750)
+g:simplegit_remote_hunk_delay (default 750)
+  Milliseconds of rest before a remote buffer's annotation and live diff are
+  requested.
+
+SimpleGit follows these SimpleRemote events; without SimpleRemote nothing
+fires them and the autocommands cost nothing:
+
+  SimpleRemoteBufferRead        a remote:// buffer was (re)filled: its hunks
+                                and blame are read again. BufReadPost does not
+                                fire for those buffers -- their read is a
+                                BufReadCmd -- so this stands in for it
+  SimpleRemoteConnected         everything remembered about the previous
+  SimpleRemoteWorkspaceChanged  workspace is dropped and the visible buffers
+  SimpleRemoteDisconnected      are read again
+  SimpleRemoteFilesChanged      files changed outside a buffer write
+
+When remote git cannot be used the reason is said once, and repeated only to
+an explicit command; |:SimpleGitHealth| shows it on its "remote git" line:
+
+  "remote git needs SimpleRemote"            SimpleRemote is not installed
+  "no SimpleRemote workspace is connected"   never announced by a background
+                                             refresh: between a disconnect
+                                             and the next connection this is
+                                             not news. A command you typed
+                                             is still told why it did
+                                             nothing
+  "git is not installed on the remote host"  from SimpleRemote's runtime
+                                             probe, which reports the git it
+                                             found
+  "no argv-safe transport"                   plain ssh without the
+                                             remote transport re-joins
+                                             arguments through the login
+                                             shell, so no argv survives it
+  "remote git needs a newer daemon"          the daemon does not advertise
+                                             `remote_exec`; rerun :JVideBuild
+
+The transport is an additive extension of protocol 5: a request may carry
+`exec` (the argv prefix, empty for local git) and `cwd` (the directory git
+runs in, which the daemon must not guess from its own filesystem for a path
+that lives elsewhere), and a daemon that supports them advertises the
+`remote_exec` capability. Vim fails closed against a daemon that does not:
+nothing is sent, rather than local git being run on a path that only exists
+on the other machine.
+
+===============================================================================
+HIGHLIGHTS                                               *simplegit-highlights*
+
+  SimpleGitBlameVirtual      inline annotation text (links to NonText)
+  SimpleGitBlameSha          commit hashes in sidebar/history (Identifier)
+  SimpleGitBlameDate         dates in sidebar/history (Comment)
+  SimpleGitBlameUncommitted  uncommitted lines in the sidebar (Comment)
+  SimpleGitStatusBranch      branch header in the status window (Title)
+  SimpleGitStatusUntracked   untracked entries (Comment)
+  SimpleGitStatusConflict    conflicted entries (Error)
+  SimpleGitSignAdd           added-line sign (Added)
+  SimpleGitSignChange        changed-line sign (Changed)
+  SimpleGitSignDelete        removed-line sign (Removed)
+
+===============================================================================
+TROUBLESHOOTING                                     *simplegit-troubleshooting*
+
+Run |:SimpleGitHealth|. If the daemon is missing or reports an incompatible
+protocol, check |g:simplegit_daemon_path|, run :JVideBuild and restart Vim.
+"whole-repo ops: unavailable" means Vim negotiated protocol 5
+with an older daemon that does not advertise repository_file_ops; those two
+commands fail closed rather than sending an ambiguous request. Inline
+annotations require Vim with virtual-text support
+(patch 9.0.0067+); the blame sidebar and popups work without it.
+
+The inline annotation intentionally disappears while the buffer is modified:
+blame data reflects the file on disk, and edited line numbers would no longer
+match. Save the buffer to refresh it.
+
+The annotation blames one line at a time (`git blame --porcelain -L n,n`) and
+caches the answer per line, so a file with deep history annotates as quickly
+as a shallow one. The blame sidebar still reads the whole file in one request,
+and while that result is cached every annotation is served from it. An older
+daemon that does not advertise the `blame_line` capability keeps the previous
+whole-file behaviour; |:SimpleGitHealth| reports which.
+
+
+==============================================================================
+DAEMON SUPERVISION                                    *simplegit-daemon*
+
+This service runs in |jvide-daemon|. Each session has its own request IDs,
+timeouts and restart state. Restarting a service leaves other sessions alone.
+Use :JVideHealth to check the process and active services.
+
+What it guarantees:
+
+- Liveness is always read from |job_status()|. job_start() returns a job
+  object even when the exec itself failed, so a daemon that cannot start is
+  never mistaken for one that is running.
+- A superseded daemon's late exit callback cannot clear the state of the
+  replacement that already took its place.
+- Output still queued when you stop the daemon is discarded, so an explicit
+  stop cannot be undone by an event that was already in flight.
+- A daemon that dies is restarted automatically with exponential backoff.
+  If it keeps crashing, the supervisor reports it once and stops trying
+  rather than respawning forever; :SimpleGitRestart re-arms it.
+- Requests are correlated to replies by id and can time out, so a wedged
+  daemon never leaves a callback hanging.
+- Protocol 5 also negotiates additive capabilities. Whole-repository file
+  operations require repository_file_ops, the |simplegit-statusline| branch
+  requires branch_summary and single-line blame requires blame_line; a
+  protocol-5 daemon without any of them is still usable for every older
+  request.
+- The live buffer-vs-index diff writes the unsaved buffer to a private
+  scratch directory rather than a predictable $TMPDIR path, so unsaved text
+  is never readable by other users on a shared machine and a planted symlink
+  cannot redirect the write. The directory lives exactly as long as the one
+  diff that needs it: a daemon is stopped by a signal, so nothing that only
+  runs at exit can be relied on to clean up after it.
+- Hunk stage/undo, file stage/reset and commit operations share one FIFO
+  index lane. They complete in request order and cannot race each other for
+  .git/index.lock; read-only blame/log/status work remains concurrent.
+- An asynchronous status/commit completion remembers its initiating tab,
+  window, buffer and repository. It refreshes only that still-live status
+  view, discards stale generations (initial status requests are latest-wins),
+  and never changes the user's current focus or recreates a view that was
+  closed. Commit replies also preserve any message text typed after :write.
+- The views opened by a reply — |:SimpleGitShow|, |:SimpleGitHistory|,
+  |:SimpleGitLog| and |:SimpleGitDiff| — carry the same guard. If you move to
+  another window or tab, or the origin window moves to another repository,
+  before the reply lands, it is discarded instead of opening a split where you
+  now are; a newer request for the same view supersedes an older one. Reusing
+  an existing scratch window is scoped to the current tab, so a view never
+  drags you into the tab that opened it first; a copy owned by another tab is
+  retired. Unsaved text is protected by refusing the command that would
+  discard it -- see |:SimpleGitCommit| -- never by reusing a buffer that
+  still holds it.
+
+:SimpleGitHealth
+        Report daemon path, run state, negotiated protocol and capabilities,
+        uptime, crash and restart counts, and whether the crash-loop breaker
+        has tripped, alongside this plugin's own diagnostics.
+
+                                                      *:SimpleGitRestart*
+:SimpleGitRestart
+        Stop the daemon and start a fresh one. Clears the crash-loop breaker,
+        so this is the way back after repeated failures.
+
+                                                      *:SimpleGitDaemonLog*
+:SimpleGitDaemonLog
+        Open the daemon transcript in a scratch buffer: start and exit events,
+        restarts, protocol handshakes, send failures and stderr.
+
+
+==============================================================================
+DAEMON COMMAND LINE                                      *simplegit-daemon-cli*
+
+The simplegit service exchanges JSON lines with Vim.  For diagnosis it also answers: >
+
+  ./target/release/jvide-daemon simplegit --version
+  ./target/release/jvide-daemon simplegit --help
+  ./target/release/jvide-daemon simplegit --self-test
+<
+--self-test runs one request through the daemon in-process and prints "ok".
+
+SHARED RUNTIME                                    *simplegit-simplecore*
+
+See |jvide-daemon| for the shared runtime and service lifecycle.
+
+vim:tw=79:ts=8:noet:ft=help:norl:

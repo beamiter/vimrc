@@ -201,7 +201,7 @@ g:simpleclipboard_auto_copy = 0
 g:simplestartify_styles = ['minimal']
 g:vimrc_colorscheme = 'default'
 g:vimrc_background = 'light'
-execute 'source ' .. fnameescape(ROOT .. '/config/plugins.vim')
+execute 'source ' .. fnameescape(ROOT .. '/config/core/plugins.vim')
 assert_equal(0, g:simplecc_auto_start)
 assert_equal(0, g:simplecc_inlay_hints)
 assert_equal(61, g:simpletree_width)
@@ -212,48 +212,43 @@ assert_equal('default', g:colors_name)
 assert_equal('light', &background)
 var markers = g:vimrc_root_markers
 g:vimrc_root_markers = ['custom-project-marker']
-execute 'source ' .. fnameescape(ROOT .. '/config/plugins.vim')
+execute 'source ' .. fnameescape(ROOT .. '/config/core/plugins.vim')
 assert_equal(g:vimrc_root_markers, g:simplefinder_root_markers)
 g:simplefinder_root_markers = ['independent-finder-marker']
 g:vimrc_root_markers = markers
-execute 'source ' .. fnameescape(ROOT .. '/config/plugins.vim')
+execute 'source ' .. fnameescape(ROOT .. '/config/core/plugins.vim')
 assert_equal(['independent-finder-marker'], g:simplefinder_root_markers)
 unlet g:simplefinder_root_markers
-execute 'source ' .. fnameescape(ROOT .. '/config/plugins.vim')
+execute 'source ' .. fnameescape(ROOT .. '/config/core/plugins.vim')
 assert_equal(markers, g:simplefinder_root_markers)
 
 # Before SimpleLine is built, keep SimpleGit's branch without repeated
 # missing-daemon prompts. A successful build restores the default providers.
-var old_path = $PATH
-var old_home = g:vimrc_context.plugin_home
-var line_home = scratch .. '/line plugins'
-var binary = line_home .. '/simpleline/lib/simpleline-daemon'
-mkdir(fnamemodify(binary, ':h'), 'p')
-g:vimrc_context.plugin_home = line_home
+var old_rtp = &runtimepath
+var binary = scratch .. '/jvide-daemon'
+g:jvide_daemon_path = binary
 g:vimrc_context.plugins_enabled = true
-g:vimrc_simpleplug_auto_bootstrap = 0
-$PATH = line_home
-execute 'source ' .. fnameescape(ROOT .. '/config/plugins.vim')
+execute 'source ' .. fnameescape(ROOT .. '/config/core/plugins.vim')
 assert_equal('simplegit', g:simpleline_git_provider)
 assert_equal(0, g:simpletabline_git_status)
 writefile(['#!/bin/sh', 'exit 1'], binary)
 setfperm(binary, 'rwx------')
-doautocmd vimrc_simpleline_git User SimplePlugComplete
+doautocmd vimrc_simpleline_git User JVideBuildComplete
 assert_equal('auto', g:simpleline_git_provider)
 assert_equal(1, g:simpletabline_git_status)
 g:simpleline_git_provider = 'daemon'
 g:simpletabline_git_status = 0
 delete(binary)
-doautocmd vimrc_simpleline_git User SimplePlugComplete
+doautocmd vimrc_simpleline_git User JVideBuildComplete
 assert_equal('daemon', g:simpleline_git_provider)
 g:simpleline_daemon_path = v:progpath
-doautocmd vimrc_simpleline_git User SimplePlugComplete
+doautocmd vimrc_simpleline_git User JVideBuildComplete
 assert_equal(0, g:simpletabline_git_status)
 unlet g:simpleline_git_provider g:simpletabline_git_status g:simpleline_daemon_path
-g:vimrc_context.plugin_home = old_home
+unlet g:jvide_daemon_path
 g:vimrc_context.plugins_enabled = false
-$PATH = old_path
-execute 'source ' .. fnameescape(ROOT .. '/config/plugins.vim')
+&runtimepath = old_rtp
+execute 'source ' .. fnameescape(ROOT .. '/config/core/plugins.vim')
 
 # SimpleEdit's Ctrl-X Ctrl-U provider follows the same settings as UnicodeTab,
 # including a disabled list, mixed-case entries and malformed overrides.
@@ -288,16 +283,16 @@ g:VimrcConfigureFiletype()
 assert_equal('simpleedit#UnicodeComplete', &l:completefunc, 'explicit user provider')
 unlet g:loaded_simpleedit g:simpleedit_unicode_filetypes
 
-# Compatibility can be installed late, as during one-launch bootstrap. No
+# Simulate late activation of the bundled mapping layer. No
 # server is started here: only the plugins' documented mapping boundary is
 # enabled, which is sufficient to exercise ownership and stale-map removal.
 g:loaded_simplecc = 1
 g:loaded_simplepairs = 1
 g:vimrc_context.plugins_ready = true
-command! SimplePairsEnable let b:simplepairs_disable = 0
-command! SimplePairsDisable let b:simplepairs_disable = 1
+command! SimplePairsEnable b:simplepairs_disable = 0
+command! SimplePairsDisable b:simplepairs_disable = 1
 command! SimplePairsToggle g:personal_pairs = true
-execute 'source ' .. fnameescape(ROOT .. '/config/compat.vim')
+execute 'source ' .. fnameescape(ROOT .. '/config/core/compat.vim')
 doautocmd VimEnter
 sleep 10m
 enew!
@@ -421,7 +416,7 @@ iunmap <buffer> <C-g>q
 nunmap <F12>
 nunmap <buffer> <F2>
 g:VimrcConfigureFiletype()
-execute 'source ' .. fnameescape(ROOT .. '/config/behavior.vim')
+execute 'source ' .. fnameescape(ROOT .. '/config/core/behavior.vim')
 g:VimrcConfigureFiletype()
 assert_equal(1, maparg('<F12>', 'n', false, true).buffer)
 delcommand SimpleCCDefinition
@@ -479,7 +474,7 @@ mkdir(terminal_runtime .. '/autoload', 'p')
 writefile(['vim9script', 'export def Send(text: string)',
   '  g:vimrc_sent_lines = text', 'enddef'], terminal_runtime .. '/autoload/simpleterminal.vim')
 execute 'set runtimepath^=' .. fnameescape(terminal_runtime)
-execute 'source ' .. fnameescape(ROOT .. '/config/mappings.vim')
+execute 'source ' .. fnameescape(ROOT .. '/config/workbench/mappings.vim')
 enew!
 setline(1, ['one', 'two', 'three', 'four', 'five', 'six'])
 setpos("'<", [0, 0, 0, 0])
@@ -495,7 +490,7 @@ assert_equal('three', g:vimrc_sent_lines, 'character selection sends its covered
 
 g:vimrc_context.plugins_ready = false
 unlet g:loaded_simplecc g:loaded_simplepairs
-execute 'source ' .. fnameescape(ROOT .. '/config/compat.vim')
+execute 'source ' .. fnameescape(ROOT .. '/config/core/compat.vim')
 
 # Exercise actual files, not only option strings: every recovery file remains
 # within an XDG path containing both a comma and whitespace.
@@ -506,10 +501,10 @@ execute 'source ' .. fnameescape(ROOT .. '/.vimrc')
 assert_equal($XDG_STATE_HOME .. '/vim/session', g:simplestartify_session_dir)
 var custom_session = scratch .. '/custom-sessions'
 g:simplestartify_session_dir = custom_session
-execute 'source ' .. fnameescape(ROOT .. '/config/plugins.vim')
+execute 'source ' .. fnameescape(ROOT .. '/config/core/plugins.vim')
 assert_equal(custom_session, g:simplestartify_session_dir)
 unlet g:simplestartify_session_dir
-execute 'source ' .. fnameescape(ROOT .. '/config/plugins.vim')
+execute 'source ' .. fnameescape(ROOT .. '/config/core/plugins.vim')
 assert_equal($XDG_STATE_HOME .. '/vim/session', g:simplestartify_session_dir)
 set updatecount=200
 var recovery_file = scratch .. '/recovery.txt'

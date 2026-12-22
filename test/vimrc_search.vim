@@ -352,7 +352,7 @@ $VIMRC_RG_FIXTURE = 'slow'
 # one callback, regardless of rg version or OS pipe write sizes.  Feed that
 # case directly to the private callback while a controlled job owns state;
 # a process fixture alone cannot guarantee a particular callback boundary.
-var search_script = getscriptinfo({name: '/config/search\.vim$'})[0]
+var search_script = getscriptinfo({name: '/config/search/search\.vim$'})[0]
 var search_functions = getscriptinfo({sid: search_script.sid})[0].functions
 var output_callback = filter(copy(search_functions),
   (_, name) => name =~# '_OnOutput$')[0]

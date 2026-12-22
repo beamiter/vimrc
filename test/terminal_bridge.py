@@ -3,7 +3,7 @@
 
 Run with python3 -B test/terminal_bridge.py. Each case uses its own Vim, HOME,
 project and authenticated loopback connection. No network install. The
-optional live-symbol test requires Pyright and two local daemon executables.
+optional live-symbol test requires Pyright and a built jvide-daemon.
 """
 
 import json
@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import sys
 import time
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,7 +21,21 @@ if not (RUNTIME / "test_vimrc_workbench.py").is_file():
     raise SystemExit("Set JTERM_CORE_ROOT to the checkout used by your terminal")
 sys.path.insert(0, str(RUNTIME))
 os.environ["VIM9_TEST_VIMRC"] = str(ROOT)
-os.environ.setdefault("VIM9_TEST_SIMPLE_ROOT", str(ROOT.parent))
+# The external PTY harness expects separate runtime roots for each selected
+# plugin. Present only its entry script, with autoload shared by all of them.
+_suite = tempfile.TemporaryDirectory(prefix="jvide-pty-")
+for entry in (ROOT / "runtime/plugin").glob("simple*.vim"):
+    runtime = Path(_suite.name) / entry.stem
+    (runtime / "plugin").mkdir(parents=True)
+    (runtime / "plugin" / entry.name).symlink_to(entry)
+    (runtime / "autoload").symlink_to(ROOT / "runtime/autoload", target_is_directory=True)
+cc = Path(_suite.name) / "simplecc/test"
+cc.mkdir()
+(cc / "fake_daemon.sh").symlink_to(ROOT / "test/fixtures/simplecc_daemon.sh")
+os.environ["VIM9_TEST_SIMPLE_ROOT"] = _suite.name
+DAEMON = next((path for profile in ("release", "debug")
+               if (path := ROOT / "target" / profile / "jvide-daemon").is_file()), None)
+
 import test_vimrc_workbench as bridge  # noqa: E402
 
 HOSTS = ("anvil", "forge", "ember", "frost", "aether")
@@ -42,7 +57,7 @@ class TerminalBridge(unittest.TestCase):
         # The runtime only inspects the first 128 entries of the full catalog.
         # Every allowlisted ID must have a corresponding priority entry.
         core = (RUNTIME / "bridge.vim").read_text()
-        config = (ROOT / "config/workbench.vim").read_text()
+        config = (ROOT / "config/workbench/catalog.vim").read_text()
         names = core.split("const LEGACY_WORKBENCH_ACTIONS =", 1)[1].split(
             "const WORKBENCH_SEMANTICS =", 1)
         supported = set(re.findall(r"'(\w+)'", names[0] + names[1].split("]", 1)[0]))
@@ -268,7 +283,7 @@ let g:vimrc_tasks[getcwd()] = {
         self.assertTrue(bridge.AVAILABLE, "Needs Vim 9.1+, SimpleCC, SimpleGit and SimpleWhichKey")
         for plugin in ("simplefinder", "simpleline"):
             self.assertTrue((bridge.PLUGIN_ROOT / plugin / f"plugin/{plugin}.vim").is_file(),
-                            f"Needs a sibling {plugin} checkout")
+                            f"Missing JVide runtime plugin {plugin}")
         for protocol, suffix in ((1, ""), (9, ""), (9, "-kitty")):
             for host in HOSTS:
                 with self.subTest(term=host + suffix, protocol=protocol):
@@ -520,11 +535,8 @@ let g:vimrc_tasks[getcwd()] = {
             "filetypes": ["python"], "rootPatterns": ["pyproject.toml"],
         }}}), encoding="utf-8")
         setup = ["let g:simplecc_config_path = " + bridge.vim_string(config)]
-        for plugin, name in (("simplecc", "simplecc-daemon"), ("simpletreesitter", "ts-hl-daemon")):
-            daemon = bridge.PLUGIN_ROOT / plugin / "target/debug" / name
-            self.assertTrue(os.access(daemon, os.X_OK), f"Build {daemon} first")
-            setup.extend([f"let g:{plugin}_daemon_path = " + bridge.vim_string(daemon),
-                          f"let g:{plugin}_auto_install = 0"])
+        self.assertTrue(DAEMON and os.access(DAEMON, os.X_OK), "Run ./utils/build.sh first")
+        setup.extend(["let g:simplecc_auto_install = 0", "let g:simpletreesitter_auto_install = 0"])
         editor = fixture.editor(authenticate=False, extra_env={"TERM_PROGRAM": host},
                                 extra_setup="\n".join(setup),
                                 plugins=(*bridge.PLUGINS, "simplefinder", "simpletreesitter"))

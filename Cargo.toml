@@ -1,0 +1,40 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[package]
+name = "jvide-daemon"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "JVide's shared Vim9 workbench backend"
+
+[dependencies]
+jvide-io = { path = "crates/jvide-io" }
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["io-util"] }
+simplecc = { path = "crates/simplecc" }
+simpleclipboard = { path = "crates/simpleclipboard" }
+simplefinder = { path = "crates/simplefinder" }
+simplegit = { path = "crates/simplegit" }
+simpleline = { path = "crates/simpleline" }
+simplemarkdown = { path = "crates/simplemarkdown" }
+simpleminimap = { path = "crates/simpleminimap" }
+simpleplug = { path = "crates/simpleplug" }
+simpleremote = { path = "crates/simpleremote" }
+simpletree = { path = "crates/simpletree" }
+simpletreesitter = { path = "crates/simpletreesitter" }
+
+[profile.release]
+# Isolate service panics and preserve per-request error recovery in SimpleTree.
+panic = "unwind"
+strip = true
+
+[profile.dev]
+debug = 0
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+sha2 = "0.10"

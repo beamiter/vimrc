@@ -1,6 +1,6 @@
 vim9script
 
-import '../config/test_runs.vim' as Tests
+import '../config/tasks/test_runs.vim' as Tests
 
 set hidden nomore
 const DIR = tempname()

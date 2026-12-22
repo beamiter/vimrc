@@ -1,0 +1,685 @@
+*simplewhichkey.txt*  Live key hints for Vim 9 · 按键提示      *simplewhichkey*
+
+Author:  beamiter
+License: MIT
+
+==============================================================================
+CONTENTS                                             *simplewhichkey-contents*
+
+    1. Introduction .............. |simplewhichkey-introduction|
+    2. Requirements .............. |simplewhichkey-requirements|
+    3. How it works .............. |simplewhichkey-mechanics|
+    4. Using the panel ........... |simplewhichkey-panel|
+       Text objects .............. |simplewhichkey-textobjects|
+       While typing .............. |simplewhichkey-insert|
+    5. Options ................... |simplewhichkey-options|
+    6. Descriptions .............. |simplewhichkey-descriptions|
+       Other plugins ............. |simplewhichkey-plugins|
+    7. Commands .................. |simplewhichkey-commands|
+    8. Functions ................. |simplewhichkey-functions|
+    9. Highlights ................ |simplewhichkey-highlights|
+   10. Limits .................... |simplewhichkey-limits|
+
+==============================================================================
+1. INTRODUCTION                                  *simplewhichkey-introduction*
+
+SimpleWhichKey shows what may follow a prefix key.  Pause after <C-w> and a
+panel lists every window command; pause after the leader, "g", "z", "[", "]",
+'"' or "`" and the same happens.  Keep typing at your usual speed and the panel
+never appears.
+
+Three sources feed one panel:
+
+    Vim's built-in commands   <C-w>v, gU, zt and friends are not mappings, so
+                              they cannot be discovered; the plugin carries
+                              description tables for them.
+    Your mappings             found with |maplist()| every time the panel
+                              opens, including buffer-local ones, with a
+                              description derived from the right hand side
+                              when you have not written one.
+    The live editor state     the registers that hold something and the marks
+                              that are set, listed under '"', "'" and "`".
+
+==============================================================================
+2. REQUIREMENTS                                  *simplewhichkey-requirements*
+
+Vim 9.1 or newer, compiled with |+popupwin|, |+textprop| and |+timers|.
+No external program, no daemon, no other plugin.
+
+==============================================================================
+3. HOW IT WORKS                                     *simplewhichkey-mechanics*
+
+    1. Normal/Visual prefixes enter Start() through <Cmd>. Operator prefixes
+       use a recursive <expr> hook that leaves Vim's pending operator live.
+    2. The selector waits |g:simplewhichkey_delay| milliseconds.  If the next
+       key arrives while waiting, no panel is drawn.
+    3. Otherwise the panel opens and keys are read with |getcharstr()| until
+       the sequence stops being a prefix.
+    4. Normal/Visual sequences are replayed with |feedkeys()|. An operator
+       motion is returned directly from its expression mapping. Hooks are
+       suspended for both paths and restored once Vim is idle.
+
+Because step 4 replays the keys instead of interpreting them, mappings keep
+their own semantics: <expr>, <ScriptCmd>, <Plug>, recursive, buffer-local,
+|:map-silent|, counts and registers all behave as they would without the
+plugin. Successful operator selection never reconstructs the pending state,
+so |g@| callbacks and 'unnamed'/'unnamedplus' mirroring remain native.
+
+When other mappings extend a prefix, Vim itself waits 'timeoutlen' before
+dispatching it, so the panel opens without further delay.  A shorter
+'timeoutlen' (400ms is comfortable) therefore makes the leader panel feel
+faster.
+
+==============================================================================
+4. USING THE PANEL                                      *simplewhichkey-panel*
+
+    a listed key        choose it; a group opens the next level
+    an unlisted key     replayed as typed, so the panel never blocks a key
+    <BS>                back one level and restore its previous page
+    <PageUp>/<PageDown> previous/next overflow page; an explicit mapping wins
+    mouse wheel         previous/next page when this level overflows
+    <Esc>, CTRL-C       close the panel and run nothing
+
+If a timer or autocommand changes the current window, buffer, or buffer text
+while a selection is waiting, the choice is cancelled rather than replayed
+against the new editing context. Start the prefix again in the new context.
+
+Entries whose description starts with "+" are groups: more keys follow.
+When the grid cannot fit every entry, its title shows [page/total PgUp/PgDn].
+Use those keys or the mouse wheel to visit every page.  An explicit PageUp or
+PageDown mapping at the current level takes precedence over paging, so it is
+never hidden; the keyboard fallback also works in terminal Vim with 'mouse'
+disabled. Page position is remembered separately for every visited level
+during the current key sequence, so entering a group and pressing <BS> returns
+to the same parent page.
+
+TEXT OBJECTS                                       *simplewhichkey-textobjects*
+
+Text objects exist only in Visual and Operator-pending mode, which is also why
+they are the most forgotten part of Vim's grammar: pressing "d" cannot show
+them and nothing in the editor can enumerate them.  "i" and "a" are therefore
+hooked in both modes by default, so pausing in "di", "ca" or "va" lists every
+|text-objects| entry -- word, WORD, sentence, paragraph, the bracket, brace,
+angle, paren and tag blocks, and the three quoted forms -- with the
+interchangeable keys ("i(", "i)", "ib") all shown, because the point is to
+reach the one you remember.
+
+Operator-pending "i"/"a" go through the same |<expr>| hook as "g": the pending
+operator, its multiplied count and its register stay live, so "d2i(" keeps its
+count and "." repeats what you chose.  Visual "i"/"a" go through the |<Cmd>|
+hook and keep the live selection.
+
+Any |:omap| or |:xmap| under "i" or "a" is discovered the usual way, so plugin
+text objects such as vim-matchup's "i%" appear next to the built-in ones.
+
+"i" and "a" are hot keys.  If the panel gets in the way, either give them a
+shorter wait through |g:simplewhichkey_delay| >
+    let g:simplewhichkey_delay = {'default': 200, 'i': 80, 'a': 80}
+<
+or drop them from |g:simplewhichkey_prefixes| altogether.
+
+WHILE TYPING                                           *simplewhichkey-insert*
+
+Insert mode and the command line have two prefixes worth hinting, and both are
+built-in commands that no |maplist()| sweep can find:
+
+    CTRL-R      takes a register name.  The panel lists every register that
+                holds something, with a preview of its contents, so the choice
+                is made by reading rather than by remembering which letter you
+                yanked into.  Its CTRL-R, CTRL-O and CTRL-P sub-forms -- insert
+                literally, insert as if typed, insert and fix the indent -- are
+                groups that lead to the same register list.  |i_CTRL-R|
+    CTRL-X      picks a kind of completion: whole lines, file names, tags,
+                omni, the dictionary, the thesaurus and the rest.  Insert mode
+                only.  |i_CTRL-X|
+
+Both go through an |<expr>| mapping that returns the chosen keys rather than
+feeding them, so the text typed so far, the cursor and the half-written
+command line are Vim's own the whole time.
+
+Two things keep the panel out of the way of typing:
+
+    - it stands aside while a completion menu is open (|pumvisible()|), while
+      a register is being executed (|reg_executing()|, so |@q| keeps its
+      native speed to its last key), and while other keys are still queued
+      ahead of the prefix -- the rest of a mapping, a |:normal| or a
+      |feedkeys()| -- because those keys will answer the panel themselves.
+
+      What Vim reports through |state()| is queued keys, not where a key came
+      from, so a mapping or a |feedkeys()| whose last key is the prefix
+      looks exactly like a person who just pressed it, and there the panel
+      does open.  Vim's own CTRL-R and CTRL-X wait for the next key in that
+      position either way; the panel adds |g:simplewhichkey_delay| and a list
+      to read while waiting.
+    - <Esc> dismisses the panel and nothing else.  It does not leave Insert
+      mode and does not abandon the command line; the prefix is simply
+      dropped.
+
+Remove the "i" and "c" entries from |g:simplewhichkey_prefixes| to turn this
+off, or give those prefixes their own wait through |g:simplewhichkey_delay| >
+    let g:simplewhichkey_delay = {'default': 200, 'i:<C-r>': 120}
+<
+The "i:" and "c:" scopes matter here: CTRL-R is a prefix in both, and an
+unscoped '<C-r>' entry names it in both at once.
+
+==============================================================================
+5. OPTIONS                                            *simplewhichkey-options*
+
+                                                 *g:simplewhichkey_prefixes*
+Which prefixes open a panel, per mode.  "n", "x", "o", "i" and "c" are used. >
+    let g:simplewhichkey_prefixes = {
+          \ 'n': ['<leader>', '<localleader>', 'g', 'z', 'Z', '<C-w>',
+          \       '[', ']', '"', "'", '`'],
+          \ 'x': ['<leader>', '<localleader>', 'g', 'z', '[', ']',
+          \       '"', "'", '`', 'i', 'a'],
+          \ 'o': ['g', '[', ']', 'i', 'a'],
+          \ 'i': ['<C-r>', '<C-x>'],
+          \ 'c': ['<C-r>'],
+          \ }
+<
+A prefix that is already mapped by you is left alone.
+Unknown modes, non-list values and non-string/empty entries are discarded.  If
+no usable mode remains, the complete default table is restored rather than
+leaving the plugin loaded with no hooks.
+
+"i" and "a" are the text object introducers and appear in the "x" and "o"
+lists only; in Normal mode they start Insert.  See
+|simplewhichkey-textobjects|.
+
+The "i" and "c" lists are Insert mode and the command line, not those two
+keys.  See |simplewhichkey-insert|.
+
+                                                    *g:simplewhichkey_enable*
+Set to 0 to keep the plugin loaded but out of the way.  Default 1.
+
+                                                     *g:simplewhichkey_delay*
+Milliseconds to wait before drawing the panel, for prefixes Vim dispatches
+immediately.  Default 200.
+
+It may also be a dictionary, so prefixes that need different waits can have
+them.  Keys are prefix notation, optionally scoped to a mode with "n:", "x:",
+"o:", "i:" or "c:", plus "default" for everything not named: >
+    let g:simplewhichkey_delay = {
+          \ 'default': 200,
+          \ '<leader>': 0,
+          \ 'i': 80,
+          \ 'a': 80,
+          \ 'o:g': 250,
+          \ 'i:<C-r>': 120,
+          \ 'c:<C-r>': 200,
+          \ }
+<
+CTRL-R is a prefix in Insert mode and on the command line both, so those two
+scopes are the only way to give it different waits in the two.
+
+Lookup order is "mode:prefix", then "prefix", then "default".  Prefix keys are
+compared after termcode expansion, so "<leader>", "<Space>" and a literal " "
+name the same prefix.  |:SimpleWhichKeyHealth| prints the delay every hooked
+prefix resolves to.
+
+A prefix that other mappings extend has already cost a full 'timeoutlen'
+before the hook runs, so 0 suits the leader; a prefix Vim dispatches instantly
+needs a real pause.
+
+                                                  *g:simplewhichkey_position*
+Where the panel is drawn: "bottom" (default), "top", "center" or "cursor".
+
+"cursor" puts it directly under the cursor, and above the cursor instead when
+there is no room below -- which is where an insert-mode hint for <C-r> or
+<C-x> belongs, since on a tall terminal a bar along the bottom edge is nowhere
+near the word being typed.  A cursor-relative panel fits itself to its content
+unless |g:simplewhichkey_width| names a width, because a full-width popup at
+the cursor is pushed back against the left edge and buries the line it is
+hinting.
+
+                                                     *g:simplewhichkey_width*
+How wide the panel is, counted in the columns its text gets.  The border and
+the padding are drawn around that, and the whole frame is always kept inside
+the terminal.
+
+    0 (default)   the full width of the screen, the bar the panel has always
+                  been
+    a number      that many columns, clamped to what the screen has
+    "fit"         only as wide as the widest row it drew, and never narrower
+                  than its own title, which carries the page counter
+
+A fitted panel leaves the rest of the buffer visible, at the cost of a panel
+whose width changes from prefix to prefix.
+
+                                                 *g:simplewhichkey_separator*
+Text between key and description.  Default " -> " (an arrow).
+
+                                                *g:simplewhichkey_max_height*
+Maximum panel height in lines.  0 (default) means half the screen.
+The panel also respects the available height above the command line and
+status line. A short terminal gets extra pages when needed. In narrow
+panes the page counter shrinks to [2/4] and the separator can collapse
+to one space. Double-width frame characters are replaced by ASCII.
+
+                                                *g:simplewhichkey_list_depth*
+How many levels |:SimpleWhichKeyList| and |simplewhichkey#Tree()| descend.
+Default 4, clamped to 1..16.  The tree is not bounded by itself: a group leads
+to a group leads to a group for as long as a key sequence can grow.
+
+                                            *g:simplewhichkey_max_desc_width*
+Longest description before it is shortened.  Default 30.  Descriptions shrink
+further when the panel would otherwise not fit.
+
+                                                      *g:simplewhichkey_sort*
+"key" (default) or "group" to list groups first.
+
+                                                    *g:simplewhichkey_border*
+Draw a border around the panel.  Default 1.
+
+                                             *g:simplewhichkey_show_builtins*
+List Vim's own commands under <C-w>, g, z, [ and ].  Default 1.
+
+                                                    *g:simplewhichkey_derive*
+Work harder at describing a mapping you have not named.  Default 1.  Two
+things change when it is on:
+
+    - a mapping whose right hand side is one of Vim's own prefixed commands
+      takes that command's name from the built-in tables, so a mapping of
+      "<leader>w=" to "<C-w>=" reads as "equalize-sizes" rather than as
+      "<C-W>=".  The lookup follows the mode, so an |:omap| onto "iw" reads
+      as "inner-word".
+    - a group nobody named is named after its children when they agree.  Three
+      mappings to :SimpleGitStatus, :SimpleGitDiff and :SimpleGitLog make the
+      group "+SimpleGit" instead of "+3 keys".
+
+The second rule is deliberately hard to satisfy: the shared beginning has to
+end on a word boundary, be at least three characters long, and cover at least
+half of the shortest description under the key.  A word starts at a capital
+letter and after a separator, so "SimpleGitStatus" and "simple-grep-word" are
+cut alike; the end of the shortest description is a boundary too, which is why
+:SimpleGit in front of :SimpleGitStatusExtra names the group "+SimpleGit" --
+whichever of the two Vim happens to list first.  A group is named after what
+its keys are about, not after a word they happen to start with -- "echo" in
+front of two different :echo commands names nothing, so that group is still
+counted.
+
+Set to 0 for the plain right hand side and "+N keys" everywhere.
+
+                                             *g:simplewhichkey_hide_aliases*
+Hide a built-in Ctrl variant when a plain key with the same meaning is already
+listed, for example <C-w><C-v> next to <C-w>v.  Default 1.
+
+Which two keys are the same command is read from Vim's own tables, so renaming
+<C-w>v with |simplewhichkey#Describe()| does not bring <C-w><C-v> back.
+Describing the Ctrl form itself does: a description for "<C-w><C-v>" says that
+key is wanted, and it is listed under that name.
+
+                                                    *g:simplewhichkey_ignore*
+Key sequences to leave out of the panel.  They keep working; they are only
+hidden.  Mappings, Vim's built-in commands, registers, marks and group
+prefixes are all filtered alike, and a group takes its whole subtree with it,
+so the "+N keys" it would have shown never counts what it hides. >
+    let g:simplewhichkey_ignore = ['<leader>1', '<leader>2']
+<
+Each entry is one of three forms:
+
+    <leader>1       the sequence itself and everything below it
+    <leader>1**     every sequence whose label starts that way
+    /^<Space>\d/    a regexp, matched against the |keytrans()| label
+
+The plain form is compared after termcode expansion; the other two are
+compared against the label, which is what |simplewhichkey#Keys()| shows.
+
+The glob marker is two stars, not one, because "*" is an ordinary key and an
+ordinary register: '"*' hides the * register alone and '<leader>*' the mapping
+of that name.  A sequence whose label really ends in "**" is reached with the
+regexp form.
+
+==============================================================================
+6. DESCRIPTIONS                                  *simplewhichkey-descriptions*
+
+Descriptions are optional.  A mapping to <Cmd>SimpleGitDiff<CR> is listed as
+"SimpleGitDiff" and a mapping to <Plug>(simpletree-toggle) as
+"simpletree-toggle".
+
+The flat form names sequences directly; a description starting with "+" names
+a group: >
+    call simplewhichkey#Describe({
+          \ '<leader>f':  '+file',
+          \ '<leader>ff': 'find files',
+          \ })
+<
+The nested form matches the dictionary vim-which-key used, so an existing
+g:which_key_map can be reused unchanged: >
+    call simplewhichkey#Register('<leader>', 'g:which_key_map', 'n')
+<
+Both accept a mode as the last argument, "n" by default.
+
+Describe() takes one more: with {buffer} true the names live on the current
+buffer instead of globally, which is what an |ftplugin| wants -- the same key
+means something else in another filetype, and one global registry cannot say
+so. >
+    call simplewhichkey#Describe({'<leader>r': 'cargo run'}, 'n', v:true)
+<
+Buffer names win over global ones for that buffer, and die with it.
+|simplewhichkey#Forget()| drops the global registries only.
+
+A third form names what a mapping does rather than the keys that do it: >
+    call simplewhichkey#DescribePlug({
+          \ '<Plug>(simpleremote-open)':    'remote workspaces',
+          \ '<Plug>(simpleremote-connect)': 'connect',
+          \ })
+<
+Every mapping whose right hand side is that target -- in any mode, under any
+prefix, however you spelt "<Plug>" -- reads as the name in the panel.  This
+is the form a plugin uses to name its own <Plug> mappings once, since it knows
+those and nothing about the keys you will put on them; see
+|simplewhichkey-plugins|.  Any right hand side may be named this way, not only
+a <Plug>: ':Files<CR>' works too.  An empty description drops the entry.
+
+A right hand side written with "<Leader>" or "<LocalLeader>" is stored under
+the leader in force when you register it -- Vim itself leaves those words
+alone on the right hand side, so the panel reads them with the leader in
+force when it draws.  Change 'mapleader' and such a name must be registered
+again, like the prefixes (|:SimpleWhichKeyRefresh|); the panel never answers
+with the leader of an earlier lookup.
+
+The three registries stack in the order of how much each knows about the
+buffer: a buffer name wins over a global name for the keys, which wins over a
+name for the target, which wins over anything derived.  A group nobody named
+is still named after what its keys point at, so mappings onto
+<Plug>(simpleremote-open) and <Plug>(simpleremote-connect) make the group
+"+simpleremote" whatever each of them was named (see below).
+
+Descriptions you never write are derived from the mapping itself; see
+|g:simplewhichkey_derive| for how hard the plugin tries.
+
+OTHER PLUGINS                                          *simplewhichkey-plugins*
+
+Nothing else in the suite is needed, but a plugin that installs mappings can
+name them for the panel with the two forms above, and the panel lists what
+they install without any of that:
+
+    buffer-local mappings   are collected on every panel open, so a plugin
+                            buffer that maps its own keys with
+                            `nnoremap <silent><buffer>` -- SimpleRemote's
+                            tree buffer maps gs, gm, gM, gy, gd, gu, ]f, [f,
+                            ]b and [b this way -- has them listed under g, ]
+                            and [ in that buffer, with a description derived
+                            from the right hand side.  Calling
+                            |simplewhichkey#Describe()| with {buffer} true
+                            while that buffer is current replaces the derived
+                            text ("call g:SimpleRemoteTreeSortReverse()") with
+                            a name ("reverse sort"), and the names go away
+                            with the buffer, as the mappings do.  A buffer
+                            mapping on a hooked prefix itself (the tree's z
+                            and ', or its <Space> when that is your leader)
+                            simply wins in that buffer: no panel opens for it
+                            there, and the global hook stays in place
+                            underneath.
+    <Plug> mappings         are named with |simplewhichkey#DescribePlug()|,
+                            which a plugin calls once for its own targets.
+                            Whatever keys you then map onto them show that
+                            name.  Both calls are ordinary autoload calls, so
+                            a plugin guards them with
+                            `exists('*simplewhichkey#DescribePlug')`; that is
+                            0 until this plugin's autoload has been sourced,
+                            which happens from plugin/simplewhichkey.vim at
+                            startup -- a plugin file sourced before it (they
+                            load alphabetically) should defer the call to
+                            |VimEnter|.
+
+Selection replays the chosen keys with |feedkeys()|, so a plugin's mapping
+keeps its own semantics whether it is <silent>, <buffer>, <Cmd> or <Plug>.
+
+==============================================================================
+7. COMMANDS                                          *simplewhichkey-commands*
+
+                                                              *:SimpleWhichKey*
+:SimpleWhichKey [prefix]    Open the panel for [prefix], default the leader.
+
+                                                        *:SimpleWhichKeyVisual*
+:SimpleWhichKeyVisual [prefix]
+                            The same, listing visual mode mappings.  Typing
+                            ":" leaves Visual mode, so when no selection is
+                            live the chosen sequence is reported rather than
+                            executed -- in Normal mode the same keys are a
+                            different command.  Reached with <Cmd> from a
+                            Visual mapping the selection survives and the
+                            choice runs as listed: >
+    xnoremap <silent> <leader>? <Cmd>SimpleWhichKeyVisual g<CR>
+<
+
+                                                      *:SimpleWhichKeyOperator*
+:SimpleWhichKeyOperator [prefix]
+                            Browse operator-pending mappings and built-in
+                            motions; [prefix] defaults to "g", and
+                            ":SimpleWhichKeyOperator i" is the way to read the
+                            text object list without pressing an operator.
+                            No operator is pending behind a command line, so
+                            the chosen sequence is reported, not executed:
+                            operator-pending keys mean something else entirely
+                            in Normal mode.  Real operator hints -- where the
+                            count, the register and Vim's default-register
+                            behavior all survive -- come from pausing inside
+                            "d", "c" or "y" itself.
+
+                                                       *:SimpleWhichKeyRefresh*
+:SimpleWhichKeyRefresh      Take the configured prefixes again.  Needed after
+                            changing 'mapleader' or |g:simplewhichkey_prefixes|
+                            at runtime.
+
+                                *:SimpleWhichKeyToggle* *:SimpleWhichKeyEnable*
+                                                      *:SimpleWhichKeyDisable*
+:SimpleWhichKeyToggle       Hints on/off.
+
+                                               *:SimpleWhichKeySearchVisual*
+:SimpleWhichKeySearchVisual [query]
+        Search Visual mappings and unbound Simple actions with SimpleFinder.
+        Bind xmap <leader>k <Plug>(simplewhichkey-search) to search from a
+        live selection. From Normal mode the last Visual selection is used.
+        Enter restores that selection and replays the mapping only if its
+        definition, buffer, cursor and selection marks still match.
+
+                                                        *:SimpleWhichKeySearch*
+:SimpleWhichKeySearch [query]
+                            Fuzzy-find Normal mappings in the current buffer.
+                            Requires SimpleFinder. Type a key, a description
+                            or a target such as "git hunk". Unbound Normal
+                            <Plug>(simple...) actions are included. Honors
+                            |g:simplewhichkey_ignore| and local overrides.
+                            Simple actions also match Chinese terms such as
+                            选择引用, 变更块, 注释选区 or 书签. Exact aliases
+                            rank first with a matching SimpleFinder version.
+                            中文工作流指南见 |simple-workbench|。
+                            CTRL-F edits the query with your input method.
+                            A direct shortcut for the same <Cmd>Name<CR>
+                            or <Cmd>Name!<CR> as one Simple action inherits
+                            its aliases. The preview shows the equivalent
+                            <Plug> mapping. Expressions, arguments and
+                            ambiguous commands keep their own entries.
+
+                            <CR> replays the mapping in its source window
+                            after rechecking the context and binding. Split
+                            and tab keys (<C-v>, <C-x>, <C-t>) open the
+                            definition when available. <Esc> cancels.
+                            To choose your own shortcut, map
+                            <Plug>(simplewhichkey-search) in Normal mode.
+
+                                                          *:SimpleWhichKeyList*
+:SimpleWhichKeyList [mode]  The whole key tree for [mode] ("n" by default;
+                            "x", "o", "i" and "c" are the others), in a
+                            scratch buffer with 'filetype' simplewhichkeylist.
+                            Three columns: the key sequence, its description
+                            and where that description came from -- "builtin",
+                            "map", "dynamic" or "prefix".  The panel shows one
+                            level at a time, which is right while typing and
+                            wrong while configuring: this is the form you can
+                            search with "/".
+
+:SimpleWhichKeyList! [mode] The same rows in the |quickfix| list, so |:cfilter|
+                            and friends compose with it. Appends at the end
+                            of the stack even after |:colder|, then opens the
+                            list and fires User SimpleResultsChanged.
+
+                            Depth is bounded by |g:simplewhichkey_list_depth|.
+                            |g:simplewhichkey_ignore| applies here exactly as
+                            it does to the panel.
+
+                                                        *:SimpleWhichKeyHealth*
+:SimpleWhichKeyHealth       Report the state of every hooked prefix: whether
+                            the hook is in place or taken by another mapping,
+                            how many mappings and built-ins it lists, and the
+                            delay it resolves to.  Also counts what is
+                            registered: descriptions and groups by key
+                            sequence, and names by target
+                            (|simplewhichkey#DescribePlug()|).  Ends with a
+                            one line summary of |:SimpleWhichKeyConflicts|.
+
+                                                      *:SimpleWhichKeyPrefixes*
+                                              *<Plug>(simplewhichkey-prefixes)*
+:SimpleWhichKeyPrefixes [mode]
+        Inspect effective mappings continued by longer mappings. Mode is n
+        by default. Other choices are x, o, i and c. Check 'timeoutlen'
+        or 'notimeout' in the title and |map-<nowait>| on each binding.
+        Actual dispatch depends on mapping order and queued input.
+
+        With SimpleFinder, search by keys, scope, file or the first 512
+        characters of each right-hand side. A trailing … marks truncation.
+        Enter opens the shorter mapping's source in a split. CTRL-V opens
+        the longer one's source in a vertical split. If either mapping or
+        the source window or buffer changes, run the command again.
+        Interactive definitions may have no source. Without SimpleFinder,
+        print keys, flags and locations. Neither view executes a binding.
+        Both show up to 2048 pairs. See |simplewhichkey#Conflicts()| for
+        all pairs.
+
+                                                    *:SimpleWhichKeyOverrides*
+                                            *<Plug>(simplewhichkey-overrides)*
+:SimpleWhichKeyOverrides [mode]
+        Find current-buffer mappings that hide global mappings on the
+        same keys. The default mode is n. Other choices are x, o, i and c.
+        With SimpleFinder, search both definitions by keys, source path or
+        right-hand side. Press Enter for the local source in a split or
+        CTRL-V for the global source in a vertical split. Without Finder,
+        the command prints the keys and locations. It never replays a
+        mapping. An interactive definition may have no source file.
+
+        Only bindings still present in |maplist()| can be inspected.
+        Changing a global mapping twice does not preserve the older value.
+
+                                                     *:SimpleWhichKeyConflicts*
+:SimpleWhichKeyConflicts    Report the following for each hooked mode.
+
+                            - which buffer mappings hide global bindings
+                              (see |:SimpleWhichKeyOverrides|).
+                            - which mappings start longer ones and may
+                              cause a delay (see |:SimpleWhichKeyPrefixes|).
+                            - which registered descriptions name a sequence
+                              nothing is mapped to -- how a typo in
+                              |simplewhichkey#Describe()| shows, since a
+                              description for a key that does not exist is
+                              silently ignored everywhere else.
+                            - which hooked prefixes list nothing right now.
+
+                            It also warns about 'notimeout', with which Vim
+                            never dispatches an ambiguous prefix on its own so
+                            the panel can never open, and about a 'timeoutlen'
+                            above one second.
+
+==============================================================================
+8. FUNCTIONS                                        *simplewhichkey-functions*
+
+simplewhichkey#Keys({mode}, {prefix})                  *simplewhichkey#Keys()*
+        What the panel would list for {prefix}, as a dictionary of key to
+        {desc, group, source}.  The quickest way to check a configuration: >
+            :echo simplewhichkey#Keys('n', '<C-w>')
+<
+simplewhichkey#Describe({dict} [, {mode}] [, {buffer}])
+                                                   *simplewhichkey#Describe()*
+simplewhichkey#Register({prefix}, {spec} [, {mode}])
+                                                   *simplewhichkey#Register()*
+simplewhichkey#DescribePlug({dict})             *simplewhichkey#DescribePlug()*
+simplewhichkey#Forget()                              *simplewhichkey#Forget()*
+        See |simplewhichkey-descriptions|.  DescribePlug() names right hand
+        sides ({'<Plug>(name)': 'text'}) rather than key sequences; an empty
+        text drops the entry, and a target nothing is mapped onto is not an
+        orphan (a plugin registers its names before you map anything onto
+        them), so |simplewhichkey#Orphans()| never lists one.  Forget() drops
+        every global registration, by key sequence and by right hand side
+        alike; buffer names stay with their buffer.
+
+simplewhichkey#Start({prefix} [, {mode}])             *simplewhichkey#Start()*
+        Open the panel for {prefix}.  This is what the hooks call.
+
+simplewhichkey#Tree([{mode}] [, {prefix}] [, {depth}])  *simplewhichkey#Tree()*
+        Every sequence reachable under {prefix}, depth first, in the order the
+        panel would draw each level, as a list of
+        {keys, label, desc, group, source}.  With no {prefix}, every hooked
+        prefix of {mode} in turn, each introduced by a row whose "source" is
+        "prefix".  {depth} overrides |g:simplewhichkey_list_depth|.  This is
+        what |:SimpleWhichKeyList| renders: >
+            :echo len(simplewhichkey#Tree('n'))
+<
+simplewhichkey#Sweeps()                              *simplewhichkey#Sweeps()*
+        How many times the mapping table has been read since Vim started.
+        What a panel costs is that number multiplied by how many mappings you
+        have, so it is the number to watch when hints feel slow in a large
+        configuration.  One panel session, one |:SimpleWhichKeyList|, one
+        |:SimpleWhichKeyHealth| and one |simplewhichkey#Keys()| are one read
+        each, however many levels or groups they touch.
+
+simplewhichkey#Iterations()                      *simplewhichkey#Iterations()*
+        How many mapping entries have been looked at since Vim started.
+        |simplewhichkey#Sweeps()| counts how often the table was copied; this
+        counts how much of it was read, and the two answer different
+        questions.  A read inside an open snapshot costs no sweep at all, so
+        this is the number that still moves when work is repeated behind one:
+        one panel level reads every mapping twice, once for the global
+        mappings and once for the buffer-local ones.
+
+simplewhichkey#Conflicts([{mode}])                *simplewhichkey#Conflicts()*
+        Every pair {short, long} of your mappings where the long one continues
+        the short one, as |keytrans()| labels. Hidden global mappings and
+        duplicate key encodings are omitted. See |:SimpleWhichKeyPrefixes|.
+
+simplewhichkey#Overrides([{mode}])                *simplewhichkey#Overrides()*
+        Return a list of {keys, mode, local, global} dictionaries for the
+        current buffer. The keys field uses |keytrans()| notation. The
+        last two fields are |maplist()| entries. Own prefix hooks and
+        abbreviations are excluded. The default mode is n.
+
+simplewhichkey#Orphans([{mode}])                    *simplewhichkey#Orphans()*
+        The labels of registered descriptions that name a sequence nothing is
+        mapped to and no built-in provides.
+
+        The three functions back |:SimpleWhichKeyConflicts|, so a
+        configuration can be checked from a script.
+
+==============================================================================
+9. HIGHLIGHTS                                      *simplewhichkey-highlights*
+
+    SimpleWhichKeyNormal        panel background         (Normal)
+    SimpleWhichKeyBorder        border                   (Comment)
+    SimpleWhichKeyKey           the key itself           (Identifier)
+    SimpleWhichKeyDesc          description of a key     (Normal)
+    SimpleWhichKeyGroup         description of a group   (Function)
+    SimpleWhichKeySeparator     text between the two     (Comment)
+
+==============================================================================
+10. LIMITS                                             *simplewhichkey-limits*
+
+- Insert and command-line mode are hooked for CTRL-R and CTRL-X only; no other
+  prefix there is a Vim command that could be listed.  See
+  |simplewhichkey-insert|.
+- A prefix already mapped by the user is not taken over.
+- |:normal| without "!" in a script goes through the replay, so those keys run
+  after the :normal command finishes rather than inside it.  Script code should
+  use :normal! anyway.
+- A mapping or a |feedkeys()| whose last key is CTRL-R or CTRL-X does open
+  the panel: |state()| reports keys that are still queued, not where a key
+  came from, so that case is indistinguishable from a person pressing the key.
+  Executing a register is the exception Vim does report.  See
+  |simplewhichkey-insert|.
+- Operator-pending hints default to "g", "[", "]", "i" and "a". An exact user
+  |:omap| on a prefix keeps ownership; remove the "o" entry from
+  |g:simplewhichkey_prefixes| to turn the default hooks off.
+- The operator keys themselves ("d", "c", "y") are not hooked: hinting them
+  would mean listing every motion after the most-used key in Vim.
+
+vim:tw=78:ts=8:noet:ft=help:norl:

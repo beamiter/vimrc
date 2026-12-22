@@ -1,0 +1,53 @@
+*jvide.txt*  JVide · Vim9 workbench                                *jvide*
+
+JVide loads the bundled runtime directly. The .vimrc entry point resolves
+symlinks, reads ~/.vimrc.before, loads the modules in config/, then reads
+~/.vimrc.local. Existing Simple* and Vimrc* commands remain available.
+
+                                                        *:JVideHealth*
+:JVideHealth[!]         Report runtime, providers and the shared daemon.
+                        Use ! for a searchable buffer.
+                                                        *:JVideProfile*
+:JVideProfile           Show startup time by configuration module.
+                                                        *:JVideReload*
+:JVideReload            Reload configuration. Restart Vim after a rebuild.
+                                                        *:JVideUpdate*
+:JVideUpdate            Fast-forward the checkout and rebuild the backend
+                        when the bundled runtime is enabled.
+                                                        *:JVideUpdateCheck*
+:JVideUpdateCheck       Fetch upstream changes and check for updates.
+                                                        *:JVideUpdateStop*
+:JVideUpdateStop        Cancel an update or its build.
+                                                        *:JVideBuild*
+:JVideBuild             Build target/release/jvide-daemon from Cargo.lock.
+                        The equivalent shell command is ./utils/build.sh.
+                                                        *:JVideBuildStatus*
+:JVideBuildStatus       Show status and the tail of the build log.
+                                                        *:JVideBuildStop*
+:JVideBuildStop         Cancel the build.
+
+Shared Rust backend                                      *jvide-daemon*
+
+Set |g:jvide_daemon_path| before startup to use a different build. Use >
+    :echo jvide#daemon#Status()
+<to inspect the process and its active sessions. A service restart closes
+only its logical session. A new session gets a fresh id. Late replies for
+the retired id are ignored.
+
+The stdio command is "jvide-daemon serve". Open a logical session with
++<Tab>id<Tab>service, send service<Tab>id<Tab>payload, close it with
+-<Tab>id<Tab>service. Each record ends with a newline. The payload uses the
+service's original protocol. The daemon emits replies with the same prefix
+and a close record on EOF. For standalone use run e.g. >
+    target/release/jvide-daemon simplefinder --help
+    target/release/jvide-daemon simpletreesitter --self-test
+<
+SimpleRemote transport and clipboard commands use dedicated invocations of
+the same binary to keep tty, network and clipboard lifetimes independent.
+
+                                                      *g:jvide_daemon_path*
+Executable path of the shared daemon. The default search order is the
+checkout's target/release, target/debug, then PATH. An explicit standalone
+per-service override continues to use its original, unframed protocol.
+
+ vim:tw=78:ts=8:noet:ft=help:norl:

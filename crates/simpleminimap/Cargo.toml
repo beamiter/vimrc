@@ -1,0 +1,8 @@
+[package]
+name = "simpleminimap"
+version = "0.5.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A tiny asynchronous minimap renderer for Vim 9"
+license = "MIT"
+publish = false

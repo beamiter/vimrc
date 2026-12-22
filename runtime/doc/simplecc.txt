@@ -1,0 +1,1121 @@
+*simplecc.txt*                 SimpleCC LSP client                 July 2026 · JVide
+
+==============================================================================
+CONTENTS                                                   *simplecc-contents*
+
+1. Introduction.................................|simplecc|
+2. Installation.................................|simplecc-installation|
+3. Quick start..................................|simplecc-quick-start|
+4. Configuration................................|simplecc-configuration|
+5. Commands.....................................|simplecc-commands|
+6. Mappings.....................................|simplecc-mappings|
+7. Options......................................|simplecc-options|
+8. Languages....................................|simplecc-languages|
+9. Remote workspaces............................|simplecc-remote|
+10. Troubleshooting.............................|simplecc-troubleshooting|
+
+==============================================================================
+INTRODUCTION                                                     *simplecc*
+
+SimpleCC is a Vim 9 Language Server Protocol client.  A Rust daemon manages
+language-server processes and JSON-RPC traffic while Vim9 script provides the
+editor UI.
+
+Features include completion, hover, diagnostics, navigation, rename,
+formatting, code actions, symbols, hierarchy views, inlay hints, semantic
+tokens, code lenses, snippets, and Julia environment support.
+
+Requirements:
+
+- Vim 9.1 or newer with +vim9script, +job, +channel, +popupwin, +timers, and
+  +textprop.
+- The shared |jvide-daemon|, or a standalone |g:simplecc_daemon_path|.
+- A configured language server on PATH or installed with |:SimpleCCInstall|.
+
+==============================================================================
+INSTALLATION                                         *simplecc-installation*
+
+|jvide| includes SimpleCC. Run :JVideBuild once to build the shared
+|jvide-daemon|, then restart Vim. Use :JVideUpdate to update the checkout
+and rebuild all services together.
+
+==============================================================================
+QUICK START                                             *simplecc-quick-start*
+
+1. Run :JVideHealth to confirm that the SimpleCC service is available.
+2. Install a language server, for example: >
+
+     :SimpleCCInstall rust-analyzer
+<
+3. Open a supported file.  SimpleCC starts automatically by default.
+4. Check status with |:SimpleCC|.
+5. Use 'gd' for definition, 'K' for hover, and '<Leader>rn' for rename.
+
+SimpleCC first looks for a managed server and then searches PATH.  A
+system-installed language server needs no additional setup.
+
+==============================================================================
+CONFIGURATION                                         *simplecc-configuration*
+
+Set an explicit JSON configuration before SimpleCC is loaded: >
+
+  let g:simplecc_config_path = expand('~/.config/simplecc/simplecc.json')
+<
+Without this option, configuration is selected in order:
+
+1. simplecc.json in the detected project root
+2. .simplecc.json in the detected project root
+3. ~/.config/simplecc/simplecc.json
+4. built-in defaults
+
+Example: >
+
+  {
+    "languageServers": {
+      "rust-analyzer": {
+        "command": "rust-analyzer",
+        "args": [],
+        "filetypes": ["rust"],
+        "rootPatterns": ["Cargo.toml"],
+        "priority": 100,
+        "initializationOptions": {},
+        "settings": {}
+      }
+    }
+  }
+<
+Entry fields:
+
+command                 Executable name or absolute path.
+args                    Command-line arguments.
+filetypes               Vim filetypes handled by the server.
+rootPatterns            Non-empty project marker filenames.  An empty list
+                        uses the workspace root.
+priority                Optional integer server priority.  Higher values win;
+                        ties are ordered by server name.
+initializationOptions   Value sent during LSP initialization.
+settings                workspace/configuration values and live settings.
+
+Use |:SimpleCCConfig| to open or create a project configuration and
+|:SimpleCCReloadConfig| to validate it and hot-push settings to running
+servers.  Changes to command, args, filetypes, rootPatterns, priority, or
+initializationOptions require |:SimpleCCRestart|.  Invalid JSON is reported
+without replacing the running configuration.
+
+See simplecc.json.example in the repository for complete examples.
+
+Remote configuration ~
+
+In a SimpleRemote workspace the configuration file is the simplecc.json in
+the *remote* project root.  SimpleRemote fetches it into
+g:vimrc_remote_simplecc_config and SimpleCC hands the daemon that text
+instead of a path, both at initialization and on every reload;
+|g:simplecc_config_path| is ignored, because a local path names nothing on
+the other host.  |:SimpleCCConfig| opens the remote file, and writing it
+reloads the servers without a restart.  See |simplecc-remote|.
+
+Use |:SimpleCCPython| to discover project .venv/venv environments, the active
+venv or conda environment, every environment reported by conda, and system
+Python.  Each row shows the interpreter and matching pyright or basedpyright
+executable.  The selection is stored per local project or per remote
+transport, target, and root.  It is applied to pyright configuration and
+restarts SimpleCC immediately.  Use ":SimpleCCPython auto" to clear it.
+
+==============================================================================
+COMMANDS                                                   *simplecc-commands*
+
+Lifecycle and configuration ~
+
+*:SimpleCC*
+        Show daemon, project, and active-server status.
+
+*:SimpleCCStart*
+        Start and initialize the daemon.
+
+*:SimpleCCStop*
+        Shut down the daemon and language servers. Also cancels an automatic
+        restart that is already queued, so the daemon stays down when the
+        command is issued inside a crash-backoff window.
+
+*:SimpleCCRestart*
+        Restart SimpleCC.
+
+*:SimpleCCConfig*
+        Open or create the active project configuration.
+
+*:SimpleCCReloadConfig*
+        Validate configuration and hot-reload settings on running servers.
+
+*:SimpleCCPython* [python] [lsp]
+        With no arguments, asynchronously discover and select a Python
+        interpreter and LSP executable for this project.  Explicit paths set
+        the pair directly; "auto" clears the saved project selection.
+
+*:SimpleCCLog*
+        Open the in-memory SimpleCC log.
+
+*:SimpleCCInstall* [server]
+        Install a managed language server.  With no argument, show a menu.
+
+*:SimpleCCServers*
+        List managed language servers and their installation state.
+
+Navigation ~
+
+*:SimpleCCHover*                 Show hover documentation.
+*:SimpleCCDefinition*            Go to definition.
+*:SimpleCCReferences*            List references.
+*:SimpleCCImplementation*        Go to implementation.
+*:SimpleCCTypeDef*               Go to type definition.
+*:SimpleCCOutline*               Open document symbols in a new location list.
+*:SimpleCCWorkspaceSymbol* [q]   Search workspace symbols in a new quickfix list.
+*:SimpleCCWorkspaceSymbolLive* [query]
+        Start live search with optional initial text. For example >
+            :SimpleCCWorkspaceSymbolLive render
+<       A supplied query runs immediately. Further edits wait 200 ms and
+        immediately clear the previous selection. Backspace removes a full
+        character. CTRL-U clears the query. CTRL-R retries the current query
+        if the server was still indexing the project.
+        Use Up/Down or CTRL-P/CTRL-N to choose a symbol. PageUp and PageDown
+        reach results beyond the first page. Enter jumps and CTRL-O returns.
+        CTRL-Q sends all matches to quickfix. CTRL-L sends them to the
+        source window's location list. Both keep the selected index, append
+        to history and trigger User SimpleResultsChanged. Esc cancels.
+        Replies for an earlier query, split or buffer revision are ignored.
+        The command accepts a query if g:simplecc_workspace_symbol_live_query
+        is 1. This flag is independent of language server availability.
+*:SimpleCCHighlight*             Highlight symbol references.
+*:SimpleCCHighlightClear*        Clear document highlights.
+*:SimpleCCIncomingCalls*         Show incoming calls.
+*:SimpleCCOutgoingCalls*         Show outgoing calls.
+*:SimpleCCSupertypes*            Show supertypes.
+*:SimpleCCSubtypes*              Show subtypes.
+
+Editing and language features ~
+
+                                                       *:SimpleCCLinkedEdit*
+:SimpleCCLinkedEdit                             *<Plug>(simplecc-linked-edit)*
+        Ask the language server for linked editing ranges at the cursor
+        (for example, opening and closing HTML tag names). Select matching
+        single-line spellings in SimpleMulti for review. Requires server
+        support. No edits are applied until you run a SimpleMulti action.
+        The optional server word pattern does not constrain manual edits.
+
+*:SimpleCCSelectReferences* [all|read|write]
+    Select same-spelling references in this buffer via the language server's
+    document highlights and SimpleMulti. The response must include the
+    cursor token. Reads or writes require server-provided kinds. Moving away,
+    editing or changing selections discards a pending result. The command
+    changes no text. Review with :SimpleMultiFocusNext and :SimpleMultiRemove,
+    then use :SimpleMultiReplace to preview the edit. :SimpleCCHighlightClear
+    cancels a pending selection. :SimpleMultiClear dismisses an accepted one.
+
+*:SimpleCCRename*                Rename the symbol under the cursor.
+*:SimpleCCFormat*                Format the current buffer. Accepts a range:
+                                over a selection it uses
+                                textDocument/rangeFormatting.
+*:SimpleCCAction*                Select and execute a code action. The cursor
+                                request includes fresh diagnostics at the
+                                cursor. A range sends the selected lines and
+                                their diagnostics for actions such as extract.
+*:SimpleCCSignatureHelp*         Show signature help.
+*:SimpleCCInlayHints*            Toggle inlay hints.
+*:SimpleCCSelExpand*             Expand selection using selection ranges.
+*:SimpleCCSelShrink*             Shrink the current selection.
+*:SimpleCCSemanticTokens*        Refresh semantic tokens.
+*:SimpleCCCodeLens*              Display code lenses.
+*:SimpleCCCodeLensRun*           Execute a code lens.
+
+CodeLens execution belongs to the exact reply/document that supplied its index.
+Edits, buffer/filetype changes, a new request, refresh or daemon restart reject
+old menu callbacks. The daemon also validates reply generation and URI. Update
+and rebuild both halves together: a legacy reply is displayable but the new Vim
+plugin refuses to execute it without generation and URI identity.
+
+CodeLens and virtual diagnostics use after-text properties with truncation.
+After properties change, |User| SimpleCCDecorationsChanged lets a native host
+refresh without a source edit. Supported native hosts can paint these after-line
+annotations and bounded inline hints in 'nowrap' Normal/Insert/Replace views.
+The authenticated g:jterm_vim9_virtual_text_inline flag identifies inline support.
+Inline hints with 'wrap', Visual selections, above/below/right layouts,
+control/bidirectional content, source-grapheme splits, partially clipped wide
+glyphs or excessive label budgets retain Vim's compatibility view. Vim owns
+mouse clicks in windows with inline hints; source-bound Normal/Insert scrolling
+remains available. No display option or hint is silently disabled.
+:SimpleCCInlayHints can enable a configured-zero preference. Switching it off
+clears every loaded buffer's hints and cancels pending replies; restore caches
+are isolated by buffer and checked against changedtick, URI and filetype.
+
+*:SimpleCCFold*                  Apply server-provided folding ranges.
+
+Diagnostics and Julia ~
+
+*:SimpleCCDiagnostics* [severity]
+                                Put current-buffer diagnostics in this
+                                split's location list. [severity] is an exact
+                                filter: all, error, warning, info, or hint.
+:SimpleCCDiagnostics! [severity]
+                                Gather every diagnostic snapshot currently
+                                known to SimpleCC in the global quickfix list.
+                                Results are sorted by file and position.
+                                Both commands append a new list to history
+                                even for empty results. Use :lolder or :colder
+                                for previous lists. A successful publication
+                                triggers User SimpleResultsChanged.
+*:SimpleCCProjectDiagnostics* [severity]
+        Add a quickfix list for the current local project. Severity is one
+        of all, error, warning, info or hint. Uses each server's cached
+        messages for the current changedtick of listed, loaded file buffers.
+        The nearest project marker must match, including tsconfig.json and
+        jsconfig.json for all filetypes. Nested projects and symlink escapes
+        are excluded. No marker, no matches or an active remote workspace
+        leaves quickfix untouched. No language server request is made.
+*:SimpleCCNextProjectDiag* [!]
+*:SimpleCCPrevProjectDiag* [!]
+        Visit the next or previous diagnostic in the same local cache as
+        |:SimpleCCProjectDiagnostics|. Append ! to jump only to errors.
+        Without ! all severities participate, regardless of sign visibility.
+        Both commands honor |g:simplecc_diag_sources|. Files follow path
+        order, with wrapping at either end. Each distinct cursor position
+        is visited once per cycle, including multiple columns on one line.
+        A shared position shows its most severe message.
+        Neither command opens a list or requests diagnostics. A jump in
+        the current window preserves unsaved text. It refuses a file switch
+        if 'bufhidden' would unload the source. Use |CTRL-O| to return.
+        To map these commands without the severity filter: >
+            nmap ]D <Plug>(simplecc-next-project-diagnostic)
+            nmap [D <Plug>(simplecc-prev-project-diagnostic)
+<
+*:SimpleCCPickDiagnostics* [query]
+        Search the same project cache in SimpleFinder. For example >
+            :SimpleCCPickDiagnostics Ruff F401
+<       Rows include severity, source, code, relative path, position and
+        up to 2048 characters of the message. Enter jumps, CTRL-Q exports
+        to quickfix and CTRL-L to a location list. A changed buffer or
+        replaced diagnostic set invalidates its rows even after a resume.
+        Requires SimpleFinder with picker validation. Map
+        <Plug>(simplecc-pick-diagnostics) to open it without a query.
+*:SimpleCCDiag*                 Show every visible diagnostic on the current
+                                line, including its source and string/integer
+                                code. Multiple entries are ordered by severity
+                                then position; multiline messages are kept.
+                                This works independently of
+                                |g:simplecc_diag_float| and obeys
+                                |g:simplecc_diag_min_severity|.
+*:SimpleCCNextDiag* [severity]   Jump to the next diagnostic. With no argument
+                                this obeys |g:simplecc_diag_min_severity|.
+                                Use all/error/warning/info/hint for a temporary
+                                exact filter independent of display settings.
+*:SimpleCCPrevDiag* [severity]   Jump to the previous diagnostic with the same
+                                optional filter and wrapping behaviour.
+*:SimpleCCPullDiag*              Request pull diagnostics.
+*:SimpleCCJuliaActivate* [dir]   Activate a Julia environment.
+*:SimpleCCJuliaRefresh*          Refresh LanguageServer.jl caches.
+
+==============================================================================
+MAPPINGS                                                   *simplecc-mappings*
+
+Default Normal-mode mappings:
+
+gd              Definition
+gr              References
+K               Hover
+gi              Implementation
+gy              Type definition
+<Leader>rn      Rename
+<Leader>ca      Code action
+<Leader>fm      Format
+<Leader>o       Document outline
+<Leader>ih      Toggle inlay hints
+[d / ]d        Previous / next diagnostic
+
+Default Visual-mode mappings:
+
+<Leader>ca      Code action over the selection
+<Leader>fm      Format the selection
+
+Over a selection, |:SimpleCCAction| sends the real range and the diagnostics
+that intersect it, which is what makes "extract function", "extract variable",
+"move to a new file" and diagnostic-bound quickfix actions available at all;
+|:SimpleCCFormat| uses textDocument/rangeFormatting and formats only those
+lines. At the cursor, a diagnostic covers its start but excludes its end.
+A zero-length diagnostic matches only its exact anchor.
+
+Optional mapping targets. Every command worth a key has one, so taking control
+with |g:simplecc_no_default_maps| does not mean typing command names in full:
+
+  <Plug>(simplecc-show-diagnostic)          |:SimpleCCDiag|
+  <Plug>(simplecc-diagnostics)              |:SimpleCCDiagnostics|
+  <Plug>(simplecc-diagnostics-workspace)    :SimpleCCDiagnostics!
+  <Plug>(simplecc-pull-diagnostics)         |:SimpleCCPullDiag|
+  <Plug>(simplecc-selection-expand)         |:SimpleCCSelExpand| (Normal, Visual)
+  <Plug>(simplecc-selection-shrink)         |:SimpleCCSelShrink| (Normal, Visual)
+  <Plug>(simplecc-code-action)              |:SimpleCCAction|    (Normal, Visual)
+  <Plug>(simplecc-format)                   |:SimpleCCFormat|    (Normal, Visual)
+  <Plug>(simplecc-signature-help)           |:SimpleCCSignatureHelp|
+  <Plug>(simplecc-select-references)        |:SimpleCCSelectReferences|
+  <Plug>(simplecc-document-highlight)       |:SimpleCCHighlight|
+  <Plug>(simplecc-document-highlight-clear) |:SimpleCCHighlightClear|
+  <Plug>(simplecc-incoming-calls)           |:SimpleCCIncomingCalls|
+  <Plug>(simplecc-outgoing-calls)           |:SimpleCCOutgoingCalls|
+  <Plug>(simplecc-supertypes)               |:SimpleCCSupertypes|
+  <Plug>(simplecc-subtypes)                 |:SimpleCCSubtypes|
+  <Plug>(simplecc-code-lens)                |:SimpleCCCodeLens|
+  <Plug>(simplecc-code-lens-run)            |:SimpleCCCodeLensRun|
+  <Plug>(simplecc-fold)                     |:SimpleCCFold|
+  <Plug>(simplecc-semantic-tokens)          |:SimpleCCSemanticTokens|
+  <Plug>(simplecc-workspace-symbol)         |:SimpleCCWorkspaceSymbol|
+  <Plug>(simplecc-workspace-symbol-live)    |:SimpleCCWorkspaceSymbolLive|
+  <Plug>(simplecc-health)                   |:SimpleCCHealth|
+  <Plug>(simplecc-restart)                  |:SimpleCCRestart|
+
+Insert-mode Tab, Shift-Tab, Up, Down, and Enter navigate or accept completion.
+Tab is context-aware and acts on the first of these that applies: advance the
+completion menu, jump to the next snippet placeholder, apply an optional
+|g:SimpleCCTabExpansionProvider| (or SimpleEdit Unicode expansion), request
+completion when the cursor follows a word, or insert a literal tab. Shift-Tab moves backward the
+same way. Because the menu takes priority, a popup that appears while editing a
+snippet placeholder is still selectable with Tab. An active snippet finishes
+automatically once the cursor leaves its line or moves before its start, so Tab
+returns to ordinary completion.
+
+Disable all defaults before loading the plugin: >
+
+  let g:simplecc_no_default_maps = 1
+<
+                                                     *simplecc-native-options*
+Vim's own extension points ~
+
+In every buffer the daemon serves, SimpleCC also points three Vim options at
+the language server, so the keys that work everywhere else in Vim keep working
+here:
+
+  'omnifunc'      CTRL-X CTRL-O completes from the server.
+  'tagfunc'       CTRL-], :tag and CTRL-W } jump to the definition and push
+                  the tag stack, so CTRL-T comes back.
+  'formatexpr'    gq and gw format through textDocument/rangeFormatting.
+
+Each of them falls back to what Vim would have done on its own — keyword
+completion, the tags file, internal formatting — whenever it cannot do better:
+the daemon is not running, the buffer has no server, the server never
+advertised the capability, or 'tagfunc' was asked for something that is not
+the identifier under the cursor. Auto-formatting while typing ('formatoptions'
+"a" and "t") is always Vim's, never a round-trip.
+
+"The buffer has no server" is decided per filetype, from the filetype list the
+daemon reports with each running server — not from whether any server anywhere
+in the session happens to be up. A Rust session leaves gq alone in a Markdown
+buffer.
+
+A server usually finishes starting after the buffer that triggered it was
+opened, so the options are set when it reports running rather than when the
+buffer was read. If its server later stops, the options stay where they are and
+the hooks hand every key straight back to Vim, which is the same outcome as
+never having set them.
+
+|g:simplecc_native_options| controls whether the options are set at all, and
+whether a value the buffer already has is replaced.
+
+Native text popup rendering ~
+
+Anvil, Forge, Ember and Frost with jterm render protocol 6 can paint short,
+fully visible hover, signature, diagnostic and completion-documentation
+popups over their native Vim buffer. SimpleCC marks only its mask-free passive
+text windows with w:jterm_native_popup=1 and emits the optional
+User JTermVim9PopupChanged event after a popup is ready or explicitly closed.
+Vim keeps the
+contents, input, positioning and closing behavior. Ordinary Vim and older
+hosts ignore this rendering hint and behave as before.
+
+The host validates the actual geometry and styles. Wrapped, clipped, scrolling
+or otherwise unsupported content remains in the compatibility display. This
+does not change automatic signature/inlay defaults or introduce a second LSP
+client. Providers adding masks or nonrectangular content must remove the hint.
+
+==============================================================================
+OPTIONS                                                     *simplecc-options*
+
+All options must be set before plugin/simplecc.vim is loaded.
+
+                                                *g:simplecc_auto_start*
+g:simplecc_auto_start            number  default: 1
+        Start SimpleCC on VimEnter.
+
+                                 *g:simplecc_remote_auto_restart*
+g:simplecc_remote_auto_restart   number  default: 1
+        Re-initialize the SimpleCC workspace when SimpleRemote connects or
+        disconnects, so language servers and URI mapping follow the active
+        remote workspace.  A reconnect to the workspace already being served,
+        and the "reconnect" half of a workspace switch, never restart
+        anything.  Turning it off leaves the daemon on the servers it has; it
+        does not change which buffers are sent — while a workspace is
+        connected, only the files that exist on the host are.  See
+        |simplecc-remote|.
+
+                                      *g:simplecc_python_path*
+g:simplecc_python_path          string  default: empty
+        Default Python interpreter when the project has no saved selection.
+
+                                  *g:simplecc_python_lsp_path*
+g:simplecc_python_lsp_path      string  default: empty
+        Default pyright or basedpyright executable when the project has no
+        saved selection.
+
+                                *g:simplecc_python_state_file*
+g:simplecc_python_state_file    string  default: automatic
+        JSON file used for per-project Python selections.  The default is
+        Vim's state directory under simplecc/python-environments.json.
+
+                                        *g:simplecc_no_default_maps*
+g:simplecc_no_default_maps       number  default: 0
+        Disable all default mappings.
+
+                                               *g:simplecc_config_path*
+g:simplecc_config_path           string  default: ''
+        Explicit simplecc.json path.
+
+                                               *g:simplecc_daemon_path*
+g:simplecc_daemon_path           string  default: ''
+        Optional standalone SimpleCC executable. Empty uses |jvide-daemon|.
+
+                                             *g:simplecc_auto_restart*
+g:simplecc_auto_restart          number  default: 1
+        Restart a daemon that exited unexpectedly, with exponential backoff
+        (see |simplecc-daemon|). Set to 0 to leave a crashed daemon down;
+        |:SimpleCCRestart| then remains the only way back.
+
+                                             *g:simplecc_max_restarts*
+g:simplecc_max_restarts          number  default: 5
+        Crashes within one minute before the supervisor gives up, reports it
+        once, and stops respawning. |:SimpleCCRestart| clears the breaker.
+
+                                          *g:simplecc_request_timeout*
+g:simplecc_request_timeout       number  default: 30000
+        Milliseconds before a request that carries a reply callback is
+        answered with an error instead of waiting on a daemon that has
+        wedged. Set to 0 to wait forever.
+
+                                          *g:simplecc_native_options*
+g:simplecc_native_options        number  default: 1
+        Point Vim's own extension points at the language server in buffers the
+        daemon serves — see |simplecc-native-options|.
+            0   never; 'omnifunc', 'tagfunc' and 'formatexpr' are left alone.
+            1   set each one only where the buffer has no value of its own, so
+                a filetype plugin that configured 'omnifunc' keeps it.
+            2   always, replacing whatever the filetype plugin chose.
+
+                                         *g:simplecc_tagfunc_timeout*
+g:simplecc_tagfunc_timeout       number  default: 1000
+        Milliseconds 'tagfunc' waits for the server. CTRL-] has to be answered
+        with a list, so this is the only place SimpleCC waits on the daemon;
+        running out of time falls back to the tags file rather than failing.
+
+                                     *g:simplecc_resource_operations*
+g:simplecc_resource_operations   number  default: 1
+        Apply the create / rename / delete steps of a workspace edit, not only
+        its text edits. This is what makes a rename-file refactor work:
+        rust-analyzer's "move to submodule", TypeScript's "move to a new
+        file", and every "rename symbol" that also renames the file it lives
+        in send the file move and the edits to its importers as one edit.
+        The steps are applied in the order the server sent them, and the first
+        one that fails stops the rest — a half-applied refactor is worse than
+        none.
+        A file that already exists is never truncated or replaced unless the
+        server explicitly asks to overwrite it. Buffers follow the files: a
+        renamed buffer is reopened under its new name, a deleted one is wiped.
+        Set to 0 to accept only the text half; the server is then told the
+        whole edit was rejected rather than being left to believe the files
+        moved.
+
+                                             *g:simplecc_auto_complete*
+g:simplecc_auto_complete         number  default: 1
+        Enable automatic completion.
+
+                              *g:SimpleCCTabExpansionProvider*
+g:SimpleCCTabExpansionProvider  Funcref default: none
+        Optional zero-argument callback evaluated by the smart Insert-mode
+        Tab mapping after menu/snippet handling and before LSP completion. A
+        non-empty returned key sequence wins. When this callback is absent and
+        SimpleEdit is loaded, |simpleedit#UnicodeTab()| is discovered
+        automatically. The capitalized name is required by Vim9 Funcrefs.
+
+                                              *g:simplecc_change_delay*
+g:simplecc_change_delay          number  default: 120
+        Document-change debounce in milliseconds.
+
+                                            *g:simplecc_complete_delay*
+g:simplecc_complete_delay        number  default: 80
+        Completion debounce in milliseconds.
+
+                                  *g:simplecc_complete_min_chars*
+g:simplecc_complete_min_chars    number  default: 1
+        Minimum typed characters before automatic completion.
+
+                                  *g:simplecc_complete_max_items*
+g:simplecc_complete_max_items    number  default: 100
+        Maximum completion items.
+
+                              *g:simplecc_complete_resolve_delay*
+g:simplecc_complete_resolve_delay number default: 120
+        Completion-item resolve debounce in milliseconds.
+
+                                      *g:simplecc_complete_sort*
+g:simplecc_complete_sort         number  default: 1
+        Honour the ranking hints the language server sends with each
+        completion item:
+                - "sortText" decides the menu order. The daemon applies it
+                  before cutting the list down to
+                  |g:simplecc_complete_max_items|, so the candidates that
+                  survive the cut are the relevant ones. Items sharing a
+                  sortText keep the server's own order; an item without one
+                  sorts by its label.
+                - "filterText" is the text the server wants matched against
+                  what you typed. When it differs from the text that would
+                  be inserted (postfix completions, attribute completions),
+                  the item is marked "equal" so Vim's own prefix filter
+                  does not drop it. Requires patch-9.0.1051; on an older
+                  Vim the item is offered without the mark.
+                - "preselect" moves the server's own answer to the top of
+                  the menu and drops "noselect" for that menu, so <CR>
+                  accepts it directly.
+        Set to 0 to take the items in the order the server happened to send
+        them and filter them with Vim's rules alone.
+
+                              *g:simplecc_complete_buffer_words*
+g:simplecc_complete_buffer_words number default: 1
+        Supplement language-server completion with keyword matches drawn
+        from open buffers. Nearby identifiers in the current file are
+        offered first, followed by other loaded buffers of the same
+        filetype. Words the server already offers are never duplicated.
+        These candidates are tagged "buf" in the completion menu and also
+        appear before a server is ready or in files with no server. Set to
+        0 to rely on the language server alone.
+
+                              *g:simplecc_complete_buffer_max_items*
+g:simplecc_complete_buffer_max_items number default: 20
+        Maximum number of buffer-word candidates to add to each menu.
+
+                                                *g:simplecc_sign_error*
+g:simplecc_sign_error            string  default: 'E>'
+                                                *g:simplecc_sign_warn*
+g:simplecc_sign_warn             string  default: 'W>'
+                                                *g:simplecc_sign_info*
+g:simplecc_sign_info             string  default: 'I>'
+                                                *g:simplecc_sign_hint*
+g:simplecc_sign_hint             string  default: 'H>'
+        Diagnostic sign text for each severity.
+
+                                              *g:simplecc_auto_install*
+g:simplecc_auto_install          number  default: 0
+        Install missing managed servers without prompting.
+
+                                               *g:simplecc_inlay_hints*
+g:simplecc_inlay_hints           number  default: 1
+        Enable inlay hints.
+
+                                              *g:simplecc_inlay_margin*
+g:simplecc_inlay_margin          number  default: 100
+        Lines above and below the visible area that inlay hints are requested
+        for. textDocument/inlayHint takes a range, and hints are only ever
+        rendered where they can be seen, so the request follows the viewport
+        and scrolling fetches the rest. The margin is what keeps a small
+        scroll from needing a round-trip; raise it to trade requests for
+        memory, or set it to 0 to ask for exactly what is on screen.
+
+                                               *g:simplecc_virtual_diag*
+g:simplecc_virtual_diag          number  default: 1
+        Show virtual diagnostic text.
+
+                                      *g:simplecc_diag_max_per_line*
+g:simplecc_diag_max_per_line     number  default: 3
+        Maximum virtual diagnostics displayed per line.
+
+                                                 *g:simplecc_diag_float*
+g:simplecc_diag_float            number  default: 0
+        Show diagnostics near the cursor.
+
+                                          *g:simplecc_diag_min_severity*
+g:simplecc_diag_min_severity     number  default: 4
+        Include severities through this value: 1 error, 2 warning,
+        3 information, 4 hint. Applies to signs, highlights, virtual text,
+        and |:SimpleCCNextDiag| / |:SimpleCCPrevDiag| navigation.
+
+                                            *g:simplecc_diag_sources*
+g:simplecc_diag_sources          list    default: []
+        Names of the language servers whose diagnostics are shown. The
+        empty default shows all of them.
+
+        Diagnostics are stored per file *and* per publishing server, so two
+        servers configured for one filetype — pyright next to ruff-lsp, say
+        — no longer overwrite each other; each publish replaces only its own
+        server's set. Naming one or more servers here silences the others
+        for display, navigation and the quickfix lists without stopping
+        them: >
+            let g:simplecc_diag_sources = ['pyright']
+<       :SimpleCCHealth lists the servers currently publishing and the
+        active filter.
+
+                                          *g:simplecc_semantic_tokens*
+g:simplecc_semantic_tokens       number  default: 0
+        Enable automatic semantic tokens.
+
+                                          *g:simplecc_semtok_priority*
+g:simplecc_semtok_priority       number  default: 100
+        Semantic-token text-property priority.
+
+                                   *g:simplecc_semtok_range_threshold*
+g:simplecc_semtok_range_threshold number default: 5000
+        Use range token requests above this buffer line count.
+
+                                         *g:simplecc_pull_diagnostics*
+g:simplecc_pull_diagnostics      number  default: 0
+        Enable pull diagnostics.
+
+                                           *g:simplecc_signature_help*
+g:simplecc_signature_help        number  default: 1
+        Automatically show signature help while typing call arguments.
+        Triggered by '(' and ',' inside a call; closed by the matching ')'
+        or when leaving insert mode.
+
+                                                    *g:simplecc_status*
+g:simplecc_status                string  default: ''
+        Current statusline-friendly SimpleCC state.
+
+                                                *b:simplecc_diag_counts*
+b:simplecc_diag_counts           dict
+        Cached per-buffer diagnostic counts, updated whenever diagnostics
+        are displayed: {error, warning, info, hint}.  Cheap to read from a
+        statusline.
+
+                                                  *simplecc#DiagCounts()*
+simplecc#DiagCounts([{bufnr}])
+        Return the diagnostic counts for {bufnr} (default: current buffer)
+        as a dictionary with the keys error, warning, info, and hint.
+
+                                           *simplecc#DiagnosticSnapshot()*
+simplecc#DiagnosticSnapshot([{bufnr} [, {detailed}]])
+        Read existing diagnostics for a loaded buffer without daemon requests,
+        disk reads, quickfix changes or buffer loading. Returns {items, total}.
+        items contains at most 256 detached dictionaries {line, column, text,
+        kind}; positions are one-based UTF-8 byte columns measured from current
+        buffer text. kind is error/warning/info/hint; text is limited to 2048
+        characters with control characters replaced by spaces. total counts
+        valid items before truncation. Unloaded/invalid buffers return an empty
+        snapshot. The source filter applies; display severity filtering does not.
+        Repeated reads reuse one bounded snapshot until text, source filtering,
+        buffer identity or diagnostic publication changes. Results are copies.
+
+        With {detailed} set to v:true each row also has source, server and
+        code (strings, empty when absent), end_line, end_column, fresh and
+        diagnostic_id. Both endpoints use one-based lines and byte columns.
+        The end is exclusive. Only use the range if fresh is true. Invalid
+        UTF-16 boundaries, reversed ranges and outdated publications have
+        fresh set to false. Keep diagnostic_id opaque and retain the whole
+        row. Two diagnostics may have the same text, code and position.
+
+                                           *simplecc#DiagnosticCurrent()*
+simplecc#DiagnosticCurrent({item} [, {bufnr}])
+        Check an unmodified detailed row against the loaded buffer (default
+        current). Checks the source filter, document revision, filetype,
+        daemon, remote connection, publisher and original slot. A different
+        publisher updating its own diagnostics does not revoke the row.
+        This is read-only and does not start the daemon.
+
+                                      *simplecc#CodeActionForDiagnostic()*
+simplecc#CodeActionForDiagnostic({item})
+        Request a quickfix menu for one detailed row in the current buffer.
+        Returns true when dispatched. A result still depends on the active
+        primary language server. Its original diagnostic and private data
+        travel back to that provider with the exact UTF-16 range. The menu
+        and edit callbacks recheck the row. Moving the cursor or changing
+        windows also invalidates the pending action. Rebuild the daemon
+        after upgrading for diagnostic data and quickfix filtering.
+>
+        let rows = simplecc#DiagnosticSnapshot(0, v:true).items
+        if !empty(rows) && simplecc#DiagnosticCurrent(rows[0])
+          call simplecc#CodeActionForDiagnostic(rows[0])
+        endif
+<
+
+                                           *simplecc#DiagnosticLocations()*
+simplecc#DiagnosticLocations({bufnr}, {lines} [, {severity}])
+        Return distinct {line, column} positions on the requested one-based
+        line numbers in a loaded buffer (0 for current). Columns are one-based
+        byte offsets. Use all, error, warning, info or hint. The source filter
+        applies. This read-only query includes locations beyond the first 256
+        messages in the report, skips invalid UTF-16 offsets and never loads
+        a buffer. Use :SimpleMotionDiagnostics to label matching positions.
+
+                                           *simplecc#DiagnosticEntries()*
+simplecc#DiagnosticEntries({bufnr}, {lines} [, {severity}])
+        Read the same visible rows as simplecc#DiagnosticLocations() and
+        return detached location-list items with buffer, line, byte column,
+        message, severity type and original UTF-16 offset in user_data.
+        Retains all messages that share a position. No list is modified.
+
+                                       *SimpleCCDiagnosticsChanged*
+User SimpleCCDiagnosticsChanged
+        Fired after diagnostic rendering/cache updates, including clearing a
+        closing document. Observers read the buffer they need; this event can
+        concern another buffer. An observer exception cannot abort publication.
+
+                                                       *$SIMPLECC_DEBUG*
+SIMPLECC_DEBUG                   environment variable
+        When set, the daemon logs per-request details (hover, definition)
+        to stderr.  Unset in normal use.
+
+==============================================================================
+LANGUAGES                                                 *simplecc-languages*
+
+Built-in defaults:
+
+Language                Server                       Managed install
+Rust                    rust-analyzer                yes
+C / C++                 clangd                       yes
+Python                  pyright-langserver           yes (requires npm)
+Go                      gopls                        yes (requires Go)
+Lua                     lua-language-server          yes
+Julia                   LanguageServer.jl            yes (requires Julia)
+TypeScript / JavaScript typescript-language-server   yes (requires npm)
+
+Install TypeScript support through SimpleCC: >
+
+  :SimpleCCInstall typescript-language-server
+<
+Managed installations may contact GitHub, npm, the Go module proxy, or Julia
+package registries.
+
+==============================================================================
+REMOTE WORKSPACES                                            *simplecc-remote*
+
+With |simpleremote| connected, the
+language servers run on the other host and every URI SimpleCC exchanges with
+them names a file over there.  SimpleCC needs no configuration for this: the
+integration is feature-detected, so nothing below happens when SimpleRemote
+is absent.
+
+Lifecycle ~
+
+SimpleCC owns its own lifecycle.  SimpleRemote only publishes
+g:simpleremote_workspace and announces what happened; SimpleCC listens and
+decides:
+
+  SimpleRemoteConnected      re-initialize the daemon for the workspace, so
+                             the servers are launched over the connection.
+                             A second announcement of the generation the
+                             daemon is already serving does nothing.
+  SimpleRemoteDisconnected   with reason "disconnect", re-initialize locally.
+                             With reason "reconnect" — the first half of a
+                             workspace switch — nothing: the daemon keeps
+                             serving the old workspace until the new one is
+                             announced, instead of restarting every server
+                             twice.
+  SimpleRemoteWorkspaceChanged
+                             deliberately ignored.  A projection being
+                             mounted changes how paths are spelled, not where
+                             the servers run.
+  SimpleRemoteBufferRead     open the buffer on the server, and release
+                             anything that was waiting for its contents.
+  SimpleRemoteConfigChanged  hot-reload the remote configuration.
+  SimpleRemoteFilesChanged   forward the paths as workspace/didChangeWatched-
+                             Files.
+  SimpleRemoteRuntimeReady   restart only if the runtime probe changes the
+                             Python interpreter |initialize| would send.
+
+|g:simplecc_remote_auto_restart| turns the connect/disconnect handling off.
+
+Paths and URIs ~
+
+A server always sees the remote absolute path as a file:// URI.  Coming back,
+a URI inside the workspace root becomes the projected local file (sshfs,
+docker-bind, local-map) or a remote:// buffer in virtual mode.  A URI outside
+the root — the standard library, site-packages, ~/.cargo/registry, wherever a
+definition lands — is opened as a remote:// buffer in every mode, since
+nothing is mounted there: "go to definition" reaches the real file instead of
+a same-named local path that is empty or, worse, a different file.
+
+That rule is about the paths the server reports.  A file this Vim is holding
+itself is outside the root as well — ~/scratch.py, a dotfile, a checkout of
+another project — and the URI it is spelled with comes back from the daemon
+in a diagnostic, in a location, in a workspace edit.  A buffer open for
+exactly that path (loaded, or listed and unloaded) is what tells the two
+machines apart: the file is here, so the URI means this buffer, and a jump
+inside it stays there instead of opening a remote:// buffer for a file the
+host does not have.  Its diagnostics are filed under the same local path the
+buffer looks itself up by.  Inside the root nothing is guessed: those paths
+belong to the workspace even when a local file of the same name exists.
+
+Jumps into a remote:// buffer that has not been read yet (definitions,
+references, showDocument, quickfix entries, call and type hierarchies) wait
+for the contents and then place the cursor, converting the LSP UTF-16 column
+against the real line.  Every SimpleCC list carries that column with the
+entry, so <CR> is exact even when the buffer was unloaded after the list was
+built.  Until the file arrives, a quickfix column is the UTF-16 offset as an
+estimate.
+
+What is sent ~
+
+While a workspace is connected every language server runs on the host, so
+only the host's files are sent to them: a remote:// buffer of that connection,
+or, in a projected mode, a local file under the mount, which is the same file
+seen from this side.  A buffer that exists only on this machine — a scratch
+file, another project, a local dotfile — is left alone until the connection
+ends; sending it would hand a server text it cannot resolve, and every URI
+that server answered with would name a path on the host, so a jump inside it
+would open a remote:// buffer for a file that is not there.  The disconnect
+restarts the daemon and those buffers are served by the local servers again.
+
+A remote:// buffer is sent only while a workspace is connected and only when
+that connection filled it: a buffer left over from a previous host is never
+replayed to the new one, and after a disconnect nothing from the old host
+reaches the local servers.  Buffers with a 'buftype' other than empty or
+"acwrite" — quickfix lists, terminals, prompts — are never sent at all.
+
+Configuration ~
+
+The daemon receives the text of the remote simplecc.json, not a path.
+|:SimpleCCConfig| opens that file (creating it on the host when it does not
+exist yet) and writing it asks SimpleRemote to fetch it again, which arrives
+as SimpleRemoteConfigChanged and hot-reloads the running servers.
+|:SimpleCCReloadConfig| does the same by hand.  Changes to command, args,
+filetypes, rootPatterns or initializationOptions still need
+|:SimpleCCRestart|, exactly as locally.
+
+Workspace edits ~
+
+Rename symbol and code actions apply to remote files too.  A text edit for a
+file that has no buffer waits until SimpleRemote has delivered the real
+contents before it is applied, and create/rename/delete run on the host
+through SimpleRemote's agent connection.  The server is answered once, when
+the whole edit has been applied or has failed.
+
+Python ~
+
+Without a |:SimpleCCPython| selection, a remote workspace takes the
+interpreter and language server from SimpleRemote's runtime probe — what the
+same PATH prelude the servers are launched with resolves to on the host.  A
+probe that finishes after the daemon started re-initializes it only when that
+actually changes the selection.
+
+The built-in Python configuration looks for "pyright-langserver" in the
+remote project .venv/bin first, then on the remote PATH.  Remote LSP
+initialization uses a null processId because the SimpleCC daemon does not run
+on the language server's host; this prevents Pyright from monitoring an
+unrelated remote PID and exiting after startup.
+
+Transport ~
+
+If SimpleRemote publishes its Rust runtime, SimpleCC launches the language
+server through `jvide-daemon simpleremote exec` and shares the OpenSSH
+ControlMaster used by remote filesystem RPC.  Direct SSH/Docker remains the
+compatibility fallback when the runtime is not installed.
+
+Diagnosis ~
+
+|:SimpleCCHealth| grows a REMOTE section: the workspace and its generation,
+the projection mode, the runtime and its protocol, what the probe found, the
+effective Python selection, and whether the remote configuration parses and
+which servers it declares.  A probe that has been started but has not answered
+yet is reported as "not run yet", not as a host without Python.  Remote server
+commands are reported as remote rather than checked with executable() locally,
+and |:SimpleCC| appends SimpleRemote's status line.  The CONTEXT section says
+when the buffer you are in is a local file the connected servers cannot see.
+
+==============================================================================
+TROUBLESHOOTING                                     *simplecc-troubleshooting*
+
+Daemon not found ~
+
+Run :JVideBuild and restart Vim. Check |g:simplecc_daemon_path| if set.
+
+Server not found ~
+
+Run the server with --version, use |:SimpleCCInstall| where supported, then
+run |:SimpleCCRestart|.  Inspect |:SimpleCCLog| for startup errors.
+
+Configuration does not apply ~
+
+Use |:SimpleCCReloadConfig| for settings-only changes.  Use
+|:SimpleCCRestart| after changing commands, arguments, initialization,
+routing, root patterns, or priorities.  An explicit
+|g:simplecc_config_path| takes precedence over discovered files.
+
+No completion or navigation result ~
+
+Check |:SimpleCC|, confirm the current 'filetype' is configured, and inspect
+|:SimpleCCLog| for language-server errors.
+
+Julia server does not start ~
+
+Ensure Julia is on PATH, run ':SimpleCCInstall julia-lsp', open a Julia
+buffer, and use |:SimpleCCJuliaActivate| in the intended environment.
+
+==============================================================================
+DAEMON SUPERVISION                                    *simplecc-daemon*
+
+This service runs in |jvide-daemon|. Each session has its own request IDs,
+timeouts and restart state. Restarting a service leaves other sessions alone.
+Use :JVideHealth to check the process and active services.
+
+What it guarantees:
+
+- Liveness is always read from |job_status()|. job_start() returns a job
+  object even when the exec itself failed, so a daemon that cannot start is
+  never mistaken for one that is running.
+- A superseded daemon's late exit callback cannot clear the state of the
+  replacement that already took its place.
+- Output still queued when you stop the daemon is discarded, so an explicit
+  stop cannot be undone by an event that was already in flight.
+- A daemon that dies is restarted automatically with exponential backoff,
+  and the LSP session is rebuilt on the replacement: the workspace is
+  re-initialized and every open buffer is re-opened, with no user action.
+  If it keeps crashing, the supervisor reports it once and stops trying
+  rather than respawning forever; :SimpleCCRestart re-arms it. Turn the
+  automatic part off with |g:simplecc_auto_restart|, and set the crash-loop
+  threshold with |g:simplecc_max_restarts|.
+- Requests are correlated to replies by id and time out after
+  |g:simplecc_request_timeout|, so a wedged daemon never leaves a callback
+  hanging.
+
+                                                      *:SimpleCCHealth*
+:SimpleCCHealth
+        Open a full report in a scratch buffer, one "[LEVEL] fact — remedy"
+        per line, so it can be read, scrolled and pasted into a bug report.
+        Six sections:
+
+        ENVIRONMENT  Vim version, the features each part of the plugin needs
+                     (+job, +channel, +timers, +textprop, +popupwin) and
+                     'encoding' — LSP columns are UTF-16 over UTF-8.
+        BINARY       The active executable and build information. Use
+                     :JVideBuild and restart Vim after manual updates.
+        REMOTE       The SimpleRemote workspace the daemon serves, if any:
+                     transport, target, root and generation, the projection
+                     mode, the runtime and its protocol, what the runtime
+                     probe found on the host, the effective Python selection,
+                     and whether the remote simplecc.json parses and which
+                     servers it declares. See |simplecc-remote|.
+        CONFIG       Which configuration file is actually in use (the search
+                     in |simplecc-configuration|, not a guess), whether it
+                     parses, and for each declared server whether its command
+                     resolves — on $PATH or in the directory
+                     |:SimpleCCInstall| installs into — and which filetypes
+                     select it. For a remote workspace this is the remote
+                     configuration instead, whose commands run on the other
+                     host and are therefore not checked here.
+        RUNTIME      Daemon state, uptime, crash and restart counts, whether
+                     the crash-loop breaker has tripped, in-flight requests,
+                     the LSP session, the workspace root, what each running
+                     server advertised, and the diagnostics held per server.
+        CONTEXT      Why the buffer you ran it from is or is not being
+                     served: 'buftype', 'filetype', for a remote:// buffer
+                     which connection filled it, whether the document was
+                     ever opened on the server, whether the server has seen
+                     your latest edits, and the values of 'omnifunc',
+                     'tagfunc' and 'formatexpr' — see
+                     |simplecc-native-options|.
+
+:SimpleCCRestart
+        Stop the daemon and start a fresh one. Clears the crash-loop breaker,
+        so this is the way back after repeated failures.
+
+:SimpleCCLog
+        Open the daemon transcript in a scratch buffer: start and exit events,
+        restarts, protocol handshakes, send failures and stderr.
+
+
+==============================================================================
+DAEMON COMMAND LINE                                      *simplecc-daemon-cli*
+
+The simplecc service exchanges JSON lines with Vim.  One UTF-8 request line is limited to 64 MiB;
+an oversized record is rejected without losing the next record.  For
+diagnosis it also answers: >
+
+  ./target/release/jvide-daemon simplecc --version
+  ./target/release/jvide-daemon simplecc --help
+  ./target/release/jvide-daemon simplecc --self-test
+<
+--self-test checks the built-in language-server table resolves, and prints
+"ok".
+
+SHARED RUNTIME                                    *simplecc-simplecore*
+
+See |jvide-daemon| for the shared runtime and service lifecycle.
+
+
+NATIVE DOCUMENTATION CARDS                       *simplecc-popup-cards*
+
+Protocol 7 authenticated jterm hosts may draw hover, signature, diagnostics and
+completion documentation as native cards. Vim provides prewrapped text and owns
+scrolling/lifetime. Ordinary Vim and older hosts retain classic popup options.
+The SimpleCCPopupCard highlight defaults to Pmenu. To disable card styling:
+>
+    let g:simplecc_popup_cards = 0
+<
+Markdown text and fence delimiters are preserved. Supported fenced languages
+use installed Vim syntax files; unknown languages remain plain. Signature help
+shows the original overload number and highlights the active parameter through
+SimpleCCActiveParameter (defaults to IncSearch), including prewrapped text.
+Native cards expand tabs to spaces using source tab stops before wrapping.
+
+:SimpleCCPopupScroll {integer}                    *:SimpleCCPopupScroll*
+        Scroll visible plugin text popups by a signed number of lines. Each
+        request is clamped to -100..100 and the available content extent.
+:SimpleCCDocPin                                  *:SimpleCCDocPin*
+        Open the current documentation in a real, read-only scratch split.
+        Signature help takes priority if several cards are visible. The split
+        retains original unwrapped text, parameter highlights, fenced code
+        syntax and source buffer identity in b:simplecc_doc_origin. Use /, y
+        and normal Vim navigation; :close disposes the scratch buffer.
+        Source text, undo history and registers are preserved. This explicit
+        command focuses the split and closes passive documentation cards.
+        Unknown or unavailable fenced languages stay plain text.
+:SimpleCCPopupClose                              *:SimpleCCPopupClose*
+        Close plugin text popups; leave workspace pickers and source untouched.
+
+simplecc#PopupVisible()                          *simplecc#PopupVisible()*
+        Read-only: whether a plugin text popup is visible.
+simplecc#PopupScrollKey(direction, fallback)      *simplecc#PopupScrollKey()*
+        Read-only expression mapping helper. Positive direction returns a
+        three-line forward scroll command, negative returns backwards, zero
+        returns fallback. Without a visible popup returns fallback unchanged.
+        No default mappings are installed.
+
+NATIVE WORKBENCH SUPPORT                         *simplecc-workbench-support*
+
+simplecc#WorkbenchSupports(feature) reads only existing daemon/server tables.
+document_highlight, linked_editing and diagnostics require an initialized
+daemon and a server serving the current filetype. Missing capabilities on
+legacy daemons retain the policy of the plugin's native Vim hooks.
+workspace_symbol requires explicit support from a running primary server for
+the current filetype. Rebuild the daemon to report this capability. An older
+daemon returns false here and still accepts explicit search commands.
+clear_highlights refers only to the current buffer's owned highlights.
+No server is started or queried by this hook. Native actions keep Vim's actual
+source window, buffer, changedtick and UTF-8 cursor coordinates.
+
+PROJECT CONFIGURATION TRUST                     *simplecc-project-trust*
+
+Discovered project simplecc.json / .simplecc.json and fetched remote project
+configuration are denied by default before parsing or launching their language
+servers. Review the configuration, then run :SimpleCCTrustProject to display
+its source, exact text and SHA-256 and explicitly approve it. Approval is kept
+only in this Vim session, bound to canonical local workspace/config paths (or
+remote kind/target/root/runtime) and exact configuration bytes. Editing the
+configuration requires fresh approval, including on live reload.
+
+:SimpleCCUntrustProject clears the approval and stops current language servers.
+An unsuccessful reload retains the previous approved configuration; it never
+adopts the unapproved text. Initialization fails closed; use ordinary Vim
+editing until the project is approved. Existing explicit g:simplecc_config_path
+and ~/.config/simplecc/simplecc.json remain trusted user configuration. Do not
+set that global option from untrusted project vimrc files.
+
+This is not a sandbox for language servers or project code. Built-in/global
+servers may themselves run project tools or read project settings. Remote server
+PATH also prioritizes the project .venv/bin directory. This approval gate does
+not govern that existing executable lookup behavior. Approval is
+not persistent, and remote identity binds the selected endpoint, not a server
+host key. The local editor-to-daemon channel is trusted; clients must not send
+project_approval without user confirmation.
+
+vim:tw=78:ts=8:noet:ft=help:norl:

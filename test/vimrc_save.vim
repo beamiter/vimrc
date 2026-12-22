@@ -8,7 +8,7 @@ if !exists('*g:VimrcProjectRoot')
 endif
 const ROOT = expand('<sfile>:p:h:h')
 if !exists('*g:VimrcSave')
-  execute 'source ' .. fnameescape(ROOT .. '/config/save.vim')
+  execute 'source ' .. fnameescape(ROOT .. '/config/buffers/save.vim')
 endif
 const file = tempname()
 writefile(['before'], file)

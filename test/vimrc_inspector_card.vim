@@ -1,6 +1,6 @@
 vim9script
 
-import '../config/inspector_card.vim' as Card
+import '../config/workbench/inspector_card.vim' as Card
 
 set nomore
 assert_equal('', Card.Clip('长', 0))

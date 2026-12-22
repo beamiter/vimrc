@@ -9,7 +9,7 @@ if !exists('*g:VimrcProjectRoot')
   enddef
 endif
 if !exists('*g:VimrcSaveAllWait')
-  execute 'source ' .. fnameescape(ROOT .. '/config/save.vim')
+  execute 'source ' .. fnameescape(ROOT .. '/config/buffers/save.vim')
 endif
 g:vimrc_save_projects = {}
 const BASE = tempname()

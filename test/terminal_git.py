@@ -1,24 +1,19 @@
 #!/usr/bin/env python3
 """Run python3 -B test/terminal_git.py with the checkouts used by terminal_bridge.py.
 
-Build SimpleGit first, or set SIMPLEGIT_DAEMON to a local executable.
+Build JVide first with ./utils/build.sh.
 """
 
 import os
-from pathlib import Path
-import shutil
 import subprocess
 import unittest
 
-from terminal_bridge import bridge, quick_query
+from terminal_bridge import bridge, quick_query, DAEMON
 
 
 class TerminalGit(unittest.TestCase):
     def test_changed_search_into_quickfix(self):
-        plugin = bridge.PLUGIN_ROOT / "simplegit"
-        paths = os.pathsep.join(str(plugin / folder) for folder in ("lib", "target/debug", "target/release"))
-        daemon = os.environ.get("SIMPLEGIT_DAEMON") or shutil.which("simplegit-daemon", path=paths)
-        self.assertTrue(daemon and os.access(daemon, os.X_OK), "Build SimpleGit or set SIMPLEGIT_DAEMON")
+        self.assertTrue(DAEMON and os.access(DAEMON, os.X_OK), "Run ./utils/build.sh first")
         fixture = bridge.VimrcWorkbenchTests()
         fixture.setUp()
         self.addCleanup(fixture.tearDown)
@@ -28,8 +23,7 @@ class TerminalGit(unittest.TestCase):
                            env={"HOME": str(fixture.home), "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"})
 
         git("init", "-q")
-        editor = fixture.editor(plugins=(*bridge.PLUGINS, "simplefinder"),
-                                extra_setup="let g:simplegit_daemon_path = " + bridge.vim_string(Path(daemon).resolve()))
+        editor = fixture.editor(plugins=(*bridge.PLUGINS, "simplefinder"))
         git("add", "main.txt")
         git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "initial")
         # Ignore the test harness's untracked configuration and state files.

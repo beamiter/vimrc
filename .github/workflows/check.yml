@@ -1,4 +1,4 @@
-name: Offline configuration checks
+name: JVide checks
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: vimrc-check-${{ github.ref }}
+  group: jvide-check-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -26,7 +26,33 @@ jobs:
           sudo apt-get install --no-install-recommends -y vim-nox shellcheck jq ripgrep
       - name: Check required Vim features
         run: ./utils/deps.sh
-      - name: Test pinned suite validation and isolation
+      - name: Verify historical snapshots and generated help index
+        run: |
+          vim -Nu NONE -n -i NONE -es "+helptags runtime/doc" +qall!
+          git diff --exit-code -- runtime/doc/tags
+      - name: Validate historical suite snapshots and isolation
         run: python3 -B test/pinned_preflight.py
       - name: Run offline smoke tests
         run: ./utils/check.sh
+
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Vim and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y vim-nox shellcheck jq ripgrep
+      - name: Check backend dependencies
+        run: ./utils/deps.sh --build
+      - name: Build the shared backend and run Rust tests
+        run: |
+          cargo build --locked
+          cargo test --locked --workspace
+      - name: Exercise live Vim sessions and bundled features
+        run: |
+          ./utils/check.sh --full
+          ./test/runtime/check.sh

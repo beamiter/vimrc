@@ -269,7 +269,7 @@ setlocal foldmethod=manual
 # hover/docs/minimap UI remains available with compatibility rendering.
 g:simplecc_inlay_hints = 1
 g:simplecc_signature_help = 1
-execute 'source ' .. fnameescape(ROOT .. '/config/plugins.vim')
+execute 'source ' .. fnameescape(ROOT .. '/config/core/plugins.vim')
 assert_equal(1, g:simplecc_inlay_hints)
 assert_equal(1, g:simplecc_signature_help)
 assert_equal(0, g:simplecc_virtual_diag)

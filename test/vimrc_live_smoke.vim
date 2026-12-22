@@ -2,7 +2,7 @@ vim9script
 
 # 只有真正启动完的普通模式会话才测得到的两件事：
 #   - Ex 模式下 mode() 恒为 ce，依赖 Visual 模式的行为测不了；
-#   - VimEnter 之后重新 source vimrc，SimplePlug 才会把插件脚本再 source 一遍。
+#   - VimEnter 之后重新 source JVide，插件回调必须继续有效。
 # 所以正文挂在 VimEnter 上，而不是直接写在这个 -S 脚本里。
 #
 # 没有终端时 Vim 从 stdin 读按键，读到 EOF 就在 VimEnter 之前退出了；调用方
@@ -64,7 +64,6 @@ def CheckSuiteActions()
   assert_equal('after', getqflist({title: 0}).title)
   setqflist([], 'f')
 
-  # Older pinned plugin snapshots lack these commands.
   if exists(':SimpleMultiFilter') == 2 && exists(':SimpleMultiSearch') == 2
     @/ = '^[ot][nw][eo]$'
     feedkeys(g:mapleader .. 'xs', 'xt')
@@ -286,10 +285,7 @@ def CheckTaskHistory()
 enddef
 
 def CheckQuickOpen()
-  # Older pinned SimpleFinder versions do not accept prefilled buffer queries.
-  if !get(g:, 'simplefinder_initial_query', 0)
-    return
-  endif
+  assert_true(get(g:, 'simplefinder_initial_query', 0))
   var root = tempname()
   mkdir(root, 'p')
   var original_root = g:simplefinder_root
@@ -304,10 +300,9 @@ def CheckQuickOpen()
     var source = win_getid()
 
     # Start cold to exercise the request queued during daemon negotiation.
-    # The pinned offline gate builds only SimplePlug. Its buffer picker
-    # still exercises opening a split directly from the popup filter.
+    # Without a build, exercise navigation from the buffer picker alone.
     SimpleFinderStop
-    if empty(simplefinder#core#FindExe())
+    if empty(jvide#daemon#Find('simplefinder'))
       execute 'silent hide edit ' .. fnameescape(second)
     else
       VimrcGo

@@ -1,0 +1,21 @@
+[package]
+name = "simplefinder"
+version = "0.4.1"
+edition = "2024"
+rust-version = "1.88"
+description = "Fast fuzzy file finder and project grep backend for Vim9"
+publish = false
+
+[dependencies]
+jvide-io = { path = "../jvide-io" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
+tokio-util = "0.7"
+ignore = "0.4"
+nucleo-matcher = "0.3"
+grep-regex = "0.1"
+grep-searcher = "0.1"
+grep-matcher = "0.1"
+regex-syntax = "0.8"
+num_cpus = "1"

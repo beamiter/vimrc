@@ -91,8 +91,8 @@ endfor
 
 # Reload while active must preserve the first snapshot and stay idempotent.
 VimrcLargeFile on
-execute 'source ' .. fnameescape(ROOT .. '/config/workflow.vim')
-execute 'source ' .. fnameescape(ROOT .. '/config/workflow.vim')
+execute 'source ' .. fnameescape(ROOT .. '/config/core/workflow.vim')
+execute 'source ' .. fnameescape(ROOT .. '/config/core/workflow.vim')
 assert_true(Protection())
 VimrcLargeFile off
 assert_equal(first_view, View())

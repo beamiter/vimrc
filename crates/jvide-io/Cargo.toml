@@ -1,0 +1,9 @@
+[package]
+name = "jvide-io"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+tokio = { version = "1", features = ["io-util", "rt-multi-thread", "sync", "time"] }

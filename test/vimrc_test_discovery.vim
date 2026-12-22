@@ -1,6 +1,6 @@
 vim9script
 
-import '../config/test_discovery.vim' as Tests
+import '../config/tasks/test_discovery.vim' as Tests
 
 set nomore hidden
 def Source(path: string, lines: list<string>, row: number)

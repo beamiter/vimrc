@@ -42,7 +42,7 @@ if !exists('*g:VimrcProjectRoot')
   endfunction
 endif
 if !exists('*g:VimrcSave')
-  execute 'source ' .. fnameescape(s:root .. '/config/save.vim')
+  execute 'source ' .. fnameescape(s:root .. '/config/buffers/save.vim')
 endif
 augroup AckSaveTest
   autocmd!

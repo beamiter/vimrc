@@ -1,0 +1,300 @@
+*simplemulti.txt*  Selection-first multiple editing for Vim9 · JVide
+
+*:SimpleMultiNext*             Select current/next word occurrence.
+*:SimpleMultiAll*              Select every exact occurrence.
+*:SimpleMultiSearch* [pat]    Select matches in the buffer or a line range.
+*:SimpleMultiSkip*             Move the primary to the next unselected match.
+*:SimpleMultiFocusNext*        Cycle forward through selections, with count.
+*:SimpleMultiFocusPrev*        Cycle backward through selections, with count.
+*:SimpleMultiYank* [reg]       Copy selected text, one line per selection.
+*:SimpleMultiPaste* [reg]      Apply a register in file order.
+*:SimpleMultiAbove*            Add a cursor above.
+*:SimpleMultiBelow*            Add a cursor below.
+*:SimpleMultiReplace* [text]   Replace all selections.
+*:SimpleMultiInsert* [text]    Insert before all selections/cursors.
+*:SimpleMultiAppend* [text]    Append after all selections/cursors.
+*:SimpleMultiDelete*           Delete all selections.
+*:SimpleMultiRemove*           Remove the primary selection.
+*:SimpleMultiClear*            Clear selections.
+*:SimpleMultiUndo*             Undo the last change to the selection set.
+
+The Normal-mode next/above/below mappings accept a count. For example,
+3 CTRL-N adds three matches after the current word or primary selection.
+:4SimpleMultiBelow adds up to four cursors. Reversing direction skips
+existing cursors. A counted action refreshes the set once.
+
+Use :SimpleMultiUndo or <Plug>(simplemulti-undo) to restore the previous
+set and cursor after an addition, skip, removal, clear or refinement.
+Cycling focus alone does not use an undo step. The last 32 steps belong
+to the current buffer. Editing text or unloading the buffer discards them.
+Use |u| for edits. Native undo cannot bring old selection history back.
+
+Replace, Insert and Append prompt when no text is supplied. Escape or an
+empty answer cancels without changing text or clearing selections. To erase
+selected text, use :SimpleMultiDelete explicitly. If the buffer, its text,
+selections or writable status change while a prompt is open, confirmation
+cancels the edit rather than applying stale selections.
+
+Vertical cursors retain their display column across tabs and short lines;
+edits on a line shorter than that column are clamped to its end.
+
+simplemulti#Surround({left}, {right}) wraps all active selections in one
+undo step. Both arguments must be nonempty single-line strings. SimplePairs
+uses this function for its optional :SimplePairsSurround command.
+
+Default mappings are CTRL-N, CTRL-Up and CTRL-Down.  Set
+g:simplemulti_default_mappings to zero before loading to disable them.
+
+g:simplemulti_max_selections limits word selections (default 1000). The
+initial word counts. :SimpleMultiNext selects forward from that word, wraps
+at end of buffer, and stops adding at the cap. :SimpleMultiAll keeps the
+first matches in buffer order. The cap must be a positive number; invalid
+values fall back to the default.
+
+In a single-line Visual selection, :SimpleMultiNext and :SimpleMultiAll
+match the selected bytes literally, including punctuation and whitespace.
+The Visual <Plug>(simplemulti-next) and <Plug>(simplemulti-all) targets
+read the live selection. Overlapping matches are skipped. The seed counts
+towards the cap. No extra keys are installed.
+
+The interactive replace, insert and append commands show a read-only popup
+with the first g:simplemulti_preview_lines source lines (default 4, maximum
+12, zero disables). Passing text directly skips the prompt and the preview.
+
+                                                        *:SimpleMultiFilter*
+:SimpleMultiFilter[!] {pattern}
+        Keep selections whose text matches a Vim pattern. Add ! to exclude
+        matches. Uses the single-line pattern and case rules of
+        :SimpleMultiSearch. An invalid pattern, empty result or insertion
+        cursor leaves the set untouched. After success :SimpleMultiAll
+        is limited to the surviving selections.
+        Example: :SimpleMultiFilter! ^test_
+
+                                                        *:SimpleMultiLines*
+:SimpleMultiLines[!]
+        Select one span per line containing a selection or vertical cursor.
+        Leave leading and trailing spaces and tabs outside each span unless
+        ! is supplied. Omit empty spans. If all are empty, keep the previous
+        selection. Line endings are never included.
+
+                                                        *:SimpleMultiUnique*
+:SimpleMultiUnique[!]
+        Keep the first occurrence of each selected text in file order.
+        Compare exact bytes regardless of 'ignorecase'. Add ! to compare
+        with tolower() and keep the spelling of the first occurrence.
+        Insertion cursors leave the set untouched. Use :SimpleMultiLines
+        first to compare their lines.
+
+Both commands preserve the buffer, undo history and registers. Their result
+becomes the set for :SimpleMultiAll. Normal-mode targets are
+<Plug>(simplemulti-lines) and <Plug>(simplemulti-unique), with no default
+keys. Example for copying distinct matching lines to register a >
+        :SimpleMultiSearch TODO
+        :SimpleMultiLines
+        :SimpleMultiUnique
+        :SimpleMultiYank a
+<
+:[range]SimpleMultiSearch [pattern]
+    Collect non-overlapping matches in the current buffer, one line at a
+    time, using Vim string matching. Omit the pattern to reuse @/. Omit the
+    range to scan the entire buffer. In a Visual mapping,
+    <Plug>(simplemulti-search) uses the selected lines. Examples >
+        :SimpleMultiSearch
+        :10,40SimpleMultiSearch id=\zs\d\+
+        :SimpleMultiSearch \cTODO\|FIXME
+<
+    Use single-line patterns without delimiters, with \c or \C for explicit
+    case. 'ignorecase' and 'smartcase' are respected. Buffer-position atoms
+    and multiline matches are unsupported. Invalid, empty or excessive
+    matches leave existing selections intact. Neither @/ nor the last
+    substitute command is changed.
+
+                                                *:SimpleMultiFromQuickfix*
+:SimpleMultiFromQuickfix[!]
+    Select the current buffer's exact matches from quickfix. With ! read
+    this window's location list. Run in the editable source buffer.
+    Other buffers are ignored. The lists, windows, cursor and registers
+    are unchanged. If the current result targets this buffer, its first
+    match becomes primary. Example >
+        :vimgrep /old_name/gj %
+        :SimpleMultiFromQuickfix
+        :SimpleMultiReplace new_name
+<
+    Use :SimpleMultiUndo before editing to undo the selection change, or
+    |u| after replacing text. Native |:vimgrep| and |:lvimgrep| results
+    carry one range per entry. Supported Vimrc project searches can have
+    multiple matches on the same row. Diagnostics also require the exact
+    buffer version. A stale source line, duplicate, overlap, incomplete
+    entry, invalid character boundary or selection limit violation cancels
+    the entire import. SimpleMulti exports use |:SimpleMultiFromLoclist|.
+
+    Optional Normal targets are <Plug>(simplemulti-from-quickfix) and
+    <Plug>(simplemulti-from-location). The corresponding function
+    simplemulti#FromQuickfix([location]) returns true on success.
+
+    Providers can use native fields with one-based byte columns, exclusive
+    end_col, end_lnum equal to lnum, and the complete line in text. For
+    Vimrc grep entries user_data holds vimrc_grep set to true, the complete
+    source line in line, and matches as zero-based [start, end) byte spans.
+    The first span must agree with col and end_col. The preview in text
+    can be a prefix. Vimrc diagnostics use vimrc_diagnostic set to true,
+    a single span and the buffer's b:changedtick in tick. Their text is the
+    diagnostic message. A truncated flag prevents importing the entry.
+
+                                                    *:SimpleMultiLoclist*
+:SimpleMultiLoclist
+    Export active text selections in file order as a new entry at the end
+    of this window's location list history. The current item is the primary
+    selection. Each row contains its selected text, one-based byte column
+    and exclusive end_col. Does not open a split, move the cursor or change
+    quickfix. Fires User SimpleResultsChanged once after success.
+    Use :lopen to inspect the list. Vertical cursors are unsupported.
+
+                                                *:SimpleMultiFromLoclist*
+:SimpleMultiFromLoclist
+    In the original source window, restore text selections from its current
+    location list. The list's current entry becomes primary without moving
+    the cursor. :SimpleMultiAll will stay within the restored set. Clearing
+    the original selections is safe. Filtering or reordering is supported
+    if the rows keep their user_data, text and original byte ranges.
+
+    A source edit (including edit followed by undo), a list with duplicate
+    ranges or mixed selection revisions, or missing or modified metadata
+    invalidate the import. A failed import preserves the existing set.
+    Normal targets <Plug>(simplemulti-loclist) and
+    <Plug>(simplemulti-from-loclist) have no default key.
+
+                                                  *:SimpleMultiTransform*
+:SimpleMultiTransform {style}
+    Convert each selected name separately. For getHTTPServer2ID the five
+    naming styles give these results.
+
+        snake       get_http_server2_id
+        camel       getHttpServer2Id
+        pascal      GetHttpServer2Id
+        kebab       get-http-server2-id
+        constant    GET_HTTP_SERVER2_ID
+
+    Spaces, tabs, underscores and hyphens separate words. Leading and
+    trailing separators stay in place. Digits stay with the preceding
+    word. A block of capitals splits before the last one when a lower-case
+    letter follows. Chinese text also separates from Latin text, so
+    __用户ID2__ becomes __用户_id2__ with snake. Select names only. A
+    selection of just separators or one containing punctuation such as
+    a dot or parentheses cancels the whole batch. For example >
+        :SimpleMultiSearch \C\<getHTTPServer2ID\>
+        :SimpleMultiTransform camel
+<
+    Other operations are upper, lower, swapcase, sort and reverse.
+    Change case using Vim's toupper() and tolower(), or reorder whole
+    selections in file order. Use sort for case-sensitive byte order.
+    Use reverse to put the last value first, the first last and so on.
+    Both preserve duplicates and all text between selections, including
+    line breaks. For example, sort identifiers on the current line with >
+        :.SimpleMultiSearch \k\+
+        :SimpleMultiTransform sort
+<
+    Tab completes operations. One undo restores all changed selections.
+    A successful edit clears the selections. Unchanged text, insertion
+    cursors and read-only buffers leave the selections intact.
+
+                                                     *:SimpleMultiNumber*
+:SimpleMultiNumber [start [step [width]]]
+    Replace selections in file order. At vertical cursors insert a number
+    at each cursor. The default sequence starts at 1 and increases by 1.
+    All arguments are decimal integers. A negative step counts down and
+    zero repeats the starting value. Width pads with leading zeros up to
+    a minimum digit count (0 to 64, default 0). A minus sign is separate.
+    For example, to replace the question marks in "id=?, id=?, id=?" with
+    01, 00 and -01, run >
+        :.SimpleMultiSearch id=\zs?
+        :SimpleMultiNumber 1 -1 2
+<
+    A single |u| restores the text. Requires an editable buffer with undo
+    enabled. Unchanged values, invalid arguments and overflow beyond
+    |v:numbermin| or |v:numbermax| keep both text and selections intact.
+    The Normal-mode target <Plug>(simplemulti-number) uses the defaults.
+
+                                                     *:SimpleMultiAdjust*
+:SimpleMultiAdjust [delta]
+    Add [delta] to each selected decimal integer (default 1). Include
+    the sign in the selection. For example, to change "id=009 id=-1"
+    into "id=011 id=1", run >
+        :.SimpleMultiSearch id=\zs[+-]\=\d\+
+        :SimpleMultiAdjust 2
+<
+    Retains leading-zero padding and an explicit + sign when the result
+    is nonnegative. The number of digits can grow. Subtracting 1 from
+    010 gives 009, while 10 becomes 9. No octal interpretation is used.
+
+    Requires an editable buffer with undo enabled. One |u| undoes all
+    changes. A zero step, any insertion cursor, invalid integer or value
+    outside |v:numbermin| to |v:numbermax| leaves the batch unchanged.
+    Map <Plug>(simplemulti-increment) or <Plug>(simplemulti-decrement)
+    in Normal mode to add or subtract a |count| (default 1).
+
+Yank and Paste default to the unnamed register. Paste broadcasts one line,
+or assigns exactly one register line per selection in file order even after
+a wrapped search. Other sizes are rejected. Vertical cursors accept Paste
+as insertion points. Names for the other Normal-mode <Plug> targets start
+with simplemulti- and end with skip, focus-next, focus-prev, remove, yank,
+paste, replace, insert, append or delete.
+
+If Vim lacks a working clipboard, SimpleClipboard provides the + register
+for :SimpleMultiYank and :SimpleMultiPaste, and * for reading the primary
+selection when supported. Clipboard reads may be asynchronous. Replacing
+the selection or editing the buffer cancels a late paste.
+
+                                                           *simplemulti-api*
+simplemulti#Number([{args}])
+    Accept the argument string of |:SimpleMultiNumber|, e.g. '10 5 3'.
+    Return true if the command changed the buffer.
+simplemulti#Adjust([{delta}])
+    Accept a signed decimal string as for |:SimpleMultiAdjust|.
+    Return true if the command changed the buffer.
+simplemulti#CanUndoSelection([buf])
+    Return whether selection undo is available for this buffer.
+simplemulti#UndoSelection()
+    Restore one selection step and return true, or return false if none
+    is available. Does not modify text, registers or the text undo tree.
+simplemulti#EditLines({ShiftRows})
+    Call a synchronous function with the selected line numbers in ascending
+    order, with duplicates removed. Return their new positions in the same
+    order from {ShiftRows}, or [] on cancellation. The caller owns the
+    line edit and undo grouping. Reattach selections only if all destination
+    lines have the original text and the selection revision still matches.
+    Return true when reattached. Used by SimpleEdit to move or copy lines.
+
+simplemulti#SelectionTexts()
+    Return a detached list of the selected strings in file order. Any empty
+    cursor or stale selection returns an empty list. No register is written.
+
+simplemulti#SelectRanges([{lnum: 1, col: 3, length: 4}, ...])
+    Select nonempty single-line spans in the current editable buffer. The
+    line and byte column are 1-based, length counts bytes. Invalid boundaries,
+    overlap, duplicates or exceeding the cap reject the entire list, returning
+    false and retaining prior selections. On success the cursor's span (or
+    the first one) is primary. Next and All stay within this set, including
+    after removals. Recheck the source buffer and changedtick before handing
+    off asynchronous results.
+
+simplemulti#Summary([bufnr])
+    Returns {count, primary, kind} with a 1-based index, or {}. Kinds are
+    word, literal, vertical and ranges. Reading does not start a session.
+
+simplemulti#SelectionLines([bufnr])
+    Sorted, unique line numbers. Both queries ignore stale selections.
+
+simplemulti#SelectionSnapshot([bufnr])
+    A detached {revision, items} in file order or {}. A revision changes
+    with the selection, even when b:changedtick stays the same.
+
+simplemulti#FocusAt(lnum, col, revision)
+    Make the exact selection at this 1-based byte position primary in the
+    current buffer. Returns false if the snapshot is stale. Used by the
+    optional :SimpleMotionSelections command for label-based navigation.
+
+User SimpleMultiChanged
+    Emitted after the current buffer's selection or primary changes.
+
+vim:tw=78:ts=8:noet:ft=help:norl:

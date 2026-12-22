@@ -1,219 +1,101 @@
-#+TITLE: Vim 9 Workbench
+#+TITLE: JVide
 #+AUTHOR: YinJian
 #+LANGUAGE: zh-CN
 
-* 概览
+* JVide
 
-这是一个以 *Vim 9 + Vim9script* 为核心的个人开发工作台。插件清单已经完全收敛到
-=beamiter/simple*= 生态，同时把基础编辑能力、插件层、行为逻辑和键位层分开：
+JVide 是一套基于 Vim 9.1+、Vim9script 和 Rust 的开发环境。一次检出即可获得
+编辑器配置、21 个内置组件、配色、帮助和完整后端源码。原有 =Simple*= 命令、
+=Vimrc*= 工作流、键位、用户配置与终端宿主接口继续可用。
 
-#+begin_example
-.vimrc
-└── config/
-    ├── lib.vim        跨模块共享辅助（消息输出、statusline 段位注册）
-    ├── core.vim       核心选项、undo/swap/state
-    ├── bootstrap.vim  首次启动自动安装 SimplePlug 并接续 PlugUpdate
-    ├── plughelp.vim   修复管理器生成的帮助索引导致的 dirty 状态
-    ├── plugins.vim    插件配置与 SimplePlug 清单
-    ├── behavior.vim   FileType、缩进规则、尾随空白与核心自动命令
-    ├── compat.vim     插件兼容层（侧栏 statusline、补全 Enter、配对开关）
-    ├── health.vim     健康检查、可复制报告、模块加载耗时
-    ├── workflow.vim   大文件保护与项目根目录
-    ├── results.vim    quickfix 与窗口位置列表的历史、筛选、互转和对比
-    ├── buffers.vim    关闭与恢复文件、保留分屏布局
-    ├── save.vim       按项目启用的保存流程
-    ├── selected_save.vim  所选文件的冲突检查、逐个保存与结果核对
-    ├── diskdiff.vim   磁盘与编辑区的只读并排对比
-    ├── compare.vim    本标签页内的全文、行范围与可视选区对比
-    ├── changes.vim    项目改动、上次批量编辑的勾选与保存确认
-    ├── git_review.vim Git 分层审阅、按路径筛选和逐项对比
-    ├── git_status.vim 异步读取 Git 仓库状态、重命名和冲突阶段
-    ├── git_diff.vim   按 Git 对象 ID 读取只读快照
-    ├── merge_plan.vim 解析冲突标记，生成逐块合并结果
-    ├── merge.vim      三窗合并、手工编辑、选择历史与确认
-    ├── timeline.vim   文件时间线、跨版本对比与恢复正文
-    ├── timeline_git.vim  异步追溯文件提交和重命名
-    ├── timeline_undo.vim  在隔离副本中读取撤销分支
-    ├── restore.vim    从磁盘、暂存区和 HEAD 预览恢复正文
-    ├── restore_git.vim  异步取得暂存或提交版本的 Git 对象编号
-    ├── hunk_plan.vim  精确按行拆分差异并合成勾选结果
-    ├── hunk_review.vim  双栏选块、定位和局部确认
-    ├── search.vim     原生异步项目搜索、取消与 quickfix 结果隔离
-    ├── replace.vim    项目替换预览、按行或文件选择、返回源码
-    ├── replace_scan.vim  后台扫描磁盘和已修改的缓冲区
-    ├── replace_edit.vim  批量编辑的冲突检查、应用和整批撤回
-    ├── remote.vim     SimpleRemote 控制器的热重载入口
-    ├── workbench.vim  simple* 原生动作、只读上下文与集成诊断
-    ├── inspector.vim  当前文件侧栏、源码窗口跟随与跳转
-    ├── inspector_data.vim  诊断、测试、Git 改动、符号和可用工具
-    ├── inspector_card.vim  光标跟随预览、中文宽度处理与目标高亮
-    ├── tasks.vim      异步项目任务、输出与运行历史
-    ├── task_results.vim  解析日志中的文件位置，校验路径并换算列号
-    ├── source_preview.vim  问题面板、符号与修复预览共用的源码摘录与位置高亮
-    ├── problems.vim   SimpleCC 跨文件诊断与源码预览
-    ├── todos.vim      本地项目代码待办、预览与异步磁盘搜索
-    ├── peek.vim       光标处的定义、引用、实现与类型定义预览
-    ├── peek_request.vim  SimpleCC 异步查询、迟到响应隔离
-    ├── peek_target.vim   本地源码位置解析、只读摘录与跳转检查
-    ├── rename_plan.vim   解析 SimpleCC 的跨文件文本编辑，生成前后快照
-    ├── rename_preview.vim  符号重命名输入、差异审阅与整批确认
-    ├── format_request.vim  SimpleCC 全文及选区格式化、整理导入的异步请求
-    ├── fix_request.vim  从 Ruff 和 ShellCheck 获取本地修复建议
-    ├── document_preview.vim  修复建议选择、文档差异与应用确认
-    ├── quick_open.vim  五终端快速导航、行列预览和查询路由
-    ├── palette.vim    中英文动作搜索、快捷键和最近使用记录
-    ├── mappings.vim   所有真实键位与 SimpleWhichKey 描述
-    └── update.vim     配置仓库更新检查（只读 fetch，拉取需显式执行）
-#+end_example
+** 安装
 
-只需要链接一个 =~/.vimrc=。顶层配置会根据自身真实路径加载其他模块，因此仓库
-不必固定放在 =~/vimrc=。
-
-设计原则：
-
-- 一次启动完成：SimplePlug 缺失时自动在后台获取最新主分支、构建并原子启用；
-  成功后自动接续 =:PlugUpdate=，最后重载配置，让新插件在当前会话直接可用。
-- 安装器离线、首次启动联网：=utils/install.sh= 默认只创建链接，不访问网络；
-  真正的插件下载从用户第一次打开 Vim 后开始。语言服务器仍不会自动下载。
-- 可降级：SimplePlug 或所有插件都不存在时，Vim 的核心编辑能力仍能正常启动。
-- 可恢复：启用 swap、write-backup 和 persistent undo，状态统一放在 XDG state。
-- 项目友好：自动读取 =.editorconfig=，并能从当前文件向上发现工作区根目录
-  （=.git= / =Cargo.toml= / =CMakeLists.txt= / =compile_commands.json= 等）。
-- 大文件可控：按字节数、行数和长行检测，支持手动开关；分屏各自保存并恢复显示选项。
-- 离线也能工作：无插件时仍有项目根目录、异步 ripgrep 搜索和 quickfix 导航。
-- 默认值可覆盖：=.vimrc.before= 中的插件设置、主题和图标选择在重载后继续生效。
-- 单一键位来源：插件默认映射尽量关闭，真实 mapping 与 SimpleWhichKey 描述放在
-  一起；没写描述的键位，面板直接从 mapping 的 rhs 里读。
-- 可验证：提供空 HOME 离线回归、本机完整插件栈测试和 GitHub Actions 自动检查。
-
-* 要求
-
-** 运行时
-
-- Vim 9.1 或更新版本。
-- 必需特性：=+vim9script=、=+job=、=+channel=、=+timers=、
-  =+popupwin=、=+textprop=、=+persistent_undo=。
-- Git：插件安装、更新及 SimpleGit。
-- ripgrep (=rg=) 用于原生 =:VimrcGrep= 搜索和 =:VimrcReplace= 项目替换。
-  未安装时其他核心编辑能力仍可使用。
-- 可选的 =ruff= 和 =shellcheck= 分别为 Python、Shell 提供快速修复预览。
-  Vim 从 =PATH= 查找这两个工具。安装后可用 =Space vr= 重载配置。
-- Bash 与可访问 GitHub 的网络：首次自动配置需要。
-- Nerd Font 可选；当前 UI 默认使用 Nerd Font 图标。
-
-执行 =:VimrcHealth= 可以检查当前环境；=:VimrcHealth!= 打开可搜索、复制的报告。
-
-** 构建插件
-
-部分 =simple*= 插件包含 Rust 后端。自动 bootstrap 会直接调用各仓库自己的
-=install.sh=，因此需要：
-
-- Bash
-- Rust/Cargo 满足各插件 =Cargo.toml= 声明的最低版本
-- 各插件安装脚本所需的系统开发库
-
-不构建插件也不影响核心模式。
-
-=./utils/deps.sh= 检查核心依赖；准备构建插件时使用
-=./utils/deps.sh --build=，它会严格检查 Cargo 和 Rust 是否可运行。
-
-* 安装
-
-** 1. 链接配置（默认、这一步完全离线）
-
-#+begin_src shell
-./utils/install.sh
-#+end_src
-
-安装器会：
-
-- 从脚本自身定位仓库；
-- 安全备份已有 =~/.vimrc=；
-- 创建绝对符号链接；
-- 重复执行时保持幂等；
-- 同一 HOME 的并发安装互斥，失败时恢复旧配置并保留外部新改动；
-- 不调用 git、cargo、Vim、sudo 或包管理器。
-
-预览操作而不写入：
-
-#+begin_src shell
-./utils/install.sh --dry-run
-#+end_src
-
-** 2. 打开 Vim，自动完成全部配置
-
-#+begin_src shell
+#+begin_src sh
+git clone https://github.com/beamiter/JVide.git
+cd JVide
+./utils/deps.sh --build
+./utils/install.sh --build
 vim
 #+end_src
 
-首次启动会自动完成下面的单次流水线，无需退出、重开或输入命令：
+- 使用 Linux、Bash、Git 和带 =+vim9script +job +channel +timers +popupwin +textprop
+  +persistent_undo= 的 Vim。构建需要 Rust 1.88+、Cargo、C/C++ 编译器和链接器。
+  Cargo 首次构建可能需要联网取得依赖及锁定版本的 Vim9 语法库。
+- 安装器把 =~/.vimrc= 链接到检出目录，备份已有文件，失败时回滚链接。
+  =--dry-run= 预览操作。=--profile full= 额外把 =simplecc.json= 链接到
+  =${XDG_CONFIG_HOME:-$HOME/.config}/simplecc/simplecc.json=。
+- 只运行 =./utils/install.sh= 时完全离线，直接加载内置的 Vim9 组件。
+  随时可在仓库根目录执行 =./utils/build.sh= 或在 Vim 内执行 =:JVideBuild=。
+  编译完成后重启 Vim。临时试用可直接执行 =vim -Nu "$PWD/.vimrc"=。
+- =rg= 支持项目搜索与替换，=ruff= 和 =shellcheck= 支持快速修复，Nerd Font
+  提供界面图标。各语言服务器按需安装。用 =:JVideHealth!= 查看本机状态。
 
-#+begin_example
-VimEnter
-  → 后台 clone SimplePlug 最新默认分支
-  → 在私有 staging 目录构建并验证 daemon
-  → 原子启用 SimplePlug
-  → 自动重载 vimrc
-  → 自动 :PlugUpdate（安装其余插件并执行可信 hook）
-  → 更新完成后再次重载，关闭进度窗并回到原编辑窗口
-#+end_example
+** 从 vimrc 迁移
 
-bootstrap 期间核心编辑能力已经可用。失败不会留下半成品，也不会退出 Vim；可用
-=:VimrcBootstrapStatus= 查看最近日志，修复网络或 Rust 环境后执行
-=:VimrcBootstrapRetry=。=:VimrcBootstrapStop= 可停止仍在运行的 bootstrap。
-停止会同时终止这次下载或构建的子进程。目标级锁防止两个 Vim 同时替换管理器。
+原仓库保留提交历史。已有检出可就地更新，目录名称可以自选。
+先保存本地更改，随后在原仓库执行以下命令。
 
-正常中断会释放锁。若进程被 =SIGKILL= 强制杀死，先确认对应安装/构建进程已结束，
-再移除遗留的 =~/.vimrc.install.lock= 或插件目录下 =.simpleplug.bootstrap.lock=
-后重试；安装器不会自动抢占一个可能仍在使用的锁。
-
-** 3. 可选：同时安装全局 SimpleCC 配置入口
-
-#+begin_src shell
-./utils/install.sh --profile full
+#+begin_src sh
+git remote set-url origin https://github.com/beamiter/JVide.git
+git pull --ff-only
+./utils/install.sh --build
 #+end_src
 
-=full= 会额外把 =simplecc.json= 链接到：
+确认 =~/.vimrc.before= 和 =~/.vimrc.local= 里没有再手动加载旧插件或指定旧二进制。
+默认启动不会读取、下载或清理 =~/.vim/plugged/simple*=。SimplePlug 供用户选装
+其它插件，默认使用 =~/.vim/jvide-plugins=。=:PlugUpdate= 只管理这些扩展。
+内置组件与配置通过同一次 =:JVideUpdate= 更新。要完全禁用组件，可执行
+=VIMRC_SKIP_PLUGINS=1 vim=；禁止自动检查 Git 更新可设 =VIMRC_SKIP_UPDATE_CHECK=1=。
+
+旧插件及共享库的各分支保存在 =legacy/<仓库名>/<分支名>= Git 标签中。
+例如 =git show legacy/simplefinder/master:README.md= 可查看当时的文档。
+原许可证和声明保存在 [[file:licenses/][licenses/]]。旧版插件清单仅供历史比对。
+
+** 目录与进程
 
 #+begin_example
-${XDG_CONFIG_HOME:-$HOME/.config}/simplecc/simplecc.json
+.vimrc                    定位 JVide 根目录，载入 config/init.vim
+config/
+  core/                   选项、内置组件默认值、文件类型、项目根目录
+  system/                 构建、更新、健康与性能报告
+  buffers/                保存、比较、批量改动与缓冲区
+  search/                 搜索、替换、结果列表与待办
+  lsp/                    诊断、跳转、重命名与文档修改预览
+  git/                    差异审阅、合并、恢复和时间线
+  tasks/                  项目任务、测试发现与结果
+  workbench/              动作清单、键位、导航、检查器和远程入口
+runtime/
+  plugin/                 命令、事件与外部接口
+  autoload/jvide/         共享进程、会话、请求与重启管理
+  autoload/simple*/       功能实现及原有自动加载接口
+  bin/                    远程 shell agent 与本地预览辅助脚本
+  colors/ doc/ indent/ syntax/
+Cargo.toml + Cargo.lock   单一 workspace 与依赖锁
+src/                      jvide-daemon 命令分派与多路复用
+crates/                   各服务库与共用的 jvide-io
+test/ tests/              Vim、安装、终端宿主与 Rust 集成测试
 #+end_example
 
-=.vimrc= 会显式指定这个用户级配置；未安装 =full= 时则显式使用仓库内的
-=simplecc.json=。项目中的 =simplecc.json= 默认不会被自动读取。
+每个 Vim 实例按需启动一个 =jvide-daemon serve=。SimpleCC、Finder、Git、Line、
+Markdown、Minimap、Plug、Tree 和 TreeSitter 在同一进程内使用独立会话。
+请求和响应按组件与会话编号分发，关闭或重启某项不会终止其它服务。
+用 =:echo jvide#daemon#Status()= 检查 PID、服务列表和路径。
 
-** 4. 可选：在打开 Vim 前预先安装 SimplePlug
+SimpleRemote 需要把标准输入输出交给 SSH 或 Docker，SimpleClipboard 需要独立的
+监听与客户端生命周期。它们和 Git 的一次性选区操作通过同一个可执行文件的
+子命令运行。语言服务器、Git、终端与预览工具仍按需启动外部进程。
+执行 =target/release/jvide-daemon --help= 可查看子命令。
 
-通常不需要这一步；若希望先在 shell 中完成管理器构建，可执行：
+=g:jvide_daemon_path= 可以覆盖共享后端的位置。默认依次查找仓库下的
+=target/release/=、=target/debug/= 和 =PATH=。显式设置的旧版
+=g:simple*_daemon_path= 仍允许单独调试指定服务。更多细节见 =:help jvide=。
 
-#+begin_src shell
-./utils/install.sh --bootstrap-simpleplug
-#+end_src
-
-该选项获取远端当前默认分支，在私有 staging 目录完成构建和验证后才替换管理器；
-已有目录会保存在 =.vimrc-bootstrap-backups/=。随后只需打开 Vim，SimplePlug
-会自动补装其余缺失插件。
-
-日常检查和完整更新仍可显式执行：
-
-#+begin_example
-:PlugStatus
-:PlugUpdate
-#+end_example
-
-如果部分插件安装或更新失败，可在进度窗口按 =R=，也可在窗口关闭后运行
-=:PlugRetry=（=Space PR=）。只重试上次失败的插件。补齐依赖后，SimplePlug
-会按顺序激活之前等待依赖的插件。若插件声明或安装目录已变更，请重新运行原命令。
-
-按 =Space PF=（=:PlugFailures=）或在进度窗口按 =F= 查看失败插件、错误类别和
-处理建议。报告省略仓库地址、原始错误与构建输出。需要先留出屏幕空间时，可用
-=:PlugFailures!= 生成列表，稍后用 =:lopen= 打开。
-
-SimplePlug 自身跟踪的 =doc/tags= 可能落后于帮助正文，更新后自动生成索引会让
-下一次 =:PlugUpdate= 报 dirty。配置在启动和 =SimplePlugComplete= 后，仅当
-整个仓库唯一改动是与重新生成结果完全一致的 =doc/tags= 时恢复该文件；最新帮助
-正文与索引保存在 XDG state 下的 =vim/simpleplug-help/doc/= 并加入运行时路径。
-手工修改、暂存内容和其他文件改动仍保留，由 SimplePlug 的 dirty 保护处理。
+| 日常命令 | 用途 |
+|-
+| =:JVideHealth!= / =:JVideProfile= | 查看运行环境或分模块加载耗时 |
+| =:JVideBuild= / =:JVideBuildStatus= / =:JVideBuildStop= | 构建、查看日志或停止构建 |
+| =:JVideUpdateCheck= / =:JVideUpdate= / =:JVideUpdateStop= | 查询更新、快进拉取并重建、停止 |
+| =:JVideReload= | 重载配置和键位，后端及控制器代码变更后应重启 Vim |
 
 * 配置自身的更新检查
 
@@ -221,7 +103,7 @@ SimplePlug 自身跟踪的 =doc/tags= 可能落后于帮助正文，更新后自
 =git fetch --quiet --no-tags=，然后比较本地 =HEAD= 与 upstream。落后时提示：
 
 #+begin_example
-[vimrc] 配置落后 origin/master 3 个提交，运行 :VimrcUpdate 拉取
+[JVide] JVide 落后 origin/master 3 个提交，运行 :JVideUpdate 拉取
 #+end_example
 
 fetch 在后台 job 中进行，不阻塞启动；超时后 job 会被终止。检查结果保存在
@@ -230,14 +112,14 @@ fetch 在后台 job 中进行，不阻塞启动；超时后 job 会被终止。�
 
 同一份状态还会渲染到 statusline 上：落后时 SimpleLine 右侧出现
 =󰚰 3=（=SimpleLineDiagWarn= 高亮），已是最新则不占位置。实现是 SimpleLine 的
-用户段位接口 =g:simpleline_custom_right=，=config/update.vim= 注册
+用户段位接口 =g:simpleline_custom_right=，=config/system/update.vim= 注册
 =g:VimrcUpdateStatusline= 进去；该函数只读 =g:vimrc_update_status=，不会在重画
 时跑 git。SimpleLine 版本过旧（没有这个接口）时段位不显示，其余功能不受影响。
 
 | 命令 | 功能 |
 |-
 | =:VimrcUpdateCheck= | 忽略节流，立刻检查一次并汇报结果 |
-| =:VimrcUpdate= | =git pull --ff-only=；工作区有未提交改动时拒绝执行 |
+| =:VimrcUpdate= | =git pull --ff-only= 并重建后端；工作区有未提交改动时拒绝执行 |
 | =:VimrcReload= | 先停止更新检查 job、断开 SimpleRemote，再重新 source =~/.vimrc= |
 
 对应键位：=<leader>vc= 检查，=<leader>vu= 更新，=<leader>vr= 重载。
@@ -254,9 +136,8 @@ let g:vimrc_update_timeout = 10000  " fetch 超时（毫秒），默认 20000
 环境变量 =VIMRC_SKIP_UPDATE_CHECK=1= 等价于关闭自动检查；=utils/check.sh= 会
 自动设置它，测试始终不联网。
 
-自动检查只覆盖配置仓库。插件首次配置会自动执行一次完整 =:PlugUpdate=；以后
-新增但缺失的插件会由 SimplePlug 自动补装，已有插件的日常完整更新仍由
-=:PlugUpdate= 显式触发。
+一次检查覆盖整个 JVide。=:JVideUpdate= 快进拉取成功后自动构建共享后端。
+=VimrcUpdate*= 仍可用作兼容命令。
 
 =:VimrcUpdateStop= 取消当前 fetch/pull 及待启动的定时检查。fetch 和 pull 互斥；
 网络操作不会弹出凭据输入，失败会显示原因。fetch 默认 20 秒超时，pull 默认
@@ -264,7 +145,7 @@ let g:vimrc_update_timeout = 10000  " fetch 超时（毫秒），默认 20000
 未提交改动时，=:VimrcUpdate= 会停止，成功时仍只允许 =--ff-only=。
 
 重复 =:source= 或 =:VimrcReload= 会取消这些任务；异步控制器保留函数生命周期，
-旧任务的退出和输出不会污染新任务。修改 =bootstrap.vim=、=search.vim=、=replace_scan.vim=、=tasks.vim= 或
+旧任务的退出和输出不会污染新任务。修改 =build.vim=、=search.vim=、=replace_scan.vim=、=tasks.vim= 或
 =update.vim= 控制器代码后需要重启 Vim，普通配置和键位仍可直接重载。
 
 * 安全与状态
@@ -291,28 +172,9 @@ ${XDG_STATE_HOME:-$HOME/.local/state}/vim/
 - 无效或指向根目录的 XDG 路径会被忽略；无效的 =HOME= 会直接停止加载，避免向
   当前目录或文件系统根目录写状态。
 
-配置默认设置：
-
-#+begin_example
-g:simpleplug_auto_install = 1
-g:simplecc_auto_install = 0
-#+end_example
-
-因此新增插件会自动补齐，但语言服务器仍通过 =:SimpleCCInstall= 按需安装。
-SimpleCC 配置中的 =command= / =args= 会启动本地进程，因此默认只信任这个仓库或
-用户级 XDG 配置，不自动信任刚打开项目里的配置。
-
-若需要完全离线启动，可在 =~/.vimrc.before= 中关闭两层自动化：
-
-#+begin_src vim
-vim9script
-g:vimrc_simpleplug_auto_bootstrap = 0
-g:simpleplug_auto_install = 0
-#+end_src
-
-一次性环境变量 =VIMRC_SKIP_SIMPLEPLUG_BOOTSTRAP=1= 只关闭管理器 bootstrap；
-=VIMRC_SKIP_PLUGINS=1= 会跳过整个插件层。首次更新等待上限默认一小时，可通过
-=g:vimrc_simpleplug_update_timeout= 调整（秒）。
+默认关闭 SimplePlug 自动安装和 SimpleCC 语言服务器自动下载。SimpleCC 的
+=command= 与 =args= 会启动本地进程，默认只信任 XDG 用户配置或仓库内的
+=simplecc.json=。如需离线启动，在 =~/.vimrc.before= 中设 =g:vimrc_update_check = 0=。
 
 需要在插件加载 *之前* 生效的机器设置放在 =~/.vimrc.before=，例如 leader、插件
 目录和 =g:simple*= 选项：
@@ -1128,7 +990,7 @@ buffer 缓存，不会为了显示数字改写 quickfix、请求 LSP 或启动 G
 | =simple_plugin_install= / =simple_plugin_update= / =simple_plugin_stop= | =PlugInstall= / =PlugUpdate= / =PlugStop=，显式安装、更新或停止当前任务 |
 | =simple_plugin_diff= / =simple_plugin_profile= / =simple_plugin_health= | =PlugDiff= / =PlugProfile= / =PlugHealth=，审阅更新、启动耗时与管理器状态 |
 | =simple_lsp_status= / =simple_lsp_restart= / =simple_lsp_log= | =SimpleCC= / =SimpleCCRestart= / =SimpleCCLog= |
-| =simple_statusline_toggle= / =simple_statusline_health= | =SimpleLineToggle= / =SimpleLineHealth=；状态栏插件为 =beamiter/simpleline= |
+| =simple_statusline_toggle= / =simple_statusline_health= | =SimpleLineToggle= / =SimpleLineHealth=；状态栏插件为 =SimpleLine= |
 | =simple_markdown_preview= | =SimpleMarkdown=，遵循插件支持的 filetype 和无 filetype 时的 Markdown 扩展名 |
 | =simple_keys= / =simple_workbench= | =SimpleWhichKey= / =VimrcWorkbench= |
 | =definition= / =hover= / =references= / =format= | 对应的 SimpleCC 命令，供已有 GUI 语义按钮复用 |
@@ -1227,7 +1089,7 @@ Space Pd / Pp / Ph             " 审阅更新变化 / 启动耗时 / 管理器�
 Space vL / vS                  " 切换 SimpleLine / 查看状态栏健康
 #+end_example
 
-=Space P= 使用大写 P，保留现有小写 =Space p= Markdown 预览键位。
+这些插件管理操作只影响用户通过 SimplePlug 注册的额外插件。=Space P= 使用大写 P，保留现有小写 =Space p= Markdown 预览键位。
 SimpleWhichKey 会把它显示为独立的 plugins 分组。工作台的状态现在还包括
 SimpleCC 已发布的语言服务状态、SimpleTree 当前 tab 的显示状态与缓存根目录、
 SimpleLine 是否启用，以及 SimplePlug 当前／上次操作的进度、安装数、更新数和错误数。
@@ -1235,7 +1097,7 @@ SimpleLine 是否启用，以及 SimplePlug 当前／上次操作的进度、安
 =simpleplug#WorkbenchState()= 时明确显示状态未知。
 
 SimpleLine 后端尚未构建时，默认从 SimpleGit 缓存读取分支，暂时关闭标签栏的
-文件状态标记，避免每次切换窗口都提示缺少后端。插件操作完成或配置重载时重新
+文件状态标记，避免每次切换窗口都提示缺少后端。JVide 构建完成或配置重载时重新
 检查，后端就绪后恢复。显式设置的 =g:simpleline_git_provider= 和
 =g:simpletabline_git_status= 优先。
 
@@ -1330,14 +1192,11 @@ g:simplecc_config_path = ''
 | SimpleMarkdown | Markdown 预览、目录、检查、表格格式化与列表编号 |
 | SimplePreview | 本地 Web、Cursor Canvas 及图片、视频预览 |
 
-SimplePlug 清单只允许 =beamiter/simple*=；核心 smoke 会静态检查这一约束，防止以后
-无意重新引入第三方 Vim 插件。Vim runtime（如 filetype、syntax、matchit）仍作为
-编辑器自身能力使用。
+以上组件均随 JVide 分发。Vim 自带的 filetype、syntax、matchit 等能力照常使用。
 
 * SimpleRemote：接近本地的远程工作区
 
-SimpleRemote 已从 =config/remote.vim= 的单体实验代码重构为独立的
-=beamiter/simpleremote= 插件，并由 SimplePlug 安装和更新。Vim 和所有 UI 始终运行在
+SimpleRemote 使用内置的 =runtime/bin/simpleremote-agent.sh=。Vim 和所有 UI 始终运行在
 本地，transport 支持 SSH host 与 Docker container；=:SimpleRemote= 会统一列出
 profile、最近连接、=~/.ssh/config= host 和运行中的容器。
 
@@ -1441,7 +1300,7 @@ Docker transport 启动在远端，并把远端 `file://` URI 映射回 `remote:
 Leader 为 =Space=，LocalLeader 为 =,=。
 
 下面几张表只覆盖常用键位；完整、实时的清单以 SimpleWhichKey 面板（停顿在任意
-前缀上即弹出）和唯一来源 =config/mappings.vim= 为准。
+前缀上即弹出）和唯一来源 =config/workbench/mappings.vim= 为准。
 
 ** 通用
 
@@ -2164,70 +2023,29 @@ g:simplepreview_command = ['pnpm', 'run', 'dev']
 
 * 检查与排障
 
-=:VimrcHealth!= 按插件列出 21 个诊断入口及 11 个本地后端的检查结果。
-可用 =:echo g:VimrcPluginHealth().simplegit= 单独查看一项。检查只读取安装文件、
-已注册命令和后端路径，支持显式的 =g:*_daemon_path=，不启动后端或连接远程。
-缺少插件、命令未加载、构建缺失分别提示 =:PlugInstall=、=:VimrcReload=、
-=:PlugHook= 或应检查的配置项。需要验证进程和服务状态时，再运行该行的插件命令。
+=:JVideHealth!= 检查 21 个组件及共享后端，包含命令注册、路径和当前进程状态。
+=:echo g:VimrcPluginHealth().simplegit= 可单独查看一个组件。
+以下测试在仓库根目录运行，=--full= 需要已构建的后端。
 
-默认检查不需要插件，也不联网：
-
-#+begin_src shell
+#+begin_src sh
 ./utils/check.sh
-#+end_src
-
-完整检查会使用本机已安装插件及 Rust 后端：
-
-#+begin_src shell
+./utils/build.sh
 ./utils/check.sh --full
+./test/runtime/check.sh
+cargo test --locked --workspace
+python3 -B test/pinned_preflight.py
 #+end_src
 
-在准备组合测试时，可以先校验一份已有的 SimplePlug v1 =:PlugSnapshot=：
-
-#+begin_src shell
-./utils/check.sh --pinned-preflight /path/to/snapshot.json /path/to/private-test-home
-#+end_src
-
-快照放在测试 HOME 之外。准备自己创建、权限为 =0700= 的独立 HOME，
-其中只保留 =.vim/plugged/= 下的普通 Git 检出。命令要求当前 vimrc 的全部
-插件声明都有匹配的来源和精确提交；分支检出、脏文件（含 ignore 的构建产物）、
-缺失或额外目录、符号链接和自定义运行时目录都会拒绝。先做预检，再单独准备
-后端构建。预检不会下载、加载或运行任何插件，也不代表 =--full= 或
-SimpleRemote 联合测试已通过；默认检查和已有 =--full= 用法不变。
-
-要实际运行固定组合的 Vim 启动与插件烟测，先在可信 Cargo 缓存中准备好
-该 SimplePlug 锁文件的依赖，再用支持这些插件的完整 Vim 构建执行：
-
-#+begin_src sh
-./utils/check.sh --pinned-full /path/to/snapshot.json /path/to/private-test-home
-#+end_src
-
-此入口先严格预检，再从已验证的 SimplePlug 源码用 =cargo build --locked
---offline= 构建临时 daemon。预检通过后复制到一次性 HOME，构建和测试只使用副本，
-并隔离 XDG 状态。结束时重新核对 ref 和工作树，删除测试副本。Cargo 从
-=PATH= 取得，构建使用可信的 =CARGO_HOME= 与 =RUSTUP_HOME=，
-分别默认指向调用者的 =~/.cargo= 和 =~/.rustup=。
-这个入口不安装其他插件后端，不替代 =simpleremote= 的真正联合测试或原生验收。
-
-回归用固定组合见 [[file:test/snapshots/vim9-local-v17.json][Vim9 本地烟测快照 v17]]，涵盖工作台按键、原生查询预填、五端动作优先级、
-分屏还原、跨标签页窗口搜索、Git 对比入口及原有工作流。它列出 21 个精确提交，供在隔离
-HOME 重跑上述烟测，不会改变日常安装或自动更新的版本。仍可通过
-[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]]、[[file:test/snapshots/vim9-local-v5.json][v5]]、[[file:test/snapshots/vim9-local-v6.json][v6]]、[[file:test/snapshots/vim9-local-v7.json][v7]]、[[file:test/snapshots/vim9-local-v8.json][v8]]、[[file:test/snapshots/vim9-local-v9.json][v9]]、[[file:test/snapshots/vim9-local-v10.json][v10]]、[[file:test/snapshots/vim9-local-v11.json][v11]]、[[file:test/snapshots/vim9-local-v12.json][v12]]、[[file:test/snapshots/vim9-local-v13.json][v13]]、[[file:test/snapshots/vim9-local-v14.json][v14]]、[[file:test/snapshots/vim9-local-v15.json][v15]]、[[file:test/snapshots/vim9-local-v16.json][v16]] 重现之前的组合。
-可以从快照的 =plugins= 字段逐个克隆 =url=，并以 detached HEAD 检出 =commit=；
-不要用已有的日常 HOME。
-
-#+begin_src sh
-./utils/check.sh --pinned-full test/snapshots/vim9-local-v17.json /path/to/private-test-home
-#+end_src
-
-v17 沿用 v16 的 21 个插件提交，固定版本烟测使用 Vim 9.1.1230。默认 CI 只校验快照格式和
-插件清单，不下载该组合。快照测试未覆盖
-SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
+=--full= 在独立 HOME 验证真实 Vim 会话、共享进程、并行请求、重启与崩溃恢复。
+组件专项测试使用 =./test/runtime/check.sh=，也可只选一项，例如
+=./test/runtime/check.sh simplegit=。
+=--pinned-preflight SNAPSHOT PRIVATE_HOME= 仅校验迁移前保存的本地检出与
+=test/snapshots/= 中的历史快照，不下载旧仓库。新版本由一次 Git 提交和
+=Cargo.lock= 共同确定。
 
 另一项可选的五端回归使用 =jterm_core/runtime/vim9= 的真实认证桥和伪终端。
-将 =jterm_core=、=simplecc=、=simplefinder=、=simplegit=、=simpleline=、=simplewhichkey= 与本仓库放在同一父目录，
-在 Vimrc 根目录执行 =python3 -B test/terminal_bridge.py=。可通过 =JTERM_CORE_ROOT=
-指定共享核心目录。基线见 [[file:test/snapshots/vim9-hosts-v17.json][v17 清单]]。测试覆盖五种终端标识、渲染协议 1 和 9、
+在 JVide 根目录执行 =python3 -B test/terminal_bridge.py=。默认查找相邻的
+=jterm_core=，也可以用 =JTERM_CORE_ROOT= 指定共享核心目录。基线见 [[file:test/snapshots/vim9-hosts-v17.json][v17 清单]]。测试覆盖五种终端标识、渲染协议 1 和 9、
 协议 9 的 =-kitty= 别名、缓冲区与诊断直达、拒绝过期目标、=Ctrl-O= 返回、
 原生中文查询、快捷键和最近文件预填、任务停止与失败重跑、光标过期拒绝、弹窗首键、返回源码、
 收藏并再次执行动作、定位未保存的代码待办、对比两段选区及放大和还原分屏。
@@ -2240,14 +2058,12 @@ SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
 执行 =python3 -B test/real_test_runners.py go cargo jest vitest= 可验证其余四种运行器。
 列表中只写本机已安装的项目即可。脚本使用独立的临时项目。
 
-另可在相邻的 =simplegit= 目录运行 =cargo build --locked=，再从 Vimrc 目录运行
-=python3 -B test/terminal_git.py=。也可用 =SIMPLEGIT_DAEMON= 指向已构建的服务程序。
+构建 JVide 后还可运行 =python3 -B test/terminal_git.py=。
 该测试在临时 Git 仓库中用 =+TODO= 搜索未保存内容，再用 =&结果= 筛选并跳转，
 核对 UTF-8 字节列、缓冲区版本和磁盘内容。
 
-如需用真实语言服务检验同名函数和方法的跳转，请在相邻的 =simplecc= 和
-=simpletreesitter= 仓库分别运行 =cargo build --locked= ，确保
-=pyright-langserver= 在 PATH 中，然后在 Vimrc 根目录执行以下命令。
+如需用真实语言服务检验同名函数和方法的跳转，先构建 JVide 并确保
+=pyright-langserver= 在 PATH 中，然后在 JVide 根目录执行以下命令。
 它在每个宿主标识下创建独立的临时 Python 项目，对照 =#:method render= 、
 =#:function render= 和 =@Canvas.render= 的落点及源码状态，并用真实 Pyright 诊断检查中文后的字节列、=Ctrl-O= 返回和 quickfix 保持不变。
 
@@ -2256,7 +2072,7 @@ VIMRC_TEST_SYMBOLS=1 python3 -B test/terminal_bridge.py TerminalBridge.test_live
 #+end_src
 
 比较面板响应时，在两版配置上使用同一 Vim、插件目录和终端标识。在已装好插件的
-隔离 HOME 中，从 Vimrc 根目录运行以下命令。输出包含配置加载耗时、可用动作数和
+隔离 HOME 中，从 JVide 根目录运行以下命令。输出包含配置加载耗时、可用动作数和
 快速导航和动作面板分别预热后打开 35 次的中位数及第 95 百分位耗时，单位为毫秒。
 =alternating_qf= 两项在每次打开动作面板前交替清空和填充 quickfix，用于衡量可用动作
 发生变化时的开销。=filter_simple_ms= 和 =filter_fnr_ms= 记录面板内输入 simple 或 fnr
@@ -2264,14 +2080,13 @@ VIMRC_TEST_SYMBOLS=1 python3 -B test/terminal_bridge.py TerminalBridge.test_live
 
 #+begin_src sh
 VIMRC_SKIP_UPDATE_CHECK=1 vim -Nu .vimrc -n -i NONE -es \
-  --cmd 'let g:simpleplug_auto_install = 0 | let g:vimrc_simpleplug_auto_bootstrap = 0' \
   -S test/workbench_benchmark.vim
 #+end_src
 
 检查内容包括：
 
 - 安装器 Bash 语法、dry-run、备份、幂等和失败事务回滚；
-- 安装/bootstrap 并发锁、中断后子进程清理和外部修改保护；
+- 安装器并发锁、构建失败回滚和外部修改保护；
 - =simplecc.json= JSON 语法；
 - 空 HOME、无插件 Vim 启动；
 - 无效 HOME/XDG 以及 state 不可写时的 fail-closed 行为；
@@ -2300,12 +2115,11 @@ VIMRC_SKIP_UPDATE_CHECK=1 vim -Nu .vimrc -n -i NONE -es \
 - 项目任务的参数传递、停止与超时、历史回看、日志上限、项目路径检查、诊断导出和编译错误跳转；
 - 配置连续 source 两次；
 - simpleremote/2 agent 字节协议、错误码、权限、符号链接和长文件名；
-  （传输与端到端集成测试由 beamiter/simpleremote 仓库自带）
 - SimpleCC 映射无尾随空格；
 - SimplePairs 与补全 Enter 兼容；
 - Insert =<Tab>= 组合：SimpleEdit 的 =\alpha= Unicode 展开先于 LSP 补全，
   Julia buffer 的 ='completefunc'= 指向 =simpleedit#UnicodeComplete=；
-- 插件声明仅包含 =beamiter/simple*=；
+- 内置组件与用户自行安装的扩展互相隔离；
 - SimpleTree/SimpleMinimap 状态栏不被 SimpleLine 覆盖。
 - SimpleStartify 启动页可加载，且连续随机布局不会立即重复。
 
@@ -2337,8 +2151,8 @@ VIMRC_SKIP_UPDATE_CHECK=1 vim -Nu .vimrc -n -i NONE -es \
 它包含前置/后置本机配置，*不包含* 后台插件构建、LSP 启动或完整 Vim 启动时间。
 需要完整启动跟踪时使用 =vim --startuptime startup.log=。
 
-GitHub Actions 在 =master= push 和 PR 时执行默认离线检查。新增的 Vim 回归套件
-失败时会输出详细日志；=--full= 仍要求本机真实插件和后端已经安装，不会为测试
+GitHub Actions 在 =master= push 和 PR 时执行 Vim 与 Rust 测试。新增的 Vim 回归套件
+失败时会输出详细日志；=--full= 仍要求事先构建后端，不会为测试
 自动下载它们。
 
 如果 CJK 字符需要双宽单元格，可在 =~/.vimrc.local= 中使用

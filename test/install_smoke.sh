@@ -13,7 +13,7 @@ mkdir -p "$install_home"
 
 before="$(find "$tmp" -mindepth 1 -print | sort)"
 HOME="$install_home" XDG_CONFIG_HOME="$config" \
-  "$installer" --profile full --bootstrap-simpleplug --dry-run >/dev/null
+  "$installer" --profile full --build --dry-run >/dev/null
 after="$(find "$tmp" -mindepth 1 -print | sort)"
 [[ "$before" == "$after" ]]
 
@@ -77,76 +77,35 @@ fi
 [[ "$(sed -n '1p' "$early_home/.vimrc")" == "restore-early" ]]
 [[ -z "$(find "$early_home" -name '*.backup.*' -print -quit)" ]]
 
-# A failed eager bootstrap is transactional: restore the previous vimrc and
-# remove the private staging directory. Fake tools keep this test offline.
+# A failed build must roll back the links. A successful build invokes Cargo
+# exactly once, without touching a user's previous plugin directory.
 failure_home="$tmp/failure-home"
 fake_bin="$tmp/fake-bin"
 mkdir -p "$failure_home" "$fake_bin"
 printf 'restore-me\n' >"$failure_home/.vimrc"
-printf '%s\n' \
-  '#!/usr/bin/env bash' \
-  'exit 42' >"$fake_bin/git"
-printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$fake_bin/cargo"
-printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$fake_bin/rustc"
-chmod +x "$fake_bin/git" "$fake_bin/cargo" "$fake_bin/rustc"
-
-if PATH="$fake_bin:$PATH" HOME="$failure_home" \
-    "$installer" --bootstrap-simpleplug >/dev/null 2>&1; then
-  printf 'failed bootstrap unexpectedly succeeded\n' >&2
+cat >"$fake_bin/cargo" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+printf '%s\n' "$*" >>"$HOME/build.log"
+exit "${FAKE_STATUS:-0}"
+EOF
+chmod +x "$fake_bin/cargo"
+if PATH="$fake_bin:$PATH" HOME="$failure_home" FAKE_STATUS=42 \
+    "$installer" --build >/dev/null 2>&1; then
+  printf 'failed build unexpectedly succeeded\n' >&2
   exit 1
 fi
 [[ ! -L "$failure_home/.vimrc" ]]
-[[ "$(sed -n '1p' "$failure_home/.vimrc")" == "restore-me" ]]
+[[ "$(cat "$failure_home/.vimrc")" == "restore-me" ]]
 [[ -z "$(find "$failure_home" -name '*.backup.*' -print -quit)" ]]
-[[ -z "$(find "$failure_home" -name '.simpleplug.stage.*' -print -quit)" ]]
-
-# A successful bootstrap clones the remote's current default-branch HEAD,
-# builds in staging, preserves an incomplete checkout and activates atomically.
 success_home="$tmp/success-home"
-success_target="$success_home/.vim/plugged/simpleplug"
-fake_git_log="$tmp/fake-git.log"
-mkdir -p "$success_target"
-printf 'preserve-local-change\n' >"$success_target/local-change"
-cat >"$fake_bin/git" <<'EOF'
-#!/usr/bin/env bash
-set -eu
-printf '%s\n' "$*" >>"$FAKE_GIT_LOG"
-if [[ "${1:-}" == clone ]]; then
-  checkout="${@: -1}"
-  mkdir -p "$checkout/autoload" "$checkout/plugin" "$checkout/.git"
-  printf 'vim9script\n' >"$checkout/autoload/simpleplug.vim"
-  printf 'vim9script\n' >"$checkout/plugin/simpleplug.vim"
-  printf '#!/usr/bin/env bash\nset -eu\nmkdir -p lib\n: >lib/simpleplug-daemon\nchmod 0755 lib/simpleplug-daemon\n' >"$checkout/install.sh"
-elif [[ "${1:-}" == -C && "${3:-}" == rev-parse ]]; then
-  printf '69e15f5e4a59\n'
-fi
-EOF
-chmod +x "$fake_bin/git"
-
-FAKE_GIT_LOG="$fake_git_log" PATH="$fake_bin:$PATH" HOME="$success_home" \
-  "$installer" --bootstrap-simpleplug >/dev/null
+previous="$success_home/.vim/plugged/simpleplug"
+mkdir -p "$previous"
+printf 'preserve-local-change\n' >"$previous/local-change"
+PATH="$fake_bin:$PATH" HOME="$success_home" "$installer" --build >/dev/null
 [[ "$success_home/.vimrc" -ef "$repo_root/.vimrc" ]]
-[[ -f "$success_target/autoload/simpleplug.vim" ]]
-[[ -f "$success_target/plugin/simpleplug.vim" ]]
-[[ -x "$success_target/lib/simpleplug-daemon" ]]
-[[ "$(find "$success_home/.vim/plugged/.vimrc-bootstrap-backups" \
-      -name local-change -exec sed -n '1p' {} \; -quit)" == \
-      "preserve-local-change" ]]
-[[ "$(sed -n '1p' "$fake_git_log")" == \
-      *"clone"*"--depth 1"*"--single-branch"* ]]
-[[ -z "$(find "$success_home" -name '.simpleplug.stage.*' -print -quit)" ]]
-
-# The automatic (non-forced) path is idempotent and performs no network call
-# once all required manager files are present.
-: >"$fake_git_log"
-FAKE_GIT_LOG="$fake_git_log" PATH="$fake_bin:$PATH" HOME="$success_home" \
-  "$repo_root/utils/bootstrap-simpleplug.sh" "$success_target" >/dev/null
-[[ ! -s "$fake_git_log" ]]
-
-if "$repo_root/utils/bootstrap-simpleplug.sh" /simpleplug >/dev/null 2>&1; then
-  printf 'root-level SimplePlug target unexpectedly succeeded\n' >&2
-  exit 1
-fi
+[[ "$(cat "$previous/local-change")" == "preserve-local-change" ]]
+[[ "$(cat "$success_home/build.log")" == "build --release --locked --bin jvide-daemon --target-dir $repo_root/target" ]]
 
 # Expanding a missing tail through .. can reveal a symlink. Re-resolve it
 # before validating the final directory, including a symlink to /.

@@ -1,0 +1,117 @@
+*simpleeditorconfig.txt*  Local and remote EditorConfig for Vim9 · JVide
+
+                                                *:SimpleEditorConfigExplain*
+:SimpleEditorConfigExplain[!] [property]
+        List each matching assignment in application order with its section,
+        file, line, value and status (effective, overridden or unset). The
+        names of matching properties can be completed with Tab. Reports the
+        current buffer's applied snapshot without re-reading configuration.
+        Use <Plug>(simpleeditorconfig-explain) for an optional mapping.
+        Add ! to open a new location list of matching local assignments.
+        When a property is given, the last assignment is selected. With
+        no matches, or in a virtual remote buffer, the list is unchanged.
+
+simpleeditorconfig#Trace([property])
+        Return detached rows with key, value, pattern, path, lnum and status.
+        Unavailable or stale remote bindings return an empty list.
+
+                                              *:SimpleEditorConfigReloadAll*
+:SimpleEditorConfigReloadAll
+        Clear both caches and reapply settings to loaded named buffers.
+        Saving a local .editorconfig automatically refreshes local buffers
+        under its directory, including hidden buffers. Automatic refresh
+        only writes options whose derived settings changed, preserving
+        unrelated local overrides. A removed setting restores the initial
+        value of the corresponding option.
+        Explicit reload reapplies settings even in that case. Both preserve
+        unsaved buffer text.
+
+:SimpleEditorConfigReload   Re-read configuration for the current buffer.
+                            Cached local and remote .editorconfig answers are
+                            dropped first, including local replacements that
+                            preserve file size and modification time.
+:SimpleEditorConfigInfo     Show sources, effective properties and, when a
+                            SimpleRemote workspace is connected, the
+                            workspace and how the buffer relates to it
+                            (remote, projected or local).
+:SimpleEditorConfigHealth   Show integration health: remote reads, the
+                            workspace, the size of the remote cache.
+
+Supported properties: indent_style, indent_size, tab_width, end_of_line,
+charset, trim_trailing_whitespace, insert_final_newline and max_line_length.
+Section globs follow the EditorConfig spec: * (which never crosses /), **, ?,
+[seq] and [!seq] classes, {a,b} alternation, {n..m} integer ranges and \
+escapes.  A pattern with no / matches the name at any depth below the
+.editorconfig; one with a / is anchored to the .editorconfig's directory.
+
+OPTIONS                                             *simpleeditorconfig-options*
+
+g:simpleeditorconfig_enable    (default 1)  Apply configuration at all.
+g:simpleeditorconfig_remote    (default 1)  Discover .editorconfig files for
+                                            remote:// buffers.
+g:simpleeditorconfig_verbose   (default 0)  Report what was applied.
+
+Setting g:simpleeditorconfig_enable to 0 or false also stops save-time
+whitespace trimming and late remote replies. Disabling only
+g:simpleeditorconfig_remote stops remote discovery and late replies, not
+existing save-time rules. Neither flag restores buffer options already
+applied. Re-enable and run :SimpleEditorConfigReload to refresh configuration.
+
+The three flags accept booleans or numbers.  Invalid types fall back to their
+documented defaults.
+
+SIMPLEREMOTE WORKSPACES                         *simpleeditorconfig-simpleremote*
+
+Everything here is feature-detected; without SimpleRemote the plugin behaves
+like a plain local EditorConfig implementation.
+
+Virtual mode~
+remote:// buffers are filled by SimpleRemote through a BufReadCmd, which
+suppresses BufReadPost, so the plugin applies on |User| SimpleRemoteBufferRead
+instead ({type: 'buffer-read', bufnr, ...} in g:simpleremote_event).  The
+.editorconfig files are discovered through g:SimpleRemoteReadFile(): every
+directory from the file's own up to the first cached root = true or
+g:simpleremote_workspace.root is asked at once, so a file at any depth costs one round-trip rather than one per level,
+and the answers — hits and "not a file" misses alike — are cached per
+workspace.  The walk is cut at the first `root = true` and never leaves the
+workspace root.
+
+One read for a workspace and configuration path can serve several overlapping
+walks. A remote:// .editorconfig save (BufWritePost) or a change event for the
+current workspace invalidates only the affected .editorconfig paths and
+reapplies affected loaded buffers. Late superseded replies cannot update
+buffers or cache entries. A different workspace's events do not retarget
+current buffers. Workspace change, disconnect and :SimpleEditorConfigReload
+clear the complete remote cache and retire all pending walks.
+
+A read that fails for any reason other than "no such file" — connection
+closed, workspace not ready, request timed out — is weighed against where the
+walk is cut. If no cached root is available, directories are asked at once,
+including the ones a `root = true` further down makes irrelevant, so a failure
+above the cut costs nothing and the walk applies.  A failure at or below the
+cut applies nothing at all: a partial set (a child .editorconfig without the
+root one it builds on) would be worse than the buffer's own defaults.  A
+request that cannot even be issued — no workspace ready — also applies
+nothing.
+
+SimpleRemote fires BufWritePre from its remote BufWriteCmd, so
+trim_trailing_whitespace and charset = utf-8-bom apply to remote saves.
+
+Projected modes~
+In sshfs, docker-bind and local-map mode the workspace's files are ordinary
+local buffers under g:simpleremote_workspace.local_root.
+
+In sshfs mode that directory is a mount SimpleRemote made of the remote root
+under ~/.local/state/vim/simpleremote/mounts, and the walk stops there:
+~/.editorconfig, ~/.local/state and whatever else sits above it on this
+machine is not part of the project.
+
+docker-bind and local-map keep walking to / like any local file.  Both are
+places the user chose on this machine — an explicit
+g:simpleremote_local_roots entry, or the host side of the container's bind
+mount — so they are checkouts in the user's own tree, and a checkout inherits
+its surroundings.  Connecting a workspace does not change what an ordinary
+local buffer in them gets.  :SimpleEditorConfigInfo reports all three as
+`buffer=projected`.
+
+vim:tw=78:ts=8:noet:ft=help:norl:
