@@ -163,6 +163,14 @@ let g:simpletreesitter_selection_maps =
 清除后也能立即恢复完整大纲。重绘会保持仍可见的选中符号和调用方窗口焦点；
 切换或关闭 source buffer 会清掉 query 与原始缓存，避免跨 buffer 串用。
 
+侧栏可在 `User SimpleTreeSitterSymbolsChanged` 后调用
+`simpletreesitter#SymbolSnapshot(bufnr(), 128)` 读取已有的符号缓存。
+它优先使用当前版本的完整结果，其次使用面包屑或大纲的最近一次视口结果。
+`available` 为假表示暂无有效缓存，`partial` 为真表示可能还有未显示的符号。
+`items` 中的 `lnum` 和 `column` 分别为从 1 起算的行号与字节列。
+读取不会启动后台进程、请求解析、移动光标或改写列表。详见
+`:help simpletreesitter#SymbolSnapshot()`。
+
 ## 配置
 
 以下均为默认值；请在插件加载前覆盖。

@@ -415,6 +415,27 @@ centered around the cursor. This keeps dense files within the scan budget.
 A declaration outside that range may be absent from the path, for example
 when editing the middle of an exceptionally long function.
 
+                                          *simpletreesitter#SymbolSnapshot()*
+simpletreesitter#SymbolSnapshot({bufnr} [, {limit}]) reads cached declarations
+for a loaded buffer. It never starts a daemon, requests symbols, moves the
+cursor or changes a list. It prefers an unfiltered full-buffer result over
+the last viewport used by the Outline or breadcrumb. A kind-filtered result
+is a fallback. The returned dictionary contains:
+
+  available    False if disabled, stale or not yet cached.
+  total        Cached row count before applying {limit}.
+  partial      True for limited coverage, a kind filter, or omitted rows.
+  items        Copies of up to {limit} entries (default 128, maximum 256).
+               Each entry has lnum and column (one-based line and byte
+               column), name, kind and container_name. Treat names as
+               literal text, never as commands or statusline formats.
+
+User SimpleTreeSitterSymbolsChanged signals fresh data, including confirmation
+of an unchanged payload after an edit. A reply may belong to a background
+buffer. Read the snapshot for your own source buffer again on this event.
+With breadcrumbs enabled, a pending viewport refresh can finish while the
+Vimrc inspector has focus. The original source must still be visible.
+
 Disable one buffer with: >
 
   let b:simpletreesitter_disable = 1

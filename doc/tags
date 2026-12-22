@@ -31,6 +31,7 @@ g:simpletreesitter_textobject_maps	simpletreesitter.txt	/*g:simpletreesitter_tex
 g:simpletreesitter_textobjects	simpletreesitter.txt	/*g:simpletreesitter_textobjects*
 simpletreesitter	simpletreesitter.txt	/*simpletreesitter*
 simpletreesitter#BreadcrumbParts()	simpletreesitter.txt	/*simpletreesitter#BreadcrumbParts()*
+simpletreesitter#SymbolSnapshot()	simpletreesitter.txt	/*simpletreesitter#SymbolSnapshot()*
 simpletreesitter-commands	simpletreesitter.txt	/*simpletreesitter-commands*
 simpletreesitter-daemon	simpletreesitter.txt	/*simpletreesitter-daemon*
 simpletreesitter-daemon-cli	simpletreesitter.txt	/*simpletreesitter-daemon-cli*

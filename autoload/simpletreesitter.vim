@@ -221,7 +221,11 @@ var s_symbol_request_kinds: dict<list<string>> = {}
 # never accept a late reply from its previous lifetime.
 var s_next_symbol_request_id: number = 0
 var s_symbol_request_ids: dict<number> = {}
+# The viewport and scan limit as sent, independent of later option changes.
 var s_symbol_request_ranges: dict<list<number>> = {}
+# Keep a reference to just the last unfiltered viewport payload, not an
+# additional copy or a full project index. Full requests have their own cache.
+var s_symbol_view: dict<any> = {}
 # Last full-buffer response per buffer, keyed by revision and kind snapshot.
 var s_full_symbol_cache: dict<dict<any>> = {}
 # buf -> {steps, winid, lnum, col, revision}。导航响应必须回到发起窗口，
@@ -923,6 +927,7 @@ def ResetProtocolState()
   s_symbol_request_kinds = {}
   s_symbol_request_ids = {}
   s_symbol_request_ranges = {}
+  s_symbol_view = {}
   s_full_symbol_cache = {}
   s_symbol_jump_pending = {}
   # 摘要描述的是“上一次会话告诉过我们的那份载荷”。新 daemon 从零开始重算，留着
@@ -982,6 +987,33 @@ def SymbolEventMatchesCurrent(ev: dict<any>, buf: number): bool
   return true
 enddef
 
+def RecordSymbolView(buf: number, symbols: list<dict<any>>, bounds: list<number>): bool
+  # A valid reply from a buffer we just left must not evict the active one.
+  if (s_outline_win == 0 || s_outline_src_buf != buf)
+      && (s_bc_buf != buf || !ConfFlag('simpletreesitter_breadcrumb', false))
+    return false
+  endif
+  var revision = BufferRevision(buf)
+  var partial = len(bounds) < 3 || bounds[0] > 1 || bounds[1] < BufLineCount(buf)
+    || len(symbols) >= min([bounds[2], FULL_SYMBOL_LIMIT])
+  if get(s_symbol_view, 'buf', 0) == buf && s_symbol_view.revision == revision
+      && s_symbol_view.symbols is symbols && s_symbol_view.partial == partial
+    return false
+  endif
+  s_symbol_view = {buf: buf, revision: revision, symbols: symbols, partial: partial}
+  return true
+enddef
+
+def NotifySymbols()
+  if exists('#User#SimpleTreeSitterSymbolsChanged')
+    try
+      silent doautocmd <nomodeline> User SimpleTreeSitterSymbolsChanged
+    catch
+      Log('Symbol refresh hook failed: ' .. v:exception)
+    endtry
+  endif
+enddef
+
 def OnDaemonEvent(ev: dict<any>)
   if !has_key(ev, 'type')
     return
@@ -1017,7 +1049,8 @@ def OnDaemonEvent(ev: dict<any>)
     var purpose = get(s_symbol_request_purpose, buf, '')
     var was_full = purpose ==# 'full'
     var request_kinds = get(s_symbol_request_kinds, buf, [])
-    var requested_range = get(s_symbol_request_ranges, buf, [])
+    var bounds = get(s_symbol_request_ranges, buf, [])
+    var requested_range = bounds[0 : 1]
     s_inflight_syms[buf] = false
     s_pending_syms[buf] = false
     ClearSymbolRequestId(buf)
@@ -1041,10 +1074,15 @@ def OnDaemonEvent(ev: dict<any>)
         s_bc_range = requested_range
         ScheduleBreadcrumbUpdate()
       endif
+      var refreshed = get(s_symbol_view, 'buf', 0) == buf
+        && RecordSymbolView(buf, s_symbol_view.symbols, bounds)
       if FullSymbolsPending(buf)
         RequestFullSymbols(buf)
       elseif retry
         ScheduleSymbols(buf)
+      endif
+      if refreshed
+        NotifySymbols()
       endif
       return
     endif
@@ -1063,6 +1101,7 @@ def OnDaemonEvent(ev: dict<any>)
         && len(syms) <= ConfNumber('simpletreesitter_outline_scan_max_items', 5000))
       SetBreadcrumbItems(buf, syms, requested_range)
     endif
+    var updated = was_full
     if was_full
       s_full_symbol_cache[buf] = {
         revision: BufferRevision(buf),
@@ -1071,6 +1110,7 @@ def OnDaemonEvent(ev: dict<any>)
       }
       ConsumeFullSymbols(buf, syms, request_kinds)
     else
+      updated = RecordSymbolView(buf, syms, bounds)
       ApplySymbols(buf, syms)
     endif
     # A partial outline response cannot satisfy loclist/navigation consumers;
@@ -1079,6 +1119,9 @@ def OnDaemonEvent(ev: dict<any>)
       RequestFullSymbols(buf)
     elseif retry
       ScheduleSymbols(buf)
+    endif
+    if updated
+      NotifySymbols()
     endif
   elseif ev.type ==# 'ast'
     var buf = get(ev, 'buf', 0)
@@ -3130,6 +3173,54 @@ export def BreadcrumbParts(winid: number = win_getid()): list<string>
   return copy(get(CachedBreadcrumb(winid), 'parts', []))
 enddef
 
+# A bounded, detached projection for sidebars. No parsing, editor movement,
+# cache fills, symbol requests or references to the daemon's dictionaries.
+def SymbolLabel(symbol: dict<any>, key: string, limit: number): string
+  return substitute(strcharpart(OutlineStringField(symbol, key), 0, limit),
+    '[\x00-\x1f\x7f-\x9f]', ' ', 'g')
+enddef
+
+export def SymbolSnapshot(buf: number, limit: number = 128): dict<any>
+  var result: dict<any> = {available: false, partial: false, total: 0, items: []}
+  # Check the tracked filetype before BufferRevision(), so even a cold read
+  # or a pending parser change cannot initialize or advance s_languages.
+  if !s_enabled || buf <= 0 || !IsSupportedLang(buf)
+      || get(get(s_languages, buf, {}), 'ft', '') !=# getbufvar(buf, '&filetype')
+    return result
+  endif
+  var revision = BufferRevision(buf)
+  var full = get(s_full_symbol_cache, buf, {})
+  var has_full = get(full, 'revision', -1) == revision
+  var has_view = get(s_symbol_view, 'buf', 0) == buf && s_symbol_view.revision == revision
+  var symbols: list<dict<any>>
+  if has_full && (empty(full.kinds) || !has_view)
+    symbols = full.symbols
+    result.partial = !empty(full.kinds) || len(symbols) >= FULL_SYMBOL_LIMIT
+  elseif has_view
+    symbols = s_symbol_view.symbols
+    result.partial = s_symbol_view.partial
+  else
+    return result
+  endif
+  result.available = true
+  result.total = len(symbols)
+  for i in range(max([0, min([limit, 256, len(symbols)])]))
+    var symbol = symbols[i]
+    var row = get(symbol, 'lnum', 0)
+    var column = get(symbol, 'col', 0)
+    if type(row) != v:t_number || row < 1 || type(column) != v:t_number || column < 1
+      continue
+    endif
+    var name = SymbolLabel(symbol, 'name', 256)
+    if !empty(name)
+      add(result.items, {lnum: row, column: column, name: name,
+        kind: SymbolLabel(symbol, 'kind', 32), container_name: SymbolLabel(symbol, 'container_name', 256)})
+    endif
+  endfor
+  result.partial = result.partial || len(result.items) < result.total
+  return result
+enddef
+
 def ShowOutlineMessage(message: string)
   if s_outline_win == 0 || s_outline_buf == 0 || !bufexists(s_outline_buf)
     return
@@ -3327,6 +3418,9 @@ enddef
 
 export def OnBufClose(buf: number)
   s_closed_bufs[buf] = true
+  if get(s_symbol_view, 'buf', 0) == buf
+    s_symbol_view = {}
+  endif
   if buf == s_bc_items_buf
     s_bc_items = []
     s_bc_items_buf = 0
@@ -3640,13 +3734,14 @@ enddef
 #
 # An `unchanged` reply is applied by doing nothing at all, so it is only correct
 # when every consumer of a symbols payload still holds the exact payload this
-# digest describes. Both consumers can drift out from under it — the breadcrumb
+# digest describes. These consumers can drift out from under it — the breadcrumb
 # follows the cursor to another buffer, the Outline is retargeted or reopened
 # empty — and each drift is a case where doing nothing would leave a stale or
 # blank panel with no event left to fix it.
 def SymbolsDigestToSend(buf: number): string
   var digest = get(s_symbols_digest, buf, '')
   if digest ==# '' || !get(s_daemon_capabilities, 'payload_digest', false)
+      || get(s_symbol_view, 'buf', 0) != buf
     return ''
   endif
   if ConfFlag('simpletreesitter_breadcrumb', false) && s_bc_items_buf != buf
@@ -3677,6 +3772,24 @@ def FoldsDigestToSend(buf: number): string
     return ''
   endif
   return digest
+enddef
+
+# Focus can enter the Vimrc inspector before a source sync ACK arrives.
+# Finish that source's normal viewport refresh without adopting a new buffer.
+def SymbolWindow(buf: number): number
+  if IsCursorBuf(buf)
+    return win_getid()
+  endif
+  if buf != s_bc_buf || &filetype !=# 'vimrcinspector' || &buftype !=# 'nofile' || !InCursorWin()
+    return 0
+  endif
+  var pane: any = get(t:, 'vimrc_inspector', {})
+  if type(pane) != v:t_dict || get(pane, 'win', 0) isnot win_getid() || get(pane, 'buf', 0) isnot bufnr()
+    return 0
+  endif
+  var source = get(pane, 'source', 0)
+  return type(source) == v:t_number && source > 0 && win_id2win(source) > 0
+    && winbufnr(source) == buf ? source : 0
 enddef
 
 def RequestSymbolsNow(buf: number)
@@ -3712,19 +3825,21 @@ def RequestSymbolsNow(buf: number)
   var render_limit = get(g:, 'simpletreesitter_outline_max_items', 1000)
   var scan_limit = max([render_limit, get(g:, 'simpletreesitter_outline_scan_max_items', 5000)])
   var [vstart, vend] = VisibleRangeForBufSymbols(buf)
-  if buf == s_bc_buf && IsCursorBuf(buf)
+  var anchor = buf == s_bc_buf ? SymbolWindow(buf) : 0
+  if anchor > 0
+    var row = line('.', anchor)
     # getwininfo().botline can lag behind a jump until the next redraw.
-    vstart = min([vstart, line('.')])
-    vend = max([vend, line('.')])
+    vstart = min([vstart, row])
+    vend = max([vend, row])
     # Without an Outline the only consumer is this cursor. A large margin
     # can otherwise exhaust the symbol cap thousands of lines before it.
     if (s_outline_win == 0 || s_outline_src_buf != buf) && vend - vstart + 1 > scan_limit
       var radius = max([0, scan_limit / 4])
-      vstart = max([vstart, line('.') - radius])
-      vend = min([vend, line('.') + radius])
+      vstart = max([vstart, row - radius])
+      vend = min([vend, row + radius])
     endif
   endif
-  s_symbol_request_ranges[buf] = [vstart, vend]
+  s_symbol_request_ranges[buf] = [vstart, vend, scan_limit]
   if !Send({type: 'symbols', buf: buf, lang: lang, lstart: vstart, lend: vend,
       max_items: scan_limit, request_id: request_id,
       have_digest: SymbolsDigestToSend(buf)})
@@ -3751,7 +3866,7 @@ def ScheduleSymbols(buf: number)
   # IsCursorBuf(), not bufnr('%'): SimpleRemote detects the filetype of a
   # background remote:// read with win_execute(), which makes that buffer
   # current while the FileType autocmd runs.
-  var need_bc = ConfFlag('simpletreesitter_breadcrumb', false) && IsCursorBuf(buf)
+  var need_bc = ConfFlag('simpletreesitter_breadcrumb', false) && SymbolWindow(buf) > 0
     && IsSupportedLang(buf)
   if !need_outline && !need_bc
     return

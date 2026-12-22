@@ -169,6 +169,13 @@ try
   TsHlPickSymbol 右::View::run
   call s:Wait()
   let s:column = strridx(s:line, 'run') + 1
+  " The full cache remains available by source buffer even if the picker
+  " now owns the cursor. Positions use byte columns after multibyte text.
+  let s:snapshot = simpletreesitter#SymbolSnapshot(s:buf)
+  call assert_true(s:snapshot.available)
+  call assert_false(s:snapshot.partial)
+  call assert_equal(s:column, s:snapshot.items[-1].column)
+  call assert_equal('run', s:snapshot.items[-1].name)
   if s:real
     call assert_match('右::View::run', getline(4))
     call feedkeys("\<CR>", 'xt')
