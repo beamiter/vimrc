@@ -197,6 +197,53 @@ try
   call s:Wait('getline(1) =~# "0 results"')
   call assert_equal('', s:Row(), 'pasted paths respect globs')
   call feedkeys("\<Esc>", 'xt')
+
+  " A buffer number survives :file. Never delete or open its new identity
+  " from a result that still displays the old name.
+  new stale-before.txt
+  let s:target = bufnr()
+  let s:other = win_getid()
+  wincmd p
+  SimpleFinderBuffers stale-before
+  let s:panel = win_getid()
+  call win_execute(s:other, 'file stale-after.txt')
+  call feedkeys("\<C-d>", 'xt')
+  call assert_true(buflisted(s:target), 'cannot delete a renamed buffer')
+  call assert_match('Buffer changed', getline('$'))
+  call feedkeys("\<CR>", 'xt')
+  call assert_equal(s:panel, win_getid(), 'cannot open a renamed buffer')
+  call feedkeys("\<Esc>", 'xt')
+
+  " Editing an already modified buffer leaves its [+] flag unchanged.
+  call setbufline(s:target, 1, 'unsaved')
+  SimpleFinderBuffers stale-after
+  call feedkeys("\<Tab>", 'xt')
+  call setbufline(s:target, 1, 'later unsaved')
+  let s:qf = getqflist()
+  call feedkeys("\<C-q>", 'xt')
+  call assert_equal(s:qf, getqflist(), 'stale marks cannot replace quickfix')
+  call assert_match('Buffer changed', getline('$'))
+  call feedkeys("\<C-v>", 'xt')
+  call assert_match('Buffer changed', getline('$'))
+  call feedkeys("\<Esc>", 'xt')
+  SimpleFinderResume
+  call feedkeys("\<C-d>", 'xt')
+  call assert_match('Unsaved changes', getline('$'))
+  call feedkeys("\<CR>", 'xt')
+  call assert_equal('later unsaved', getline(1))
+  call assert_true(&modified)
+
+  badd stale-gone.txt
+  SimpleFinderBuffers stale-gone
+  bwipeout stale-gone.txt
+  call feedkeys("\<CR>", 'xt')
+  call assert_match('Buffer changed', getline('$'))
+  call feedkeys("\<Esc>", 'xt')
+
+  badd stale-fresh.txt
+  SimpleFinderBuffers stale-fresh
+  call feedkeys("\<CR>", 'xt')
+  call assert_equal('stale-fresh.txt', expand('%:t'), 'an unloaded listed buffer is valid')
 catch
   call assert_report(v:throwpoint .. ' ' .. v:exception)
 finally

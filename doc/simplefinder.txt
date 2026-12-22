@@ -573,7 +573,11 @@ over whatever you are editing there; it comes back when you return to the
 panel.
 
 Buffers mode~
-  <C-d>           delete (:bdelete) the selected buffer
+  <C-d>           delete (:bdelete) the selected buffer if unmodified
+
+If a buffer is renamed, unlisted or edited while the panel is open, the old
+row cannot be opened, deleted or exported. Press <Esc> and use
+|:SimpleFinderResume| to refresh. A modified buffer can still be opened.
 
 ==============================================================================
 4. CONFIGURATION                                         *simplefinder-config*

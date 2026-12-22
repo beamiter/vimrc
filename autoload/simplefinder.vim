@@ -4393,10 +4393,24 @@ def SelectedRows(): list<dict<any>>
   return selected
 enddef
 
+# A :badd result may still be unloaded. Check the listed buffer itself,
+# including renames and further edits to an already modified buffer.
+def BufferRowCurrent(item: dict<any>): bool
+  var info = getbufinfo(item.bufnr)
+  return !empty(info) && info[0].listed && info[0].name ==# item.full_path
+    && info[0].changed == item.modified && info[0].changedtick == item.changedtick
+    && getbufvar(item.bufnr, '&buftype') ==# (item.remote ? 'acwrite' : '')
+enddef
+
 # Providers with revision-sensitive positions (e.g. syntax trees) opt in by
 # attaching the originating buffer's tick. This applies to saved marks and
 # resumed pickers too, even if a different split edited the source meanwhile.
 def PickLocationValid(item: dict<any>): bool
+  if s_mode ==# 'buffers' && !BufferRowCurrent(item)
+    s_notice = 'Buffer changed. Reopen the picker to refresh.'
+    PanelRender()
+    return false
+  endif
   if s_mode !=# 'list'
     return true
   endif
@@ -4750,8 +4764,14 @@ def DeleteCurrentBuffer()
   if empty(s_items) || s_cursor_idx >= len(s_items)
     return
   endif
-  var bufnr = get(s_items[s_cursor_idx], 'bufnr', -1)
-  if bufnr <= 0
+  var item = s_items[s_cursor_idx]
+  if !PickLocationValid(item)
+    return
+  endif
+  var bufnr = item.bufnr
+  if item.modified
+    s_notice = 'Unsaved changes. Save before deleting.'
+    PanelRender()
     return
   endif
   try
@@ -5039,6 +5059,7 @@ export def Buffers(query: string = '')
       full_path: info.name,
       bufnr: info.bufnr,
       modified: info.changed,
+      changedtick: info.changedtick,
       lastused: info.lastused,
       remote: remote,
     })
@@ -6452,6 +6473,7 @@ def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = 
     return
   endif
   var item = empty(chosen) ? Located(s_items[s_cursor_idx]) : chosen
+  var from_buffers = s_mode ==# 'buffers'
   if !CurrentResultSource() || !PickLocationValid(item)
     return
   endif
@@ -6485,6 +6507,12 @@ def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = 
     PanelClose()
   elseif s_source_winid > 0 && win_id2win(s_source_winid) > 0
     win_gotoid(s_source_winid)
+  endif
+
+  # Restoring focus can run a BufEnter hook that invalidates this row.
+  if from_buffers && !BufferRowCurrent(item)
+    echohl WarningMsg | echomsg 'simplefinder: Buffer changed. Reopen the picker.' | echohl None
+    return
   endif
 
   # A picker source may act on its own items -- that is what makes the API

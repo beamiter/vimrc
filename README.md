@@ -145,6 +145,10 @@ xmap <leader>fg <Plug>(simplefinder-grep-visual)
 按 `Esc` 回到发起搜索的窗口。面板打开期间若没有调整分屏或改变终端尺寸，
 关闭面板会还原原有的分屏宽高。远端工作区、全文检索和自定义列表沿用原来的按键。
 
+缓冲区列表打开后，如果目标被改名、移除或再次编辑，回车、分屏、`Ctrl-D` 和
+批量导出会停在面板并提示 `Buffer changed`。按 `Esc` 后运行 `:SimpleFinderResume`
+重新获取结果。带未保存修改的缓冲区仍可打开，`Ctrl-D` 会保留它。
+
 ### 跨标签页搜索窗口
 
 同一文件分屏查看两段代码时，运行 `:SimpleFinderWindows` 可以分别预览两个窗口的光标行。
