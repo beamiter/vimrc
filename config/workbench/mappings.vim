@@ -92,6 +92,7 @@ const LOCAL_KEYS = [
   ['do', 'JVideDebug out', 'debug-out'],
   ['ds', 'JVideDebug stack', 'debug-stack'],
   ['dv', 'JVideDebug locals', 'debug-locals'],
+  ['dw', 'JVideDebug pin', 'pin-debug-variable'],
   ['dl', 'JVideDebug output', 'debug-output'],
   ['dp', 'JVideDebug pause', 'debug-pause'],
   ['dx', 'JVideDebug stop', 'debug-stop'],

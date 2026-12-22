@@ -4,6 +4,7 @@ import './transport.vim' as Wire
 import './plan.vim' as Plan
 import './marks.vim' as Marks
 import './panel.vim' as Panel
+import './variables.vim' as Locals
 import '../tasks/test_runs.vim' as Tests
 
 # One local Python adapter per Vim. UI navigation has its own epoch, separate
@@ -21,7 +22,7 @@ def Reset()
   state = {id: serial, phase: 'idle', root: '', file: '', name: '', note: '',
     epoch: epoch, waiting: false, frames: [], frame: 0, variables: [], trail: [],
     thread: 0, pending: {}, output: [], partial: '', reason: '', exit: -1, reveal: [],
-    points: {}, revisions: {}, temporary: 0, configured: false, adapter: []}
+    points: {}, revisions: {}, temporary: 0, configured: false, adapter: [], pins: {}, before: {}}
 enddef
 
 def Active(): bool
@@ -58,7 +59,7 @@ def View(tab: string = '', open: bool = false)
   endif
   var model = {phase: state.phase, name: empty(state.name) ? expand('%:t') : state.name,
     epoch: state.epoch, note: state.note, reason: state.reason, frames: state.frames, frame: state.frame,
-    variables: state.variables, trail: state.trail, waiting: state.waiting,
+    variables: state.variables, trail: state.trail, pins: state.pins, waiting: state.waiting,
     output: empty(state.partial) ? state.output : state.output + [state.partial]}
   Panel.Render(model, tab, open)
 enddef
@@ -112,6 +113,8 @@ def Finish(phase: string, note: string)
   state.pending = {}
   state.thread = 0
   state.variables = []
+  state.before = {}
+  state.pins = {}
   state.trail = []
   state.frames = []
   state.frame = 0
@@ -354,11 +357,17 @@ def Values(body: dict<any>)
   var entries: list<dict<any>> = []
   for raw in wanted[: 127]
     if type(raw) == v:t_dict
+      var rawValue: any = get(raw, 'value', '')
+      var value = Text(rawValue, 1024)
+      if type(rawValue) == v:t_string && !empty(strcharpart(rawValue, 1024, 1))
+        value ..= '…'
+      endif
       add(entries, {name: Text(get(raw, 'name', ''), 128),
-        value: Text(get(raw, 'value', ''), 512), type: Text(get(raw, 'type', ''), 48),
+        value: value, type: Text(get(raw, 'type', ''), 48),
         ref: Num(get(raw, 'variablesReference', 0))})
     endif
   endfor
+  Locals.Compare(state, entries)
   state.variables = entries
   state.waiting = false
   View()
@@ -552,6 +561,7 @@ def Control(command: string)
     Request('threads')
   elseif has_key(STEPS, command) && state.phase ==# 'paused' && state.thread >= 0
     var thread = state.thread
+    state.before = command ==# 'next' ? Locals.BeforeNext(state) : {}
     state.reveal = Source()
     Request(STEPS[command], {threadId: thread})
     Resume()
@@ -565,7 +575,10 @@ def g:JVideDebugSelect(expected: number, action: string, item: dict<any>)
     return
   endif
   try
-    if action ==# 'frame' && item.frame >= 0 && item.frame < len(state.frames)
+    if action ==# 'pin'
+      Locals.Toggle(state, item.name)
+      Advance()
+    elseif action ==# 'frame' && item.frame >= 0 && item.frame < len(state.frames)
       Panel.Close()
       LoadFrame(item.frame)
       if !GoFrame(false)
@@ -585,6 +598,9 @@ def g:JVideDebugSelect(expected: number, action: string, item: dict<any>)
       return
     endif
     View('locals', true)
+    if action ==# 'pin'
+      Panel.SelectName(item.name)
+    endif
     Changed()
   catch
     g:VimrcWarn(v:exception)
@@ -625,7 +641,8 @@ def g:JVideDebugActions(): dict<bool>
     clear: local && (!active || (same && !&modified)),
     continue: paused, next: paused, into: paused, out: paused,
     pause: same && state.phase ==# 'running', stop: same && active && state.phase !=# 'stopping',
-    locals: paused, stack: paused, output: same && (!empty(state.output) || !empty(state.partial) || active),
+    locals: paused, stack: paused, pin: paused && !state.waiting && empty(state.trail),
+    output: same && (!empty(state.output) || !empty(state.partial) || active),
     panel: (local && !active) || (same && active)}
 enddef
 
@@ -646,6 +663,17 @@ def g:JVideDebug(command: string = '', row: dict<any> = {}): bool
       Breakpoint(cmd ==# 'clear')
     elseif cmd ==# 'file' || cmd ==# 'test'
       Start(cmd, row)
+    elseif cmd ==# 'pin'
+      var frame = get(state.frames, state.frame, {})
+      if &modified || get(frame, 'file', '') !=# expand('%:p')
+        throw 'JVide: 请从暂停栈帧的源码选择变量'
+      endif
+      var name = expand('<cword>')
+      Locals.Toggle(state, name)
+      Advance()
+      View('locals', true)
+      Panel.SelectName(name)
+      Changed()
     elseif index(['panel', 'locals', 'stack', 'output'], cmd) >= 0
       if !SameProject() && !Active() && !empty(state.root)
         Reset()

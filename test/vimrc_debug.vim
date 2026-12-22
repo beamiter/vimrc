@@ -2,6 +2,7 @@ vim9script
 
 import '../config/debug/plan.vim' as Plan
 import '../config/debug/marks.vim' as Marks
+import '../config/debug/variables.vim' as Locals
 import '../config/tasks/test_runs.vim' as Tests
 
 set nomore hidden columns=116 lines=32
@@ -77,6 +78,37 @@ cursor(4, 5)
 JVideDebug clear
 assert_equal([], Points())
 assert_equal('idle', g:JVideDebugState().phase)
+
+# A frame ID is valid only until resume. Compare display values after a
+# step over, even if the adapter issued new IDs. A different caller or
+# thread must never inherit the old values.
+var local = {name: 'amount', value: '20', type: 'int', ref: 0}
+var frame = {name: 'price', file: SOURCE, line: 3, id: 7}
+var caller = {name: 'checkout', file: OTHER, line: 1, id: 2}
+var snap: dict<any> = {variables: [local], trail: [], frames: [frame, caller],
+  reason: 'step', frame: 0, thread: 1, waiting: false, pins: {}}
+Locals.Toggle(snap, 'amount')
+assert_true(Locals.Rows(snap)[0].pin)
+var saved = Locals.BeforeNext(snap)
+snap.before = saved
+snap.frames[0].id = 41
+snap.frames[0].line = 4
+var current: list<dict<any>> = [extend(copy(local), {value: '15'}),
+  {name: 'currency', type: 'str', value: '人民币', ref: 0}]
+Locals.Compare(snap, current)
+assert_equal('20', current[0].previous)
+assert_true(current[1].added)
+assert_equal({}, snap.before)
+var lines = Locals.Detail(current[1], 4)
+assert_true(indexof(lines, (_, item) => strwidth(item.left) > 4) < 0)
+assert_match('人民币', join(mapnew(lines, (_, item) => item.left), ''))
+for update in [{thread: 2}, {frames: [frame, extend(copy(caller), {line: 2})]}, {reason: 'breakpoint'}]
+  var unrelated = extend(copy(snap), update, 'force')
+  unrelated.before = saved
+  var fresh: list<dict<any>> = [extend(copy(local), {value: '13'})]
+  Locals.Compare(unrelated, fresh)
+  assert_false(has_key(fresh[0], 'previous'))
+endfor
 g:vimrc_workbench_disabled_actions = ['simple_debug_breakpoint']
 assert_false(Action('breakpoint'))
 unlet g:vimrc_workbench_disabled_actions

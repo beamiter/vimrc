@@ -78,6 +78,21 @@ setline(1, repeat('\', 63) .. 'y')
 cursor(1, 64)
 assert_equal("'", simplepairs#Open("'"))
 
+# Keep the opener and the escape sentinel even at opposite ends of a very
+# long, multibyte line. A clipped run must never delete the closing byte.
+for escapes in [0, 1, 63, 64, 65, 66]
+  var prefix = repeat(CJK, 2048) .. repeat('\', escapes)
+  var escaped = escapes % 2 == 1 || escapes > 64
+  setline(1, prefix .. '()' .. repeat('a', 131072))
+  cursor(1, strlen(prefix) + 2)
+  assert_equal(escaped ? "\<BS>" : "\<BS>\<Del>", simplepairs#Backspace(), string(escapes))
+  assert_equal(escaped ? "\<CR>" : "\<CR>\<Esc>O", simplepairs#Enter(), string(escapes))
+  setline(1, prefix .. ')' .. repeat(CJK, 128))
+  cursor(1, strlen(prefix) + 1)
+  assert_equal(escaped ? ')' : "\<Right>", simplepairs#Close(')'), string(escapes))
+  assert_equal(escaped ? '(' : "()\<Left>", simplepairs#Open('('), string(escapes))
+endfor
+
 # An apostrophe at the end of a word in prose still pairs, and inside a comment
 # it is wrong in every language.  The guard needs a keyword character on BOTH
 # sides, so `don't` is handled and `the parsers' desk` is not.  Telling them

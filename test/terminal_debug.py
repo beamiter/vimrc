@@ -179,6 +179,39 @@ class DebugTest(unittest.TestCase):
         self.card("net 15")
         self.assertEqual(self.file.read_text(encoding="utf-8"), source)
 
+    def test_pin_compare_expand_and_forget_at_end_of_session(self):
+        self.file.write_text("alpha = '其他'\ntotal = 20\ntotal -= 5\nprint(total)\n", encoding="utf-8")
+        self.start()
+        e = self.e
+        e.ex("call cursor(3, 1)")
+        self.debug("breakpoint")
+        self.debug("file")
+        self.phase("paused", 3)
+        self.card("alpha =", "total = 20")
+        e.keys(b"\x1b")
+        e.pump(0.25)
+        e.keys(" dw")
+        before = self.card("★", "total = 20", "alpha =")
+        self.assertLess(before.index("★"), before.index("alpha ="))
+        e.keys("n")
+        state = self.phase("paused", 4)
+        after = self.card("★", "total = 15", "← 20")
+        self.assertLess(after.index("total = 15"), after.index("alpha ="))
+        self.assertNotIn("alpha", json.dumps(state["workbench"]))
+        e.keys("d")
+        self.card("上一步", "int", "15", "20")
+        e.keys("h")
+        self.card("← 20")
+        e.keys("c")
+        self.phase("done")
+        self.debug("file")
+        self.phase("paused", 3)
+        new = self.card("alpha =", "total = 20")
+        self.assertNotIn("★", new)
+        self.assertNotIn("← 20", new)
+        self.debug("stop")
+        self.phase("stopped")
+
     def test_pause_running_program_and_stop_the_real_child(self):
         marker = self.root / "running.pid"
         self.file.write_text("import os, time\nfrom pathlib import Path\n"

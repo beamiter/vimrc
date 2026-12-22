@@ -325,8 +325,9 @@ enddef
 # also materialized both halves of the line for every call.  On a 128 KB line --
 # the shape a minifier or a code generator leaves behind -- that last copy was
 # most of the remaining work even for Open('('), which needs neither half.
-# Each entry point now keeps getline() intact and slices only this tail and the
-# one byte after the cursor.  Work is bounded at both ends of the line.
+# Slice the result of getline() immediately. Passing a named copy of the
+# entire line to PrecedingEscaped() or even to several strpart() calls can
+# copy a long line repeatedly on older Vim 9 builds.
 #
 # 64 bytes is far more than either test can read.  The keyword test needs the
 # last character with its composing characters, and Vim caps those at
@@ -340,6 +341,17 @@ enddef
 # strlen(before) - 1, 1)`: for any multibyte character that byte is a
 # continuation byte, so `naï'` would pair where `naive'` correctly does not.
 const PREFIX_TAIL = 64
+const LOOK_BEHIND = PREFIX_TAIL + 2
+
+# Include the opener before the cursor for BS/CR, and one sentinel byte
+# before its escape run. A 65th escape must still cause a literal insertion.
+# String arguments leaving this helper are at most 130 bytes.
+def Around(after: number): list<any>
+  var byte = col('.') - 1
+  var start = max([0, byte - LOOK_BEHIND])
+  var offset = byte - start
+  return [strpart(getline('.'), start, offset + after), offset]
+enddef
 
 def Escaped(tail: string, continues_before_tail: bool): bool
   var quoteescape = &l:quoteescape
@@ -435,8 +447,7 @@ export def Open(opening: string): string
   if Disabled() || !has_key(PAIRS, opening)
     return opening
   endif
-  var text = getline('.')
-  var byte = col('.') - 1
+  var [text, byte] = Around(PREFIX_TAIL)
   if PrecedingEscaped(text, byte)
     return opening
   endif
@@ -473,8 +484,7 @@ export def Close(closing: string): string
   if Disabled() || !has_key(REVERSE, closing)
     return closing
   endif
-  var text = getline('.')
-  var byte = col('.') - 1
+  var [text, byte] = Around(1)
   if strpart(text, byte, strlen(closing)) !=# closing || PrecedingEscaped(text, byte)
     return closing
   endif
@@ -493,8 +503,7 @@ export def Backspace(): string
   if Disabled() || !crosses_start
     return "\<BS>"
   endif
-  var text = getline('.')
-  var byte = col('.') - 1
+  var [text, byte] = Around(1)
   if byte <= 0 || byte >= strlen(text)
     return "\<BS>"
   endif
@@ -515,8 +524,7 @@ export def Enter(): string
   if Disabled() || pumvisible()
     return "\<CR>"
   endif
-  var text = getline('.')
-  var byte = col('.') - 1
+  var [text, byte] = Around(1)
   if byte <= 0 || byte >= strlen(text)
     return "\<CR>"
   endif

@@ -82,6 +82,7 @@ The debugger accepts the same python -m pytest argument list as |:VimrcTestSetup
   :JVideDebug pause           Space dp    Pause the running program
   :JVideDebug stop            Space dx    End the session
   :JVideDebug locals          Space dv    Inspect locals
+  :JVideDebug pin             Space dw    Pin the local under the cursor
   :JVideDebug stack           Space ds    Show the call stack
   :JVideDebug output          Space dl    Inspect recent output
 
@@ -92,6 +93,12 @@ Inside |:JVideFile|, CTRL-B launches the selected test.  An up-to-date failure
 in that same file supplies a temporary breakpoint.  Debugging keeps the
 previous test record and quickfix list intact.  One session runs per Vim,
 with a read-only output panel, no interactive stdin or child debugging.
+
+Press w on a local to pin or unpin it for this function in the current
+session.  After n, the panel shows new and changed values when the thread
+and call stack still match.  Press d to read the current and previous value
+on separate lines, h to return.  Only existing adapter text is compared, up
+to 1,024 characters per value.  No expression is evaluated to refresh a pin.
 
 Set g:jvide_debug_adapter_python to a Python executable with debugpy installed.
 Set g:jvide_debug_python for file launches.  Tests use their configured runner.

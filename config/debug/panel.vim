@@ -2,6 +2,7 @@ vim9script
 
 import '../workbench/picker_view.vim' as View
 import '../workbench/inspector_card.vim' as Card
+import './variables.vim' as Locals
 
 # No auxiliary buffer or layout changes while stepping. The popup holds a
 # snapshot of the rows the user actually saw, including their stop generation.
@@ -45,10 +46,7 @@ enddef
 def Content(s: dict<any>): list<dict<any>>
   var result: list<dict<any>> = []
   if panel.tab ==# 'locals'
-    for value in s.variables
-      add(result, {left: (value.ref > 0 ? '▸ ' : '  ') .. value.name .. ' = ' .. value.value,
-        right: value.type, ref: value.ref, name: value.name})
-    endfor
+    return empty(panel.detail) ? Locals.Rows(s) : Locals.Detail(panel.detail, panel.width)
   elseif panel.tab ==# 'stack'
     for [i, frame] in items(s.frames)
       var site = empty(frame.file) ? '外部' : strtrans(fnamemodify(frame.file, ':t')) .. ':' .. frame.line
@@ -93,7 +91,9 @@ def Draw(pos: number)
   panel.at = max([0, min([pos, count - 1])])
   if len(rows) + 3 < height
     var tabs = join(mapnew(TABS, (_, key) => key ==# panel.tab ? '[' .. LABELS[key] .. ']' : LABELS[key]), '   ')
-    var detail = panel.tab ==# 'locals' && !empty(s.trail) ? 'h 返回 · ' .. s.trail[-1].name
+    var detail = !empty(panel.detail) ? 'h 返回'
+      : panel.tab ==# 'locals' && !empty(s.trail) ? 'h 返回 · ' .. s.trail[-1].name
+      : panel.tab ==# 'locals' && count > 0 ? 'w 置顶 · d 详情'
       : panel.tab ==# 'output' ? '输出 ' .. count : 'Enter 查看'
     add(rows, View.Line(View.Aligned(tabs, Card.Clip(detail, width / 2), width), 'Type'))
   endif
@@ -107,12 +107,20 @@ def Draw(pos: number)
   else
     for i in range(first, min([count - 1, first + size - 1]))
       var item = panel.entries[i]
-      var text = empty(item.right) ? Card.Clip(item.left, width) : View.Aligned(item.left, item.right, width)
+      var tail = Card.Clip(item.right, width / 3)
+      var text = empty(tail) ? Card.Clip(item.left, width) : View.Aligned(item.left, tail, width)
       if i == panel.at
         cursor = len(rows) + 1
         add(rows, View.Line(View.Pad(text, width), 'PmenuSel'))
       else
-        add(rows, View.Line(text))
+        var row = View.Line(text)
+        if get(item, 'pin', false)
+          View.Mark(row, 'Title', 1, strlen('★'))
+        endif
+        if get(item, 'changed', false) && !empty(tail) && strridx(text, tail) >= 0
+          View.Mark(row, 'MoreMsg', strridx(text, tail) + 1)
+        endif
+        add(rows, row)
       endif
     endfor
   endif
@@ -123,10 +131,22 @@ enddef
 def Fill(tab: string, keep: bool)
   var previous = panel.at
   var bottom = previous == len(panel.entries) - 1
+  if tab !=# panel.tab
+    panel.detail = {}
+  endif
   panel.tab = tab
   panel.entries = Content(panel.state)
   Draw(tab ==# 'output' && (!keep || bottom) ? len(panel.entries) - 1
     : keep ? previous : tab ==# 'stack' ? panel.state.frame : 0)
+enddef
+
+export def SelectName(name: string)
+  if Visible()
+    var pos = indexof(panel.entries, (_, item) => get(item, 'name', '') ==# name)
+    if pos >= 0
+      Draw(pos)
+    endif
+  endif
 enddef
 
 def Key(id: number, key: string): bool
@@ -146,13 +166,26 @@ def Key(id: number, key: string): bool
   elseif key ==# 's' || key ==# 'v' || key ==# "\<C-L>"
     Fill(key ==# 's' ? 'stack' : key ==# 'v' ? 'locals' : 'output', false)
   elseif key ==# 'h' || key ==# "\<Left>" || key ==# "\<BS>"
-    if panel.tab ==# 'locals' && !empty(panel.state.trail)
+    if !empty(panel.detail)
+      var name = panel.detail.name
+      panel.detail = {}
+      Fill('locals', false)
+      SelectName(name)
+    elseif panel.tab ==# 'locals' && !empty(panel.state.trail)
       g:JVideDebugSelect(panel.state.epoch, 'up', {})
     endif
-  elseif index(["\<CR>", "\<kEnter>", 'l', "\<Right>"], key) >= 0
+  elseif key ==# 'w' && panel.tab ==# 'locals' && empty(panel.state.trail) && empty(panel.detail)
     var item = get(panel.entries, panel.at, {})
-    if panel.tab ==# 'stack' && has_key(item, 'frame')
+    if has_key(item, 'name')
+      g:JVideDebugSelect(panel.state.epoch, 'pin', item)
+    endif
+  elseif index(["\<CR>", "\<kEnter>", 'l', "\<Right>", 'd'], key) >= 0
+    var item = get(panel.entries, panel.at, {})
+    if panel.tab ==# 'stack' && has_key(item, 'frame') && key !=# 'd'
       g:JVideDebugSelect(panel.state.epoch, 'frame', item)
+    elseif panel.tab ==# 'locals' && has_key(item, 'data') && (key ==# 'd' || item.ref == 0)
+      panel.detail = item.data
+      Fill('locals', false)
     elseif panel.tab ==# 'locals' && get(item, 'ref', 0) > 0
       g:JVideDebugSelect(panel.state.epoch, 'expand', item)
     endif
@@ -183,12 +216,15 @@ export def Render(state: dict<any>, tab: string = '', reveal: bool = false)
     if side
       popup_move(id, {line: 2, col: &columns - width - 4})
     endif
-    panel = {id: id, width: width, at: 0, tab: 'locals', entries: []}
+    panel = {id: id, width: width, at: 0, tab: 'locals', entries: [], detail: {}}
   endif
   if !Visible()
     return
   endif
   var keep = empty(tab) && has_key(panel, 'state') && panel.state.epoch == state.epoch
+  if !keep
+    panel.detail = {}
+  endif
   setwinvar(panel.id, 'jvide_debug_epoch', state.epoch)
   panel.state = state
   Fill(empty(tab) ? panel.tab : tab, keep)

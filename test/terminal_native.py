@@ -35,7 +35,7 @@ def test_discount():
     assert price(20, 5) == 16
 '''
 DEBUG_SOURCE = SOURCE.replace("    return total - discount\n\n",
-                              "    net = total - discount\n    return net\n").replace(
+                              "    total -= discount\n    return total\n").replace(
     "    assert price(20, 5)", '    total, discount = 20, 5\n    cart = {"sku": "tea", "count": 3}\n'
     '    assert price(total, discount)')
 # Record state via the loaded user configuration, never by evaluating editor
@@ -264,9 +264,18 @@ class Window:
         pause(self.assertion, "discount = 5")
         self.key("i")
         pause(5, "discount = 5")
+        self.key("j")
+        self.key("w")
+        pause(5, "★")
         self.key("n")
-        pause(6, "net = 15")
+        stepped = pause(6, "total = 15")
+        assert any("★" in row and "total = 15" in row and "← 20" in row for row in stepped["card"])
         self.capture("debug-3-step")
+        self.key("d")
+        pause(6, "上一步")
+        self.capture("debug-3-value")
+        self.key("h")
+        pause(6, "← 20")
         self.key("Escape")
         self.wait("hide panel without resuming", lambda s: not s.get("card") and s["debug"]["phase"] == "paused")
         self.palette(">debug stack")
