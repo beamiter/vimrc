@@ -140,6 +140,7 @@ const RECONFIGURE = {
   'replace_scan.vim': 'VimrcConfigureReplaceScan',
   'todos.vim': 'VimrcConfigureTodos',
   'tasks.vim': 'VimrcConfigureTasks',
+  'inspector.vim': 'VimrcConfigureInspector',
   'peek_request.vim': 'VimrcConfigurePeekRequest',
   'format_request.vim': 'VimrcConfigureFormatRequest',
   'fix_request.vim': 'VimrcConfigureFixRequest',
@@ -199,6 +200,7 @@ for module in [
   'timeline.vim',
   'palette.vim',
   'quick_open.vim',
+  'inspector.vim',
   'mappings.vim',
   'update.vim',
 ]

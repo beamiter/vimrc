@@ -104,6 +104,100 @@ let g:vimrc_tasks[getcwd()] = {
         observed(3, "check", "failed")
         self.assertEqual(fixture.capture(editor, "g:VimrcTaskState().id"), 3)
 
+    def test_inspector(self):
+        for host in HOSTS:
+            with self.subTest(term=host):
+                fixture = bridge.VimrcWorkbenchTests()
+                fixture.setUp()
+                try:
+                    self.exercise_inspector(fixture, host)
+                finally:
+                    fixture.tearDown()
+
+    def exercise_inspector(self, fixture, host):
+        source = fixture.root / "test_math.py"
+        content = ("class TestMath:\n    def test_sum(self):\n"
+                   "        assert 1 + 2 == 3  # 求和\n\ndef test_other(): pass\n")
+        source.write_text(content, encoding="utf-8")
+        # Use the real asynchronous job path without requiring pytest. Only
+        # user configuration supplies this argv recorder, never the project.
+        runner = [sys.executable, "-c", "import sys, json; from pathlib import Path; "
+                  "Path('selected.json').write_text(json.dumps(sys.argv[1:]))"]
+        selected = fixture.root / "selected.json"
+        editor = fixture.editor(
+            authenticate=False, extra_env={"TERM_PROGRAM": host},
+            plugins=(*bridge.PLUGINS, "simplefinder", "simpleline"),
+            extra_setup="set columns=156\nlet g:vimrc_inspector_auto = 1\n"
+                        "autocmd VimEnter * let g:start_layout = [winnr('$'), win_getid()]\n"
+                        "let g:vimrc_tests = {}\nlet g:vimrc_tests[getcwd()] = "
+                        + json.dumps({"pytest": runner}) + "\n")
+        editor.send({"action": "auth", "token": editor.token, "protocol": 1, "render_protocol": 9})
+        # On a wide screen the authenticated ready event opens the inspector
+        # in the background. Closing it suppresses reopening on the next file.
+        opened = editor.state_where(lambda s: s["window_count"] == 2 and s["file"] == str(editor.file))
+        self.assertTrue(opened["workbench"]["native"])
+        self.assertEqual(fixture.capture(editor, "g:start_layout"), [1, opened["window"]])
+        frame = editor.gui_frame()
+        self.assertTrue(frame["supported"], frame["fallback_reason"])
+        self.assertIn("main.txt", "".join(run["text"] for run in frame["runs"]
+                                           if run["window"] != opened["window"]))
+        editor.keys(" vi")
+        editor.state_where(lambda s: s["window_count"] == 1)
+        editor.ex("edit test_math.py")
+        initial = editor.snapshot()
+        self.assertEqual(initial["window_count"], 1)
+        editor.keys(" vi")
+        panel = editor.state_where(lambda s: s["filetype"] == "vimrcinspector")
+        self.assertEqual(panel["window_count"], 2)
+        frame = editor.gui_frame()
+        self.assertTrue(frame["supported"], frame["fallback_reason"])
+        self.assertIn("test_sum", "".join(run["text"] for run in frame["runs"]
+                                          if run["window"] == panel["window"]))
+        editor.keys("tp")
+        preview = editor.wait(lambda m: m.get("event") in ("render", "render_delta")
+                              and m["revision"] > frame["revision"] and m.get("popups"))
+        card, = preview["popups"]
+        self.assertEqual(card["kind"], "hover")
+        self.assertIn("求和", "".join(run["text"] for run in card["runs"]))
+        self.assertEqual(editor.snapshot()["window"], panel["window"])
+        editor.keys("\r")
+        jumped = editor.state_where(lambda s: s["window"] == initial["window"] and s["line"] == 2)
+        self.assertEqual(jumped["window_count"], 2)
+        self.assertEqual(editor.gui_frame()["popups"], [])
+        # Jumping changed just the cursor. A stale native Test button must
+        # not run the newly selected declaration behind the user's back.
+        stale = fixture.workbench(editor, "simple_test_nearest", state=initial, ok=False)
+        self.assertIn("cursor changed", stale["error"])
+        self.assertFalse(selected.exists())
+
+        # Move into a different test and run the first *panel* row.
+        editor.keys("G")
+        editor.state_where(lambda s: s["line"] == 5)
+        editor.keys(" vI")
+        editor.state_where(lambda s: s["window"] == panel["window"])
+        editor.keys("tr")
+        finished = editor.state_where(lambda s: s["window"] == initial["window"]
+                                      and s["workbench"]["task"]["phase"] == "done")
+        self.assertEqual(finished["workbench"]["task"]["name"], "test:pytest:nearest")
+        self.assertEqual(json.loads(selected.read_text()), ["test_math.py::TestMath::test_sum"])
+        editor.keys(" vI")
+        editor.state_where(lambda s: s["window"] == panel["window"])
+        editor.keys("q")
+        closed = editor.state_where(lambda s: s["window_count"] == 1)
+        for key in ("buffer", "window", "changedtick", "quickfix"):
+            self.assertEqual(closed[key], initial[key])
+        # The five native launchers already know this fixed workbench action.
+        # Its inspector shortcut should still target the file behind the report.
+        fixture.workbench(editor, "simple_workbench", state=closed)
+        editor.state_where(lambda s: s["filetype"] == "vimrcreport")
+        editor.keys("i")
+        editor.state_where(lambda s: s["filetype"] == "vimrcinspector")
+        editor.keys("q")
+        editor.state_where(lambda s: s["window"] == initial["window"] and s["window_count"] == 1)
+        self.assertTrue(editor.gui_frame()["supported"])
+        self.assertEqual(source.read_text(encoding="utf-8"), content)
+        print(f"{host}: native inspector, preview, jump and selected test OK", flush=True)
+
     @unittest.skipUnless(os.getenv("VIMRC_TEST_PYTEST") == "1", "opt-in real pytest runner")
     def test_pytest_quickfix(self):
         """Fail one test, pick its native result, fix the test and rerun it.
@@ -156,7 +250,9 @@ let g:vimrc_tasks[getcwd()] = {
         target.update(index=row["index"], fingerprint=row["fingerprint"])
         editor.request("workbench_pick", query="&test_math", quickfix=target, **source_identity(state))
         self.assertEqual(editor.snapshot()["line"], 3)
-        editor.ex("silent s/9/3/ | silent write")
+        # Change size too. Python may otherwise reuse a cached failing
+        # assertion when both writes have the same one-second timestamp.
+        editor.ex("silent s/9/3  # fixed/ | silent write")
         edited = editor.snapshot()
         editor.request("workbench_pick", query="&test_math", quickfix=target,
                        ok=False, **source_identity(edited))
@@ -477,6 +573,20 @@ let g:vimrc_tasks[getcwd()] = {
         self.assertEqual((jumped["buffer"], jumped["line"], jumped["column"]), (start["buffer"], 6, 7))
         editor.keys(b"\x0f")
         editor.state_where(lambda s: source_identity(s) == origin)
+        # The inspector reads the same live SimpleCC cache as native Problems.
+        # Navigate the actual Pyright entry directly, without a quickfix export.
+        editor.keys(" vi")
+        panel = editor.state_where(lambda s: s["filetype"] == "vimrcinspector")
+        frame = editor.gui_frame()
+        self.assertTrue(frame["supported"], frame["fallback_reason"])
+        self.assertIn("诊断", "".join(run["text"] for run in frame["runs"]
+                                      if run["window"] == panel["window"]))
+        editor.keys("d\r")
+        picked = editor.state_where(lambda s: s["window"] == origin["window"])
+        self.assertEqual((picked["line"], picked["column"]), (issue["line"], issue["column"]))
+        self.assertEqual(picked["changedtick"], origin["changedtick"])
+        editor.keys(" vi")
+        editor.state_where(lambda s: s["window_count"] == 1)
         self.assertEqual(fixture.capture(editor, "getqflist()"), [])
         self.assertEqual(fixture.capture(editor, "[&modified, len(popup_list())]"), [0, 0])
         self.assertEqual((project / "module.py").read_text(encoding="utf-8"), source)

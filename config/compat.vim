@@ -45,6 +45,8 @@ enddef
 def RestoreSidebarStatusline()
   if &filetype ==# 'simpletree'
     &l:statusline = '%{simpletree#StatusLine()}'
+  elseif &filetype ==# 'vimrcinspector'
+    &l:statusline = '  Simple  /  Inspector %= %l/%L  '
   elseif &filetype ==# 'simpleminimap'
     if exists('*simpleminimap#StatuslineExpr')
       &l:statusline = simpleminimap#StatuslineExpr()
@@ -103,7 +105,7 @@ def InstallPluginCompatibility()
     autocmd!
     autocmd WinEnter,WinLeave,BufEnter,BufWinEnter *
           \ call RestoreSidebarStatusline()
-    autocmd FileType simpletree,simpleminimap
+    autocmd FileType simpletree,simpleminimap,vimrcinspector
           \ call RestoreSidebarStatusline()
     autocmd InsertEnter,FileType * call SetupCompletionEnter()
     autocmd User VimrcLargeFileChanged call SetupCompletionEnter()

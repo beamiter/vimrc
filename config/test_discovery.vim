@@ -1,7 +1,8 @@
 vim9script
 
-# The caller verifies the saved buffer and root, and supplies a trusted base
-# argv. Only return selector arguments. Never evaluate source or run a job.
+# The inspector can list unsaved declarations. Before dispatch the caller
+# verifies the saved buffer and root, then supplies a trusted base argv.
+# Discovery only returns metadata and selectors, never runs source or jobs.
 const NOT_FOUND = '光标不在可识别的测试中'
 const NO_TESTS = '当前文件中未找到可单独运行的测试'
 
@@ -32,10 +33,31 @@ def PythonQuote(text: string, previous: string): string
   return stop
 enddef
 
-def PythonNode(): string
+# Only offer names that can be stored in full in the existing test history.
+def IndexLabel(text: string): bool
+  return strlen(text) <= 640 && strchars(text) <= 160 && text !~# '[[:cntrl:]]'
+enddef
+
+def PythonName(stack: list<dict<any>>): string
+  var names: list<string> = []
+  for entry in stack
+    add(names, entry.name)
+    if entry.kind ==# 'def'
+      return entry.name =~# '^test' ? join(names, '::') : ''
+    endif
+  endfor
+  return ''
+enddef
+
+# A positive target resolves the enclosing test. Zero enumerates declarations
+# for the inspector, sharing the same lexical pass without visiting each row
+# with cursor() or repeatedly scanning prefixes of the file.
+def PythonNode(target: number, items: list<dict<any>> = []): string
   var stack: list<dict<any>> = []
   var quote = ''
-  for text in getline(1, line('.'))
+  var row = 0
+  for text in getline(1, target > 0 ? target : line('$'))
+    row += 1
     var continuation = !empty(quote)
     quote = PythonQuote(text, quote)
     if continuation || text =~# '^\s*\%(#\|$\)'
@@ -47,17 +69,24 @@ def PythonNode(): string
     endwhile
     var decl = matchlist(text, '^\s*\%(async\s\+\)\?\(class\|def\)\s\+\([a-zA-Z_]\w*\)\s*[:(]')
     if !empty(decl)
+      if len(stack) >= 128
+        return ''
+      endif
+      var test = target == 0 && decl[1] ==# 'def' && decl[2] =~# '^test'
+        && indexof(stack, (_, item) => item.kind ==# 'def') < 0
       add(stack, {indent: indent, name: decl[2], kind: decl[1]})
+      if test
+        var label = PythonName(stack)
+        if IndexLabel(label)
+          add(items, {lnum: row, label: label})
+        endif
+        if len(items) > 512
+          return ''
+        endif
+      endif
     endif
   endfor
-  var names: list<string> = []
-  for entry in stack
-    add(names, entry.name)
-    if entry.kind ==# 'def'
-      return entry.name =~# '^test' ? join(names, '::') : ''
-    endif
-  endfor
-  return ''
+  return PythonName(stack)
 enddef
 
 # Hide delimiters in quoted values and comments before counting nesting.
@@ -104,20 +133,39 @@ def JsTitle(text: string): string
   return substitute(literal[1 : -2], '\\\(.\)', '\1', 'g')
 enddef
 
-def JavascriptPath(): list<string>
+def JsParts(path: list<dict<any>>): list<string>
+  if empty(path) || path[-1].kind ==# 'describe' || indexof(path, (_, item) => empty(item.name)) >= 0
+    return []
+  endif
+  return mapnew(path, (_, item) => item.name)
+enddef
+
+def JavascriptPath(target: number, items: list<dict<any>> = []): list<string>
   var path: list<dict<any>> = []
   var depth = 0
   var state = {stop: ''}
   var row = 0
   const CALL = '^\s*\(describe\|test\|it\)\%(\.\%(only\|skip\|concurrent\)\)*\s*('
-  for text in getline(1, line('.'))
+  for text in getline(1, target > 0 ? target : line('$'))
     row += 1
     var code = Code(text, state)
     var call = matchlist(code, CALL)
     if !empty(call)
+      if len(path) >= 128
+        return []
+      endif
       add(path, {depth: depth, name: JsTitle(strpart(text, matchend(text, CALL))), kind: call[1]})
+      if target == 0
+        var label = join(JsParts(path), ' ')
+        if !empty(label) && IndexLabel(label)
+          add(items, {lnum: row, label: label})
+          if len(items) > 512
+            return []
+          endif
+        endif
+      endif
     endif
-    if row == line('.')
+    if row == target
       break
     endif
     depth += count(code, '(') - count(code, ')')
@@ -125,27 +173,25 @@ def JavascriptPath(): list<string>
       remove(path, -1)
     endwhile
   endfor
-  if empty(path) || path[-1].kind ==# 'describe' || indexof(path, (_, item) => empty(item.name)) >= 0
-    return []
-  endif
-  return mapnew(path, (_, item) => item.name)
+  return JsParts(path)
 enddef
 
 # Keep the path to inline Rust modules and the enclosing test independent
 # of indentation. Only test annotations, never ordinary functions, qualify.
-def Functions(rust: bool, nearest: bool): list<string>
+def Functions(rust: bool, target: number): list<dict<any>>
   var state = {stop: ''}
-  var names: list<string> = []
+  var entries: list<dict<any>> = []
   var blocks: list<string> = []
   var active = 0
   var header = ''
   var start = 0
   var row = 0
-  var target = line('.')
+  var declaration = 0
+  var nearest = target > 0
   for raw in getline(1, nearest ? min([line('$'), target + 32]) : line('$'))
     row += 1
     if nearest && row == target && active > 0
-      return [names[-1]]
+      return [entries[-1]]
     endif
     var code = trim(Code(raw, state))
     if !rust && empty(blocks) && code =~# '^func\s'
@@ -158,6 +204,9 @@ def Functions(rust: bool, nearest: bool): list<string>
       if !empty(part)
         if empty(header)
           start = row
+          declaration = row
+        elseif rust && part =~# '\<fn\>'
+          declaration = row
         endif
         header ..= ' ' .. part
         if strlen(header) > 16384
@@ -182,14 +231,14 @@ def Functions(rust: bool, nearest: bool): list<string>
           endif
         endif
         if !empty(name)
-          var full = join(filter(copy(blocks), (_, value) => !empty(value)) + [name], '::')
+          var entry = {lnum: declaration, label: join(filter(copy(blocks), (_, value) => !empty(value)) + [name], '::')}
           if nearest && start <= target && row >= target
-            return [full]
+            return [entry]
           endif
-          add(names, full)
+          add(entries, entry)
           active = len(blocks) + 1
         endif
-        if len(blocks) >= 128 || len(names) > 512
+        if len(blocks) >= 128 || len(entries) > 512
           return []
         endif
         add(blocks, mod)
@@ -203,14 +252,19 @@ def Functions(rust: bool, nearest: bool): list<string>
       header = ''
     endwhile
   endfor
-  return nearest ? [] : names
+  return nearest ? [] : entries
 enddef
 
-def Go(relative: string, nearest: bool): dict<any>
-  if relative !~# '_test\.go$' || stridx(relative, '...') >= 0
+def GoFile(relative: string): bool
+  return relative =~# '_test\.go$' && stridx(relative, '...') < 0
+enddef
+
+def Go(relative: string, row: number): dict<any>
+  if !GoFile(relative)
     return {error: '请在 Go 的 _test.go 文件中运行测试'}
   endif
-  var names = Functions(false, nearest)
+  var nearest = row > 0
+  var names = mapnew(Functions(false, row), (_, item) => item.label)
   if empty(names)
     return {error: nearest ? NOT_FOUND : NO_TESTS}
   endif
@@ -220,7 +274,7 @@ def Go(relative: string, nearest: bool): dict<any>
     label: nearest ? names[0] : relative}
 enddef
 
-def Cargo(relative: string, nearest: bool): dict<any>
+def CargoTarget(relative: string, check_bins: bool): dict<any>
   var target: list<string> = []
   var prefix = ''
   var integration = matchlist(relative, '^tests/\(\w[[:alnum:]_-]*\)\%(/main\)\?\.rs$')
@@ -231,7 +285,7 @@ def Cargo(relative: string, nearest: bool): dict<any>
     target = ['--bin', bin[1]]
   elseif relative ==# 'src/main.rs'
     # --bins is ambiguous in a package with additional binary targets.
-    if isdirectory(expand('%:p:h') .. '/bin')
+    if check_bins && isdirectory(expand('%:p:h') .. '/bin')
       return {error: '此项目有多个二进制目标，请在 Cargo 中指定 --bin'}
     endif
     target = ['--bins']
@@ -244,12 +298,21 @@ def Cargo(relative: string, nearest: bool): dict<any>
   else
     return {error: '无法确定 Cargo 测试目标'}
   endif
-  var names = mapnew(Functions(true, nearest), (_, name) => prefix .. name)
+  return {args: target, prefix: prefix}
+enddef
+
+def Cargo(relative: string, row: number): dict<any>
+  var target = CargoTarget(relative, true)
+  if has_key(target, 'error')
+    return target
+  endif
+  var nearest = row > 0
+  var names = mapnew(Functions(true, row), (_, item) => target.prefix .. item.label)
   if empty(names)
     return {error: nearest ? NOT_FOUND : NO_TESTS}
   endif
   # libtest accepts several exact names after --. Never send an empty filter.
-  return {args: target + ['--', '--exact'] + names, label: nearest ? names[0] : relative}
+  return {args: target.args + ['--', '--exact'] + names, label: nearest ? names[0] : relative}
 enddef
 
 # Even an absolute filename is a case-insensitive substring to Vitest.
@@ -279,26 +342,88 @@ export def VitestPathError(path: string): string
   return problem
 enddef
 
-export def Discover(runner: string, relative: string, scope: string): dict<any>
-  if index(['file', 'nearest'], scope) < 0 || !g:VimrcLocalProjectSource()
-      || empty(relative) || relative =~# '^[-@/]\|[[:cntrl:]\\]\|::\|\%(^\|/\)\.\{0,2}\%(/\|$\)'
+def Source(relative: string): bool
+  return g:VimrcLocalProjectSource() && !empty(relative)
+    && relative !~# '^[-@/]\|[[:cntrl:]\\]\|::\|\%(^\|/\)\.\{0,2}\%(/\|$\)'
+enddef
+
+def TooLarge(): bool
+  return line('$') > 20000 || line2byte(line('$') + 1) > 1048576
+enddef
+
+# A static index never probes sibling files, starts a runner or moves the
+# cursor. Ambiguous selectors (including case-insensitive JS matches) are
+# omitted. Dispatch repeats discovery and the normal filesystem checks.
+const CANDIDATE = {
+  pytest: '^\s*\%(async\s\+\)\?def\s\+test',
+  go: '\<Test\w*',
+  cargo: '\<test\>',
+  jest: '^\s*\%(it\|test\)\s*[.(]',
+  vitest: '^\s*\%(it\|test\)\s*[.(]',
+}
+
+export def Index(runner: string, relative: string): list<dict<any>>
+  # Passive indexing runs on Vim's UI thread after edits. Keep its budget
+  # smaller than the explicit nearest/file commands.
+  if !Source(relative) || line('$') > 4096 || line2byte(line('$') + 1) > 262144
+    return []
+  endif
+  # Most buffers in a configured project are implementation files. Avoid
+  # a full lexical scan on every changedtick if no test can be present.
+  if !has_key(CANDIDATE, runner) || match(getline(1, '$'), '\C' .. CANDIDATE[runner]) < 0
+    return []
+  endif
+  var items: list<dict<any>> = []
+  var js = index(['jest', 'vitest'], runner) >= 0
+  if runner ==# 'pytest' && relative =~# '\.py$'
+    PythonNode(0, items)
+  elseif js && relative =~# '\.[cm]\?[jt]sx\?$'
+    JavascriptPath(0, items)
+  elseif runner ==# 'go' && GoFile(relative)
+    items = Functions(false, 0)
+  elseif runner ==# 'cargo'
+    var target = CargoTarget(relative, false)
+    if !has_key(target, 'error')
+      items = Functions(true, 0)
+      for item in items
+        item.label = target.prefix .. item.label
+      endfor
+    endif
+  endif
+  if len(items) > 512
+    return []
+  endif
+  var counts: dict<number> = {}
+  var rows: dict<number> = {}
+  for item in items
+    var key = js ? tolower(item.label) : item.label
+    counts[key] = get(counts, key, 0) + 1
+    rows[string(item.lnum)] = get(rows, string(item.lnum), 0) + 1
+  endfor
+  return filter(items, (_, item) => IndexLabel(item.label) && rows[string(item.lnum)] == 1
+    && counts[js ? tolower(item.label) : item.label] == 1)
+enddef
+
+export def Discover(runner: string, relative: string, scope: string, lnum: number = line('.')): dict<any>
+  if index(['file', 'nearest'], scope) < 0 || !Source(relative)
+      || (scope ==# 'nearest' && (lnum < 1 || lnum > line('$')))
     return {error: '请选择本地项目内的测试文件'}
   endif
-  if line('$') > 20000 || line2byte(line('$') + 1) > 1048576
+  if TooLarge()
     return {error: '测试文件过大，无法安全定位'}
   endif
   var nearest = scope ==# 'nearest'
   var result: dict<any>
   if runner ==# 'pytest' && relative =~# '\.py$'
-    var node = nearest ? PythonNode() : ''
+    var node = nearest ? PythonNode(lnum) : ''
     if nearest && empty(node)
       return {error: NOT_FOUND}
     endif
     result = {args: [relative .. (nearest ? '::' .. node : '')], label: nearest ? node : relative}
   elseif runner ==# 'go'
-    result = Go(relative, nearest)
+    result = Go(relative, nearest ? lnum : 0)
   elseif runner ==# 'cargo'
-    result = Cargo(relative, nearest)
+    result = Cargo(relative, nearest ? lnum : 0)
   elseif index(['jest', 'vitest'], runner) >= 0 && relative =~# '\.[cm]\?[jt]sx\?$'
     if runner ==# 'vitest'
       var problem = VitestPathError(resolve(expand('%:p')))
@@ -306,7 +431,7 @@ export def Discover(runner: string, relative: string, scope: string): dict<any>
         return {error: problem}
       endif
     endif
-    var parts = nearest ? JavascriptPath() : []
+    var parts = nearest ? JavascriptPath(lnum) : []
     if nearest && empty(parts)
       return {error: NOT_FOUND}
     endif

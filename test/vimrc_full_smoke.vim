@@ -328,7 +328,14 @@ assert_match('SendLinesToTerminal', maparg('<Space>tx', 'x'))
 assert_match('simplemulti', maparg('<C-n>', 'n'))
 assert_equal('<Cmd>SimpleMultiRemove<CR>', maparg('<Space>xr', 'n'))
 
-# SimpleLine must not steal the two sidebar-specific statuslines.
+# SimpleLine must not steal sidebar-specific statuslines.
+VimrcInspector
+assert_equal('vimrcinspector', &filetype)
+assert_match('Inspector', &l:statusline)
+assert_false(&modifiable)
+VimrcInspector
+assert_equal(ROOT .. '/.vimrc', expand('%:p'))
+
 execute 'SimpleTree ' .. fnameescape(ROOT)
 sleep 100m
 var tree_status = ''
@@ -361,12 +368,16 @@ assert_equal(simpleminimap#StatuslineExpr(), minimap_status)
 assert_notequal('', minimap_status)
 
 # 更新提示接在 SimpleLine 的用户段位上：落后时渲染，最新时消失。
+# Headless sidebars can leave fewer than 30 cells. Compact mode omits user segments.
+var compact_width = g:simpleline_compact_width
+g:simpleline_compact_width = 0
 g:vimrc_update_status = {upstream: 'origin/master', ahead: 0, behind: 3}
 var behind_status = simpleline#ActiveStatusline()
 assert_match('SimpleLineDiagWarn# 󰚰 3 ', behind_status)
 g:vimrc_update_status = {upstream: 'origin/master', ahead: 0, behind: 0}
 assert_notmatch('󰚰', simpleline#ActiveStatusline())
 g:vimrc_update_status = {}
+g:simpleline_compact_width = compact_width
 
 g:VimrcHealth()
 assert_equal(0, get(get(g:, 'vimrc_health_last', {}), 'fail', -1))

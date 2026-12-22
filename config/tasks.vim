@@ -766,7 +766,19 @@ def g:VimrcTestState(): dict<bool>
   return Tests.State(root, current.phase ==# 'running', LastTest(root))
 enddef
 
-def LaunchTest(root: string, scope: string, last: dict<any>): bool
+def g:VimrcTestIndex(): dict<any>
+  if !Tests.Active() || !g:VimrcLocalProjectSource()
+    return {}
+  endif
+  return Tests.Index(g:VimrcCachedRoot(), current.phase ==# 'running' ? [current] + history : history)
+enddef
+
+def g:VimrcRunIndexedTest(runner: string, lnum: number, label: string, revision: number = 0): bool
+  return LaunchTest(SourceRoot(), 'nearest', {}, {
+    runner: runner, lnum: lnum, label: label, revision: revision})
+enddef
+
+def LaunchTest(root: string, scope: string, last: dict<any>, row: dict<any> = {}): bool
   if current.phase ==# 'running'
     g:VimrcWarn('任务运行中，可用 :VimrcTaskStop 停止')
     return false
@@ -774,7 +786,7 @@ def LaunchTest(root: string, scope: string, last: dict<any>): bool
     g:VimrcWarn('测试需要 Vim +job、+channel 和 +timers')
     return false
   endif
-  var plan = Tests.Plan(root, scope, last)
+  var plan = Tests.Plan(root, scope, last, row)
   if has_key(plan, 'error')
     g:VimrcWarn(plan.error)
     return false
@@ -883,6 +895,7 @@ def g:VimrcConfigureTasks()
   g:VimrcRegisterStatuslineSegment({fn: 'g:VimrcTaskStatusline', hl: 'SimpleLineDiagWarn'})
   augroup vimrc_tasks
     autocmd!
+    autocmd BufUnload * call Tests.ForgetIndex(str2nr(expand('<abuf>')))
     autocmd VimResized,BufLeave,WinLeave * call DismissFind()
     autocmd User SimpleRemoteConnected,SimpleRemoteWorkspaceChanged call DismissFind()
     autocmd VimLeavePre * call Stop()

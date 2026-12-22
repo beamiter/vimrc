@@ -111,6 +111,65 @@ export def State(root: string, running: bool, last: dict<any>): dict<bool>
     next: positions, prev: positions}
 enddef
 
+# Keep private snapshots so editing a returned display row cannot change a
+# test request. A new buffer version, path or trusted argv invalidates all
+# prior selections. Current task phases are independent of the source scan.
+var indexes: dict<dict<any>> = {}
+var revision = 0
+
+export def ForgetIndex(buf: number)
+  if has_key(indexes, string(buf))
+    remove(indexes, string(buf))
+  endif
+enddef
+
+def IndexKey(root: string, runner: string, argv: list<any>): list<any>
+  return [root, expand('%:p'), b:changedtick, runner, sha256(string(argv))]
+enddef
+
+export def Index(root: string, records: list<dict<any>>): dict<any>
+  if empty(root) || !g:VimrcLocalProjectSource()
+    return {}
+  endif
+  var runners = Config(root)
+  var runner = Select(runners, false)
+  var prefix = root ==# '/' ? '/' : root .. '/'
+  if empty(runner) || stridx(expand('%:p'), prefix) != 0
+    return {}
+  endif
+  var key = IndexKey(root, runner, runners[runner])
+  var relative = strpart(expand('%:p'), strlen(prefix))
+  var buf = string(bufnr())
+  if !has_key(indexes, buf) || indexes[buf].key !=# key
+    revision += 1
+    indexes[buf] = {key: key, revision: revision, items: Discovery.Index(runner, relative)}
+  endif
+  var phases: dict<string> = {}
+  for record in records
+    if record.root !=# root || !has_key(record, 'test')
+      continue
+    endif
+    var test = record.test
+    if test.runner ==# runner && test.scope ==# 'nearest' && test.relative ==# relative
+        && !has_key(phases, test.label)
+        && (record.phase ==# 'running' ? record.argv ==# runners[runner] + test.args : CanRepeat(record))
+      phases[test.label] = record.phase
+    endif
+  endfor
+  return {runner: runner, revision: indexes[buf].revision,
+    items: mapnew(indexes[buf].items, (_, item) => {
+      return {lnum: item.lnum, label: item.label, phase: get(phases, item.label, '')}
+    })}
+enddef
+
+def Indexed(root: string, runner: string, argv: list<any>, row: dict<any>): bool
+  var snapshot = get(indexes, string(bufnr()), {})
+  return !empty(snapshot) && row.runner ==# runner
+    && (row.revision == 0 || row.revision == snapshot.revision)
+    && snapshot.key ==# IndexKey(root, runner, argv)
+    && indexof(snapshot.items, (_, item) => item.lnum == row.lnum && item.label ==# row.label) >= 0
+enddef
+
 def Saved(root: string, relative: string): bool
   var target = Results.File(root, relative)
   if empty(target) || target !=# root .. (root ==# '/' ? '' : '/') .. relative
@@ -126,7 +185,7 @@ enddef
 
 # Only discovery's selector is retained. Rebuild the command from the
 # current trusted configuration and reject a changed runner on repeat.
-export def Plan(root: string, scope: string, last: dict<any> = {}): dict<any>
+export def Plan(root: string, scope: string, last: dict<any> = {}, row: dict<any> = {}): dict<any>
   if empty(root) || !g:VimrcLocalProjectSource()
     return {error: '测试需要本地项目文件'}
   elseif &modified
@@ -164,11 +223,15 @@ export def Plan(root: string, scope: string, last: dict<any> = {}): dict<any>
       if !Saved(root, spec.relative)
         return {error: '请先保存本项目的测试文件'}
       endif
-      var target = Discovery.Discover(runner, spec.relative, scope)
+      if !empty(row) && (scope !=# 'nearest' || !Indexed(root, runner, runners[runner], row)
+          || file !=# expand('%:p'))
+        return {error: '测试或运行器已变化，请刷新后重新选择'}
+      endif
+      var target = Discovery.Discover(runner, spec.relative, scope, get(row, 'lnum', line('.')))
       if has_key(target, 'error')
         return target
       endif
-      if empty(target.args)
+      if empty(target.args) || (!empty(row) && row.label !=# target.label)
         return {error: '无法精确选择测试'}
       endif
       spec.args = target.args

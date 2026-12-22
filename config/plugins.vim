@@ -110,6 +110,7 @@ Default('simpleminimap_ignore_filetypes', [
   'startify',
   'simpletree',
   'simpleminimap',
+  'vimrcinspector',
 ])
 
 # SimpleTreeSitter 同时负责语义高亮、彩虹括号，并用 Vim 自带 matchit 做块匹配。

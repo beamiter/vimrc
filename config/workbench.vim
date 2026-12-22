@@ -299,6 +299,7 @@ const ACTIONS = [
   {id: 'simple_multi_duplicate_up', command: 'SimpleEditDuplicateUp', bang: '!', label: '多选行向上复制', title: 'Duplicate selected lines above', scope: 'selection-shift'},
   {id: 'simple_multi_duplicate_down', command: 'SimpleEditDuplicateDown', bang: '!', label: '多选行向下复制', title: 'Duplicate selected lines below', scope: 'selection-shift'},
   {id: 'simple_workbench', command: 'VimrcWorkbench', label: '查看工作台集成状态', title: 'Inspect workbench integration', scope: 'any'},
+  {id: 'simple_inspector', command: 'VimrcInspector', label: '切换当前文件侧栏', title: 'Show or hide file inspector', scope: 'inspector'},
   {id: 'definition', command: 'SimpleCCDefinition', label: '跳转到定义', title: 'Go to definition', scope: 'code'},
   {id: 'hover', command: 'SimpleCCHover', label: '查看悬浮文档', title: 'Show symbol documentation', scope: 'code'},
   {id: 'references', command: 'SimpleCCReferences', label: '查找引用', title: 'Find symbol references', scope: 'code'},
@@ -544,6 +545,8 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
   var scope = entry.scope
   if scope ==# 'zoom'
     return winnr('$') > 1 && empty(getcmdwintype())
+  elseif scope ==# 'inspector'
+    return cache.file && !&diff && g:VimrcLocalProjectSource()
   elseif scope ==# 'windows'
     return empty(get(g:, 'vimrc_remote_workspace', {})) && empty(get(g:, 'simpleremote_workspace', {}))
       && get(g:, 'simpleremote_status', '') !~# '^connecting '
@@ -912,8 +915,17 @@ def g:VimrcCachedRoot(): string
   return get(get(roots, string(win_getid()), {}), 'project', '')
 enddef
 
-def CaptureState(): dict<any>
+def g:VimrcWorkbenchGit(): dict<any>
   var git = Dictionary(get(b:, 'simplegit_status_dict', {}))
+  return {
+    head: BoundedString(get(git, 'head', ''), 128),
+    ahead: Count(get(git, 'ahead', 0)), behind: Count(get(git, 'behind', 0)),
+    added: Count(get(git, 'added', 0)), changed: Count(get(git, 'changed', 0)),
+    removed: Count(get(git, 'removed', 0)),
+  }
+enddef
+
+def CaptureState(): dict<any>
   var diagnostics = Dictionary(get(b:, 'simplecc_diag_counts', {}))
   var workspace = Dictionary(get(g:, 'simpleremote_workspace', {}))
   var remote_status = get(g:, 'simpleremote_status', 'disconnected')
@@ -926,12 +938,7 @@ def CaptureState(): dict<any>
     root: g:VimrcCachedRoot(),
     native: Flag('jterm_vim9_connected', false),
     large_file: !!get(b:, 'vimrc_large_file', 0),
-    git: {
-      head: BoundedString(get(git, 'head', ''), 128),
-      ahead: Count(get(git, 'ahead', 0)), behind: Count(get(git, 'behind', 0)),
-      added: Count(get(git, 'added', 0)), changed: Count(get(git, 'changed', 0)),
-      removed: Count(get(git, 'removed', 0)),
-    },
+    git: g:VimrcWorkbenchGit(),
     diagnostics: {
       error: Count(get(diagnostics, 'error', 0)),
       warning: Count(get(diagnostics, 'warning', 0)),
@@ -1126,6 +1133,10 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
       elseif action ==# 'simple_terminal_send_line'
         call('simpleterminal#SendWorkbenchLine',
           [TerminalRoot(), g:VimrcSourceWorkspace(), getline('.')])
+      elseif action ==# 'simple_inspector'
+        if !g:VimrcInspector()
+          return false
+        endif
       elseif stridx(entry.scope, 'test-') == 0
         if !g:VimrcTest(strpart(entry.scope, 5))
           return false
@@ -1237,6 +1248,7 @@ const REPORT_VIEWS = [
   ['simple_buffers', '% Buffers'], ['simple_problems', '= Problems'],
   ['simple_finder_windows', '~ Windows'],
   ['simple_changes', 'c Changes'],
+  ['simple_inspector', 'i Inspector'],
 ]
 
 # :close alone can focus a neighbouring split instead of the window that
@@ -1439,6 +1451,7 @@ def g:VimrcWorkbenchReport()
   nnoremap <buffer> <silent> = <ScriptCmd>FromReport('simple_problems')<CR>
   nnoremap <buffer> <silent> ~ <ScriptCmd>FromReport('simple_finder_windows')<CR>
   nnoremap <buffer> <silent> c <ScriptCmd>FromReport('simple_changes')<CR>
+  nnoremap <buffer> <silent> i <ScriptCmd>FromReport('simple_inspector')<CR>
   nnoremap <buffer> <silent> <CR> <ScriptCmd>FromReport()<CR>
 enddef
 
@@ -1458,4 +1471,12 @@ augroup vimrc_workbench
         \ silent doautocmd <nomodeline> User VimrcWorkbenchChanged
 augroup END
 
-RefreshRoot()
+# Reload may run from a tool window. Restore the source caches as well,
+# without focusing each file or issuing a provider request.
+for info in getwininfo()
+  if info.winid == win_getid()
+    RefreshRoot()
+  elseif getbufvar(info.bufnr, '&buftype') ==# ''
+    win_execute(info.winid, 'call ' .. expand('<SID>') .. 'RefreshRoot()')
+  endif
+endfor

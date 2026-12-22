@@ -44,6 +44,9 @@
     ├── replace_edit.vim  批量编辑的冲突检查、应用和整批撤回
     ├── remote.vim     SimpleRemote 控制器的热重载入口
     ├── workbench.vim  simple* 原生动作、只读上下文与集成诊断
+    ├── inspector.vim  当前文件侧栏、源码窗口跟随与跳转
+    ├── inspector_data.vim  诊断、测试、Git 改动、符号和可用工具
+    ├── inspector_card.vim  光标跟随预览、中文宽度处理与目标高亮
     ├── tasks.vim      异步项目任务、输出与运行历史
     ├── task_results.vim  解析日志中的文件位置，校验路径并换算列号
     ├── source_preview.vim  问题面板、符号与修复预览共用的源码摘录与位置高亮
@@ -380,6 +383,7 @@ IDE 默认关闭 SimpleCC 的自动 inlay hints 与签名弹窗，保留补全�
 | =Space tS= / =t[= / =t]= | 查找语法符号、跳到当前作用域的起点或终点 |
 | =Space jd= / =js= | 给可见的诊断、多选位置打上跳转标签 |
 | =Space vk= / 可视模式 =Space vA= | 搜索快捷键与未绑定的插件动作、在原选区执行可视动作 |
+| =Space vi= / =Space vI= | 开关当前文件侧栏、在侧栏和源码之间切换焦点 |
 | =Space cu= / =cv= / =ce= | 插入 Unicode 符号、按原文粘贴系统剪贴板、查看 EditorConfig 规则来源 |
 | =Space cV= | 在光标所在字符之后粘贴剪贴板原文 |
 | =Space cS= / =cR= / =cU= | 包围单词或选区、更换配对符、去掉配对符。更换时输入两个以空格分隔的符号，如 =( [= |
@@ -589,6 +593,40 @@ let g:vimrc_action_favorites = ['simple_files', 'simple_git_project_hunks', 'sim
 外部终端的原生命令面板只显示对应桥接版本支持的动作。
 
 ** 五终端快速导航
+
+*** 在一个侧栏里看诊断、跑测试和浏览改动
+
+在 Anvil、Ember、Forge、Frost 或 Aether 中打开本地源码，按 =Space vi=
+（=:VimrcInspector=）。也可按 =Space vA= 搜索 =inspector=，或从五端原生
+=simple_workbench= 动作打开工作台报告（=Space vw=），再按 =i=。
+普通终端 Vim 也能使用这组按键。每个标签页有一个独立侧栏，跟随最近的源码窗口。
+宽度不足 100 列时，侧栏在底部打开。
+
+| 按键 | 操作 |
+|-
+| =Space vI= （大写 I） | 在源码和侧栏之间切换焦点，首次使用会打开侧栏 |
+| =d= / =t= / =h= / =s= / =o= | 选中诊断、测试、Git 改动、符号或工具组的第一项 |
+| =p= 然后 =j= / =k= | 边移动边预览源码，保留原窗口光标。再按 =p= 关闭预览 |
+| =Enter= | 跳到目标行列、执行工具或折叠和展开分组。跳转后可用 =Ctrl-O= 返回 |
+| =r= / =a= | 运行选中的测试，或为支持修复的诊断打开修复预览 |
+| =R= / =Esc= / =q= | 刷新、回到源码、关闭侧栏 |
+
+例如，在可信项目里执行 =:VimrcTestSetup pytest=，打开测试文件按 =Space vi=，
+再按 =t=、=p=，用 =j= 选中一个用例，按 =r= 运行。也可以用 =Space Ts=
+选择 Go、Cargo、Jest 或 Vitest。侧栏沿用项目测试配置，打开时不会执行测试。
+请先保存再运行。=✓= 和 =✗= 表示最近一次匹配该用例和运行器配置的任务结果，
+编辑后需要重跑才能验证当前版本。按 =o= 进入工具组可查看任务日志和测试结果。
+
+侧栏读取 SimpleCC、SimpleGit 和 SimpleTreeSitter 已有的结果。没有数据的组会隐藏。
+Git 改动和符号分别需要提供 =simplegit#HunkSnapshot()= 和
+=simpletreesitter#SymbolSnapshot()= 的插件版本，旧版仍可用其他组。
+修复预览沿用 Ruff 或 ShellCheck 的可用建议。每组初始显示 5 项，可展开至 128 项，
+计数后的 =+= 表示只展示部分结果。测试列表静态扫描最多 4096 行、256 KiB 的文件，
+跳过无法唯一确定的名称。远程工作区、大文件模式和 diff 窗口不启用该侧栏。
+
+默认手动打开。如需启动时显示，在 =~/.vimrc.before= 中加入
+~let g:vimrc_inspector_auto = 1~。仅在五端完成认证、单窗口且至少有 132 列、28 行时
+自动打开，焦点留在源码。手动关闭后，本标签页不会再次自动打开。
 
 *** v17 从光标运行测试，跳到失败行，再从实现文件重跑
 
@@ -2193,6 +2231,7 @@ SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
 协议 9 的 =-kitty= 别名、缓冲区与诊断直达、拒绝过期目标、=Ctrl-O= 返回、
 原生中文查询、快捷键和最近文件预填、任务停止与失败重跑、光标过期拒绝、弹窗首键、返回源码、
 收藏并再次执行动作、定位未保存的代码待办、对比两段选区及放大和还原分屏。
+=TerminalBridge.test_inspector= 另覆盖侧栏自动打开、原生预览、跳转、拒绝旧条目和单项运行。
 测试未启动各宿主图形界面。
 
 运行器可单独联测。在已安装 pytest 的 Python 环境中执行
