@@ -65,9 +65,26 @@ g:vimrc_tasks[PROJECT].slow = ['sh', '-c', 'echo started; exec sleep 15']
 assert_equal(['check', 'slow'], getcompletion('VimrcTask ', 'cmdline'))
 assert_equal(['check'], getcompletion('VimrcTask ch', 'cmdline'))
 assert_equal(['simple_task_run'], Actions())
+assert_equal({phase: 'idle', name: ''}, g:VimrcWorkbenchState().task)
 assert_match('未配置', execute('VimrcTask unknown'))
+g:simpleremote_status = 'connecting host'
+assert_equal([], Actions())
+assert_match('本地文件', execute('VimrcTask check'))
+unlet g:simpleremote_status
+b:vimrc_remote_read = {generation: 7}
+assert_equal([], Actions())
+assert_match('本地文件', execute('VimrcTask check'))
+unlet b:vimrc_remote_read
+g:task_events = []
+augroup test_task_events
+  autocmd!
+  autocmd User VimrcWorkbenchChanged call add(g:task_events, g:VimrcTaskState().phase)
+augroup END
 VimrcTask check
 WaitForTask('done')
+assert_equal(['running', 'done'], g:task_events)
+assert_equal({id: 1, name: 'check', phase: 'done'}, g:VimrcWorkbenchState().task)
+autocmd! test_task_events
 assert_equal(0, g:VimrcTaskState().exit_code)
 assert_equal(PROJECT, g:VimrcTaskState().root)
 assert_equal(['simple_task_find', 'simple_task_history', 'simple_task_log', 'simple_task_rerun', 'simple_task_run'], sort(Actions()))
@@ -111,6 +128,16 @@ execute 'edit ' .. fnameescape(SOURCE)
 VimrcTask slow
 assert_equal(['simple_task_find', 'simple_task_history', 'simple_task_log', 'simple_task_stop'], sort(Actions()))
 assert_match('Task slow', g:VimrcTaskStatusline())
+execute 'edit ' .. fnameescape(OTHER .. '/other.c')
+assert_equal(['simple_task_log'], Actions())
+assert_equal({}, g:VimrcWorkbenchState().task)
+try
+  g:VimrcWorkbenchAction('simple_task_stop')
+  assert_report('another project stopped the running task')
+catch /unavailable/
+endtry
+assert_true(g:VimrcTaskState().running)
+execute 'edit ' .. fnameescape(SOURCE)
 assert_match('任务运行中', execute('VimrcTask check'))
 VimrcTaskLog
 var log_buf = bufnr()

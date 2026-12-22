@@ -50,6 +50,60 @@ class TerminalBridge(unittest.TestCase):
         self.assertEqual(supported, set(re.findall(r"(\w+): 1", priority)))
         self.assertLessEqual(len(supported), 128)
 
+    def test_task_lifecycle(self):
+        fixture = bridge.VimrcWorkbenchTests()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        # A trusted local task, supplied by user configuration. No project
+        # file is sourced and neither argv nor stdout belongs in task state.
+        editor = fixture.editor(plugins=(*bridge.PLUGINS, "simplefinder"), extra_setup=r"""
+let g:vimrc_tasks = {}
+let g:vimrc_tasks[getcwd()] = {
+      \ 'check': ['sh', '-c', 'echo main.txt:2:3:fixture; exit 3'],
+      \ 'slow': ['sleep', '30']}
+""")
+        initial = editor.snapshot()
+        self.assertEqual(initial["workbench"]["task"], {"id": 0, "name": "", "phase": "idle"})
+        self.assertIn("simple_task_run", initial["capabilities"])
+
+        def choose(number):
+            source = source_identity(editor.snapshot())
+            request_id = editor.next_id
+            editor.next_id += 1
+            editor.screen.clear()
+            editor.send({"id": request_id, "action": "workbench", "command": "simple_task_run", **source})
+            fixture.assert_pty_text(editor, b"2. slow")
+            # Wait until inputlist echoes the digit before sending Enter.
+            editor.screen.clear()
+            editor.keys(str(number))
+            fixture.assert_pty_text(editor, str(number).encode())
+            editor.keys("\r")
+            reply = editor.wait(lambda msg: msg.get("event") == "response" and msg.get("id") == request_id)
+            self.assertEqual(reply["ok"], number != 0, reply)
+
+        def observed(run, name, phase):
+            return editor.state_where(lambda state: state["workbench"]["task"] == {
+                "id": run, "name": name, "phase": phase,
+            })
+
+        choose(0)
+        self.assertEqual(editor.snapshot()["workbench"]["task"]["phase"], "idle")
+        choose(2)
+        running = observed(1, "slow", "running")
+        self.assertIn("simple_task_stop", running["capabilities"])
+        self.assertNotIn("simple_task_run", running["capabilities"])
+        fixture.workbench(editor, "simple_task_stop", state=running)
+        stopped = observed(1, "slow", "cancelled")
+        self.assertNotIn("simple_task_rerun_failed", stopped["capabilities"])
+        choose(1)
+        failed = observed(2, "check", "failed")
+        self.assertIn("simple_task_quickfix", failed["capabilities"])
+        fixture.workbench(editor, "simple_task_quickfix", state=failed)
+        self.assertEqual(editor.snapshot()["quickfix"]["count"], 1)
+        fixture.workbench(editor, "simple_task_rerun_failed")
+        observed(3, "check", "failed")
+        self.assertEqual(fixture.capture(editor, "g:VimrcTaskState().id"), 3)
+
     def test_workbench(self):
         self.assertTrue(bridge.AVAILABLE, "Needs Vim 9.1+, SimpleCC, SimpleGit and SimpleWhichKey")
         for plugin in ("simplefinder", "simpleline"):
@@ -75,6 +129,8 @@ class TerminalBridge(unittest.TestCase):
         self.assertTrue(initial["workbench"]["native"])
         self.assertTrue(QUICK_ACTIONS.issubset(initial["capabilities"]))
         self.assertIn("simple_quick_query", initial["capabilities"])
+        self.assertIn("simple_quick_query_v2", initial["capabilities"])
+        self.assertIn("simple_key_search", initial["capabilities"])
         self.assertNotIn("simple_window_zoom", initial["capabilities"])
         info = fixture.capture(editor, "[g:VimrcTerminalHost(), g:jterm_vim9_render_protocol, g:test_ready_count]")
         self.assertEqual(info, [host.capitalize(), protocol, 1])
@@ -105,7 +161,7 @@ class TerminalBridge(unittest.TestCase):
         self.assertEqual(fixture.capture(editor, "len(popup_list())"), 0)
         # Text supplied through the native picker must survive the round trip
         # as a literal argument. Only the inner picker receives subsequent keys.
-        for value in ("~主窗口", "=筛选|let g:injected=1", "%main"):
+        for value in ("~主窗口", "=筛选|let g:injected=1", "%main", "'最近", "?Vimrc"):
             editor.screen.clear()
             source = editor.snapshot()
             quick_query(editor, value, source)

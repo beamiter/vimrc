@@ -284,10 +284,28 @@ assert_false(Has('tree_filter_staged'))
 mkdir(TMP .. '/.git', 'p')
 writefile(['abc'], TMP .. '/local.txt')
 command! SimpleGitProjectHunks g:hunks = true
+command! SimpleGitGrepChanged g:grep_changed = true
 execute 'edit! ' .. fnameescape(TMP .. '/local.txt')
 assert_true(Has('git_project_hunks'))
+assert_true(Has('git_grep_changed'))
 VimrcAction simple_git_project_hunks
 assert_true(get(g:, 'hunks', false))
+# A new connection or a pending remote read can precede root-cache refresh.
+g:simpleremote_status = 'connecting host'
+assert_false(Has('git_project_hunks'))
+assert_false(Has('git_grep_changed'))
+try
+  VimrcAction simple_git_grep_changed
+  assert_report('local Git search ran during remote connection')
+catch /unavailable/
+endtry
+assert_false(exists('g:grep_changed'))
+unlet g:simpleremote_status
+b:vimrc_remote_read = {generation: 1}
+assert_false(Has('git_project_hunks'))
+assert_false(Has('git_grep_changed'))
+unlet b:vimrc_remote_read
+assert_true(Has('git_grep_changed'))
 command! -bang SimpleTerminalProject echo 'project'
 writefile(['vim9script', 'g:terminal_loaded = true',
   'export def HasProject(root: string, workspace: dict<any>): bool',

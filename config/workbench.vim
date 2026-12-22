@@ -335,6 +335,12 @@ const BRIDGE_IDS = {
   simple_rename_preview: 1, simple_format_preview: 1, simple_imports_preview: 1,
   simple_fix_preview: 1, simple_task_history: 1, simple_task_log: 1,
   simple_task_find: 1, simple_replace: 1,
+  simple_terminal_project: 1, simple_terminal_project_pick: 1, simple_terminal_pick: 1,
+  simple_terminal_quickfix: 1, simple_task_run: 1, simple_task_stop: 1,
+  simple_task_rerun_failed: 1, simple_task_quickfix: 1, simple_task_locations: 1,
+  simple_git_project_hunks: 1, simple_project_diagnostics: 1, simple_treesitter_pick: 1,
+  simple_remote: 1, simple_remote_recent: 1, simple_markdown_project_tasks: 1,
+  simple_finder_quickfix: 1, simple_key_search: 1, simple_git_grep_changed: 1,
   definition: 1, hover: 1, references: 1, format: 1,
 }
 
@@ -564,7 +570,8 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     return cache.file && g:VimrcLocalProjectSource() && !empty(get(state, 'git', ''))
       && get(state, 'existing', '') ==# expand('%:p')
   elseif scope ==# 'git-grep'
-    return cache.file && g:VimrcLocalSource(false) && !empty(get(get(roots, string(win_getid()), {}), 'git', ''))
+    return cache.file && g:VimrcLocalProjectSource(false)
+      && !empty(get(get(roots, string(win_getid()), {}), 'git', ''))
   elseif scope ==# 'git-review'
     return g:VimrcCanReviewGit(get(get(roots, string(win_getid()), {}), 'git', ''))
   elseif scope ==# 'merge'
@@ -600,7 +607,8 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     elseif scope ==# 'task-failed'
       return !cache.task.running && get(cache.task, 'can_rerun_failed', false)
     elseif scope ==# 'task-stop'
-      return cache.task.running
+      # The explicit :VimrcTaskStop command remains global.
+      return get(cache.task, 'can_stop', false)
     endif
     return !cache.task.running && (scope ==# 'task-rerun' ? cache.task.can_rerun : cache.task.configured)
   elseif scope ==# 'marked'
@@ -926,6 +934,7 @@ def CaptureState(): dict<any>
       status: BoundedString(get(g:, 'simplecc_status', ''), 256),
     },
     plugins: PluginState(),
+    task: Dictionary(Cached('g:VimrcTaskSummary')),
     tree: {
       available: exists(':SimpleTree') == 2 || exists(':SimpleRemoteTree') == 2,
       visible: TreeVisible(),
@@ -1111,6 +1120,12 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
         if !g:VimrcRerunFailedTask()
           return false
         endif
+      elseif entry.scope ==# 'task-stop'
+        # The file may have moved since the cached root was published.
+        if g:VimrcProjectRoot('', true) !=# g:VimrcTaskState().root
+          return false
+        endif
+        VimrcTaskStop
       elseif entry.scope ==# 'multi-qf' || entry.scope ==# 'multi-ll'
         if !call('simplemulti#FromQuickfix', [entry.scope ==# 'multi-ll'])
           return false
@@ -1285,7 +1300,8 @@ def g:VimrcWorkbenchReport()
     'Terminal: ' .. (empty(g:VimrcTerminalHost()) ? 'other / unspecified' : g:VimrcTerminalHost()),
     'Render protocol: ' .. (state.native && type(render_protocol) == v:t_number && render_protocol > 0
       ? string(render_protocol) : 'not negotiated'),
-    'Quick open: :VimrcGo  ·  : line   > actions   @ document   # project   = problems   + changes   & results   ^ TODO   , edits   * related   $ commits   ; tasks   ! text   % buffers   ? keys',
+    'Quick open: :VimrcGo  ·  : line   > actions   @ document   # project   = problems   + changes   & results   ^ TODO',
+    "            ~ windows   , edits   * related   ] compare   $ commits   ; tasks   ! text   % buffers   ' recent   ? keys",
     'Editor: ' .. (state.native ? 'authenticated native Vim bridge' : 'ordinary Vim / bridge disconnected'),
     'Popups: ' .. (native_popups ? 'native text surfaces from opted-in plugins; complex popups use Vim compatibility'
       : 'Vim compatibility view'),
@@ -1307,6 +1323,9 @@ def g:VimrcWorkbenchReport()
       state.diagnostics.error, state.diagnostics.warning,
       state.diagnostics.info, state.diagnostics.hint),
     'Remote: ' .. (state.remote.connected ? state.remote.label .. '  ' .. state.remote.root : 'disconnected'),
+    'Project task: ' .. (empty(state.task) ? 'none'
+      : state.task.phase ==# 'idle' ? 'ready · :VimrcTask'
+      : printf('#%d %s [%s] · :VimrcTaskLog', state.task.id, state.task.name, state.task.phase)),
     'SimpleCC: ' .. (!state.lsp.available ? 'unavailable'
       : empty(state.lsp.status) ? 'no server status published' : state.lsp.status),
     'SimplePlug: ' .. (!state.plugins.available ? 'unavailable'

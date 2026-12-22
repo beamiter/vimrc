@@ -177,18 +177,29 @@ def Dispatch(prefix: string, query: string, native: bool = false): bool
   return false
 enddef
 
-# Optional bridge hook. Only accept the ten picker prefixes negotiated with
-# the host. Never turn a missing provider into a file lookup or an Ex command.
-def g:VimrcWorkbenchQuery(input: string): bool
+# A bridge negotiates the picker vocabulary by hook name. Keep it separate
+# from PREFIXES: file, line and command queries belong to the native host.
+const QUERY_PREFIXES = '@#!=~%^,;*'
+const QUERY_PREFIXES_V2 = QUERY_PREFIXES .. "]$+&'?"
+
+def WorkbenchQuery(input: string, prefixes: string): bool
   if empty(input) || strlen(input) > 1024 || strchars(input) > 256
       || input =~# '[\x00-\x1f\x7f-\x9f]'
     return false
   endif
   var prefix = strcharpart(input, 0, 1)
-  if stridx('@#!=~%^,;*', prefix) < 0 || (prefix ==# '~' && stridx(input, '/') > 0)
+  if stridx(prefixes, prefix) < 0 || (prefix ==# '~' && stridx(input, '/') > 0)
     return false
   endif
   return Dispatch(prefix, trim(strpart(input, 1), ' ', 1), true)
+enddef
+
+def g:VimrcWorkbenchQuery(input: string): bool
+  return WorkbenchQuery(input, QUERY_PREFIXES)
+enddef
+
+def g:VimrcWorkbenchQueryV2(input: string): bool
+  return WorkbenchQuery(input, QUERY_PREFIXES_V2)
 enddef
 
 def Select(menu: dict<any>, win: number, key: string): bool

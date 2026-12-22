@@ -48,22 +48,36 @@ def CanRepeat(item: dict<any>, root: string, tasks: dict<any>): bool
 enddef
 
 def LocalSource(): bool
-  return g:VimrcLocalSource(false) && empty(get(g:, 'vimrc_remote_workspace', {}))
-    && empty(get(b:, 'vimrc_remote', {}))
+  return g:VimrcLocalProjectSource(false)
 enddef
 
 def g:VimrcTaskState(): dict<any>
-  var root = (exists('g:vimrc_tasks') || !empty(history)) && LocalSource()
+  var running = current.phase ==# 'running'
+  var root = (exists('g:vimrc_tasks') || !empty(history) || running) && LocalSource()
     ? g:VimrcCachedRoot() : ''
   var tasks = Tasks(root)
   return {
     has_history: !empty(root) && indexof(history, (_, item) => item.root ==# root) >= 0,
     can_export: !empty(root) && current.root ==# root && get(current, 'has_positions', false),
-    id: get(current, 'id', 0), configured: !empty(tasks), running: current.phase ==# 'running',
+    id: get(current, 'id', 0), configured: !empty(tasks), running: running,
+    can_stop: running && !empty(root) && current.root ==# root,
     has_log: current.phase !=# 'idle', can_rerun: CanRepeat(current, root, tasks),
     can_rerun_failed: CanRepeat(LastFailure(root), root, tasks),
     phase: current.phase, root: current.root, name: current.name, exit_code: current.exit_code,
   }
+enddef
+
+# Native snapshots are frequent. Do not fingerprint argv, read logs, or
+# report a job from a different project or a connected remote workspace.
+def g:VimrcTaskSummary(): dict<any>
+  if (current.phase ==# 'idle' && !exists('g:vimrc_tasks')) || !LocalSource()
+    return {}
+  endif
+  var root = g:VimrcCachedRoot()
+  if !empty(root) && current.root ==# root
+    return {id: current.id, phase: current.phase, name: current.name}
+  endif
+  return empty(Tasks(root)) ? {} : {phase: 'idle', name: ''}
 enddef
 
 def g:VimrcTaskStatusline(): string
@@ -541,6 +555,19 @@ def Output(token: number, message: string)
   endif
 enddef
 
+# A background job can finish while the source and cursor are unchanged.
+# Publish transitions only, so log output never turns into palette polling.
+def TaskChanged()
+  redrawstatus
+  if exists('#User#VimrcWorkbenchChanged')
+    try
+      silent doautocmd <nomodeline> User VimrcWorkbenchChanged
+    catch
+      g:VimrcWarn('任务状态已变化，工作台刷新失败 ' .. v:exception)
+    endtry
+  endif
+enddef
+
 def Finish(phase: string)
   if !empty(current.pending)
     Output(sequence, "\n")
@@ -562,9 +589,9 @@ def Finish(phase: string)
     timer_stop(current.timer)
   endif
   Render()
-  redrawstatus
   g:VimrcInfo(printf('任务 %s  %s  %.2fs  :VimrcTaskLog', current.name, phase,
     reltimefloat(reltime(current.started))))
+  TaskChanged()
 enddef
 
 def Stop(reason: string = 'cancelled')
@@ -674,7 +701,7 @@ def Start(requested: string, mode: string = 'run'): bool
         Stop('timeout')
       endif
     })
-    redrawstatus
+    TaskChanged()
   endif
   return current.phase ==# 'running' || current.phase ==# 'done'
 enddef
