@@ -178,6 +178,15 @@ var panels = filter(popup_list(), (_, id) => getwinvar(id, 'vimrc_problems', fal
 assert_equal(1, len(panels))
 feedkeys("\<Esc>", 'xt')
 assert_equal([], filter(popup_list(), (_, id) => getwinvar(id, 'vimrc_problems', false)))
+# The terminal protocol adds a data-bearing capability outside the action
+# catalog. An old 80-character UI limit must not clip a pasted query.
+var pasted = repeat('问题', 42) .. '|let g:injected=1'
+assert_true(g:VimrcWorkbenchQuery('=' .. pasted))
+panels = filter(popup_list(), (_, id) => getwinvar(id, 'vimrc_problems', false))
+assert_equal(1, len(panels))
+assert_true(stridx(popup_getoptions(panels[0]).title, pasted) >= 0)
+feedkeys("\<Esc>", 'xt')
+assert_false(exists('g:injected'))
 assert_equal(origin, [win_getid(), bufnr(), getpos('.')])
 assert_equal(lists, [getqflist({id: 0, changedtick: 0}), getloclist(0, {id: 0, changedtick: 0})])
 

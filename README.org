@@ -590,6 +590,40 @@ let g:vimrc_action_favorites = ['simple_files', 'simple_git_project_hunks', 'sim
 
 ** 五终端快速导航
 
+*** v14 在终端里直接输入查询
+
+在 Anvil、Forge、Ember、Frost 或 Aether 的 Vim9 编辑区按 =Ctrl+Shift+P= ，
+输入下表中的查询，按回车进入已经填好内容的 Vim 面板。可以继续输入，选择
+结果后再按回车跳转，或按 =Esc= 取消。只输入前缀可以打开空的搜索面板。
+
+| 输入 | 目标 |
+|-
+| =@Panel.render= | 在当前文件中按作用域查找同名符号。Rust 和 C++ 可用 =@View::render= |
+| =#Parser= | 工作区符号。SimpleCC 的语言服务支持时还可用 =#:method render= 筛选方法 |
+| =!cache key= | 用 SimpleFinder 搜索项目文本 |
+| ~=@ruff #F401~ | 在问题面板按来源和诊断码筛选 |
+| =~main= | 在全部标签页中查找窗口 |
+| =%main= | 查找已打开的缓冲区 |
+| =^@lee= | 定位项目待办，包含缓冲区内未保存的内容 |
+| =,parse= | 查找最近编辑过的代码 |
+| =;@build error= | 按任务名和文本搜索已结束任务的输出 |
+| =*test= | 查找配套测试、实现或头文件 |
+
+例如，两个类都有 =render= 方法时，用 =@:method 第二.Panel.render= 直接筛选。
+工作区符号没有语言服务时，=#Parser= 会尝试 SimpleFinder 的项目符号索引。
+在本地文件、缓冲区、最近文件和窗口间用 =Shift+←= / =Shift+→= 往返，
+同一次搜索会记住每组的选中项和滚动位置。目标消失后需要重新确认。
+
+以保留前缀开头的文件名请加 =./= ，例如 =./@notes= 。带斜杠的
+=~/src= 、=~user/src= 仍按路径处理。原生的 =>命令= 、=:行:列= 和文件搜索保持可用。
+直达查询最多 256 个 Unicode 字符（含前缀），不接受控制字符。窗口、缓冲区、
+内容版本或光标变化后，请重新打开面板。插件或项目条件不满足时不会误开同名文件。
+
+从 v13 升级时，请更新 Vimrc、SimpleFinder、SimpleTreeSitter 和 SimpleCC，
+按 [[file:test/snapshots/vim9-hosts-v14.json][v14 五端和共享核心版本]] 重新构建所用终端，再启动新的 Vim9 会话。
+旧会话或普通 Vim 可继续使用 =Space fj= 或 =:VimrcGo @Panel.render= 。
+禁用 =simple_quick_open= 会一并关闭原生前缀查询。
+
 *** v13 原生入口
 
 在 Anvil、Forge、Ember、Frost 的 Vim9 IDE 里按 =Ctrl+Shift+P=，留空搜索框。
@@ -1954,28 +1988,38 @@ SimpleRemote 联合测试已通过；默认检查和已有 =--full= 用法不变
 分别默认指向调用者的 =~/.cargo= 和 =~/.rustup=。
 这个入口不安装其他插件后端，不替代 =simpleremote= 的真正联合测试或原生验收。
 
-回归用固定组合见 [[file:test/snapshots/vim9-local-v13.json][Vim9 本地烟测快照 v13]]，涵盖五端动作优先级、
+回归用固定组合见 [[file:test/snapshots/vim9-local-v14.json][Vim9 本地烟测快照 v14]]，涵盖原生查询预填、五端动作优先级、
 分屏还原、跨标签页窗口搜索、Git 对比入口及原有工作流。它列出 21 个精确提交，供在隔离
 HOME 重跑上述烟测，不会改变日常安装或自动更新的版本。仍可通过
-[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]]、[[file:test/snapshots/vim9-local-v5.json][v5]]、[[file:test/snapshots/vim9-local-v6.json][v6]]、[[file:test/snapshots/vim9-local-v7.json][v7]]、[[file:test/snapshots/vim9-local-v8.json][v8]]、[[file:test/snapshots/vim9-local-v9.json][v9]]、[[file:test/snapshots/vim9-local-v10.json][v10]]、[[file:test/snapshots/vim9-local-v11.json][v11]]、[[file:test/snapshots/vim9-local-v12.json][v12]] 重现之前的组合。
+[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]]、[[file:test/snapshots/vim9-local-v5.json][v5]]、[[file:test/snapshots/vim9-local-v6.json][v6]]、[[file:test/snapshots/vim9-local-v7.json][v7]]、[[file:test/snapshots/vim9-local-v8.json][v8]]、[[file:test/snapshots/vim9-local-v9.json][v9]]、[[file:test/snapshots/vim9-local-v10.json][v10]]、[[file:test/snapshots/vim9-local-v11.json][v11]]、[[file:test/snapshots/vim9-local-v12.json][v12]]、[[file:test/snapshots/vim9-local-v13.json][v13]] 重现之前的组合。
 可以从快照的 =plugins= 字段逐个克隆 =url=，并以 detached HEAD 检出 =commit=；
 不要用已有的日常 HOME。
 
 #+begin_src sh
-./utils/check.sh --pinned-full test/snapshots/vim9-local-v13.json /path/to/private-test-home
+./utils/check.sh --pinned-full test/snapshots/vim9-local-v14.json /path/to/private-test-home
 #+end_src
 
-v13 固定版本集成测试使用 Vim 9.1.2141。默认 CI 只校验快照格式和
+v14 固定版本集成测试使用 Vim 9.1.2141。默认 CI 只校验快照格式和
 插件清单，不下载该组合。快照测试未覆盖
 SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
 
 另一项可选的五端回归使用 =jterm_core/runtime/vim9= 的真实认证桥和伪终端。
 将 =jterm_core=、=simplecc=、=simplefinder=、=simplegit=、=simpleline=、=simplewhichkey= 与本仓库放在同一父目录，
 在 Vimrc 根目录执行 =python3 -B test/terminal_bridge.py=。可通过 =JTERM_CORE_ROOT=
-指定共享核心目录。基线为 =99d461c=。测试覆盖五种终端标识、渲染协议 1 和 9、
-协议 9 的 =-kitty= 别名、五个快捷动作、光标过期拒绝、弹窗首键、返回源码、
+指定共享核心目录。基线为 =c0a3846=。测试覆盖五种终端标识、渲染协议 1 和 9、
+协议 9 的 =-kitty= 别名、五个快捷动作、原生中文查询、光标过期拒绝、弹窗首键、返回源码、
 收藏并再次执行动作、定位未保存的代码待办、对比两段选区及放大和还原分屏。
 测试未启动各宿主图形界面。
+
+如需用真实语言服务检验同名函数和方法的跳转，请在相邻的 =simplecc= 和
+=simpletreesitter= 仓库分别运行 =cargo build --locked= ，确保
+=pyright-langserver= 在 PATH 中，然后在 Vimrc 根目录执行以下命令。
+它在每个宿主标识下创建独立的临时 Python 项目，对照 =#:method render= 、
+=#:function render= 和 =@Canvas.render= 的落点及源码状态。
+
+#+begin_src sh
+VIMRC_TEST_SYMBOLS=1 python3 -B test/terminal_bridge.py TerminalBridge.test_live_symbols
+#+end_src
 
 比较面板响应时，在两版配置上使用同一 Vim、插件目录和终端标识。在已装好插件的
 隔离 HOME 中，从 Vimrc 根目录运行以下命令。输出包含配置加载耗时、可用动作数和

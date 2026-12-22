@@ -2,13 +2,16 @@
 """Optional PTY tests against a sibling jterm_core runtime, with no GUI launch.
 
 Run with python3 -B test/terminal_bridge.py. Each case uses its own Vim, HOME,
-project and authenticated loopback connection. No network install or LSP.
+project and authenticated loopback connection. No network install. The
+optional live-symbol test requires Pyright and two local daemon executables.
 """
 
+import json
 import os
 from pathlib import Path
 import re
 import sys
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +26,13 @@ import test_vimrc_workbench as bridge  # noqa: E402
 HOSTS = ("anvil", "forge", "ember", "frost", "aether")
 QUICK_ACTIONS = {"simple_quick_open", "simple_actions", "simple_problems",
                  "simple_finder_windows", "simple_changes"}
+
+
+def quick_query(editor, text, state=None, ok=True):
+    source = state or editor.snapshot()
+    return editor.request("workbench_query", query=text, ok=ok, **{
+        key: source[key] for key in ("window", "buffer", "changedtick", "line", "column")
+    })
 
 
 class TerminalBridge(unittest.TestCase):
@@ -62,6 +72,7 @@ class TerminalBridge(unittest.TestCase):
         initial = editor.snapshot()
         self.assertTrue(initial["workbench"]["native"])
         self.assertTrue(QUICK_ACTIONS.issubset(initial["capabilities"]))
+        self.assertIn("simple_quick_query", initial["capabilities"])
         self.assertNotIn("simple_window_zoom", initial["capabilities"])
         info = fixture.capture(editor, "[g:VimrcTerminalHost(), g:jterm_vim9_render_protocol, g:test_ready_count]")
         self.assertEqual(info, [host.capitalize(), protocol, 1])
@@ -87,7 +98,27 @@ class TerminalBridge(unittest.TestCase):
         # still be rejected, without opening a picker at the new location.
         stale = fixture.workbench(editor, "simple_actions", state=initial, ok=False)
         self.assertIn("cursor changed", stale["error"])
+        self.assertIn("cursor changed", quick_query(editor, "~main", initial, ok=False)["error"])
+        quick_query(editor, ";no-runs-yet", ok=False)
         self.assertEqual(fixture.capture(editor, "len(popup_list())"), 0)
+        # Text supplied through the native picker must survive the round trip
+        # as a literal argument. Only the inner picker receives subsequent keys.
+        for value in ("~主窗口", "=筛选|let g:injected=1", "%main"):
+            editor.screen.clear()
+            source = editor.snapshot()
+            quick_query(editor, value, source)
+            fixture.assert_pty_text(editor, value[1:].encode())
+            frame = editor.gui_frame()
+            # A no-match Finder split can render natively without a preview.
+            # Problems uses a popup and must keep accepting compatibility input.
+            if value.startswith("="):
+                self.assertFalse(frame["supported"])
+            quick_query(editor, "~other", source, ok=False)
+            editor.keys(b"\x1b")
+            editor.wait(lambda msg: msg.get("event") == "render" and msg.get("supported")
+                        and msg["revision"] > frame["revision"], timeout=5)
+            ordinary(2, 4)
+        self.assertEqual(fixture.capture(editor, "exists('g:injected')"), 0)
         for offered in ("simple_problems", "simple_finder_windows"):
             editor.screen.clear()
             fixture.workbench(editor, offered)
@@ -164,7 +195,7 @@ class TerminalBridge(unittest.TestCase):
         editor.keys(b"o// TODO(test): unsaved-marker\x1b")
         editor.state_where(lambda state: state["mode"] == "n" and state["line"] == 2)
         editor.screen.clear()
-        fixture.workbench(editor, "simple_todos")
+        quick_query(editor, "^@test unsaved")
         fixture.assert_pty_text(editor, b"unsaved-marker")
         editor.keys(b"\r")
         editor.state_where(lambda state: state["line"] == 2 and state["column"] == 4)
@@ -203,6 +234,69 @@ class TerminalBridge(unittest.TestCase):
         self.assertTrue(editor.gui_frame()["supported"])
         self.assertEqual(editor.file.read_text(encoding="utf-8"), "original line\nsecond line\n")
         print(f"{host + suffix} render protocol {protocol} OK", flush=True)
+
+    @unittest.skipUnless(os.getenv("VIMRC_TEST_SYMBOLS") == "1", "opt-in Pyright + Tree-sitter")
+    def test_live_symbols(self):
+        for host in HOSTS:
+            with self.subTest(host=host):
+                fixture = bridge.VimrcWorkbenchTests()
+                fixture.setUp()
+                try:
+                    self.live_symbols(fixture, host)
+                finally:
+                    fixture.tearDown()
+
+    def live_symbols(self, fixture, host):
+        # The same spelling denotes a module function and a method. Verify
+        # routing with real providers, including the final UTF-8 byte column.
+        project = fixture.root
+        (project / "pyproject.toml").touch()
+        source = "def render(): pass\n\nclass Canvas:\n    def render(self): pass\n"
+        (project / "module.py").write_text(source, encoding="utf-8")
+        config = project / "servers.json"
+        config.write_text(json.dumps({"languageServers": {"pyright": {
+            "command": "pyright-langserver", "args": ["--stdio"],
+            "filetypes": ["python"], "rootPatterns": ["pyproject.toml"],
+        }}}), encoding="utf-8")
+        setup = ["let g:simplecc_config_path = " + bridge.vim_string(config)]
+        for plugin, name in (("simplecc", "simplecc-daemon"), ("simpletreesitter", "ts-hl-daemon")):
+            daemon = bridge.PLUGIN_ROOT / plugin / "target/debug" / name
+            self.assertTrue(os.access(daemon, os.X_OK), f"Build {daemon} first")
+            setup.extend([f"let g:{plugin}_daemon_path = " + bridge.vim_string(daemon),
+                          f"let g:{plugin}_auto_install = 0"])
+        editor = fixture.editor(authenticate=False, extra_env={"TERM_PROGRAM": host},
+                                extra_setup="\n".join(setup),
+                                plugins=(*bridge.PLUGINS, "simplefinder", "simpletreesitter"))
+        editor.send({"action": "auth", "token": editor.token, "protocol": 1, "render_protocol": 9})
+        editor.wait(lambda m: m.get("event") == "state")
+        editor.ex("edit module.py")
+        editor.ex("SimpleCCStart")
+        deadline = time.monotonic() + 15
+        while not fixture.capture(editor, "simplecc#WorkbenchSupports('workspace_symbol')"):
+            self.assertLess(time.monotonic(), deadline, "Pyright did not start")
+            editor.pump(0.2)
+        start = editor.snapshot()
+        for text, expected, line, column in (("#:method render", b"[Method]", 4, 9),
+                                             ("#:function render", b"[Function]", 1, 5),
+                                             ("@Canvas.render", b"Buffer symbols", 4, 9)):
+            editor.screen.clear()
+            quick_query(editor, text)
+            deadline = time.monotonic() + 15
+            while expected not in editor.screen:
+                self.assertLess(time.monotonic(), deadline, text)
+                editor.pump(0.2)
+                if text.startswith("#") and b"No results" in editor.screen:
+                    # Pyright can advertise the provider before indexing.
+                    editor.screen.clear()
+                    editor.keys(b"\x12")
+            editor.keys(b"\r")
+            picked = editor.state_where(lambda s: s["buffer"] == start["buffer"]
+                                        and (s["line"], s["column"]) == (line, column))
+            for key in ("window", "changedtick"):
+                self.assertEqual(start[key], picked[key], text)
+            self.assertTrue(editor.gui_frame()["supported"])
+        self.assertEqual(fixture.capture(editor, "[&modified, len(popup_list())]"), [0, 0])
+        self.assertEqual((project / "module.py").read_text(encoding="utf-8"), source)
 
 
 if __name__ == "__main__":

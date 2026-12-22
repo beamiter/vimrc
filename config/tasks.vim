@@ -379,7 +379,7 @@ def FindKey(id: number, key: string): bool
       finder.locations = false
     elseif index(["\<BS>", "\<C-H>", "\<Del>"], key) >= 0
       finder.query = strcharpart(finder.query, 0, max([0, strchars(finder.query) - 1]))
-    elseif key =~# '^[[:print:]]$' && strchars(finder.query) < 80
+    elseif key =~# '^[[:print:]]$' && strchars(finder.query) < 256
       finder.query ..= key
     else
       return true
@@ -416,7 +416,7 @@ def g:VimrcTaskFind(query: string = ''): bool
     extend(all, run.index)
   endfor
   finder = {source: source, by_id: by_id, all: all, locations: false,
-    query: substitute(strcharpart(query, 0, 80), '[[:cntrl:]]', ' ', 'g')}
+    query: substitute(strcharpart(query, 0, 256), '[[:cntrl:]]', ' ', 'g')}
   extend(finder, g:VimrcSourceWindows('vimrc_task_find', len(all), &lines >= 18 ? 6 : 0,
     ' Enter 日志  Ctrl-V 分屏定位  Ctrl-Q/L 导出  Esc 关闭 ', FindKey, CloseFind))
   RenderFind()

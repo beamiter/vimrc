@@ -1016,6 +1016,29 @@ def g:VimrcWorkbenchDiagnostics(): dict<any>
   endtry
 enddef
 
+def g:VimrcWorkbenchDidRun()
+  # A channel callback can open a mapping:false picker in the middle of
+  # a mapped Normal-mode read. Restart that read before the first real
+  # key, so a prefix like z reaches the filter as text, not a mapping.
+  if g:VimrcNativeIde() && mode() ==# 'n' && has('popupwin')
+    for id in popup_list()
+      if get(popup_getpos(id), 'visible', 0) && !get(popup_getoptions(id), 'mapping', 1)
+        feedkeys("\<Ignore>", 'in')
+        break
+      endif
+    endfor
+  endif
+  # In particular, a SimpleLine toggle has no provider event of its own.
+  # Tell native hosts to refresh once; do not add a polling timer.
+  if exists('#User#VimrcWorkbenchChanged')
+    try
+      silent doautocmd <nomodeline> User VimrcWorkbenchChanged
+    catch
+      g:VimrcWarn('动作已执行，工作台刷新失败 ' .. v:exception)
+    endtry
+  endif
+enddef
+
 def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
   for entry in ACTIONS
     if entry.id ==# action
@@ -1163,26 +1186,7 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
       else
         execute ActionCommand(entry) .. get(entry, 'bang', '') .. (has_key(entry, 'argument') ? ' ' .. entry.argument : '')
       endif
-      # A channel callback can open a mapping:false picker in the middle of
-      # a mapped Normal-mode read. Restart that read before the first real
-      # key, so a prefix like z reaches the filter as text, not a mapping.
-      if g:VimrcNativeIde() && mode() ==# 'n' && has('popupwin')
-        for id in popup_list()
-          if get(popup_getpos(id), 'visible', 0) && !get(popup_getoptions(id), 'mapping', 1)
-            feedkeys("\<Ignore>", 'in')
-            break
-          endif
-        endfor
-      endif
-      # In particular, a SimpleLine toggle has no provider event of its own.
-      # Tell native hosts to refresh once; do not add a polling timer.
-      if exists('#User#VimrcWorkbenchChanged')
-        try
-          silent doautocmd <nomodeline> User VimrcWorkbenchChanged
-        catch
-          g:VimrcWarn('动作已执行，工作台刷新失败 ' .. v:exception)
-        endtry
-      endif
+      g:VimrcWorkbenchDidRun()
       return true
     endif
   endfor

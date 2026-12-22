@@ -202,6 +202,8 @@ execute 'hide edit ' .. fnameescape(TMP .. '/hello.rs')
 setlocal filetype=rust
 VimrcGo *测试|let g:injected=1
 assert_equal(['Related', '测试|let g:injected=1'], g:called)
+assert_true(g:VimrcWorkbenchQuery('*单测'))
+assert_equal(['Related', '单测'], g:called)
 g:simplefinder_pick_validate = 1
 VimrcGo ]release|let g:injected=1
 assert_equal(['PickDiff', 'release|let g:injected=1'], g:called)
@@ -210,6 +212,8 @@ VimrcGo $修复|let g:injected=1
 assert_equal(['PickLog', '修复|let g:injected=1'], g:called)
 g:simpleremote_status = 'connecting project'
 assert_equal([], g:VimrcWorkbenchCapabilities(['simple_finder_related', 'simple_finder_windows', 'simple_git_pick_log', 'simple_git_pick_diff']))
+assert_false(g:VimrcWorkbenchQuery('*测试'))
+assert_false(g:VimrcWorkbenchQuery('~main'))
 unlet g:simpleremote_status
 VimrcGo ,刚编辑|let g:injected=1
 assert_equal(['Changes', '刚编辑|let g:injected=1'], g:called)
@@ -240,9 +244,40 @@ VimrcGo @函数
 assert_equal(['PickSymbol', '函数'], g:called)
 VimrcGo #类
 assert_equal(['Symbols', '类'], g:called)
+assert_true(g:VimrcWorkbenchQuery('# 类'))
+assert_equal(['Symbols', '类'], g:called)
 g:supports_symbols = true
 VimrcGo #类
 assert_equal(['WorkspaceSymbolLive', '类'], g:called)
+
+# Native queries are literal data. A picker must never fall back to files
+# when Vim or its current provider has opted out since the last snapshot.
+var literal = "中文\\foo '\"|let g:injected=1  "
+for [prefix, provider] in items({'@': 'PickSymbol', '#': 'WorkspaceSymbolLive',
+    '!': 'IGrep', '~': 'Windows', '%': 'Buffers', ',': 'Changes'})
+  assert_true(g:VimrcWorkbenchQuery(prefix .. '  ' .. literal), provider)
+  assert_equal([provider, literal], g:called)
+  assert_true(g:VimrcWorkbenchQuery(prefix))
+  assert_equal([provider, ''], g:called)
+endfor
+assert_false(exists('g:injected'))
+assert_true(g:VimrcWorkbenchQuery('!' .. repeat('😀', 255)))
+assert_equal(['IGrep', repeat('😀', 255)], g:called)
+g:called = []
+for bad in ['', 'file', './@name', ':2', '>act', '+todo', '$log', '~/path', '~name/path',
+    "!\nwrite", "!\t", "!\r", "!\x7f", "!\u0085", '@' .. repeat('中', 256)]
+  assert_false(g:VimrcWorkbenchQuery(bad), string(bad))
+endfor
+for id in ['simple_quick_open', 'simple_grep']
+  g:vimrc_workbench_disabled_actions = [id]
+  assert_false(g:VimrcWorkbenchQuery('!foo'))
+endfor
+unlet g:vimrc_workbench_disabled_actions
+g:vimrc_workbench_enable = 0
+assert_false(g:VimrcWorkbenchQuery('!foo'))
+unlet g:vimrc_workbench_enable
+assert_equal([], g:called)
+assert_true(g:VimrcWorkbenchQuery('#类'))
 VimrcGo
 g:vimrc_workbench_disabled_actions = ['simple_grep']
 feedkeys('!', 'xt')

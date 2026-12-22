@@ -327,7 +327,7 @@ def Key(id: number, key: string): bool
       panel.kind = 0
     elseif index(["\<BS>", "\<C-H>", "\<Del>"], key) >= 0
       panel.query = strcharpart(panel.query, 0, max([0, strchars(panel.query) - 1]))
-    elseif key =~# '^[[:print:]]$' && strchars(panel.query) < 80
+    elseif key =~# '^[[:print:]]$' && strchars(panel.query) < 256
       panel.query ..= key
     else
       return true
@@ -361,7 +361,7 @@ def g:VimrcOpenProblems(severity: string, query: string = '')
   var prefix = (empty(workspace) ? '' : 'remote://') .. substitute(root, '/\+$', '', '') .. '/'
   panel = {source: Source(), root: root, prefix: prefix, remote: get(workspace, 'id', -1),
     rows: [], timer: -1, kind: kind,
-    query: substitute(strcharpart(query, 0, 80), '[[:cntrl:]]', ' ', 'g')}
+    query: substitute(strcharpart(query, 0, 256), '[[:cntrl:]]', ' ', 'g')}
   Collect()
   extend(panel, g:VimrcSourceWindows('vimrc_problems', len(panel.all), &lines >= 18 ? 6 : 0,
     ' Enter 跳转  ^V 分屏  ^A 操作  ^X 修复  ^Y 复制  ^Q/^L 导出 ', Key, Close))

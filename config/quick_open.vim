@@ -29,8 +29,11 @@ const ROUTES = [
 const PREFIXES = join(mapnew(ROUTES, (_, route) => route[0]), '')
 const ROUTE_IDS = ['simple_quick_open'] + mapnew(ROUTES, (_, route) => route[2])
 
-def Choices(): list<list<string>>
+def Choices(native: bool = false): list<list<string>>
   var available = g:VimrcWorkbenchCapabilities(ROUTE_IDS)
+  if native && index(available, 'simple_quick_open') < 0
+    return []
+  endif
   var choices: list<list<string>> = []
   var lsp = false
   for route in ROUTES
@@ -130,37 +133,62 @@ def Preview(win: number, query: string)
   endif
 enddef
 
-def Dispatch(prefix: string, query: string)
+def Dispatch(prefix: string, query: string, native: bool = false): bool
   if prefix ==# ':'
-    Jump(query)
-    return
+    return Jump(query)
   endif
   # Resolve again at selection time. The server or a per-action opt-out
   # may have changed while the launcher was visible.
-  for route in Choices()
+  for route in Choices(native)
     if prefix !=# route[0]
       continue
     endif
-    if route[3] ==# 'actions'
+    if empty(query) && !empty(route[2])
+      # The regular action already wakes the picker and refreshes the host.
+      return g:VimrcWorkbenchAction(route[2])
+    elseif route[3] ==# 'actions'
       g:VimrcOpenActions(query)
     elseif route[3] ==# 'problems'
       g:VimrcOpenProblems('all', query)
-    elseif empty(query)
-      g:VimrcWorkbenchAction(route[2])
     elseif prefix ==# '&'
       call(route[3], [false, query])
     elseif prefix ==# '^'
-      g:VimrcTodos(query)
+      if !g:VimrcTodos(query)
+        return false
+      endif
     elseif prefix ==# ';'
-      g:VimrcTaskFind(query)
+      if !g:VimrcTaskFind(query)
+        return false
+      endif
     elseif index(['%', "'"], prefix) >= 0 && !get(g:, 'simplefinder_initial_query', 0)
       g:VimrcWarn('请更新 SimpleFinder 以使用预填搜索')
+      return false
     else
       call(route[3], [query])
     endif
-    return
+    if native
+      g:VimrcWorkbenchDidRun()
+    endif
+    return true
   endfor
-  g:VimrcWarn('当前窗口不支持该入口，请用 :VimrcGo 查看可用项')
+  if !native
+    g:VimrcWarn('当前窗口不支持该入口，请用 :VimrcGo 查看可用项')
+  endif
+  return false
+enddef
+
+# Optional bridge hook. Only accept the ten picker prefixes negotiated with
+# the host. Never turn a missing provider into a file lookup or an Ex command.
+def g:VimrcWorkbenchQuery(input: string): bool
+  if empty(input) || strlen(input) > 1024 || strchars(input) > 256
+      || input =~# '[\x00-\x1f\x7f-\x9f]'
+    return false
+  endif
+  var prefix = strcharpart(input, 0, 1)
+  if stridx('@#!=~%^,;*', prefix) < 0 || (prefix ==# '~' && stridx(input, '/') > 0)
+    return false
+  endif
+  return Dispatch(prefix, trim(strpart(input, 1), ' ', 1), true)
 enddef
 
 def Select(menu: dict<any>, win: number, key: string): bool

@@ -426,7 +426,7 @@ def Key(id: number, key: string): bool
       panel.query = ''
     elseif key ==# "\<BS>" || key ==# "\<C-H>" || key ==# "\<Del>"
       panel.query = strcharpart(panel.query, 0, max([0, strchars(panel.query) - 1]))
-    elseif key =~# '^[[:print:]]$' && strchars(panel.query) < 80
+    elseif key =~# '^[[:print:]]$' && strchars(panel.query) < 256
       panel.query ..= key
     else
       return true
@@ -447,7 +447,7 @@ def g:VimrcTodos(query: string = '', only_loaded: bool = false): bool
   panel = {root: root, prefix: substitute(root, '/\+$', '', '') .. '/', source: Source(),
     only_loaded: only_loaded, busy: busy, status: busy ? '搜索中' : '已加载',
     job: v:null, timer: -1, bytes: 0, begin: -1, closed: false, exited: false, limited: false,
-    live: {}, all: [], disk: [], rows: [], query: substitute(strcharpart(query, 0, 80), '[[:cntrl:]]', ' ', 'g')}
+    live: {}, all: [], disk: [], rows: [], query: substitute(strcharpart(query, 0, 256), '[[:cntrl:]]', ' ', 'g')}
   Loaded()
   extend(panel, g:VimrcSourceWindows('vimrc_todos', 12, &lines >= 18 ? 6 : 0,
     ' Enter 跳转  ^V 分屏  ^Q/^L 导出  ^R 刷新  Esc 关闭 ', Key, Close))
