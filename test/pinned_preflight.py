@@ -25,7 +25,7 @@ class PublishedSnapshot(unittest.TestCase):
     def test_terminal_snapshot_covers_the_five_hosts_and_shared_runtime(self):
         directory = ROOT / "test/snapshots"
         snapshots = sorted(directory.glob("vim9-hosts-v*.json"))
-        self.assertIn(directory / "vim9-hosts-v14.json", snapshots)
+        self.assertIn(directory / "vim9-hosts-v15.json", snapshots)
         for path in snapshots:
             with self.subTest(snapshot=path.name):
                 self.assertTrue(path.with_name(path.name.replace("-hosts-", "-local-")).is_file())
@@ -43,7 +43,7 @@ class PublishedSnapshot(unittest.TestCase):
         names = PREFLIGHT.declared_plugins()
         directory = ROOT / "test/snapshots"
         snapshots = sorted(directory.glob("vim9-local-v*.json"))
-        self.assertIn(directory / "vim9-local-v14.json", snapshots)
+        self.assertIn(directory / "vim9-local-v15.json", snapshots)
         for snapshot in snapshots:
             with self.subTest(snapshot=snapshot.name):
                 pins = PREFLIGHT.read_pins(snapshot, names)

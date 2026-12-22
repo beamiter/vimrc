@@ -384,13 +384,70 @@ assert_equal(source_text, getline(1, '$'))
 assert_true(&modified)
 assert_equal('untouched-register', getreg('"'))
 
+# Cancelling from a right-hand split should restore that exact window.
+rightbelow vsplit
+var right = win_getid()
+assert_equal('', Run('VimrcWorkbench'))
+feedkeys('q', 'xt')
+assert_equal(right, win_getid())
+assert_equal(source_text, getline(1, '$'))
+close
+assert_equal(source_window, win_getid())
+
+# Reports must not steal focus or overwrite another tab's action source.
+assert_equal('', Run('VimrcWorkbench'))
+var first_report = win_getid()
+tabnew
+var second_source = win_getid()
+var second_tab = tabpagenr()
+assert_equal('', Run('VimrcWorkbench'))
+assert_equal(second_tab, tabpagenr())
+assert_notequal(first_report, win_getid())
+feedkeys('%', 'xt')
+assert_equal(second_source, win_getid())
+tabclose
+assert_equal(first_report, win_getid())
+assert_equal(source_window, b:vimrc_workbench_source)
+feedkeys('q', 'xt')
+assert_equal(source_window, win_getid())
+
 # Protocol 6 alone cannot promise after-line text: it was first used for
 # popups. Only an authenticated bridge's explicit feature flag claims it.
 g:jterm_vim9_render_protocol = 6
 g:jterm_vim9_connected = true
 assert_equal('', Run('VimrcWorkbench'))
 assert_match('Virtual text: Vim compatibility view', join(getline(1, '$'), "\n"))
+assert_notmatch('Native results:', join(getline(1, '$'), "\n"))
+assert_match('% Buffers', getline(2))
+feedkeys('%', 'xt')
+assert_equal('buffers', g:vimrc_workbench_called)
+assert_equal(source_window, win_getid())
+assert_equal(source_text, getline(1, '$'))
+assert_false(get(maparg('%', 'n', 0, 1), 'buffer', false))
+
+g:jterm_vim9_quick_results = 1
+assert_equal('', Run('VimrcWorkbench'))
+assert_match('Native results: Ctrl+Shift+P  %name', getline(3))
+assert_match(b:vimrc_workbench_rows[0], getline(b:vimrc_workbench_first))
 close
+g:vimrc_workbench_disabled_actions = ['simple_grep', 'definition', 'simple_buffers']
+assert_equal('', Run('VimrcWorkbench'))
+assert_notmatch('% Buffers', getline(2))
+assert_notmatch('%name', getline(3))
+feedkeys('%', 'xt')
+assert_true(get(b:, 'vimrc_workbench_report', false))
+close
+g:vimrc_workbench_disabled_actions = ['simple_grep', 'definition', 'simple_quick_open']
+assert_equal('', Run('VimrcWorkbench'))
+assert_notmatch('Native results:', join(getline(1, '$'), "\n"))
+close
+g:vimrc_workbench_disabled_actions = ['simple_grep', 'definition']
+g:simpleremote_workspace = {kind: 'ssh', target: 'server', root: '/src'}
+g:simpleremote_status = 'connected'
+assert_equal('', Run('VimrcWorkbench'))
+assert_notmatch('Native results:', join(getline(1, '$'), "\n"))
+close
+unlet g:simpleremote_workspace g:simpleremote_status
 g:jterm_vim9_virtual_text_after = true
 assert_equal('', Run('VimrcWorkbench'))
 assert_match('Virtual text: native after-line CodeLens and diagnostics',
@@ -426,7 +483,9 @@ assert_equal('', Run('VimrcWorkbench'))
 assert_match('Virtual text: Vim compatibility view', join(getline(1, '$'), "\n"))
 assert_match('Inline hints: Vim compatibility view', join(getline(1, '$'), "\n"))
 assert_match('Soft wrap: Vim view', join(getline(1, '$'), "\n"))
+assert_notmatch('Native results:', join(getline(1, '$'), "\n"))
 close
+unlet g:jterm_vim9_quick_results
 unlet g:jterm_vim9_render_protocol g:jterm_vim9_virtual_text_after g:jterm_vim9_virtual_text_inline
 
 # Saved-hunk operations and service controls use the same live guards in

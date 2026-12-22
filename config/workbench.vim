@@ -1201,9 +1201,22 @@ enddef
 # the palette, so Enter in a read-only report never writes or runs a task.
 const REPORT_VIEWS = [
   ['simple_quick_open', 'f Quick Open'], ['simple_actions', '> Actions'],
-  ['simple_problems', '= Problems'], ['simple_finder_windows', '~ Windows'],
+  ['simple_buffers', '% Buffers'], ['simple_problems', '= Problems'],
+  ['simple_finder_windows', '~ Windows'],
   ['simple_changes', 'c Changes'],
 ]
+
+# :close alone can focus a neighbouring split instead of the window that
+# opened the report. A cancelled report must never reload a replaced buffer.
+def CloseReport()
+  var source = b:vimrc_workbench_source
+  var buffer = b:vimrc_workbench_buffer
+  var report = win_getid()
+  close
+  if win_getid() != report && win_id2win(source) > 0 && winbufnr(source) == buffer
+    win_gotoid(source)
+  endif
+enddef
 
 # A report is a separate scratch window. Never search or run a provider
 # against that buffer, or against a source window reused for another file.
@@ -1219,14 +1232,13 @@ def FromReport(view: string = '')
   var source = get(b:, 'vimrc_workbench_source', 0)
   var buffer = get(b:, 'vimrc_workbench_buffer', -1)
   var original = b:vimrc_workbench_origin
-  var report = win_getid()
   if source <= 0 || win_id2win(source) == 0 || winbufnr(source) != buffer
       || original !=# [getbufvar(buffer, 'changedtick')] + getcurpos(source)[1 : 2]
     g:VimrcWarn('源窗口、内容或光标已变化，请重新打开工作台')
     return
   endif
-  close
-  if win_getid() == report || !win_gotoid(source) || bufnr() != buffer
+  CloseReport()
+  if win_getid() != source || bufnr() != buffer
       || original !=# [b:changedtick, line('.'), col('.')]
       || empty(g:VimrcWorkbenchCapabilities([action]))
     g:VimrcWarn('来源或动作已变化，请重新打开工作台')
@@ -1314,6 +1326,21 @@ def g:VimrcWorkbenchReport()
     'Press Enter on a row to review it in the source window.',
     '',
   ]
+  # The render protocol is independent of Quick Open support. A disconnected
+  # or remote session can still use the ordinary Vim pickers above.
+  if state.native && !state.remote.connected && Flag('jterm_vim9_quick_results', false)
+      && index(action_ids, 'simple_quick_open') >= 0 && exists('*g:VimrcWorkbenchQuery')
+    var filters: list<string> = []
+    if index(action_ids, 'simple_buffers') >= 0
+      add(filters, '%name')
+    endif
+    if index(action_ids, 'simple_problems') >= 0
+      add(filters, '=text')
+    endif
+    if !empty(filters)
+      insert(lines, 'Native results: Ctrl+Shift+P  ' .. join(filters, '  ') .. '  ·  Ctrl-O back', 2)
+    endif
+  endif
   var first_action = len(lines) + 1
   for entry in available
     add(lines, printf('  %-30s %s', entry.id, entry.title))
@@ -1328,17 +1355,17 @@ def g:VimrcWorkbenchReport()
     'Git stage/discard require a saved writable file and cached hunks; discard asks for confirmation.',
     'Existing Space leader bindings still call your simple* plugins directly.'])
 
-  var report = -1
-  for info in getbufinfo()
-    if getbufvar(info.bufnr, 'vimrc_workbench_report', false)
-      report = info.bufnr
+  # Each tab owns its visible report. Jumping to another tab's report
+  # would make the captured source window unreachable to FromReport().
+  var report = 0
+  for info in getwininfo()
+    if info.tabnr == tabpagenr() && getbufvar(info.bufnr, 'vimrc_workbench_report', false)
+      report = info.winid
       break
     endif
   endfor
-  if report > 0 && !empty(win_findbuf(report))
-    win_gotoid(win_findbuf(report)[0])
-  elseif report > 0
-    execute 'botright sbuffer ' .. report
+  if report > 0
+    win_gotoid(report)
   else
     botright new
     # Do not reuse a real file that happens to have the same display name.
@@ -1364,9 +1391,10 @@ def g:VimrcWorkbenchReport()
   setlocal foldmethod=manual nofoldenable
   setline(1, lines)
   setlocal nomodified nomodifiable
-  nnoremap <buffer> <silent> q <Cmd>close<CR>
+  nnoremap <buffer> <silent> q <ScriptCmd>CloseReport()<CR>
   nnoremap <buffer> <silent> f <ScriptCmd>FromReport('simple_quick_open')<CR>
   nnoremap <buffer> <silent> > <ScriptCmd>FromReport('simple_actions')<CR>
+  nnoremap <buffer> <silent> % <ScriptCmd>FromReport('simple_buffers')<CR>
   nnoremap <buffer> <silent> = <ScriptCmd>FromReport('simple_problems')<CR>
   nnoremap <buffer> <silent> ~ <ScriptCmd>FromReport('simple_finder_windows')<CR>
   nnoremap <buffer> <silent> c <ScriptCmd>FromReport('simple_changes')<CR>

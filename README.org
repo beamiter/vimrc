@@ -590,6 +590,30 @@ let g:vimrc_action_favorites = ['simple_files', 'simple_git_project_hunks', 'sim
 
 ** 五终端快速导航
 
+*** v15 在终端结果列表中直接跳转
+
+在 Anvil、Forge、Ember、Frost 或 Aether 的 Vim9 编辑区按 =Ctrl+Shift+P= ，
+在本地会话试用下面两种查询。用上下键或翻页键选择，按回车或点击结果跳转。
+按 =Ctrl-O= 回到出发位置。
+
+| 输入 | 直接显示的结果 |
+|-
+| =%main= | 其他已列出的本地文件缓冲区。文件名优先，目录用于区分同名文件，=[+]= 表示有未保存的修改 |
+| =%src main= | 同时匹配路径和文件名中的多个词 |
+| ~=unused~ | 当前文件中含 unused 的诊断，显示类型、行号和 UTF-8 字节列 |
+| ~=warning 7:8~ | 按诊断级别和位置组合筛选 |
+
+结果取自 Vim 最近发布的缓冲区和诊断列表，最多显示 8 条匹配项。
+最后一行可带着查询进入 SimpleFinder 或项目问题面板。只输入 =%= 或 ~=~ 、
+使用 ~=@ruff #F401~ 等项目筛选条件，或连接 SimpleRemote 时，直接进入相应 Vim 面板。
+若窗口、光标、源文件版本或所选目标已变化，请重新搜索。Vim 会保留未保存的修改，
+当切换缓冲区可能丢失编辑时会拒绝跳转。
+
+更新 Vimrc 和 SimpleFinder，按 [[file:test/snapshots/vim9-hosts-v15.json][v15 五端与共享核心提交清单]] 重新构建所用终端，
+再启动新的 Vim9 会话。用 =Space vw= 查看 =Native results= 行中当前可用的查询。
+在工作台内按 =%= 进入缓冲区列表，按 ~=~ 进入项目问题，按 =q= 回到来源分屏。
+普通 Vim 和旧终端仍可使用 =:VimrcGo %main= 或 ~:VimrcGo =unused~ 。
+
 *** v14 在终端里直接输入查询
 
 在 Anvil、Forge、Ember、Frost 或 Aether 的 Vim9 编辑区按 =Ctrl+Shift+P= ，
@@ -1988,26 +2012,27 @@ SimpleRemote 联合测试已通过；默认检查和已有 =--full= 用法不变
 分别默认指向调用者的 =~/.cargo= 和 =~/.rustup=。
 这个入口不安装其他插件后端，不替代 =simpleremote= 的真正联合测试或原生验收。
 
-回归用固定组合见 [[file:test/snapshots/vim9-local-v14.json][Vim9 本地烟测快照 v14]]，涵盖原生查询预填、五端动作优先级、
+回归用固定组合见 [[file:test/snapshots/vim9-local-v15.json][Vim9 本地烟测快照 v15]]，涵盖工作台按键、原生查询预填、五端动作优先级、
 分屏还原、跨标签页窗口搜索、Git 对比入口及原有工作流。它列出 21 个精确提交，供在隔离
 HOME 重跑上述烟测，不会改变日常安装或自动更新的版本。仍可通过
-[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]]、[[file:test/snapshots/vim9-local-v5.json][v5]]、[[file:test/snapshots/vim9-local-v6.json][v6]]、[[file:test/snapshots/vim9-local-v7.json][v7]]、[[file:test/snapshots/vim9-local-v8.json][v8]]、[[file:test/snapshots/vim9-local-v9.json][v9]]、[[file:test/snapshots/vim9-local-v10.json][v10]]、[[file:test/snapshots/vim9-local-v11.json][v11]]、[[file:test/snapshots/vim9-local-v12.json][v12]]、[[file:test/snapshots/vim9-local-v13.json][v13]] 重现之前的组合。
+[[file:test/snapshots/vim9-local-v1.json][v1]]、[[file:test/snapshots/vim9-local-v2.json][v2]]、[[file:test/snapshots/vim9-local-v3.json][v3]]、[[file:test/snapshots/vim9-local-v4.json][v4]]、[[file:test/snapshots/vim9-local-v5.json][v5]]、[[file:test/snapshots/vim9-local-v6.json][v6]]、[[file:test/snapshots/vim9-local-v7.json][v7]]、[[file:test/snapshots/vim9-local-v8.json][v8]]、[[file:test/snapshots/vim9-local-v9.json][v9]]、[[file:test/snapshots/vim9-local-v10.json][v10]]、[[file:test/snapshots/vim9-local-v11.json][v11]]、[[file:test/snapshots/vim9-local-v12.json][v12]]、[[file:test/snapshots/vim9-local-v13.json][v13]]、[[file:test/snapshots/vim9-local-v14.json][v14]] 重现之前的组合。
 可以从快照的 =plugins= 字段逐个克隆 =url=，并以 detached HEAD 检出 =commit=；
 不要用已有的日常 HOME。
 
 #+begin_src sh
-./utils/check.sh --pinned-full test/snapshots/vim9-local-v14.json /path/to/private-test-home
+./utils/check.sh --pinned-full test/snapshots/vim9-local-v15.json /path/to/private-test-home
 #+end_src
 
-v14 固定版本集成测试使用 Vim 9.1.2141。默认 CI 只校验快照格式和
+v15 固定版本集成测试使用 Vim 9.1.2141。默认 CI 只校验快照格式和
 插件清单，不下载该组合。快照测试未覆盖
 SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
 
 另一项可选的五端回归使用 =jterm_core/runtime/vim9= 的真实认证桥和伪终端。
 将 =jterm_core=、=simplecc=、=simplefinder=、=simplegit=、=simpleline=、=simplewhichkey= 与本仓库放在同一父目录，
 在 Vimrc 根目录执行 =python3 -B test/terminal_bridge.py=。可通过 =JTERM_CORE_ROOT=
-指定共享核心目录。基线为 =c0a3846=。测试覆盖五种终端标识、渲染协议 1 和 9、
-协议 9 的 =-kitty= 别名、五个快捷动作、原生中文查询、光标过期拒绝、弹窗首键、返回源码、
+指定共享核心目录。基线为 =dcacfe3=。测试覆盖五种终端标识、渲染协议 1 和 9、
+协议 9 的 =-kitty= 别名、缓冲区与诊断直达、拒绝过期目标、=Ctrl-O= 返回、
+原生中文查询、光标过期拒绝、弹窗首键、返回源码、
 收藏并再次执行动作、定位未保存的代码待办、对比两段选区及放大和还原分屏。
 测试未启动各宿主图形界面。
 
@@ -2015,7 +2040,7 @@ SimpleRemote 的强制联合回归、真实 SSH 或原生终端验收。
 =simpletreesitter= 仓库分别运行 =cargo build --locked= ，确保
 =pyright-langserver= 在 PATH 中，然后在 Vimrc 根目录执行以下命令。
 它在每个宿主标识下创建独立的临时 Python 项目，对照 =#:method render= 、
-=#:function render= 和 =@Canvas.render= 的落点及源码状态。
+=#:function render= 和 =@Canvas.render= 的落点及源码状态，并用真实 Pyright 诊断检查中文后的字节列、=Ctrl-O= 返回和 quickfix 保持不变。
 
 #+begin_src sh
 VIMRC_TEST_SYMBOLS=1 python3 -B test/terminal_bridge.py TerminalBridge.test_live_symbols

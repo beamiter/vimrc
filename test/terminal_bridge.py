@@ -24,15 +24,17 @@ os.environ.setdefault("VIM9_TEST_SIMPLE_ROOT", str(ROOT.parent))
 import test_vimrc_workbench as bridge  # noqa: E402
 
 HOSTS = ("anvil", "forge", "ember", "frost", "aether")
-QUICK_ACTIONS = {"simple_quick_open", "simple_actions", "simple_problems",
+QUICK_ACTIONS = {"simple_quick_open", "simple_actions", "simple_buffers", "simple_problems",
                  "simple_finder_windows", "simple_changes"}
+
+
+def source_identity(state):
+    return {key: state[key] for key in ("window", "buffer", "changedtick", "line", "column")}
 
 
 def quick_query(editor, text, state=None, ok=True):
     source = state or editor.snapshot()
-    return editor.request("workbench_query", query=text, ok=ok, **{
-        key: source[key] for key in ("window", "buffer", "changedtick", "line", "column")
-    })
+    return editor.request("workbench_query", query=text, ok=ok, **source_identity(source))
 
 
 class TerminalBridge(unittest.TestCase):
@@ -138,6 +140,7 @@ class TerminalBridge(unittest.TestCase):
         # compatibility frame Vim must still receive the user's next key.
         fixture.workbench(editor, "simple_workbench")
         editor.state_where(lambda state: state["filetype"] == "vimrcreport")
+        self.assertIn("Ctrl+Shift+P  %name  =text", fixture.capture(editor, "getline(3)"))
         editor.screen.clear()
         editor.keys("f")
         fixture.assert_pty_text(editor, "快速导航".encode())
@@ -232,8 +235,49 @@ class TerminalBridge(unittest.TestCase):
         self.assertEqual(fixture.capture(editor, "[win_getid(), bufnr(), &modified, getline(2)]"),
                          [initial["window"], initial["buffer"], 1, "// TODO(test): unsaved-marker"])
         self.assertTrue(editor.gui_frame()["supported"])
+        self.direct_results(fixture, editor)
         self.assertEqual(editor.file.read_text(encoding="utf-8"), "original line\nsecond line\n")
         print(f"{host + suffix} render protocol {protocol} OK", flush=True)
+
+    def direct_results(self, fixture, editor):
+        # Use a real quickfix entry, including an exact byte column after a
+        # multibyte character. Replacing a row leaves the source tick intact.
+        editor.ex("call setline(3, '中文 needle') | call cursor(2, 4) | redraw")
+        editor.ex("call setqflist([{'bufnr':bufnr(), 'lnum':3, 'col':8, "
+                  "'text':'needle 编辑', 'type':'W'}]) | redraw")
+        state = editor.snapshot()
+        source = source_identity(state)
+        diagnostic = next(d for d in state["diagnostics"] if d["text"] == "needle 编辑")
+        pick = dict(source, query="=needle", diagnostic=diagnostic)
+        editor.request("workbench_pick", **pick)
+        moved = editor.snapshot()
+        self.assertEqual((moved["buffer"], moved["line"], moved["column"]), (state["buffer"], 3, 8))
+        editor.keys(b"\x0f")
+        editor.state_where(lambda s: source_identity(s) == source)
+        editor.ex("call setqflist([{'bufnr':bufnr(), 'lnum':3, 'col':8, "
+                  "'text':'replacement', 'type':'W'}]) | redraw")
+        self.assertEqual(source_identity(editor.snapshot()), source)
+        editor.request("workbench_pick", ok=False, **pick)
+        self.assertEqual(source_identity(editor.snapshot()), source)
+
+        # Navigate to a listed buffer by ID, even when its literal filename
+        # contains Ex syntax. An old selection must fail after :bwipeout.
+        target = fixture.root / "中文 |let g:injected=1"
+        target.write_text("second buffer\n", encoding="utf-8")
+        editor.ex("set hidden | execute 'badd ' .. fnameescape(" + bridge.vim_string(target) + ") | redraw")
+        row = next(b for b in editor.snapshot()["buffers"] if b["name"] == str(target))
+        pick = dict(source, query="%中文", target_buffer=row["id"],
+                    target_name=row["name"], target_modified=row["modified"])
+        editor.request("workbench_pick", **pick)
+        self.assertEqual(editor.snapshot()["buffer"], row["id"])
+        editor.keys(b"\x0f")
+        editor.state_where(lambda s: source_identity(s) == source)
+        editor.ex(f"bwipeout {row['id']} | redraw")
+        editor.request("workbench_pick", ok=False, **pick)
+        self.assertEqual(source_identity(editor.snapshot()), source)
+        self.assertEqual(fixture.capture(editor, "[getline(3), &modified, exists('g:injected'), len(popup_list())]"),
+                         ["中文 needle", 1, 0, 0])
+        self.assertTrue(editor.gui_frame()["supported"])
 
     @unittest.skipUnless(os.getenv("VIMRC_TEST_SYMBOLS") == "1", "opt-in Pyright + Tree-sitter")
     def test_live_symbols(self):
@@ -251,7 +295,8 @@ class TerminalBridge(unittest.TestCase):
         # routing with real providers, including the final UTF-8 byte column.
         project = fixture.root
         (project / "pyproject.toml").touch()
-        source = "def render(): pass\n\nclass Canvas:\n    def render(self): pass\n"
+        source = ("def render(): pass\n\nclass Canvas:\n    def render(self): pass\n"
+                  "\n值 = missing_value\n")
         (project / "module.py").write_text(source, encoding="utf-8")
         config = project / "servers.json"
         config.write_text(json.dumps({"languageServers": {"pyright": {
@@ -295,6 +340,24 @@ class TerminalBridge(unittest.TestCase):
             for key in ("window", "changedtick"):
                 self.assertEqual(start[key], picked[key], text)
             self.assertTrue(editor.gui_frame()["supported"])
+        # SimpleCC publishes the Pyright finding without a quickfix list.
+        # The identifier follows a wide character on the same line.
+        deadline = time.monotonic() + 15
+        while True:
+            state = editor.snapshot()
+            issue = next((item for item in state["diagnostics"] if "missing_value" in item["text"]), None)
+            if issue:
+                break
+            self.assertLess(time.monotonic(), deadline, "Pyright did not publish the diagnostic")
+            editor.pump(0.2)
+        self.assertEqual((issue["line"], issue["column"]), (6, 7))
+        origin = source_identity(state)
+        editor.request("workbench_pick", query="=missing_value", diagnostic=issue, **origin)
+        jumped = editor.snapshot()
+        self.assertEqual((jumped["buffer"], jumped["line"], jumped["column"]), (start["buffer"], 6, 7))
+        editor.keys(b"\x0f")
+        editor.state_where(lambda s: source_identity(s) == origin)
+        self.assertEqual(fixture.capture(editor, "getqflist()"), [])
         self.assertEqual(fixture.capture(editor, "[&modified, len(popup_list())]"), [0, 0])
         self.assertEqual((project / "module.py").read_text(encoding="utf-8"), source)
 
