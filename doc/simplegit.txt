@@ -542,6 +542,13 @@ simplegit#HunkSummary([{bufnr}])                      *simplegit#HunkSummary()*
   same hunks that drive the sign column, so they track unsaved edits exactly
   as the signs do.
 
+simplegit#HunkSnapshot({bufnr} [, {limit}])          *simplegit#HunkSnapshot()*
+  Read cached hunk positions for one loaded buffer. Returns {available,
+  total, items}. Each item has lnum, end_lnum, old_count and new_count.
+  Deletions use the sign's anchor. The default limit is 128, maximum 512.
+  Unavailable, stale and disk-only results for unsaved edits yield no rows.
+  User SimpleGitHunksChanged signals a fresh reply even if counts are equal.
+
 simplegit#BlameAnnotation([{bufnr} [, {lnum}]])  *simplegit#BlameAnnotation()*
   The inline blame annotation for one line, rendered through
   |g:simplegit_blame_format| — the same string the virtual text shows. Empty

@@ -63,14 +63,16 @@ enddef
 # Consumers redraw from this event; it must fire only when somebody listens,
 # which is exactly what makes it safe to raise from a background reply.
 g:updates = 0
+g:hunk_updates = 0
 augroup SimpleGitStatuslineTest
   autocmd!
   autocmd User SimpleGitUpdate g:updates += 1
+  autocmd User SimpleGitHunksChanged g:hunk_updates += 1
 augroup END
 
 var repo = tempname()
 mkdir(repo .. '/.git', 'p')
-writefile(['one', 'two', 'three'], repo .. '/sample.txt')
+writefile(['one', 'two', 'three'] + repeat(['line'], 20), repo .. '/sample.txt')
 var other_repo = tempname()
 mkdir(other_repo .. '/.git', 'p')
 writefile(['elsewhere'], other_repo .. '/other.txt')
@@ -113,6 +115,16 @@ assert_equal('fake-branch ↑2 ↓1 +3 ~2 -4', simplegit#StatusLine(),
 assert_equal(simplegit#StatusDict(), b:simplegit_status_dict,
   'the buffer dict mirrors the accessor')
 assert_true(g:updates > 0, 'User SimpleGitUpdate fires for listeners')
+assert_true(g:hunk_updates > 0)
+var fresh = simplegit#HunkSnapshot(sample_bufnr)
+assert_true(fresh.available)
+assert_equal(3, fresh.total)
+assert_equal([2, 10, 21], mapnew(fresh.items, (_, h) => h.lnum))
+assert_equal([4, 11, 21], mapnew(fresh.items, (_, h) => h.end_lnum))
+fresh.items[0].lnum = 999
+assert_equal([{lnum: 2, end_lnum: 4, new_count: 3, old_count: 0}],
+  simplegit#HunkSnapshot(sample_bufnr, 1).items)
+assert_equal([], simplegit#HunkSnapshot(-1).items)
 
 # The dict is per buffer: an explicit bufnr answers for that buffer even from
 # somewhere else, and a buffer with no repository answers with zeroes.
@@ -145,6 +157,7 @@ for _ in range(50)
   simplegit#StatusDict()
   simplegit#Head()
   simplegit#HunkSummary()
+  simplegit#HunkSnapshot(sample_bufnr)
 endfor
 sleep 200m
 assert_equal(before_branch, len(Requests('branch')), 'accessors issue no branch requests')
@@ -152,6 +165,9 @@ assert_equal(before_hunks, len(Requests('hunks')), 'accessors issue no hunk requ
 
 # --- An external change re-reads the branch ---------------------------------
 execute 'edit ' .. fnameescape(repo .. '/sample.txt')
+setline(1, 'modified')
+assert_false(simplegit#HunkSnapshot(sample_bufnr).available)
+silent undo
 var before_external = len(Requests('branch'))
 simplegit#OnExternalChange()
 WaitFor(() => len(Requests('branch')) > before_external,

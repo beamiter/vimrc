@@ -50,7 +50,7 @@ var s_blame_timer: number = 0
 var s_line_blame_on: bool = true
 
 # ----------- Hunk state -----------
-# bufnr (string) -> {failed: bool, hunks: list<dict<any>>}
+# A successful entry also records the source of the diff for snapshot readers.
 var s_hunk_cache: dict<dict<any>> = {}
 # bufnr (string) -> request token.  A generation says whether a reply still
 # describes the buffer; the token separately says whether it owns the live
@@ -2650,6 +2650,7 @@ def RequestHunks(bufnr: number, purpose: string, interactive: bool): bool
   var ok = Dispatch(req,
     {kind: 'hunks', bufnr: bufnr, purpose: purpose, interactive: interactive,
       hunk_tick: getbufvar(bufnr, 'changedtick'), hunk_live: has_key(req, 'content'),
+      hunk_name: getbufinfo(bufnr)[0].name,
       hunk_generation: get(s_hunk_latest, key, 0),
       hunk_request_token: request_token})
   if ok
@@ -2710,9 +2711,14 @@ def OnHunks(ctx: dict<any>, ev: dict<any>)
   if len(s_hunk_cache) >= 64 && !has_key(s_hunk_cache, key)
     remove(s_hunk_cache, keys(s_hunk_cache)[0])
   endif
-  s_hunk_cache[key] = {failed: false, hunks: valid}
+  s_hunk_cache[key] = {failed: false, hunks: valid, name: ctx.hunk_name,
+    tick: ctx.hunk_tick, live: ctx.hunk_live}
   PlaceSigns(bufnr)
   PublishStatusDict(bufnr)
+  # A hunk can move without changing the line counts or branch.
+  if exists('#User#SimpleGitHunksChanged')
+    silent doautocmd <nomodeline> User SimpleGitHunksChanged
+  endif
   var purpose = get(ctx, 'purpose', 'signs')
   if has_key(s_hunk_pending_action, key)
     # Something was pressed while this request was in flight; the later press
@@ -4637,6 +4643,32 @@ enddef
 # the same hunks that drive the sign column.
 export def HunkSummary(buf: number = 0): dict<number>
   return HunkCounts(TargetBuf(buf))
+enddef
+
+# No dispatch, disk reads or references to the cache's mutable patch lines.
+# A disk-only reply for an unsaved buffer cannot supply source positions.
+export def HunkSnapshot(buf: number, limit: number = 128): dict<any>
+  var result = {items: [], total: 0, available: false}
+  var cached = get(s_hunk_cache, string(buf), {})
+  if get(cached, 'failed', true) || !bufloaded(buf)
+      || cached.tick != getbufvar(buf, 'changedtick')
+      || (!cached.live && getbufvar(buf, '&modified'))
+    return result
+  endif
+  var info = getbufinfo(buf)[0]
+  if info.name !=# cached.name
+    return result
+  endif
+  result.available = true
+  result.total = len(cached.hunks)
+  for i in range(max([0, min([limit, 512, result.total])]))
+    var row = HunkResult(cached.hunks[i], '', info.linecount)
+    if !empty(row)
+      add(result.items, {lnum: row.lnum, end_lnum: row.end_lnum,
+        old_count: row.user_data.old_count, new_count: row.user_data.new_count})
+    endif
+  endfor
+  return result
 enddef
 
 # The inline blame annotation for one line, rendered through
