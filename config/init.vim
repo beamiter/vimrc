@@ -147,6 +147,7 @@ Load('buffers/changes.vim')
 Load('workbench/remote.vim')
 Load('workbench/workbench.vim')
 Load('tasks/tasks.vim', 'VimrcConfigureTasks')
+Load('debug/debug.vim', 'JVideConfigureDebug')
 Load('workbench/source_preview.vim')
 Load('search/todos.vim', 'VimrcConfigureTodos')
 

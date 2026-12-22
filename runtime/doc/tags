@@ -4,6 +4,7 @@ $SIMPLECC_DEBUG	simplecc.txt	/*$SIMPLECC_DEBUG*
 :JVideBuild	jvide.txt	/*:JVideBuild*
 :JVideBuildStatus	jvide.txt	/*:JVideBuildStatus*
 :JVideBuildStop	jvide.txt	/*:JVideBuildStop*
+:JVideDebug	jvide.txt	/*:JVideDebug*
 :JVideFile	jvide.txt	/*:JVideFile*
 :JVideHealth	jvide.txt	/*:JVideHealth*
 :JVideProfile	jvide.txt	/*:JVideProfile*

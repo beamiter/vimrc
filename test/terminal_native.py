@@ -34,6 +34,10 @@ def test_control():
 def test_discount():
     assert price(20, 5) == 16
 '''
+DEBUG_SOURCE = SOURCE.replace("    return total - discount\n\n",
+                              "    net = total - discount\n    return net\n").replace(
+    "    assert price(20, 5)", '    total, discount = 20, 5\n    cart = {"sku": "tea", "count": 3}\n'
+    '    assert price(total, discount)')
 # Record state via the loaded user configuration, never by evaluating editor
 # commands from the host. Narrow immutable samples are published by rename.
 RECORDER = r"""
@@ -47,11 +51,14 @@ function! TestObserve(timer) abort
   let setup = get(filter(popup_list(), {_,id -> getwinvar(id, 'vimrc_test_setup', 0)}), 0, 0)
   let picker = menu ? menu : setup
   let body = menu ? getbufline(winbufnr(menu),1,'$') : []
+  let debug = get(filter(popup_list(), {_,id -> getwinvar(id, 'jvide_debug', 0)}), 0, 0)
   let snap = {'connected': get(g:, 'jterm_vim9_connected', 0), 'mode':mode(1),
         \ 'file':expand('%:t'), 'win':win_getid(), 'buf':bufnr(), 'tick':b:changedtick,
         \ 'line':line('.'), 'column':col('.'), 'modified':&modified, 'tabs':&showtabline,
         \ 'windows':winnr('$'), 'task':VimrcTaskSummary(), 'qf':getqflist({'id':0, 'changedtick':0}),
         \ 'native':picker ? getwinvar(picker, 'jterm_native_popup_keys', 0) : 0, 'setup':!!setup,
+        \ 'debug':JVideDebugState(), 'card':debug ? getbufline(winbufnr(debug),1,'$') : [],
+        \ 'debug_native':debug ? getwinvar(debug, 'jterm_native_popup', 0) : 0,
         \ 'selection':menu ? get(getbufline(winbufnr(menu), line('.', menu)),0,'') : '',
         \ 'preview':filter(copy(body), {_,txt -> stridx(txt,'│') >= 0}),
         \ 'actions':get(body,-1,''), 'error':v:errmsg}
@@ -111,6 +118,9 @@ class Window:
         self.shell_launcher = args.shell_launcher
         self.launcher = args.launcher
         self.setup = args.setup
+        self.debug = args.debug
+        self.source = DEBUG_SOURCE if self.debug else SOURCE
+        self.assertion = 15 if self.debug else 13
         self.out = out
         self.env = env
         self.window = None
@@ -118,7 +128,7 @@ class Window:
         self.project = out / "project"
         self.file = self.project / "test_cart.py"
         self.state = out / "vim.json"
-        self.file.write_text(SOURCE)
+        self.file.write_text(self.source)
         (self.project / "pyproject.toml").touch()
         (out / "home/.vimrc.before").write_text(
             "let g:simplecc_auto_start = 0\nlet g:simplegit_auto_enable = 0\n")
@@ -231,8 +241,51 @@ class Window:
         if self.choices is None:
             time.sleep(0.8)
             self.choices = self.aether_choices()
-        expected = "Rerun last test selection" if query == ">tests last" else "test_discount"
+        expected = {">tests last": "Rerun last test selection", ">debug stack": "Show call stack"}.get(
+            query, "test_discount")
         self.wait(f"WebKit shows {query}", lambda _: any(expected in row for row in self.choices()))
+
+    def debug_failure(self, initial):
+        def pause(line, fragment):
+            return self.wait(f"debug line {line} with {fragment}", lambda s:
+                             s.get("line") == line and s["debug"]["phase"] == "paused"
+                             and s["debug_native"] and not s["debug"]["waiting"]
+                             and any(fragment in row for row in s["card"])
+                             and s["task"]["id"] == 1 and s["qf"] == initial["qf"], 30)
+
+        assert "调试" in self.observe()["actions"]
+        self.key("ctrl+b")
+        pause(self.assertion, "total = 20")
+        self.capture("debug-1-assertion")
+        self.key("Return")
+        pause(self.assertion, "'count' = 3")
+        self.capture("debug-2-expand")
+        self.key("h")
+        pause(self.assertion, "discount = 5")
+        self.key("i")
+        pause(5, "discount = 5")
+        self.key("n")
+        pause(6, "net = 15")
+        self.capture("debug-3-step")
+        self.key("Escape")
+        self.wait("hide panel without resuming", lambda s: not s.get("card") and s["debug"]["phase"] == "paused")
+        self.palette(">debug stack")
+        self.capture("debug-4-native")
+        self.key("Return")
+        pause(6, f"test_cart.py:{self.assertion}")
+        self.capture("debug-5-stack")
+        self.key("j")
+        self.key("Return")
+        pause(self.assertion, "cart =")
+        self.key("c")
+        self.wait("debugged only the failing case", lambda s:
+                  s.get("debug", {}).get("phase") == "failed" and s["debug"]["exit"] == 1
+                  and s["task"]["id"] == 1 and s["qf"] == initial["qf"] and not s["modified"], 25)
+        self.type(" dl")
+        self.wait("debug output", lambda s: any("1 failed" in row for row in s["card"]))
+        self.capture("debug-6-output")
+        self.key("Escape")
+        self.wait("return from output", lambda s: not s.get("card") and s.get("line") == self.assertion)
 
     def exercise(self):
         self.wait("mapped window", self.mapped, 30)
@@ -271,7 +324,7 @@ class Window:
         self.key("ctrl+Return")
         self.wait("preview on the selected test", lambda s:
                   unchanged(s) and s["native"] and "test_discount" in s["selection"]
-                  and any("price(20" in line for line in s["preview"]))
+                  and any("assert price(" in line for line in s["preview"]))
         self.capture("03-peek")
         self.key("ctrl+g")
         self.key("ctrl+p")
@@ -301,17 +354,21 @@ class Window:
         self.wait("exact test failed in place", lambda s:
                   unchanged(s) and s["task"].get("phase") == "failed"
                   and "failed" in s["selection"] and "失败位置" in s["actions"]
-                  and any("▶" in line and "price(20" in line for line in s["preview"]), 25)
+                  and any("▶" in line and "assert price(" in line for line in s["preview"]), 25)
         self.capture("04-failure")
-        self.key("ctrl+e")
+        if self.debug:
+            self.debug_failure(initial)
+        else:
+            self.key("ctrl+e")
         self.wait("jump to the assertion", lambda s:
-                  s.get("line") == 13 and not s["preview"] and s["qf"] == initial["qf"])
+                  s.get("line") == self.assertion and not s["preview"] and s["qf"] == initial["qf"])
         self.capture("05-assertion")
         self.type("$r5")
-        self.wait("edit in Vim", lambda s: s.get("line") == 13 and s["modified"])
+        self.wait("edit in Vim", lambda s: s.get("line") == self.assertion and s["modified"])
         self.key("ctrl+s")
         self.wait("save through host", lambda s:
-                  s.get("line") == 13 and not s["modified"] and self.file.read_text() == SOURCE.replace("16", "15"))
+                  s.get("line") == self.assertion and not s["modified"]
+                  and self.file.read_text() == self.source.replace("16", "15"))
         self.palette(">tests last")
         self.key("Return")
         self.wait("same test passed", lambda s:
@@ -393,6 +450,7 @@ def main():
     target.add_argument("--binary", type=Path)
     target.add_argument("--launcher", action="store_true", help="use the optimized local JVide host")
     parser.add_argument("--setup", action="store_true", help="start without test configuration")
+    parser.add_argument("--debug", action="store_true", help="step into the failing pytest test with debugpy")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--embedded", action="store_true", help="type vim in a managed shell")
     parser.add_argument("--shell-launcher", action="store_true", help="type jvide in a managed shell")

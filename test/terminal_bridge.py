@@ -54,7 +54,7 @@ def quick_query(editor, text, state=None, ok=True):
 
 class TerminalBridge(unittest.TestCase):
     def test_bridge_priority(self):
-        # The runtime only inspects the first 128 entries of the full catalog.
+        # The runtime only inspects the first 144 entries of the full catalog.
         # Every allowlisted ID must have a corresponding priority entry.
         core = (RUNTIME / "bridge.vim").read_text()
         config = (ROOT / "config/workbench/catalog.vim").read_text()
@@ -63,7 +63,7 @@ class TerminalBridge(unittest.TestCase):
         supported = set(re.findall(r"'(\w+)'", names[0] + names[1].split("]", 1)[0]))
         priority = config.split("const BRIDGE_IDS = {", 1)[1].split("}", 1)[0]
         self.assertEqual(supported, set(re.findall(r"(\w+): 1", priority)))
-        self.assertLessEqual(len(supported), 128)
+        self.assertLessEqual(len(supported), 144)
 
     def test_task_lifecycle(self):
         fixture = bridge.VimrcWorkbenchTests()

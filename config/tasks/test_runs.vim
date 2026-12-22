@@ -103,6 +103,16 @@ def Select(runners: dict<any>, project: bool): string
   return len(names) == 1 ? names[0] : ''
 enddef
 
+export def Debuggable(argv: list<any>): bool
+  return len(argv) >= 3 && fnamemodify(argv[0], ':t') =~# '^\%(python\|pypy\)\%(\d\+\%(\.\d\+\)*\)\?$'
+    && argv[1 : 2] ==# ['-m', 'pytest']
+enddef
+
+export def CanDebug(root: string): bool
+  var runners = Config(root)
+  return Select(runners, false) ==# 'pytest' && Debuggable(runners.pytest)
+enddef
+
 export def CanRepeat(record: dict<any>): bool
   var spec = record.test
   var argv = get(Config(record.root), spec.runner, [])

@@ -15,7 +15,7 @@ const FILTERS = {
 const ACTIONS = {
   run: 'simple_test_nearest', log: 'simple_task_log', failure: 'simple_test_results',
   fix: 'simple_fix_preview', code: 'simple_code_action', diff: 'simple_git_hunk',
-  setup: 'simple_test_setup',
+  setup: 'simple_test_setup', debug: 'simple_debug_test',
 }
 var panel: dict<any> = {}
 
@@ -99,7 +99,11 @@ def Allowed(action: string, item: dict<any>): bool
     if empty(item)
       return false
     endif
-    if action ==# 'diff'
+    if action ==# 'debug'
+      if item.key !=# 't' || item.row.runner !=# 'pytest' || empty(g:VimrcWorkbenchCapabilities(['simple_test_nearest']))
+        return false
+      endif
+    elseif action ==# 'diff'
       if item.key !=# 'h' || !exists('*simplegit#HunkPreview')
         return false
       endif
@@ -118,7 +122,7 @@ enddef
 def Hints(item: dict<any>, width: number): string
   var hints: list<string> = []
   if !empty(item)
-    for [act, hint] in [['run', '^R 运行'], ['failure', '^E 失败位置'], ['log', '^L 日志'],
+    for [act, hint] in [['run', '^R 运行'], ['failure', '^E 失败位置'], ['debug', '^B 调试'], ['log', '^L 日志'],
         ['fix', '^X 修复预览'], ['code', '^A 代码操作'], ['diff', '^D 差异']]
       if Allowed(act, item)
         add(hints, hint)
@@ -331,7 +335,10 @@ def Activate(action: string)
     return
   endif
   var row = item.row
-  if action ==# 'fix' || action ==# 'code'
+  if action ==# 'debug'
+    g:JVideDebug('test', {runner: row.runner, lnum: row.lnum, revision: row.revision,
+      label: row.target.label, run_id: row.target.run_id})
+  elseif action ==# 'fix' || action ==# 'code'
     g:VimrcWorkbenchAction(ACTIONS[action], row.target)
   elseif action ==# 'diff'
     call('simplegit#HunkPreview', [row.lnum, row.lnum])
@@ -355,7 +362,7 @@ enddef
 
 const KEYS = {
   "\<CR>": 'jump', "\<kEnter>": 'jump', "\<C-V>": 'split',
-  "\<C-R>": 'run', "\<C-E>": 'failure', "\<C-L>": 'log',
+  "\<C-R>": 'run', "\<C-B>": 'debug', "\<C-E>": 'failure', "\<C-L>": 'log',
   "\<C-X>": 'fix', "\<C-A>": 'code', "\<C-D>": 'diff', "\<C-T>": 'setup',
 }
 

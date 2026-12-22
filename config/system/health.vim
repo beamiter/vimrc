@@ -9,6 +9,7 @@ def HealthLine(state: string, label: string, detail: string = '')
   var icon = state ==# 'ok' ? '[OK]'
         \ : state ==# 'fail' ? '[FAIL]'
         \ : state ==# 'warn' ? '[WARN]'
+        \ : state ==# 'info' ? '[INFO]'
         \ : '[SKIP]'
   var hl = state ==# 'ok' ? 'MoreMsg'
         \ : state ==# 'fail' ? 'ErrorMsg'
@@ -156,6 +157,12 @@ def g:VimrcHealth()
     HealthLine(ok ? 'ok' : 'warn', tool, ok ? exepath(tool) : '未找到')
     warnings += ok ? 0 : 1
   endfor
+
+  var adapter = g:jvide_root .. '/target/debugpy/bin/python'
+  var interpreter = get(g:, 'jvide_debug_adapter_python', executable(adapter) ? adapter : 'python3')
+  HealthLine('info', 'Debug · Python', type(interpreter) == v:t_string
+    ? strtrans(interpreter) .. '  ·  jvide --doctor / --setup-debug'
+    : '请检查 g:jvide_debug_adapter_python')
 
   for dir in [C.undo_dir, C.swap_dir, C.backup_dir, C.session_dir]
     var ok = isdirectory(dir) && filewritable(dir) == 2

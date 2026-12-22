@@ -29,6 +29,7 @@ for command_name in [
       'SimpleMultiHealth',
       'SimpleEditorConfigHealth',
       'SimpleTerminalHealth',
+      'JVideDebug',
       'SimplePreviewStart',
       'SimplePreviewOpen',
       'SimplePreviewStatus',

@@ -112,7 +112,7 @@ for suite in editing workflow search replace_scan replace_edit replace \
     timeline_git timeline_undo timeline timeline_keys hunk_plan restore_git restore restore_keys \
     update reports native_ide workbench \
     workbench_services suite_actions list_history refine_results result_actions palette quick_open problems todos diagnostic_actions peek_request peek_target peek tasks task_results test_discovery test_runs \
-    inspector inspector_card file_items test_index save save_ack buffers zoom batch_save remote_reopen; do
+    inspector inspector_card file_items test_index debug save save_ack buffers zoom batch_save remote_reopen; do
   mkdir -p "$tmp/$suite-home" "$tmp/$suite-state"
   if HOME="$tmp/$suite-home" \
     XDG_STATE_HOME="$tmp/$suite-state" \

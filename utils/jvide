@@ -6,6 +6,7 @@
     jvide --host forge --workspace .
     jvide --here README.org
     jvide --doctor
+    jvide --setup-debug
 
 Positions use one-based lines and Vim UTF-8 byte columns. An existing
 literal filename wins, including one ending in a colon and digits.
@@ -14,12 +15,17 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 import sys
+import venv
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOSTS = ("forge", "anvil", "ember", "frost", "aether")
 VIMRC = ROOT / ".vimrc"
+DEBUG_ENV = ROOT / "target/debugpy"
+DEBUG_PYTHON = DEBUG_ENV / "bin/python"
+DEBUG_PACKAGE = "debugpy==1.8.23"
 
 
 def executable(path):
@@ -77,12 +83,50 @@ def in_place(path, at, env):
     os.execve(vim, args, env)
 
 
+def adapter_version(python):
+    if not python or not executable(Path(python)):
+        return None
+    try:
+        result = subprocess.run([python, "-I", "-c", "import debugpy; print(debugpy.__version__)"],
+                                capture_output=True, text=True, timeout=8, check=False, cwd=ROOT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    version = result.stdout.strip()
+    return version if not result.returncode and version.isprintable() and 0 < len(version) < 40 else None
+
+
+def setup_debug():
+    """Opt-in install in the checkout. Never install into the project interpreter."""
+    if DEBUG_ENV.is_symlink():
+        raise ValueError(f"Refusing to install into a linked directory: {DEBUG_ENV}")
+    if existing := adapter_version(DEBUG_PYTHON):
+        print(f"debugpy {existing} already available at {DEBUG_PYTHON}")
+        return
+    marker = DEBUG_ENV / ".jvide-managed"
+    if DEBUG_ENV.exists() and not marker.is_file():
+        raise ValueError(f"Existing environment at {DEBUG_ENV}. Set g:jvide_debug_adapter_python instead.")
+    DEBUG_ENV.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+    uv = shutil.which("uv")
+    venv.EnvBuilder(symlinks=True, with_pip=not uv).create(DEBUG_ENV)
+    installer = ([uv, "pip", "install", "--python", str(DEBUG_PYTHON)] if uv
+                 else [str(DEBUG_PYTHON), "-I", "-m", "pip", "install"])
+    subprocess.run([*installer, "--only-binary=:all:", DEBUG_PACKAGE], cwd=ROOT, check=True)
+    version = adapter_version(DEBUG_PYTHON)
+    if not version:
+        raise ValueError(f"Verify the debugpy installation in {DEBUG_ENV}")
+    print(f"Installed debugpy {version} at {DEBUG_PYTHON}")
+
+
 def doctor(host):
     print("JVide", ROOT)
     print("Vim", shutil.which("vim") or "missing")
     daemon = next((p for mode in ("release", "debug")
                    if executable(p := ROOT / "target" / mode / "jvide-daemon")), None)
     print("Backend", daemon or shutil.which("jvide-daemon") or "not built")
+    adapter = DEBUG_PYTHON if executable(DEBUG_PYTHON) else shutil.which("python3")
+    version = adapter_version(adapter)
+    print("Debug", f"debugpy {version} · {adapter}" if version else "optional · jvide --setup-debug")
     for name in HOSTS:
         program, source = binary(name)
         print("*" if name == host else " ", name.ljust(7), source.ljust(7), program or "")
@@ -96,7 +140,9 @@ def main():
     target.add_argument("--here", action="store_true", help="use vim on PATH including managed shell routing")
     parser.add_argument("--workspace", action="store_true", help="open a terminal workspace in a directory")
     parser.add_argument("--literal", action="store_true", help="treat a location suffix as part of the filename")
-    parser.add_argument("--doctor", action="store_true", help="show local host and runtime paths")
+    utilities = parser.add_mutually_exclusive_group()
+    utilities.add_argument("--doctor", action="store_true", help="show local host and runtime paths")
+    utilities.add_argument("--setup-debug", action="store_true", help="install debugpy in JVide's target directory")
     parser.add_argument("path", nargs="?", default=".")
     args = parser.parse_args()
     env = os.environ.copy()
@@ -106,6 +152,14 @@ def main():
         parser.error("JVIDE_HOST must be one of " + ", ".join(HOSTS))
     if args.doctor:
         doctor(host)
+        return
+    if args.setup_debug:
+        if args.host or args.workspace or args.here or args.path != ".":
+            parser.error("Run --setup-debug separately from an editor launch")
+        try:
+            setup_debug()
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            parser.error(str(error))
         return
     if not VIMRC.is_file():
         parser.error(f"JVide checkout missing at {ROOT}")

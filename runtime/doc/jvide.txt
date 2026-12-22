@@ -42,6 +42,7 @@ opens the selected item in JVide without moving the source cursor.
   Enter, CTRL-V                 Jump here or in a vertical split
   CTRL-T                        Choose a session runner for a trusted project
   CTRL-R                        Run just this test in the saved file
+  CTRL-B                        Debug this pytest case at the failed line
   CTRL-E, CTRL-L                Visit its first failure or read its own log
   CTRL-X, CTRL-A                Preview a fix or request a code action
   CTRL-D                        Show the selected Git hunk
@@ -61,6 +62,40 @@ Settings for ~/.vimrc.before (optional) ~
   g:vimrc_native_file_items = 0     Keep the file list in Vim
   g:vimrc_native_picker = 0         Use Vim compatibility paint for pickers
   g:vimrc_native_compact_tabs = 0   Always show the SimpleLine tab bar
+
+Python debugging                                         *:JVideDebug*
+
+Run "jvide --setup-debug" once in a shell to install debugpy in JVide's
+target/debugpy.  Use "jvide --doctor" to check it.  Launch only trusted local
+code.  The selected test interpreter must already have pytest installed.
+The debugger accepts the same python -m pytest argument list as |:VimrcTestSetup|.
+
+  :JVideDebug                 Space dd    Show the debugger
+  :JVideDebug breakpoint      Space db    Toggle a session breakpoint
+  :JVideDebug clear                       Clear this project's breakpoints
+  :JVideDebug file            Space df    Launch the saved Python file
+  :JVideDebug test            Space dt    Launch the nearest pytest case
+  :JVideDebug continue        Space dc    Resume the paused thread
+  :JVideDebug next            Space dn    Step over
+  :JVideDebug into            Space di    Step in
+  :JVideDebug out             Space do    Step out
+  :JVideDebug pause           Space dp    Pause the running program
+  :JVideDebug stop            Space dx    End the session
+  :JVideDebug locals          Space dv    Inspect locals
+  :JVideDebug stack           Space ds    Show the call stack
+  :JVideDebug output          Space dl    Inspect recent output
+
+In the debug panel, n/i/o step, c continues and x stops.  Tab changes views,
+Enter expands a variable or selects a frame, h returns to the parent and
+Esc hides the panel.  A late stop will not move focus away from your edits.
+Inside |:JVideFile|, CTRL-B launches the selected test.  An up-to-date failure
+in that same file supplies a temporary breakpoint.  Debugging keeps the
+previous test record and quickfix list intact.  One session runs per Vim,
+with a read-only output panel, no interactive stdin or child debugging.
+
+Set g:jvide_debug_adapter_python to a Python executable with debugpy installed.
+Set g:jvide_debug_python for file launches.  Tests use their configured runner.
+Set g:jvide_debug_auto_panel to 0 to show only the stop marker automatically.
 
 Shared Rust backend                                      *jvide-daemon*
 

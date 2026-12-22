@@ -306,13 +306,32 @@ export const ACTIONS = [
   {id: 'hover', command: 'SimpleCCHover', label: '查看悬浮文档', title: 'Show symbol documentation', scope: 'code'},
   {id: 'references', command: 'SimpleCCReferences', label: '查找引用', title: 'Find symbol references', scope: 'code'},
   {id: 'format', command: 'SimpleCCFormat', label: '格式化当前文件', title: 'Format current buffer', scope: 'write'},
+  {id: 'simple_debug_panel', command: 'JVideDebug', argument: 'panel', label: '打开调试面板', title: 'Open debug panel', scope: 'debug-panel'},
+  {id: 'simple_debug_breakpoint', command: 'JVideDebug', argument: 'breakpoint', label: '切换当前行断点', title: 'Toggle a breakpoint', scope: 'debug-breakpoint'},
+  {id: 'simple_debug_file', command: 'JVideDebug', argument: 'file', label: '调试当前 Python 文件', title: 'Debug current Python file', scope: 'debug-file'},
+  {id: 'simple_debug_test', command: 'JVideDebug', argument: 'test', label: '调试最近的 pytest 测试', title: 'Debug nearest pytest test', scope: 'debug-test'},
+  {id: 'simple_debug_continue', command: 'JVideDebug', argument: 'continue', label: '继续运行', title: 'Continue execution', scope: 'debug-continue'},
+  {id: 'simple_debug_next', command: 'JVideDebug', argument: 'next', label: '单步跳过', title: 'Step over', scope: 'debug-next'},
+  {id: 'simple_debug_into', command: 'JVideDebug', argument: 'into', label: '单步进入', title: 'Step into', scope: 'debug-into'},
+  {id: 'simple_debug_out', command: 'JVideDebug', argument: 'out', label: '跳出函数', title: 'Step out', scope: 'debug-out'},
+  {id: 'simple_debug_stack', command: 'JVideDebug', argument: 'stack', label: '查看调用栈', title: 'Show call stack', scope: 'debug-stack'},
+  {id: 'simple_debug_locals', command: 'JVideDebug', argument: 'locals', label: '查看局部变量', title: 'Inspect local variables', scope: 'debug-locals'},
+  {id: 'simple_debug_output', command: 'JVideDebug', argument: 'output', label: '查看调试输出', title: 'Show debug output', scope: 'debug-output'},
+  {id: 'simple_debug_pause', command: 'JVideDebug', argument: 'pause', label: '暂停调试', title: 'Pause execution', scope: 'debug-pause'},
+  {id: 'simple_debug_stop', command: 'JVideDebug', argument: 'stop', label: '停止调试', title: 'Stop debugging', scope: 'debug-stop'},
 ]
 
-# jterm_core reads only provided[:127] before applying its own
+# Keep the 128 original IDs ahead of debugging for older bridges.
+# The current jterm_core reads up to 144 IDs before applying its own
 # allowlist (runtime/vim9/bridge.vim, WORKBENCH_ACTIONS and SEMANTICS).
 # These IDs affect ordering only. Nothing here can enable a missing action.
 export const BRIDGE_IDS = {
   simple_files: 1, simple_buffers: 1, simple_grep: 1,
+  simple_debug_panel: 1, simple_debug_breakpoint: 1, simple_debug_file: 1,
+  simple_debug_test: 1, simple_debug_continue: 1, simple_debug_next: 1,
+  simple_debug_into: 1, simple_debug_out: 1, simple_debug_stack: 1,
+  simple_debug_locals: 1, simple_debug_output: 1, simple_debug_pause: 1,
+  simple_debug_stop: 1,
   simple_doc_pin: 1, simple_outline: 1, simple_rename: 1,
   simple_code_action: 1, simple_git_status: 1, simple_git_diff: 1,
   simple_git_hunk: 1, simple_markdown_preview: 1, simple_keys: 1,

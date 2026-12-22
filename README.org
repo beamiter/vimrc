@@ -52,7 +52,7 @@ ember、frost 或 aether，直接传文件会打开独立编辑窗口。行号�
 
 启动器先找本地构建的宿主，再查找 PATH。=--doctor= 列出实际路径。
 旧宿主只提供其已支持的功能。完整预览请使用
-[[file:test/snapshots/vim9-hosts-v19.json][五个已发布的宿主提交及对应共享核心]] 或后续兼容版本。
+[[file:test/snapshots/vim9-hosts-v20.json][五个已发布的宿主提交及对应共享核心]] 或后续兼容版本。
 Aether 若要在新建的 shell 内接管 =vim=，请在设置里开启
 =Open interactive vim in Vim9 Workbench=。直接使用 =jvide --host aether 文件名=
 无需更改此设置。
@@ -524,6 +524,7 @@ Forge 和 Anvil 的嵌入编辑器默认从工作区栏下方直接显示代码�
 | =Ctrl-U= / =Ctrl-G= / =Esc= | 清空筛选、刷新或关闭 |
 | =Enter= / =Ctrl-V= | 在原窗口或垂直分屏跳到声明或目标 |
 | =Ctrl-T= / =Ctrl-R= | 选择本次会话的测试运行器，或只运行选中测试 |
+| =Ctrl-B= | 用调试器启动所选 pytest 用例，优先停在当前版本的失败行 |
 | =Ctrl-E= / =Ctrl-L= | 跳到该次运行的首个失败位置或查看该次日志 |
 | =Ctrl-X= / =Ctrl-A= | 预览选中诊断的安全修复或请求对应的代码操作 |
 | =Ctrl-D= | 查看选中的 Git 改动块 |
@@ -534,9 +535,55 @@ Forge 和 Anvil 的嵌入编辑器默认从工作区栏下方直接显示代码�
 可跳转的位置，=Ctrl-E= 会打开对应日志。原生浮窗需要支持键盘选择器的桥，
 也可用 ~let g:vimrc_native_picker = 0~ 选择 Vim 兼容渲染。两种方式都由 Vim 处理按键。
 
+*** v20 从失败断言单步进入 Python 函数
+
+用 =jvide --doctor= 检查调试适配器。首次安装时运行下列命令，安装器只在
+JVide 的 =target/debugpy= 下创建独立环境，使用 uv 或 Python venv 与 pip。
+常规安装和打开文件均不下载调试器。
+
+#+begin_src sh
+jvide --setup-debug
+jvide --host forge tests/test_cart.py
+#+end_src
+
+请只运行自己信任的本地项目。调试器会执行代码，pytest 也会加载测试插件和
+项目配置。JVide 不读取项目中的 =launch.json=、=.env= 或启动脚本。
+调试适配器与程序可以分别指定解释器。在 =~/.vimrc.before= 中设置
+=g:jvide_debug_adapter_python= 和 =g:jvide_debug_python= 的绝对路径可覆盖默认值。
+调试测试沿用项目配置中 =python -m pytest= 的解释器、选项与用例选择器。
+若尚未配置运行器，先按 =Space Ts= 选择 pytest。项目 Python 环境须已装 pytest。
+
+1. 按 =Space vf=，输入 =test=，选中目标并按 =Ctrl-R=。也可在原生
+   =Ctrl+Shift+P= 中输入 =[test=，按 =Ctrl+Enter= 打开同一个浮窗。
+2. 测试失败时按 =Ctrl-B=。若失败位置属于当前版本的同一文件，程序会在该行
+   执行前停下。没有对应记录时，JVide 会尝试停在测试体开头。临时断点不会加入
+   用户的断点列表，调试输出与测试日志分开保留。
+3. 在浮窗按 =i= 进入函数，=n= 单步，=o= 跳出。变量前的三角标记表示可以
+   按回车展开，=h= 返回上一级。按 =s= 查看调用栈，回车切换到选中的帧。
+4. =c= 继续，=x= 终止，=Esc= 收起浮窗。收起后可按 =Space dv= 重新查看变量。
+   回到源文件后修复、保存，再用 =>tests last= 重跑原用例。
+
+五端都能在 =Ctrl+Shift+P= 中用 =>debug= 筛选调试命令，例如 =>debug stack=。
+下表的快捷键在普通 Vim 和原生工作区内通用。
+
+| 普通模式 | 作用 |
+|-
+| =Space db= / =:JVideDebug clear= | 切换当前行断点 / 清除本项目断点 |
+| =Space df= / =Space dt= | 调试已保存文件 / 光标所在的 pytest 用例 |
+| =Space dn= / =Space di= / =Space do= | 单步 / 进入 / 跳出 |
+| =Space dc= / =Space dp= / =Space dx= | 继续 / 暂停 / 停止 |
+| =Space dd= / =Space dv= / =Space ds= / =Space dl= | 调试面板 / 变量 / 调用栈 / 输出 |
+
+无断点启动文件时会停在入口。断点随编辑移动，本次 Vim 会话内有效。
+每个 Vim 实例同时运行一个本地 Python 调试会话，输出面板保留最近 240 行。
+程序使用内部控制台，当前不支持交互式标准输入或子进程调试。按
+=:help :JVideDebug= 查看命令。若只想显示暂停标记，在个人配置中加入
+~let g:jvide_debug_auto_panel = 0~。调试期间切换文件或开始输入后，迟到的暂停
+不会主动跳走。每个原生命令都校验原窗口、文件版本、光标和调试状态。
+
 *** 构建配套的五端宿主
 
-按 [[file:test/snapshots/vim9-hosts-v19.json][v19 五端清单]] 构建时，宿主的 Cargo 清单会直接解析到对应的公开共享核心。
+按 [[file:test/snapshots/vim9-hosts-v20.json][v20 五端清单]] 构建时，宿主的 Cargo 清单会直接解析到对应的公开共享核心。
 开发时，也可把 JVide、jterm_core 和各终端仓库放在同一父目录下，在对应终端的
 构建环境里执行以下命令。把 forge 换成 anvil、ember、frost 或 aether 即可切换宿主。
 
@@ -862,8 +909,8 @@ SimpleCC 工作区符号面板可用 =Ctrl-R= 刷新，=Ctrl-Q= 导出到 quickf
 按 =c= 审阅改动，按 =q= 关闭。在下方的动作行按回车，会返回源窗口并在动作面板中
 预选该项，再次按回车才执行。源窗口已切换文件、正文或光标有变化时请重新打开报告。
 仅有 =TERM_PROGRAM= 或 =-kitty= 后缀不代表认证完成。
-配套的 =jterm_core= 支持 124 个 Simple 动作和 4 种语义操作。
-认证桥只检查前 128 项。JVide 将这些操作中可用的部分排在前面，保留本地完整清单。
+配套的 =jterm_core= 支持 137 个工作台动作和 4 种语义操作。
+认证桥只检查前 144 项。JVide 将旧版动作排在调试动作前面，保留本地完整清单。
 交互弹窗由 Vim 接收输入。已登记的文件选择器和运行器菜单可直接绘制在原生编辑区。
 
 在窄于 88 列的五端分屏中，SimpleLine 默认保留模式、远端身份、录制、多选、
@@ -2139,7 +2186,7 @@ python3 -B test/pinned_preflight.py
 另一项可选的五端回归使用 =jterm_core/runtime/vim9= 的真实认证桥和伪终端。
 在 JVide 根目录执行 =python3 -B test/terminal_bridge.py=。默认查找相邻的
 =jterm_core=，也可以用 =JTERM_CORE_ROOT= 指定共享核心目录。当前测试可使用
-[[file:test/snapshots/vim9-hosts-v19.json][v19 清单]] 复现。测试覆盖五种终端标识、渲染协议 1 和 9、
+[[file:test/snapshots/vim9-hosts-v20.json][v20 清单]] 复现。测试覆盖五种终端标识、渲染协议 1 和 9、
 协议 9 的 =-kitty= 别名、缓冲区与诊断直达、拒绝过期目标、=Ctrl-O= 返回、
 原生中文查询、快捷键和最近文件预填、任务停止与失败重跑、光标过期拒绝、弹窗首键、返回源码、
 收藏并再次执行动作、定位未保存的代码待办、对比两段选区及放大和还原分屏。
@@ -2157,6 +2204,11 @@ pyatspi。装有 xclip 时还会在独立显示内用非空剪贴板验证
 #+begin_src sh
 python3 -B test/terminal_native.py forge --launcher --embedded --setup --output /tmp/jvide-forge-check
 #+end_src
+
+已在 JVide 安装 debugpy 并在项目解释器安装 pytest 后，运行
+=python3 -B test/terminal_debug.py= 验证真实调试会话，覆盖跨文件单步、变量、
+栈帧、暂停、停止、退出清理和过期请求。给上述窗口测试加 =--debug= 可从失败
+用例进入调试器，在五个宿主之一验证原生命令和分屏。
 
 运行器可单独联测。在已安装 pytest 的 Python 环境中执行
 ~VIMRC_TEST_PYTEST=1 python3 -B test/terminal_bridge.py TerminalBridge.test_pytest_quickfix~

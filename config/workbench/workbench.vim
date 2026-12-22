@@ -255,6 +255,11 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
       cache.changes = g:VimrcChangesState()
     endif
     return cache.changes[strpart(scope, strlen('changes-'))]
+  elseif stridx(scope, 'debug-') == 0
+    if !has_key(cache, 'debug')
+      cache.debug = g:JVideDebugActions()
+    endif
+    return get(cache.debug, strpart(scope, 6), false)
   elseif scope ==# 'test-setup'
     return cache.file && g:VimrcCanSetupTests()
   elseif stridx(scope, 'test-') == 0
@@ -608,6 +613,7 @@ def CaptureState(): dict<any>
     },
     plugins: PluginState(),
     task: Dictionary(Cached('g:VimrcTaskSummary')),
+    debug: Dictionary(Cached('g:JVideDebugSummary')),
     tree: {
       available: exists(':SimpleTree') == 2 || exists(':SimpleRemoteTree') == 2,
       visible: TreeVisible(),
@@ -647,11 +653,16 @@ def g:VimrcWorkbenchCapabilities(only: list<string> = []): list<string>
     return offered
   endif
   var bridge: list<string> = []
+  var debug: list<string> = []
   var local: list<string> = []
   for id in offered
-    add(has_key(Catalog.BRIDGE_IDS, id) ? bridge : local, id)
+    if stridx(id, 'simple_debug_') == 0
+      add(debug, id)
+    else
+      add(has_key(Catalog.BRIDGE_IDS, id) ? bridge : local, id)
+    endif
   endfor
-  return extend(bridge, local)
+  return bridge + debug + local
 enddef
 
 # Index the fixed set of possible shortcut targets, including commands
@@ -787,6 +798,10 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
           [TerminalRoot(), g:VimrcSourceWorkspace(), getline('.')])
       elseif action ==# 'simple_file_items'
         if !g:JVideFile()
+          return false
+        endif
+      elseif stridx(entry.scope, 'debug-') == 0
+        if !g:JVideDebug(entry.argument)
           return false
         endif
       elseif action ==# 'simple_inspector'

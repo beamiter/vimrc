@@ -81,6 +81,19 @@ print(json.dumps([sys.argv, os.getcwd(), {k:os.getenv(k) for k in
         self.invoke("--workspace", str(self.source), ok=False)
         self.invoke("--workspace", "--here", ok=False)
 
+    def test_setup_debug_is_opt_in_and_does_not_replace_a_user_environment(self):
+        target = self.checkout / "target/debugpy"
+        self.invoke("--setup-debug", str(self.source), ok=False)
+        self.assertFalse(target.exists())
+        self.invoke("--doctor", "--setup-debug", ok=False)
+        target.mkdir(parents=True)
+        marker = target / "keep"
+        marker.write_text("personal")
+        self.invoke("--setup-debug", ok=False)
+        self.assertEqual(marker.read_text(), "personal")
+        self.assertFalse((target / ".jvide-managed").exists())
+        self.assertFalse((target / "bin/python").exists())
+
     def test_existing_colon_names_win_and_numbers_cannot_be_commands(self):
         literal = self.cwd / "src:10"
         literal.touch()
