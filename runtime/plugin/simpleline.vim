@@ -110,9 +110,6 @@ g:simpletabline_git_status    = ConfigFlag('simpletabline_git_status', 1)
 # Empty by default: colour alone costs no tabline width.
 g:simpletabline_git_status_icons = get(g:, 'simpletabline_git_status_icons', {})
 
-g:simpletabline_cyan_gui   = get(g:, 'simpletabline_cyan_gui', '#00ffff')
-g:simpletabline_cyan_cterm = get(g:, 'simpletabline_cyan_cterm', '14')
-
 # Tabline highlight defaults
 highlight default link SimpleTablineActive        TabLineSel
 highlight default link SimpleTablineInactive      TabLine
@@ -138,12 +135,16 @@ def g:SimpleTablineApplyHL()
   if sel_bg_gui ==# '' | sel_bg_gui = 'NONE' | endif
   if sel_bg_ctm ==# '' || sel_bg_ctm =~# '^\D' | sel_bg_ctm = 'NONE' | endif
 
-  var cyan_gui = type(g:simpletabline_cyan_gui) == v:t_string
-        \ && g:simpletabline_cyan_gui =~# '^\%(#[0-9A-Fa-f]\{6}\|[A-Za-z][A-Za-z0-9]*\)$'
-        \ ? g:simpletabline_cyan_gui : '#00ffff'
-  var cyan_cterm = type(g:simpletabline_cyan_cterm) == v:t_string
-        \ && g:simpletabline_cyan_cterm =~# '^\%([0-9]\{1,3}\|[A-Za-z][A-Za-z0-9]*\)$'
-        \ ? g:simpletabline_cyan_cterm : '14'
+  # Read the selected foreground again on ColorScheme, including light/dark
+  # switches. Explicit user colours still take priority.
+  var cyan_gui = get(g:, 'simpletabline_cyan_gui', synIDattr(id_sel, 'fg#', 'gui'))
+  var cyan_cterm = get(g:, 'simpletabline_cyan_cterm', synIDattr(id_sel, 'fg', 'cterm'))
+  if type(cyan_gui) != v:t_string || cyan_gui !~# '^\%(#[0-9A-Fa-f]\{6}\|[A-Za-z][A-Za-z0-9]*\)$'
+    cyan_gui = '#00ffff'
+  endif
+  if type(cyan_cterm) != v:t_string || cyan_cterm !~# '^\%([0-9]\{1,3}\|[A-Za-z][A-Za-z0-9]*\)$'
+    cyan_cterm = '14'
+  endif
 
   execute 'highlight SimpleTablineSepCurrent guifg=' .. cyan_gui .. ' guibg=' .. sel_bg_gui .. ' gui=bold ctermfg=' .. cyan_cterm .. ' ctermbg=' .. sel_bg_ctm .. ' cterm=bold'
   execute 'highlight SimpleTablineActive     guifg=' .. cyan_gui .. ' guibg=' .. sel_bg_gui .. ' gui=bold ctermfg=' .. cyan_cterm .. ' ctermbg=' .. sel_bg_ctm .. ' cterm=bold'

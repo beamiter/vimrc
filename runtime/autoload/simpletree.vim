@@ -131,8 +131,8 @@ var s_loading_has_metadata: dict<bool> = {} # path -> inflight list requested me
 var s_scan_errors: dict<string> = {}      # path -> last error; explicit refresh retries
 var s_pending: dict<number> = {}          # path -> request id
 var s_line_index: list<dict<any>> = []    # 渲染行对应的节点
-var s_active_path: string = ''            # 当前编辑器文件（用于活动项装饰）
-var s_target_winid: number = 0            # 最近使用的编辑窗口，避免反复询问
+var s_path_popup = 0
+var s_path_shown = ''
 # 换根方（simpletree#ExternalSetRoot 的 opts）为当前根关掉的能力：sshfs 这类
 # 投影挂载上 inotify 永远收不到远端改动、git status 每次都走网络，提供方会把
 # 两者关掉让 mtime 轮询接手。只对当前根有效，任何别的换根入口都会重置。
@@ -511,22 +511,22 @@ enddef
 def ResolveTargetWindow(): number
   var cands = CandidateWindows()
   for w in cands
-    if w.winid == s_target_winid
-      return s_target_winid
+    if w.winid == TargetWindow()
+      return w.winid
     endif
   endfor
   if len(cands) == 0
     return 0
   endif
   if len(cands) == 1
-    s_target_winid = cands[0].winid
-    return s_target_winid
+    t:simpletree_target_winid = cands[0].winid
+    return cands[0].winid
   endif
   var chosen = !!get(g:, 'simpletree_choose_window', 1)
     ? ChooseTargetWindowId(cands)
     : cands[0].winid
   if chosen > 0
-    s_target_winid = chosen
+    t:simpletree_target_winid = chosen
   endif
   return chosen
 enddef
@@ -1307,6 +1307,18 @@ def TabToken(tabnr: number = 0): string
   return token
 enddef
 
+# The tree buffer is shared, but each tab keeps its own last editor. Tab-local
+# ownership also disappears with the tab instead of leaking into a later one.
+def TargetWindow(): number
+  var id = get(t:, 'simpletree_target_winid', 0)
+  return type(id) == v:t_number && id > 0 && win_id2win(id) > 0 ? id : 0
+enddef
+
+def ActivePath(tabnr: number = 0): string
+  var path = gettabvar(tabnr > 0 ? tabnr : tabpagenr(), 'simpletree_active_path', '')
+  return type(path) == v:t_string ? path : ''
+enddef
+
 def TabRecord(): dict<number>
   var token = TabToken()
   if !has_key(s_tabs, token)
@@ -1801,6 +1813,11 @@ def CancelFrontendWork()
 enddef
 
 def EndFrontendSession()
+  ClosePath()
+  if s_layout_timer != -1
+    timer_stop(s_layout_timer)
+    s_layout_timer = -1
+  endif
   CancelGitFilter()
   if s_open
     # 关树是"这棵树今天长成什么样"最后一次还说得清的时刻：UnwatchAllDirs()
@@ -2607,7 +2624,7 @@ def AcceptBookmark(item: dict<any>, openmode: string)
     return
   endif
   if IsTargetBuftype(&buftype)
-    s_target_winid = win_getid()
+    t:simpletree_target_winid = win_getid()
   endif
   OpenFile(path, openmode)
 enddef
@@ -3577,6 +3594,7 @@ const KEY_ACTIONS: dict<string> = {
   open_split: 'OnOpenSplit',
   open_tab: 'OnOpenTab',
   preview: 'OnPreview',
+  show_path: 'OnShowPath',
   reveal_active: 'OnRevealActive',
   yank_name: 'OnYankPath',
   yank_path: 'OnYankAbsPath',
@@ -3643,6 +3661,7 @@ const DEFAULT_KEYS: dict<string> = {
   '<C-x>': 'open_split',
   '<C-t>': 'open_tab',
   'P': 'preview',
+  'K': 'show_path',
   'f': 'reveal_active',
   'y': 'yank_name',
   'Y': 'yank_path',
@@ -3730,7 +3749,9 @@ def InstallKeymaps()
         .. ' :<C-u>call simpletree#' .. VFn .. '()<CR>')
     endif
   endfor
-  call win_execute(s_winid, join(cmds, " | "))
+  # A space before an Ex bar becomes part of :map's RHS. The stray key
+  # used to move the cursor after tree actions, even in a newly opened file.
+  call win_execute(s_winid, join(cmds, "\n"))
 enddef
 
 def RegisterGitPropTypes()
@@ -3749,7 +3770,7 @@ def EnsureWindowAndBuffer()
   endif
   if WinValid()
     try
-      call win_execute(s_winid, 'vertical resize ' .. g:simpletree_width)
+      g:SimpleTreeFitWidth(s_winid)
     catch
     endtry
     return
@@ -3772,7 +3793,7 @@ def EnsureWindowAndBuffer()
   var rec = TabRecord()
   rec.winid = s_winid
 
-  call win_execute(s_winid, 'vertical resize ' .. g:simpletree_width)
+  g:SimpleTreeFitWidth(s_winid)
 
   var opts = [
     'setlocal buftype=nofile',
@@ -3814,10 +3835,9 @@ enddef
 # 钉死这条规则。
 #
 # path -> {depth, epoch, entries, count, dirs, lines, idx}
-# 明细列右对齐要用到树窗口宽度。它在 Render() 开头取一次并进入配置签名，缩放
-# 窗口因此会作废整棵渲染缓存——只有开了列的时候才如此，没开列的树不该为一次
-# 拖拽付出重算的代价。
+# 明细列和缩略文件名依赖窗口宽度。拖动分隔线时只在宽度稳定后重新排版。
 var s_render_width: number = 0
+var s_layout_timer: number = -1
 var s_subtree_cache: dict<dict<any>> = {}
 var s_render_epoch: number = 0
 var s_render_cfg_sig: string = ''
@@ -3900,7 +3920,8 @@ def RenderConfigSig(): string
     MarkSymbol(),
     len(s_marked),
     ColumnList(),
-    empty(ColumnList()) ? 0 : s_render_width,
+    !!get(g:, 'simpletree_fit_names', 0),
+    !empty(ColumnList()) || get(g:, 'simpletree_fit_names', 0) ? s_render_width : 0,
     ColumnTimeFormat(),
     ColumnSep(),
     SortMode(),
@@ -4008,7 +4029,8 @@ def BuildSubtree(path: string, depth: number): dict<any>
   var columns = ColumnList()
   var column_time_format = ColumnTimeFormat()
   var column_sep = ColumnSep()
-  var indent = repeat('  ', depth)
+  var fit_names = !!get(g:, 'simpletree_fit_names', 0)
+  var indent = repeat(fit_names && s_render_width < 32 ? ' ' : '  ', depth)
   if show_bookmarks
     LoadBookmarks()
   endif
@@ -4024,6 +4046,10 @@ def BuildSubtree(path: string, depth: number): dict<any>
       dirs->add([e.path, expanded])
     else
       icon = show_icons ? FileIcon(e.name) : s_icons.file
+      if fit_names && icon ==# '  '
+        # Match the single-cell disclosure arrow in the plain font profile.
+        icon = ' '
+      endif
     endif
     var suffix = (e.is_dir && show_suffix) ? '/' : ''
     # 未保存标记走事件维护的 path 字典，渲染期零 buffer 查询。
@@ -4042,15 +4068,42 @@ def BuildSubtree(path: string, depth: number): dict<any>
       decoration ..= ' ' .. mark_symbol
     endif
 
-    var body = indent .. icon .. ' ' .. e.name .. suffix
+    var column_text = empty(columns) ? '' : ColumnText(e, columns, column_time_format, column_sep)
+    var prefix = indent .. icon .. ' '
+    var label = e.name
+    if fit_names
+      # Only the painted label is shortened. Find, yank, open and file
+      # operations always read the complete name and path from the index.
+      var room = s_render_width - strdisplaywidth(suffix .. decoration)
+      if !empty(column_text)
+        var detail_width = strdisplaywidth(column_text) + 2
+        if room - detail_width >= strdisplaywidth(icon) + 8
+          room -= detail_width
+        else
+          # Never reduce a filename to a lone ellipsis to fit size/time.
+          column_text = ''
+        endif
+      endif
+      # Deep nodes should still show a name and its extension. Sacrifice
+      # indentation before sacrificing the last few cells of the filename.
+      var available = room - strdisplaywidth(prefix)
+      if available < 7 && depth > 0
+        prefix = repeat(' ', max([0, room - strdisplaywidth(icon) - 8])) .. icon .. ' '
+        available = room - strdisplaywidth(prefix)
+      endif
+      if strlen(label) > available
+        label = jvide#display#Elide(label, max([1, available]))
+      endif
+    endif
+    var body = prefix .. label .. suffix
     var entry = {path: e.path, is_dir: e.is_dir, name: e.name, depth: depth,
-      modified: modified, git: git_code, bookmarked: bookmarked, marked: marked}
-    if empty(columns)
+      modified: modified, git: git_code, bookmarked: bookmarked, marked: marked,
+      clipped: label !=# e.name}
+    if empty(column_text)
       lines->add(body .. decoration)
     else
       # 明细列插在名字和装饰之间：● / ★ / ✓ 的语法匹配全部锚在行尾，把列放到
       # 它们后面会让那些高亮整体失效。
-      var column_text = ColumnText(e, columns, column_time_format, column_sep)
       var used = strdisplaywidth(body) + strdisplaywidth(column_text)
         + strdisplaywidth(decoration)
       var gap = max([2, s_render_width - used])
@@ -4102,8 +4155,10 @@ def UpdateActiveHighlight()
   if empty(s_tabs)
     return
   endif
-  var lnum = s_active_path ==# '' ? 0 : PathLine(NormPath(s_active_path))
   for rec in values(s_tabs)
+    var tabnr = win_id2tabwin(rec.winid)[0]
+    var path = ActivePath(tabnr)
+    var lnum = empty(path) ? 0 : PathLine(NormPath(path))
     if rec.matchid > 0
       try
         call matchdelete(rec.matchid, rec.winid)
@@ -4296,6 +4351,26 @@ def UpdateBufferDiff(out: list<string>)
   s_render_stats.buffer_writes = buffer_writes + successful_writes
 enddef
 
+export def ScheduleLayout()
+  if !s_open || (!get(g:, 'simpletree_fit_names', 0) && empty(ColumnList()))
+    return
+  endif
+  if s_layout_timer != -1
+    timer_stop(s_layout_timer)
+    s_layout_timer = -1
+  endif
+  # Tabs share the buffer. Fit it to the visible tree on return, even
+  # if the layout of the other tab had a different sidebar width.
+  if WinValid() && winwidth(s_winid) != s_render_width
+    s_layout_timer = timer_start(65, (_) => {
+      s_layout_timer = -1
+      if s_open && WinValid() && winwidth(s_winid) != s_render_width
+        Render()
+      endif
+    })
+  endif
+enddef
+
 def Render()
   if !s_open || s_root ==# ''
     return
@@ -4329,7 +4404,11 @@ def Render()
   if show_root
     var root_icon = NodeExpanded(s_root) ? s_icons.dir_open : s_icons.dir
     var root_suffix = !!get(g:, 'simpletree_folder_suffix', 1) ? '/' : ''
-    lines->add(root_icon .. ' ' .. RootLabel() .. root_suffix)
+    var root_name = RootLabel()
+    if get(g:, 'simpletree_fit_names', 0)
+      root_name = jvide#display#Elide(root_name, s_render_width - strdisplaywidth(root_icon .. ' ' .. root_suffix))
+    endif
+    lines->add(root_icon .. ' ' .. root_name .. root_suffix)
     idx->add({path: s_root, is_dir: true, name: RootLabel(), depth: 0, is_root: true})
     BuildLines(s_root, 1, lines, idx)
   else
@@ -4369,6 +4448,9 @@ def Render()
   endfor
 
   s_line_index = idx
+  if s_path_popup > 0 && get(CursorNode(), 'path', '') !=# s_path_shown
+    ClosePath()
+  endif
   # path -> 行号的字典按需构建：一次渲染通常只查一次(恢复光标)，为此建一个
   # 上万条的字典纯属浪费。PathLine() 真要用时才建。
   s_line_index_gen += 1
@@ -4567,12 +4649,12 @@ export def OnRootCurrent()
   var cands = CandidateWindows()
   var ordered: list<dict<any>> = []
   for w in cands
-    if w.winid == s_target_winid
+    if w.winid == TargetWindow()
       ordered->add(w)
     endif
   endfor
   for w in cands
-    if w.winid != s_target_winid
+    if w.winid != TargetWindow()
       ordered->add(w)
     endif
   endfor
@@ -4617,6 +4699,17 @@ enddef
 # =============================================================
 # 用户交互（导出）
 # =============================================================
+# Remember which editor group owns a tab even when returning to a file that
+# is already visible. BufEnter alone misses switches between two windows of
+# the same buffer, and entering a saved tree must not borrow another tab's file.
+export def OnWindowEnter()
+  if !s_open || !IsTargetBuftype(&buftype) || !WinValid()
+    return
+  endif
+  # BufEnter owns file tracking, including the user's auto-follow preference.
+  t:simpletree_target_winid = win_getid()
+enddef
+
 # 自动跟随当前 buffer：在切换到普通文件缓冲区时，若树已打开则 Reveal
 export def AutoFollow()
   # 树未打开或未设置根则忽略
@@ -4637,17 +4730,19 @@ export def AutoFollow()
     return
   endif
   if bt !=# ''
-    s_target_winid = win_getid()
+    t:simpletree_target_winid = win_getid()
     return
   endif
 
   var curf = expand('%:p')
   if curf ==# '' || !filereadable(curf)
+    t:simpletree_active_path = ''
+    UpdateActiveHighlight()
     return
   endif
   var ap = AbsPath(curf)
-  s_active_path = ap
-  s_target_winid = win_getid()
+  t:simpletree_active_path = ap
+  t:simpletree_target_winid = win_getid()
 
   # 若文件在根之下，直接 Reveal
   if IsSubPath(s_root, ap)
@@ -4656,6 +4751,7 @@ export def AutoFollow()
   endif
 
   # 文件不在当前根下：根据配置决定是否自动切根
+  UpdateActiveHighlight()
   if !!get(g:, 'simpletree_auto_follow_change_root', 0)
     if s_root_locked
       Log('AutoFollow: root locked; skip changing root', 'WarningMsg')
@@ -4784,7 +4880,7 @@ def OpenInNewSplit(p: string)
     execute 'vsplit'
   endif
   execute 'edit ' .. fnameescape(p)
-  s_target_winid = win_getid()
+  t:simpletree_target_winid = win_getid()
 enddef
 
 def OpenFile(p: string, openmode: string = 'edit')
@@ -4804,7 +4900,7 @@ def OpenFile(p: string, openmode: string = 'edit')
       win_gotoid(target_win)
     endif
     execute openmode .. ' ' .. fnameescape(p)
-    s_target_winid = win_getid()
+    t:simpletree_target_winid = win_getid()
   elseif target_win != 0
     call win_gotoid(target_win)
     try
@@ -4823,8 +4919,8 @@ def OpenFile(p: string, openmode: string = 'edit')
     # 无候选或选择了“新建分屏”时，右侧新建分屏并打开
     OpenInNewSplit(p)
   endif
-  s_active_path = AbsPath(p)
-  Emit('NodeOpened', {path: s_active_path})
+  t:simpletree_active_path = AbsPath(p)
+  Emit('NodeOpened', {path: ActivePath()})
 
   # 只有在不需要保持在文件窗口时，才回到树窗口
   if !keep_in_file && WinValid()
@@ -5683,6 +5779,7 @@ def BuildHelpLines(): list<string>
     'S     水平分屏打开文件',
     't     在新标签页打开文件',
     'P     预览文件并保持树焦点',
+    'K     查看完整名称和目录，再按 K 或换行关闭',
     'f     定位当前编辑文件',
     'y     复制文件名到寄存器',
     'Y     复制完整路径到寄存器',
@@ -6054,13 +6151,13 @@ export def Toggle(root: string = '')
 
   var source_winid = win_getid()
   if IsTargetBuftype(&buftype)
-    s_target_winid = source_winid
+    t:simpletree_target_winid = source_winid
   endif
   var curf0 = expand('%:p')
   var curf_abs = ''
   if curf0 !=# '' && filereadable(curf0)
     curf_abs = fnamemodify(curf0, ':p')
-    s_active_path = curf_abs
+    t:simpletree_active_path = curf_abs
   endif
 
   var rootArg = root
@@ -6332,18 +6429,18 @@ export def DebugStatus()
   echo '  buf_valid: ' .. (BufValid() ? 'yes' : 'no')
   echo '  root: ' .. s_root
   echo '  root_locked: ' .. (s_root_locked ? 'yes' : 'no')
-  echo '  active_path: ' .. s_active_path
+  echo '  active_path: ' .. ActivePath()
   var active_line = 0
-  if s_active_path !=# ''
+  if ActivePath() !=# ''
     for i in range(len(s_line_index))
-      if PathEq(get(s_line_index[i], 'path', ''), s_active_path)
+      if PathEq(get(s_line_index[i], 'path', ''), ActivePath())
         active_line = i + 1
         break
       endif
     endfor
   endif
   echo '  active_line: ' .. active_line
-  echo '  target_winid: ' .. s_target_winid
+  echo '  target_winid: ' .. TargetWindow()
   echo '  backend_running: ' .. (BIsRunning() ? 'yes' : 'no')
   echo '  pending: ' .. string(items(s_pending))
   echo '  loading: ' .. string(keys(s_loading))
@@ -6770,7 +6867,7 @@ enddef
 def RevealSubjectBuffer(): dict<any>
   var winid = win_getid()
   if winid == s_winid || bufnr('%') == s_bufnr || !IsTargetBuftype(&buftype)
-    winid = (s_target_winid != 0 && win_id2win(s_target_winid) > 0) ? s_target_winid : 0
+    winid = TargetWindow()
   endif
   if winid == 0
     return {}
@@ -6863,7 +6960,7 @@ export def OnRevealActive(path: string = '')
   endif
 
   var explicit = path !=# ''
-  var target = explicit ? RevealInputPath(path) : s_active_path
+  var target = explicit ? RevealInputPath(path) : ActivePath()
   if explicit && IsForeignName(target)
     # 名字给的是外部方案：缓冲区可能已经打开着，把它和它的窗口一起交出去。
     var bnr = BufnrByName(target)
@@ -6873,7 +6970,7 @@ export def OnRevealActive(path: string = '')
     return
   endif
   if !explicit
-    # 活动缓冲区是外部方案（remote:// 虚拟文件）时先于 s_active_path 尝试：
+    # 活动缓冲区是外部方案（remote:// 虚拟文件）时先于 ActivePath() 尝试：
     # 后者只由本地文件更新，此刻指向的是用户更早编辑过的某个本地文件。只是
     # "先试"而不是"取代"——真有人接得住才算数，见下面的回退。
     var subject = RevealSubjectBuffer()
@@ -6882,7 +6979,7 @@ export def OnRevealActive(path: string = '')
         return
       endif
       # 没人接手：既没有 g:SimpleRemoteLocalPath 能把它映射回本地，也没有注册
-      # User SimpleTreeRevealForeign 的提供方。这时把优先权还给 s_active_path
+      # User SimpleTreeRevealForeign 的提供方。这时把优先权还给 ActivePath()
       # ——fugitive 的索引缓冲区之类的 acwrite 窗口只是碰巧是最近的编辑窗口，
       # 不该让 f 对着一个本来能用的活动文件失灵（这也是引入外部方案支持之前
       # 的行为）。实在也没有本地文件可退，才说明是哪个名字定位不了。
@@ -6919,12 +7016,12 @@ export def OnPreview()
       execute 'vsplit'
     endif
     execute 'edit ' .. fnameescape(node.path)
-    s_target_winid = win_getid()
+    t:simpletree_target_winid = win_getid()
     if WinValid()
       call win_gotoid(s_winid)
     endif
   endif
-  s_active_path = AbsPath(node.path)
+  t:simpletree_active_path = AbsPath(node.path)
   UpdateActiveHighlight()
 enddef
 
@@ -6946,8 +7043,8 @@ export def OnOpenVSplit()
     execute 'vsplit'
   endif
   execute 'edit ' .. fnameescape(node.path)
-  s_target_winid = win_getid()
-  s_active_path = AbsPath(node.path)
+  t:simpletree_target_winid = win_getid()
+  t:simpletree_active_path = AbsPath(node.path)
   if !get(g:, 'simpletree_keep_focus', 1) && WinValid()
     call win_gotoid(s_winid)
   endif
@@ -6984,8 +7081,8 @@ export def OnOpenSplit()
     endif
     execute 'edit ' .. fnameescape(node.path)
   endif
-  s_target_winid = win_getid()
-  s_active_path = AbsPath(node.path)
+  t:simpletree_target_winid = win_getid()
+  t:simpletree_active_path = AbsPath(node.path)
 
   if !keep_in_file && WinValid()
     call win_gotoid(s_winid)
@@ -7451,6 +7548,80 @@ export def MarkedQuickfix()
   endif
 enddef
 
+# Passive, literal text only. Wrap before painting so the native Vim layer
+# and the PTY agree on every row, including wide or combining characters.
+def PathLines(text: string, width: number): list<string>
+  var lines: list<string> = []
+  var part = ''
+  var used = 0
+  for ch in split(strtrans(text), '\zs')
+    var cells = strdisplaywidth(ch)
+    if used + cells > width && !empty(part)
+      lines->add(part)
+      part = ''
+      used = 0
+    endif
+    part ..= ch
+    used += cells
+  endfor
+  lines->add(part)
+  return lines
+enddef
+
+def NotifyPathPopup()
+  redrawstatus
+  if exists('#User#JTermVim9PopupChanged')
+    doautocmd <nomodeline> User JTermVim9PopupChanged
+  endif
+enddef
+
+export def ClosePath()
+  if s_path_popup > 0
+    popup_close(s_path_popup)
+  endif
+enddef
+
+export def OnShowPath()
+  if s_path_popup > 0
+    ClosePath()
+    return
+  endif
+  var node = CursorNode()
+  if !IsActionableNode(node) || win_getid() != s_winid
+    return
+  endif
+  if !has('popupwin') || &columns < 12 || &lines < 6
+    echo strtrans(node.path)
+    return
+  endif
+  var width = min([96, &columns - 6])
+  var lines = PathLines(node.name .. (node.is_dir ? '/' : ''), width)
+  var name_rows = len(lines)
+  lines->extend(PathLines(fnamemodify(node.path, ':h:~'), width))
+  s_path_shown = node.path
+  s_path_popup = popup_atcursor(lines, {
+    padding: [0, 1, 0, 1], border: [], borderhighlight: ['Title'],
+    borderchars: ['─', '│', '─', '│', '┌', '┐', '┘', '└'],
+    maxwidth: width, wrap: false, moved: [line('.'), 1, col('$')], highlight: 'Pmenu',
+    callback: (id, _) => {
+      if id == s_path_popup
+        s_path_popup = 0
+        s_path_shown = ''
+        NotifyPathPopup()
+      endif
+    },
+  })
+  if s_path_popup > 0
+    var buf = winbufnr(s_path_popup)
+    prop_type_add('SimpleTreePathName', {bufnr: buf, highlight: 'Title'})
+    for row in range(1, name_rows)
+      prop_add(row, 1, {bufnr: buf, type: 'SimpleTreePathName', length: strlen(lines[row - 1])})
+    endfor
+    setwinvar(s_path_popup, 'jterm_native_popup', 1)
+    NotifyPathPopup()
+  endif
+enddef
+
 export def OnYankPath()
   var node = CursorNode()
   if !IsActionableNode(node)
@@ -7506,8 +7677,8 @@ export def OnOpenTab()
     return
   endif
   execute 'tabedit ' .. fnameescape(node.path)
-  s_active_path = AbsPath(node.path)
-  s_target_winid = win_getid()
+  t:simpletree_active_path = AbsPath(node.path)
+  t:simpletree_target_winid = win_getid()
 enddef
 
 # =============================================================
@@ -7594,7 +7765,7 @@ export def StatusLine(): string
   endif
   var display = s_root
   var home = expand('~')
-  if home !=# '' && stridx(display, home) == 0
+  if home !=# '' && (display ==# home || stridx(display, home .. '/') == 0)
     display = '~' .. display[len(home) :]
   endif
   var flags: list<string> = []
@@ -7632,7 +7803,30 @@ export def StatusLine(): string
     var direction = (descending_by_default != reversed) ? '↓' : '↑'
     flags->add('sort:' .. sort_mode .. direction)
   endif
-  return ' EXPLORER  ' .. display .. (len(flags) > 0 ? ('  [' .. join(flags, ',') .. ']') : '')
+  var suffix = empty(flags) ? '' : '  [' .. join(flags, ',') .. ']'
+  var full = ' EXPLORER  ' .. display .. suffix
+  # A tree is often narrower than its absolute path. Keep the project name
+  # and flags visible instead of letting Vim clip the start of the whole line.
+  var width = winwidth(0)
+  # The active tree can advertise the full path without opening a popup
+  # on every cursor movement. Respect a remapped or disabled K.
+  if &filetype ==# 'simpletree' && !empty(s_line_index)
+      && get(s_line_index, line('.') - 1, {})->get('clipped', false)
+      && string(win_getid()) ==# (get(g:, 'actual_curwin', '') .. '')
+      && maparg('K', 'n') ==# '<Cmd>call simpletree#OnShowPath()<CR>'
+    var hint = s_path_popup > 0 ? ' K hide' : ' K path'
+    if strdisplaywidth(hint .. suffix) <= width
+      return hint .. suffix
+    endif
+  endif
+  if strdisplaywidth(full) <= width
+    return full
+  endif
+  var room = width - strdisplaywidth(suffix) - 1
+  if room < 4
+    return ' ' .. jvide#display#Elide(join(flags, ' '), width - 1)
+  endif
+  return ' ' .. jvide#display#Elide(RootLabel(), room) .. suffix
 enddef
 
 # =============================================================

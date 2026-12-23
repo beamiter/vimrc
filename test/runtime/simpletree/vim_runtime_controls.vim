@@ -20,6 +20,29 @@ sleep 60m
 assert_equal(['33'], readfile(state))
 assert_equal(33, g:simpletree_width)
 
+# A narrow grid borrows space from the tree without saving that temporary
+# width on WinLeave, refresh or exit. Explicit resizing still wins.
+var saved_cols = &columns
+g:simpletree_responsive_width = 1
+set columns=60
+doautocmd VimResized
+assert_equal(20, winwidth(0))
+g:SimpleTreeCaptureWidth(true)
+assert_equal(33, g:simpletree_width)
+assert_equal(['33'], readfile(state))
+set columns=120
+doautocmd VimResized
+assert_equal(33, winwidth(0))
+set columns=60
+doautocmd VimResized
+vertical resize 24
+g:SimpleTreeCaptureWidth(true)
+g:SimpleTreeFitWidth(win_getid())
+assert_equal(24, winwidth(0), 'manual resize survives a redraw')
+assert_equal(['24'], readfile(state))
+g:simpletree_responsive_width = 0
+&columns = saved_cols
+
 assert_equal(1, g:simpletree_auto_refresh)
 g:SimpleTreeToggleAutoRefresh()
 assert_equal(0, g:simpletree_auto_refresh)

@@ -119,6 +119,38 @@ def EditingBuffer(): bool
         && index(SIDEBAR_FILETYPES, &filetype) < 0
 enddef
 
+# Restore only an option we temporarily narrowed. 'cursorline' itself
+# belongs to the user and to the large-file controller.
+def RestoreCursorLine()
+  if exists('w:vimrc_cursorlineopt')
+    if &l:cursorlineopt ==# 'number'
+      &l:cursorlineopt = w:vimrc_cursorlineopt
+    endif
+    unlet w:vimrc_cursorlineopt
+  endif
+enddef
+
+def FocusEditor()
+  RestoreCursorLine()
+  if !EditingBuffer() || &diff || !get(g:, 'vimrc_focus_cursorline', true)
+      || (!g:VimrcNativeIde() && empty(g:VimrcTerminalHost()))
+    return
+  endif
+  # Wait for WinEnter: changing the old window in WinLeave would make new
+  # splits inherit the suppressed highlight. Leave plugin windows alone.
+  var old = winnr('#')
+  if old <= 0 || old == winnr() || getwinvar(old, '&diff')
+      || !getwinvar(old, '&cursorline') || getwinvar(old, '&buftype') !=# ''
+      || index(SIDEBAR_FILETYPES, getwinvar(old, '&filetype')) >= 0
+    return
+  endif
+  var opt = getwinvar(old, '&cursorlineopt')
+  if opt !=# 'number'
+    setwinvar(old, 'vimrc_cursorlineopt', opt)
+    setwinvar(old, '&cursorlineopt', 'number')
+  endif
+enddef
+
 # With mouse=a the terminal forwards right clicks to Vim. Offer a deliberate
 # paste at the editing cursor, leaving other windows and mouse models alone.
 def FilePasteMenu(): string
@@ -478,6 +510,8 @@ ApplyHighlights()
 
 augroup vimrc_core
   autocmd!
+  autocmd WinEnter * call FocusEditor()
+  autocmd BufWinLeave * call RestoreCursorLine()
   autocmd FileType * call g:VimrcConfigureFiletype()
   autocmd BufReadPost * call RestoreCursor()
   autocmd FocusGained,BufEnter * call CheckCurrentFile()

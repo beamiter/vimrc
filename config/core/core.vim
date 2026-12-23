@@ -103,7 +103,13 @@ set complete-=i
 
 set splitbelow
 set splitright
-set splitkeep=screen
+# Resizing a terminal or opening the tree can reflow wrapped text. Keeping
+# the screen row fixed would move the editing cursor to a different line.
+if g:VimrcNativeIde() || !empty(g:VimrcTerminalHost())
+  set splitkeep=cursor
+else
+  set splitkeep=screen
+endif
 # newtab made :cnext / grep results jump into extra tab pages.
 set switchbuf=useopen,usetab
 set jumpoptions=stack

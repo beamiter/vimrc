@@ -97,14 +97,43 @@ var s_last_idle_refresh_time: float = 0.0
 
 # 只看当前 tabpage：同一棵树可以同时显示在多个 tab 里，扫描全部 tabpage
 # 会把另一个 tab 里那个窗口的宽度当成用户刚刚设定的偏好持久化下来。
-def CurrentTreeWidth(): number
+def CurrentTreeWindow(): number
   var tabnr = tabpagenr()
   for win in getwininfo()
     if get(win, 'tabnr', 0) == tabnr && getbufvar(win.bufnr, '&filetype') ==# 'simpletree'
-      return get(win, 'width', 0)
+      return win.winid
     endif
   endfor
   return 0
+enddef
+
+# Only a user resize changes the saved width. Keep the measured, temporary
+# size on the window so that a smaller terminal never overwrites it on exit.
+def g:SimpleTreeFitWidth(id: number)
+  if id <= 0 || win_id2win(id) <= 0 || exists('t:vimrc_zoom')
+    return
+  endif
+  var preferred = ClampNumber(get(g:, 'simpletree_width', 45), 45, 10, 500)
+  var width = preferred
+  if get(g:, 'simpletree_responsive_width', 0)
+    var fit = getwinvar(id, 'simpletree_fit', {})
+    if get(fit, 'columns', 0) == &columns && get(fit, 'preferred', 0) == preferred
+      return
+    endif
+    # Leave 64 columns for code where possible, and about two thirds
+    # of a smaller grid. Always keep enough room for a short tree label.
+    width = min([preferred, max([12, &columns / 3, &columns - 65])])
+  endif
+  if winwidth(id) != width
+    win_execute(id, 'vertical resize ' .. width)
+  endif
+  setwinvar(id, 'simpletree_fit', {columns: &columns, preferred: preferred, shown: winwidth(id)})
+enddef
+
+def RefitTree()
+  if get(g:, 'simpletree_responsive_width', 0)
+    g:SimpleTreeFitWidth(CurrentTreeWindow())
+  endif
 enddef
 
 def StopWidthPersistTimer()
@@ -163,7 +192,17 @@ def ScheduleWidthPersist(width: number, force: bool)
 enddef
 
 def g:SimpleTreeCaptureWidth(force: bool = false)
-  var width = CurrentTreeWidth()
+  var id = CurrentTreeWindow()
+  var width = id > 0 ? winwidth(id) : 0
+  if id > 0 && get(g:, 'simpletree_responsive_width', 0)
+    var fit = getwinvar(id, 'simpletree_fit', {})
+    if exists('t:vimrc_zoom') || width == &columns || get(fit, 'columns', &columns) != &columns
+        || width == get(fit, 'shown', 0)
+      width = 0
+    else
+      setwinvar(id, 'simpletree_fit', {columns: &columns, preferred: width, shown: width})
+    endif
+  endif
   if width <= 0
     if !force
       return
@@ -415,9 +454,12 @@ augroup END
 augroup SimpleTreeWidthPersistence
   autocmd!
   autocmd FileType simpletree call g:SimpleTreeInstallWidthMappings()
+  autocmd VimResized,TabEnter * call RefitTree()
   if exists('##WinResized')
     autocmd WinResized * try | call g:SimpleTreeCaptureWidth() | catch | endtry
+    autocmd WinResized * if exists('*simpletree#ScheduleLayout') | call simpletree#ScheduleLayout() | endif
   endif
+  autocmd VimResized,TabEnter * if exists('*simpletree#ScheduleLayout') | call simpletree#ScheduleLayout() | endif
   autocmd WinLeave * if &filetype ==# 'simpletree' |
         \ try | call g:SimpleTreeCaptureWidth() | catch | endtry |
         \ endif
@@ -425,6 +467,8 @@ augroup END
 
 augroup SimpleTreeAutoFollow
   autocmd!
+  autocmd WinEnter,TabEnter * call simpletree#OnWindowEnter()
+  autocmd WinLeave,BufWinLeave * if &filetype ==# 'simpletree' | call simpletree#ClosePath() | endif
   # 进入任意缓冲区后尝试自动跟随；仅在启用时生效
   autocmd BufEnter * if get(g:, 'simpletree_auto_follow', 1) |
         \ try | call simpletree#AutoFollow() | catch | endtry |

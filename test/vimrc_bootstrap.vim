@@ -27,6 +27,87 @@ assert_equal(1, count(execute('autocmd jvide_build VimLeavePre'), 'JVideStopBuil
 assert_match('build idle', execute('VimrcBootstrapStatus'))
 assert_false(isdirectory(g:simpleplug_dir))
 
+# Use the real five-host defaults, including their registered activity
+# providers. Compact layouts used to omit all activity after a vertical split.
+def CompactStatusAt(width: number): string
+  &columns = width
+  return simpleline#ActiveStatusline()
+enddef
+
+def g:VimrcCompactStatusProbe(): string
+  return g:vimrc_compact_status_probe
+enddef
+
+var saved_term_program = $TERM_PROGRAM
+var saved_columns = &columns
+var saved_laststatus = &laststatus
+var saved_sections = g:simpleline_sections
+var saved_compact_exists = exists('g:simpleline_sections_compact')
+var saved_compact = deepcopy(get(g:, 'simpleline_sections_compact', {}))
+var saved_custom_right = deepcopy(get(g:, 'simpleline_custom_right', []))
+var saved_buf = bufnr()
+var saved_search = @/
+var saved_hlsearch = v:hlsearch
+try
+  for host in ['anvil', 'forge', 'ember', 'frost', 'aether']
+    $TERM_PROGRAM = host
+    # Emulate a first load before SimpleLine supplies its empty layout dicts.
+    unlet! g:simpleline_sections g:simpleline_sections_compact
+    JVideReload
+    assert_equal(['compact_status', 'position'], g:simpleline_sections_compact.right, host)
+  endfor
+  g:simpleline_sections = saved_sections
+  enew
+  setline(1, 'needle needle')
+  cursor(1, 1)
+  @/ = 'needle'
+  v:hlsearch = 1
+  # A global statusline makes each width independent of the current split.
+  set laststatus=3
+  g:simpleline_custom_right = [{fn: 'g:VimrcCompactStatusProbe', hl: 'SimpleLineDiagWarn'}]
+  g:vimrc_compact_status_probe = 'Debug paused · Space dv'
+  assert_match('Debug paused', CompactStatusAt(60))
+  assert_notmatch('Space dv', CompactStatusAt(60))
+  assert_notmatch('Debug paused', CompactStatusAt(40))
+  assert_match('1/2', CompactStatusAt(80))
+  assert_notmatch('1/2', CompactStatusAt(60))
+  g:vimrc_compact_status_probe = 'Task ' .. repeat('long-task-name-', 20)
+  var compact_task = CompactStatusAt(60)
+  assert_match('Task long-task', compact_task)
+  assert_notmatch(repeat('long-task-name-', 4), compact_task)
+  g:vimrc_compact_status_probe = 'Task 100% %{1+1}'
+  assert_match('100%% %%{1+1}', CompactStatusAt(80))
+  g:simpleline_custom_right = [{fn: 'g:VimrcLargeFileStatusline', hl: 'SimpleLineDiagWarn'}]
+  b:vimrc_large_file = 1
+  b:vimrc_file_size = 2 * 1024 * 1024
+  assert_match('BIG 2.0 MiB', CompactStatusAt(60))
+  # Explicit compact layouts and provider opt-outs keep their own behavior.
+  g:simpleline_custom_right = [{fn: 'g:VimrcCompactStatusProbe', compact: false}]
+  assert_notmatch('100%%', CompactStatusAt(80))
+  g:simpleline_sections_compact = {left: ['filename'], right: ['custom_right', 'position']}
+  g:simpleline_custom_right = [{fn: 'g:VimrcCompactStatusProbe'}]
+  g:vimrc_compact_status_probe = 'Debug paused · Space dv'
+  assert_match('Debug paused · Space dv', CompactStatusAt(40))
+  JVideReload
+  assert_equal(['custom_right', 'position'], g:simpleline_sections_compact.right)
+finally
+  setlocal nomodified
+  execute 'buffer ' .. saved_buf
+  g:simpleline_custom_right = saved_custom_right
+  g:simpleline_sections = saved_sections
+  if saved_compact_exists
+    g:simpleline_sections_compact = saved_compact
+  else
+    unlet! g:simpleline_sections_compact
+  endif
+  $TERM_PROGRAM = saved_term_program
+  &columns = saved_columns
+  &laststatus = saved_laststatus
+  @/ = saved_search
+  v:hlsearch = saved_hlsearch
+  unlet! g:vimrc_compact_status_probe
+endtry
+
 # Exercise background jobs with a tiny private stand-in, never the real build.
 const TEST_ROOT = tempname() .. ' JVide build'
 const SCRIPT = TEST_ROOT .. '/utils/build.sh'

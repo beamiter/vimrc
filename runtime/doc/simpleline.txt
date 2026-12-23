@@ -72,7 +72,11 @@ COMMANDS                                                 *simpleline-commands*
 :SimpleLineDebug    Health report plus the complete Git cache.
 
                                                     *:BufferPick*
-:BufferPick         Show buffer hints and consume one key without remapping it.
+:BufferPick         Choose a highlighted key without remapping it. When some
+                    buffers do not fit, use Tab or Right to page forward and
+                    Shift-Tab or Left to page back. Paging wraps at the ends.
+                    The range 4-6/11 denotes buffers 4 through 6 of 11.
+                    Only a hint key switches buffers. Esc cancels.
 
                                                     *:SimpleLineBufferJump*
 :SimpleLineBufferJump {0-9}
@@ -262,10 +266,10 @@ g:simpletabline_show_modified         1
 g:simpletabline_show_indexes          1
 g:simpletabline_superscript_index     1
 g:simpletabline_listed_only           1 (0 uses loaded normal buffers)
-g:simpletabline_path_mode             'abbr' (tail, rel, abbr, abs; rel/abbr
-                                      use basename outside the path root;
+g:simpletabline_path_mode             'abbr' (tail, rel, abbr, abs, unique)
+                                      rel/abbr use basename outside the root.
                                       simpleremote remote:// buffers use
-                                      the remote workspace root)
+                                      the remote workspace root.
 g:simpletabline_fallback_cwd_root     1
 g:simpletabline_newbuf_side           'right'
 g:simpletabline_clickable             1 (left click switches, middle deletes;
@@ -273,11 +277,22 @@ g:simpletabline_clickable             1 (left click switches, middle deletes;
 g:simpletabline_pick_chars            'asdfjkl;ghqweruiopzxcvbnm'
 g:simpletabline_item_sep              ' | '
 g:simpletabline_key_sep               '  '
+g:simpletabline_padding               0 (one space on each side when enabled,
+                                      plain labels and picker only)
 g:simpletabline_ellipsis              ' … '
 g:simpletabline_git_status            1 (colour buffers by Git state)
 g:simpletabline_git_status_icons      {} ({'M': '●', 'A': '✚', ...})
-g:simpletabline_cyan_gui              '#00ffff'
-g:simpletabline_cyan_cterm            '14'
+g:simpletabline_cyan_gui              TabLineSel foreground, fallback '#00ffff'
+g:simpletabline_cyan_cterm            TabLineSel foreground, fallback '14'
+
+JVide's five terminal profiles default to 'unique'. Each filename gains only
+the parent directories needed to distinguish it from other open buffers.
+When the row overflows, a long label is shortened in the middle. The profiles
+also enable padding, ASCII indexes and single-space separators.
+
+In SimpleTree the highlighted tab
+tracks the previous file window in this tab page. Left clicks, :BufferPick
+and :BufferJump1 through :BufferJump0 open the chosen buffer in that window.
 
 PER-FILE GIT STATUS ~
                                               *simpleline-tabline-git-status*

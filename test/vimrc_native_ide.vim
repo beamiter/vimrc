@@ -92,7 +92,20 @@ assert_equal(['hard break  ', 'single', '中', 'tab'], getline(1, '$'))
 
 # Splits and window reentry reassert the view after a local display change.
 var first = win_getid()
+setlocal cursorline cursorlineopt=both
 split
+assert_equal('number', getwinvar(first, '&cursorlineopt'))
+assert_equal('both', &l:cursorlineopt)
+var splitid = win_getid()
+win_gotoid(first)
+assert_equal('both', &l:cursorlineopt, 'returning to a split restores its cursor highlight')
+assert_equal('number', getwinvar(splitid, '&cursorlineopt'))
+setlocal nocursorline
+win_gotoid(splitid)
+win_gotoid(first)
+assert_false(&l:cursorline, 'do not enable a user-disabled cursor line')
+setlocal cursorline
+win_gotoid(splitid)
 setlocal wrap spell list conceallevel=2 foldcolumn=2 foldenable signcolumn=auto
 doautocmd BufWinEnter
 AssertNative('split reentry')

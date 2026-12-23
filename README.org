@@ -52,7 +52,7 @@ ember、frost 或 aether，直接传文件会打开独立编辑窗口。行号�
 
 启动器先找本地构建的宿主，再查找 PATH。=--doctor= 列出实际路径。
 旧宿主只提供其已支持的功能。要在原生列表中直接操作选中项，请使用
-[[file:test/snapshots/vim9-hosts-v21.json][五个已发布的宿主提交及对应共享核心]] 或后续兼容版本。
+[[file:test/snapshots/vim9-hosts-v22.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
 Aether 若要在新建的 shell 内接管 =vim=，请在设置里开启
 =Open interactive vim in Vim9 Workbench=。直接使用 =jvide --host aether 文件名=
 无需更改此设置。
@@ -492,6 +492,37 @@ Forge 和 Anvil 的嵌入编辑器默认从工作区栏下方直接显示代码�
 原生编辑器的状态栏和文件树默认使用通用字符。已有 Nerd Font 时可设置
 ~let g:simpleline_nerdfont = 1~ 和 ~let g:simpletree_use_nerdfont = 1~。
 
+五端的标签默认使用普通数字，编号和文件名共享底色。焦点移到文件树后，
+标签栏仍指示刚才的编辑窗口。默认主题里，文件树用蓝色文字标出已打开的文件，
+用整行底色标出当前浏览的位置。可以在树里左键点击标签，或执行
+=:BufferJump2=、=:BufferPick= 在编辑窗口切换文件。树里的空格键仍用于标记节点。
+在编辑窗口里按 =Space 2= 跳到可见的第二个标签。按 =Space bp= 后，按高亮字母
+切换文件。标签太多时可用 =Tab= / =Shift-Tab= 或左右方向键翻页。
+底部的 =4-6/11= 表示当前显示 11 个文件中的第 4 到 6 个。翻页不切换文件，
+按 =Esc= 留在原处。若要去掉普通文本标签两侧的留白，
+可在 =~/.vimrc.before= 里设置 ~let g:simpletabline_padding = 0~。
+
+五端默认只显示文件名。同名时加上能区分文件的目录，例如 =models/config.py= 和
+=metrics/config.py=。标签栏放不下时，从长文件名中间省略，保留编号、扩展名和
+修改标记。文件树随窗口变窄，放大后恢复上次手动设置的宽度。多个 Vim 标签页
+共用文件树，但各自记住当前文件和打开文件的目标分屏。切换源码分屏时，
+原分屏保留光标行号，整行底色跟随焦点。窗口缩放或重新换行时，优先保留编辑光标
+所在的位置。若希望保留屏幕上的文字位置，可在 =~/.vimrc.local= 中加 ~set splitkeep=screen~。
+
+文件树会从长文件名中间省略，给扩展名和标记留出位置。按 =K= 查看完整名称和所在目录，
+再次按 =K=、移到其他行或离开文件树就会关闭。树里的 =/= 按完整名称查找，
+=y= 和 =Y= 仍复制完整文件名和路径。Aether 的工具栏会根据编辑区宽度调整间距，
+窄窗口中的 =Tools= 按钮仍会打开项目工具。
+
+可在 =~/.vimrc.before= 中按需恢复各项旧行为。
+
+#+begin_src vim
+let g:simpletabline_path_mode = 'abbr'
+let g:simpletree_responsive_width = 0
+let g:simpletree_fit_names = 0
+let g:vimrc_focus_cursorline = 0
+#+end_src
+
 在本地源码的普通模式下按 =Ctrl+Shift+P=，输入下列查询。原生列表需要支持
 文件导航的共享核心。普通 Vim 可用 =Space vf=、=:JVideFile= 或 =:VimrcGo [=。
 文件名以 =[= 开头时，请在前面加 =./=。
@@ -610,7 +641,9 @@ jvide --host forge tests/test_cart.py
 
 *** 构建配套的五端宿主
 
-按 [[file:test/snapshots/vim9-hosts-v21.json][v21 五端清单]] 构建时，宿主的 Cargo 清单会直接解析到对应的公开共享核心。
+[[file:test/snapshots/vim9-hosts-v22.json][v22 五端清单]] 记录了各宿主提交和桥接测试使用的共享核心。
+Anvil 和 Forge 使用新版 GTK 列宽计算。Aether、Ember 和 Frost 继续使用
+各自 Cargo 清单中锁定的核心版本。
 开发时，也可把 JVide、jterm_core 和各终端仓库放在同一父目录下，在对应终端的
 构建环境里执行以下命令。把 forge 换成 anvil、ember、frost 或 aether 即可切换宿主。
 
@@ -941,7 +974,8 @@ SimpleCC 工作区符号面板可用 =Ctrl-R= 刷新，=Ctrl-Q= 导出到 quickf
 交互弹窗由 Vim 接收输入。已登记的文件选择器和运行器菜单可直接绘制在原生编辑区。
 
 在窄于 88 列的五端分屏中，SimpleLine 默认保留模式、远端身份、录制、多选、
-诊断、文件名与光标位置。可在 =~/.vimrc.before= 通过 =g:simpleline_sections_compact=
+诊断、文件名与光标位置。55 列起还会显示任务、调试和大文件提示，70 列起加入
+搜索计数。这些提示共用最多 30 列。可在 =~/.vimrc.before= 通过 =g:simpleline_sections_compact=
 自定义，或将它设为 ={}= 使用全宽布局。已有的全局布局保持优先。
 活动窗口在宽度至少为 56 列时显示标签页和分屏编号，例如 =T2 W3=，只有一个标签页或
 分屏时省略相应编号。放大时显示 =ZOOM=，32 至 55 列只保留缩放提示。
@@ -2213,7 +2247,7 @@ python3 -B test/pinned_preflight.py
 另一项可选的五端回归使用 =jterm_core/runtime/vim9= 的真实认证桥和伪终端。
 在 JVide 根目录执行 =python3 -B test/terminal_bridge.py=。默认查找相邻的
 =jterm_core=，也可以用 =JTERM_CORE_ROOT= 指定共享核心目录。当前测试可使用
-[[file:test/snapshots/vim9-hosts-v21.json][v21 清单]] 复现。测试覆盖五种终端标识、渲染协议 1 和 9、
+[[file:test/snapshots/vim9-hosts-v22.json][v22 清单]] 复现。测试覆盖五种终端标识、渲染协议 1 和 9、
 协议 9 的 =-kitty= 别名、缓冲区与诊断直达、拒绝过期目标、=Ctrl-O= 返回、
 原生中文查询、快捷键和最近文件预填、任务停止与失败重跑、光标过期拒绝、弹窗首键、返回源码、
 收藏并再次执行动作、定位未保存的代码待办、对比两段选区及放大和还原分屏。

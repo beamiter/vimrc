@@ -510,8 +510,10 @@ let g:vimrc_tasks[getcwd()] = {
         self.assertIn("simple_quick_query_v2", initial["capabilities"])
         self.assertIn("simple_key_search", initial["capabilities"])
         self.assertNotIn("simple_window_zoom", initial["capabilities"])
-        info = fixture.capture(editor, "[g:VimrcTerminalHost(), g:jterm_vim9_render_protocol, g:test_ready_count]")
-        self.assertEqual(info, [host.capitalize(), protocol, 1])
+        info = fixture.capture(editor, "[g:VimrcTerminalHost(), g:jterm_vim9_render_protocol, g:test_ready_count,"
+                               " g:simpletabline_superscript_index, g:simpletabline_padding,"
+                               " g:simpletabline_path_mode, g:simpletree_responsive_width, &splitkeep]")
+        self.assertEqual(info, [host.capitalize(), protocol, 1, 0, 1, "unique", 1, "cursor"])
 
         def ordinary(line, column):
             state = editor.snapshot()

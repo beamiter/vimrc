@@ -1146,6 +1146,52 @@ def SegCustomRight(): string
   return RenderCustomList('simpleline_custom_right', 'SimpleLineRight')
 enddef
 
+# JVide's compact layout keeps running tests, paused debugging and large-file
+# warnings visible. Bound the combined text so a long task name cannot consume
+# the filename and position. Explicit custom_right/search layouts keep their
+# full rendering, and the smallest splits retain only editing essentials.
+def SegCompactStatus(): string
+  var width = StatusWidth()
+  if width < 55
+    return ''
+  endif
+  var budget = min([30, width - 35])
+  var search = width >= 70 ? SearchStr() : ''
+  if strdisplaywidth(search) > 10
+    search = ''
+  endif
+  var remaining = budget - (empty(search) ? 0 : strdisplaywidth(search) + 2)
+  var out = ''
+  for segment in CustomSegments('simpleline_custom_right', 'SimpleLineRight')
+    # CustomSegments already escapes literal percent signs for a statusline.
+    # Measure and shorten the visible text before restoring that escaping.
+    var text = substitute(segment.text, '%%', '%', 'g')
+    # The full debugger hint remains available in the ordinary layout.
+    text = substitute(text, ' · Space dv$', '', '')
+    var cells = strdisplaywidth(text)
+    if remaining < 4
+      break
+    endif
+    if cells + 2 > remaining
+      var clipped = ''
+      var hint = strdisplaywidth('…') == 1 ? '…' : '~'
+      for ch in text
+        if strdisplaywidth(clipped .. ch .. hint) > remaining - 2
+          break
+        endif
+        clipped ..= ch
+      endfor
+      text = clipped .. hint
+    endif
+    out ..= '%#' .. segment.hl .. '# ' .. RenderEscape(text) .. ' '
+    remaining -= strdisplaywidth(text) + 2
+  endfor
+  if !empty(search)
+    out ..= '%#SimpleLineSearch# ' .. search .. ' '
+  endif
+  return out
+enddef
+
 # Middle: filename.  %< marks the truncation point so a long path is shortened
 # here instead of Vim eating the mode/git segments from the left.
 def SegFilename(): string
@@ -1362,6 +1408,7 @@ def Segments(): dict<func(): string>
       results: SegResults,
       lsp: SegLsp,
       custom_right: SegCustomRight,
+      compact_status: SegCompactStatus,
       metadata: SegMetadata,
       position: SegPosition,
     }
@@ -1523,6 +1570,13 @@ enddef
 var s_pick_mode: bool = false
 var s_pick_chars: list<string> = []
 var s_char_to_bufnr: dict<number> = {}
+# Page anchors are buffer numbers, never positions in a list that can change
+# while getcharstr() is waiting. Only selecting a hint changes the editor.
+var s_pick_anchor = 0
+var s_pick_direction = 0
+var s_pick_prev = 0
+var s_pick_next = 0
+var s_pick_range = ''
 var s_idx_to_buf: dict<number> = {}
 var s_buf_to_idx: dict<number> = {}
 var s_tab_render_root: string = ''
@@ -1856,6 +1910,38 @@ def IsEligibleBuffer(bn: number): bool
   return use_listed ? is_listed : true
 enddef
 
+# A tree is a navigator, never a file tab. Resolve its editor in this tab
+# page only, even when another tab page is displaying the same tree buffer.
+def TabEditor(): number
+  if &filetype !=# 'simpletree' && &filetype !=# 'simpleremotetree'
+    return win_getid()
+  endif
+  var previous = winnr('#')
+  if previous > 0 && IsEligibleBuffer(winbufnr(previous))
+    return win_getid(previous)
+  endif
+  var remembered = get(t:, 'simpletree_target_winid', 0)
+  if type(remembered) == v:t_number && remembered > 0
+      && win_id2win(remembered) > 0 && IsEligibleBuffer(winbufnr(remembered))
+    return remembered
+  endif
+  for nr in range(1, winnr('$'))
+    if IsEligibleBuffer(winbufnr(nr))
+      return win_getid(nr)
+    endif
+  endfor
+  return 0
+enddef
+
+def OpenTabBuffer(target: number)
+  var editor = TabEditor()
+  if editor == 0
+    execute 'botright vertical sbuffer ' .. target
+  elseif editor == win_getid() || win_gotoid(editor)
+    execute 'buffer ' .. target
+  endif
+enddef
+
 def ListedNormalBuffers(): list<dict<any>>
   var use_listed = TabConfBool('simpletabline_listed_only', true)
   var bis = use_listed ? getbufinfo({'buflisted': 1}) : getbufinfo({'bufloaded': 1})
@@ -1936,6 +2022,9 @@ def RawBufDisplayName(b: dict<any>): string
 enddef
 
 def BufDisplayName(b: dict<any>): string
+  if has_key(b, 'tab_label')
+    return b.tab_label
+  endif
   # Keyed on the file name as well as the buffer number: now that entries
   # survive across redraws, a buffer renamed with :file or :saveas has to miss
   # rather than keep showing its old label.
@@ -1953,6 +2042,72 @@ def BufDisplayName(b: dict<any>): string
   return name
 enddef
 
+# Assign labels on the temporary getbufinfo() records, only on a cache miss.
+# A name depends on all open buffers, including those outside the visible run.
+# Expand only colliding suffixes, so src/models/config.py and src/metrics/config.py
+# get meaningful parent names even though pathshorten() gives both the same text.
+def UniqueTabNames(all: list<dict<any>>)
+  var groups: dict<list<dict<any>>> = {}
+  for b in all
+    var path = RemoteBufferPath(b.bufnr)
+    if empty(path)
+      path = b.name
+    endif
+    var parts = split(IsWin() ? substitute(path, '\\', '/', 'g') : path, '/')
+    b.tab_label = empty(parts) ? '[No Name]' : remove(parts, -1)
+    b.tab_dirs = parts
+    if !has_key(groups, b.tab_label)
+      groups[b.tab_label] = []
+    endif
+    groups[b.tab_label]->add(b)
+  endfor
+  var pending = values(groups)
+  while !empty(pending)
+    var group = remove(pending, -1)
+    if len(group) < 2
+      continue
+    endif
+    var parents: dict<list<dict<any>>> = {}
+    for b in group
+      if empty(b.tab_dirs)
+        b.tab_label = '#' .. b.bufnr .. ' ' .. b.tab_label
+        continue
+      endif
+      var parent = remove(b.tab_dirs, -1)
+      b.tab_label = parent .. '/' .. b.tab_label
+      if !has_key(parents, parent)
+        parents[parent] = []
+      endif
+      parents[parent]->add(b)
+    endfor
+    pending->extend(values(parents))
+  endwhile
+enddef
+
+def PlainTabPadding(): string
+  return TabConfBool('simpletabline_padding', false) ? ' ' : ''
+enddef
+
+def PlainTabLabel(b: dict<any>, current: bool, marks: dict<string>, key: string, pick: bool): string
+  var item = '%#' .. TabItemGroup(b.bufnr, current, marks) .. '#'
+  var pad = PlainTabPadding()
+  var label = item .. pad
+  if key !=# ''
+    if pick
+      label ..= '%#SimpleTablinePickHint#' .. RenderEscape(key) .. item .. pad
+    else
+      var digit = TabConfBool('simpletabline_superscript_index', true) ? SupDigit(key) : key
+      label ..= (current ? '%#SimpleTablineIndexActive#' : '%#SimpleTablineIndex#')
+        .. digit .. RenderEscape(TabConfString('simpletabline_key_sep', '')) .. item
+    endif
+  endif
+  label ..= RenderEscape(BufDisplayName(b))
+  if TabConfBool('simpletabline_show_modified', true) && get(b, 'changed', 0) == 1
+    label ..= ' +'
+  endif
+  return label .. GitIconPart(b.bufnr, marks) .. pad
+enddef
+
 def TabLabelText(
     b: dict<any>,
     key: string,
@@ -1963,7 +2118,7 @@ def TabLabelText(
   var powerline = SeparatorStyle() !=# 'plain'
         \ && ConfBool('simpleline_nerdfont', true)
   var sep_key = powerline ? ' '
-        \ : (pick_mode ? '' : VisibleText(TabConfString('simpletabline_key_sep', '')))
+        \ : (pick_mode ? PlainTabPadding() : VisibleText(TabConfString('simpletabline_key_sep', '')))
   var show_mod = TabConfBool('simpletabline_show_modified', true)
   var mod_mark = (show_mod && get(b, 'changed', 0) == 1) ? ' +' : ''
   var key_txt = key
@@ -1971,7 +2126,7 @@ def TabLabelText(
     key_txt = SupDigit(key_txt)
   endif
   var icon = powerline ? VisibleText(BufFtIcon(b.bufnr)) : ''
-  var padding = powerline ? '  ' : ''
+  var padding = powerline ? '  ' : repeat(PlainTabPadding(), 2)
   # The Git glyph is part of the label, so the width budget accounts for it.
   var git_icon = VisibleText(GitMarkIcon(get(marks, string(b.bufnr), '')))
   var base = padding .. (key_txt !=# '' ? key_txt .. sep_key : '')
@@ -2003,6 +2158,7 @@ enddef
 
 def ComputeVisible(
     all: list<dict<any>>,
+    curbn: number,
     buf_keys: dict<string>,
     pick_mode: bool = false,
     index_capacity: number = 0,
@@ -2016,7 +2172,10 @@ def ComputeVisible(
         \ : strdisplaywidth(VisibleText(TabConfString('simpletabline_item_sep', ' | ')))
   var ellipsis_w = strdisplaywidth(VisibleText(TabConfString('simpletabline_ellipsis', ' … ')))
 
-  var curbn = bufnr('%')
+  if s_tab_name_mode ==# 'unique'
+    UniqueTabNames(all)
+  endif
+
   var cur_idx = -1
   for i in range(len(all))
     if all[i].bufnr == curbn
@@ -2041,6 +2200,9 @@ def ComputeVisible(
   endwhile
 
   def DisplayWidth(indices: list<number>): number
+    if pick_mode && len(indices) > len(s_pick_chars)
+      return cols + 1
+    endif
     var used = powerline ? strdisplaywidth(s_sep_l) * 2 : 0
     var k = 0
     while k < len(indices)
@@ -2060,15 +2222,39 @@ def ComputeVisible(
   enddef
 
   var all_idx = range(len(all))
+  if s_tab_name_mode ==# 'unique' && DisplayWidth(all_idx) > cols
+    # Preserve the index, file extension and modified flag. Ordinary names
+    # stay whole; leave space for neighbours when one label dominates.
+    var seen: dict<bool> = {}
+    for idx in all_idx
+      var b = all[idx]
+      var name = b.tab_label
+      var cells = strdisplaywidth(VisibleText(name))
+      var reserved = (index_capacity > 0 ? indexed_widths[idx] : widths[idx]) - cells
+        + (idx > 0 ? ellipsis_w : 0) + (idx + 1 < len(all) ? ellipsis_w : 0)
+        + (powerline ? 2 * strdisplaywidth(s_sep_l) : 0)
+      var limit = min([max([24, cols / 2]), max([1, cols - reserved])])
+      var label = jvide#display#Elide(name, limit)
+      if has_key(seen, label)
+        # Two distinct paths can differ only in the omitted middle.
+        label = jvide#display#Elide('#' .. b.bufnr .. ' ' .. name, limit)
+      endif
+      seen[label] = true
+      b.tab_label = label
+      var saved = cells - strdisplaywidth(label)
+      widths[idx] -= saved
+      indexed_widths[idx] -= saved
+    endfor
+  endif
   if DisplayWidth(all_idx) <= cols
     return mapnew(all_idx, (_, idx) => all[idx].bufnr)
   endif
 
-  # Expand around the current buffer. It is never removed: a single long item
-  # is left for Vim to truncate rather than producing an empty tabline.
+  # Initially expand around the current buffer. After paging, start with
+  # the first hidden neighbour and fit items in the requested direction.
   var visible_idx: list<number> = [cur_idx]
-  var left = cur_idx - 1
-  var right = cur_idx + 1
+  var left = pick_mode && s_pick_direction > 0 ? -1 : cur_idx - 1
+  var right = pick_mode && s_pick_direction < 0 ? len(all) : cur_idx + 1
 
   while true
     var added = false
@@ -2102,6 +2288,10 @@ enddef
 
 # ----------- Pick mode tabline -----------
 def TablinePickMode(): string
+  s_char_to_bufnr = {}
+  s_pick_prev = 0
+  s_pick_next = 0
+  s_pick_range = ''
   RefreshTabRenderRoot()
   var all = ListedNormalBuffers()
   if len(all) == 0
@@ -2124,7 +2314,13 @@ def TablinePickMode(): string
     pick_keys[string(binfo.bufnr)] = widest_pick
   endfor
   var marks = TablineGitMarks(all)
-  var visible = ComputeVisible(all, pick_keys, true, 0, marks)
+  var curbn = winbufnr(TabEditor())
+  var ids = mapnew(all, (_, b) => b.bufnr)
+  if index(ids, s_pick_anchor) < 0
+    s_pick_anchor = curbn
+    s_pick_direction = 0
+  endif
+  var visible = ComputeVisible(all, s_pick_anchor, pick_keys, true, 0, marks)
 
   var bynr: dict<dict<any>> = {}
   for binfo in all
@@ -2135,14 +2331,19 @@ def TablinePickMode(): string
   var ellipsis = RenderEscape(TabConfString('simpletabline_ellipsis', ' … '))
   var left_omitted = (len(visible) > 0 && visible[0] != all[0].bufnr)
   var right_omitted = (len(visible) > 0 && visible[-1] != all[-1].bufnr)
+  if left_omitted || right_omitted
+    var first_idx = index(ids, visible[0])
+    var end_idx = first_idx + len(visible)
+    s_pick_prev = left_omitted ? ids[first_idx - 1] : ids[-1]
+    s_pick_next = right_omitted ? ids[end_idx] : ids[0]
+    s_pick_range = printf(' %d-%d/%d', first_idx + 1, end_idx, len(ids))
+  endif
 
   var s = ''
-  var curbn = bufnr('%')
 
   var style = SeparatorStyle()
   var use_powerline = (style !=# 'plain') && ConfBool('simpleline_nerdfont', true)
 
-  s_char_to_bufnr = {}
   var char_idx = 0
 
   if use_powerline
@@ -2203,6 +2404,7 @@ def TablinePickMode(): string
     endif
   else
     # Plain-style pick mode (fallback)
+    var pad = PlainTabPadding()
     var first = true
     var prev_is_cur = false
 
@@ -2219,7 +2421,7 @@ def TablinePickMode(): string
       var is_cur = (b.bufnr == curbn)
 
       if !first
-        var use_cur_sep = (prev_is_cur || is_cur)
+        var use_cur_sep = empty(pad) && (prev_is_cur || is_cur)
         if use_cur_sep
           s ..= '%#SimpleTablineSepCurrent#' .. sep .. '%#None#'
         else
@@ -2234,22 +2436,7 @@ def TablinePickMode(): string
         char_idx += 1
       endif
 
-      var name = RenderEscape(BufDisplayName(b))
-      var show_mod = TabConfBool('simpletabline_show_modified', true)
-      var mod_mark = (show_mod && get(b, 'changed', 0) == 1) ? ' +' : ''
-      var git_icon = GitIconPart(b.bufnr, marks)
-
-      var grp_item = '%#' .. TabItemGroup(b.bufnr, is_cur, marks) .. '#'
-      var name_part = ''
-
-      if hint_char !=# '' && len(name) > 0
-        name_part = '%#SimpleTablinePickHint#' .. RenderEscape(hint_char) .. '%#None#'
-              \ .. grp_item .. name .. mod_mark .. git_icon .. '%#None#'
-      else
-        name_part = grp_item .. name .. mod_mark .. git_icon .. '%#None#'
-      endif
-
-      s ..= name_part
+      s ..= PlainTabLabel(b, is_cur, marks, hint_char, true)
       first = false
       prev_is_cur = is_cur
     endfor
@@ -2259,7 +2446,7 @@ def TablinePickMode(): string
     endif
   endif
 
-  s ..= '%=%#SimpleTablineFill#'
+  s ..= '%#SimpleTablineFill#%='
   return s
 enddef
 
@@ -2302,7 +2489,7 @@ export def TablineClick(info: dict<any>): number
     return 1
   elseif button ==# 'l'
     try
-      execute 'buffer ' .. target
+      OpenTabBuffer(target)
     catch
       DebugLog('failed to switch to buffer ' .. target .. ': ' .. v:exception)
     endtry
@@ -2321,7 +2508,7 @@ enddef
 var s_tabline_cache: string = ''
 var s_tabline_key: string = ''
 
-def TablineMemoKey(all: list<dict<any>>, marks: dict<string>): string
+def TablineMemoKey(all: list<dict<any>>, curbn: number, marks: dict<string>): string
   # Everything the rendered string depends on.  Buffer filetype is deliberately
   # absent: it drives the icon but reading it costs a getbufvar() per buffer on
   # every redraw, so a FileType autocommand invalidates instead.  Every other
@@ -2330,12 +2517,13 @@ def TablineMemoKey(all: list<dict<any>>, marks: dict<string>): string
   # happened to simpletabline_path_mode and simpleline_filetype_icons.
   var parts: list<string> = [
     string(&columns),
-    string(bufnr('%')),
+    string(curbn),
     s_tab_render_root,
     s_tab_remote_root,
     TabConfString('simpletabline_item_sep', ' | '),
     TabConfString('simpletabline_ellipsis', ' … '),
     TabConfString('simpletabline_key_sep', ''),
+    PlainTabPadding(),
     TabConfString('simpletabline_path_mode', 'abbr'),
     string(get(g:, 'simpleline_filetype_icons', {})),
     SeparatorStyle(),
@@ -2387,11 +2575,13 @@ export def Tabline(): string
   var all = ListedNormalBuffers()
   if len(all) == 0
     s_tabline_key = ''
+    AssignDigitsForVisible([])
     return ''
   endif
 
+  var curbn = winbufnr(TabEditor())
   var marks = TablineGitMarks(all)
-  var memo_key = TablineMemoKey(all, marks)
+  var memo_key = TablineMemoKey(all, curbn, marks)
   if memo_key ==# s_tabline_key
     return s_tabline_cache
   endif
@@ -2404,7 +2594,7 @@ export def Tabline(): string
   for binfo in all
     empty_keys[string(binfo.bufnr)] = ''
   endfor
-  var visible = ComputeVisible(all, empty_keys, false, show_keys ? 10 : 0, marks)
+  var visible = ComputeVisible(all, curbn, empty_keys, false, show_keys ? 10 : 0, marks)
   AssignDigitsForVisible(visible)
 
   var buf_keys: dict<string> = {}
@@ -2422,7 +2612,6 @@ export def Tabline(): string
   var right_omitted = (len(visible) > 0 && visible[-1] != all[-1].bufnr)
 
   var s = ''
-  var curbn = bufnr('%')
   var style = SeparatorStyle()
   var use_powerline = (style !=# 'plain') && ConfBool('simpleline_nerdfont', true)
   var clickable = TabConfBool('simpletabline_clickable', true) && ClickSupported()
@@ -2487,6 +2676,7 @@ export def Tabline(): string
     endif
   else
     # Plain-style tabline (fallback)
+    var pad = PlainTabPadding()
     if left_omitted
       s ..= '%#SimpleTablineInactive#' .. ellipsis
     endif
@@ -2503,7 +2693,7 @@ export def Tabline(): string
       var is_cur = (b.bufnr == curbn)
 
       if !first
-        var use_cur_sep = (prev_is_cur || is_cur)
+        var use_cur_sep = empty(pad) && (prev_is_cur || is_cur)
         if use_cur_sep
           s ..= '%#SimpleTablineSepCurrent#' .. sep .. '%#None#'
         else
@@ -2511,26 +2701,7 @@ export def Tabline(): string
         endif
       endif
 
-      var key_raw = get(buf_keys, string(b.bufnr), '')
-      var key_txt = key_raw
-      if key_txt !=# '' && TabConfBool('simpletabline_superscript_index', true)
-        key_txt = SupDigit(key_txt)
-      endif
-      var key_part = ''
-      if show_keys && key_txt !=# ''
-        var key_grp = is_cur ? '%#SimpleTablineIndexActive#' : '%#SimpleTablineIndex#'
-        var sep_key = RenderEscape(TabConfString('simpletabline_key_sep', ''))
-        key_part = key_grp .. key_txt .. '%#None#' .. sep_key
-      endif
-
-      var grp_item = '%#' .. TabItemGroup(b.bufnr, is_cur, marks) .. '#'
-      var name = RenderEscape(BufDisplayName(b))
-      var show_mod = TabConfBool('simpletabline_show_modified', true)
-      var mod_mark = (show_mod && get(b, 'changed', 0) == 1) ? ' +' : ''
-      var name_part = grp_item .. name .. mod_mark
-            \ .. GitIconPart(b.bufnr, marks) .. '%#None#'
-
-      var label = key_part .. name_part
+      var label = PlainTabLabel(b, is_cur, marks, get(buf_keys, k, ''), false)
       s ..= clickable ? ClickRegion(b.bufnr, label) : label
 
       first = false
@@ -2542,7 +2713,7 @@ export def Tabline(): string
     endif
   endif
 
-  s ..= '%=%#SimpleTablineFill#'
+  s ..= '%#SimpleTablineFill#%='
   s_tabline_key = memo_key
   s_tabline_cache = s
   return s
@@ -2584,26 +2755,39 @@ export def BufferPick()
   InitPickChars()
   s_pick_mode = true
   SyncTablineVisibility()
-  s_char_to_bufnr = {}
   try
-    # Populate the visible key map before waiting. getcharstr() avoids touching
-    # any user mapping, including single-letter mappings and <Esc>.
-    TablinePickMode()
-    if empty(s_char_to_bufnr)
-      echo '[SimpleLine] no visible buffer to pick'
-      CancelPick()
-      return
-    endif
-    ForceRedrawTabline()
-    echo '[SimpleLine] pick buffer (' .. VisibleText(join(s_pick_chars, '')) .. ', Esc cancels)'
-    var ch = getcharstr()
-    if ch ==# "\<Esc>" || ch ==# "\<C-C>"
-      CancelPick()
-    else
+    while s_pick_mode
+      TablinePickMode()
+      if empty(s_char_to_bufnr)
+        break
+      endif
+      ForceRedrawTabline()
+      var keys = join(s_pick_chars[: len(s_char_to_bufnr) - 1], ' ')
+      var help = s_pick_next > 0 ? '   Tab / S-Tab' : ''
+      var prompt = 'Pick' .. s_pick_range .. '   ' .. VisibleText(keys) .. help .. '   Esc cancel'
+      # Don't wrap the prompt into a hit-enter dialog on narrow grids.
+      if strdisplaywidth(prompt) > &columns - 12
+        prompt = 'Pick' .. s_pick_range .. (s_pick_next > 0 ? '   Tab page' : '') .. '   Esc cancel'
+      endif
+      echo strcharpart(prompt, 0, max([0, &columns - 12]))
+      var ch = getcharstr()
+      if ch ==# "\<Esc>" || ch ==# "\<C-C>"
+        break
+      endif
+      var next = ch ==# "\<Tab>" || ch ==# "\<Right>"
+      var prev = ch ==# "\<S-Tab>" || ch ==# "\<Left>"
+      if (next || prev) && !has_key(s_char_to_bufnr, ch)
+        if s_pick_next > 0
+          s_pick_direction = next ? 1 : -1
+          s_pick_anchor = next ? s_pick_next : s_pick_prev
+        endif
+        continue
+      endif
       PickChar(ch)
-    endif
+    endwhile
   catch
     DebugLog('buffer pick failed: ' .. v:exception)
+  finally
     CancelPick()
   endtry
 enddef
@@ -2613,6 +2797,8 @@ export def CancelPick()
     return
   endif
   s_pick_mode = false
+  s_pick_anchor = 0
+  s_pick_direction = 0
   SyncTablineVisibility()
   s_char_to_bufnr = {}
   ForceRedrawTabline()
@@ -2626,8 +2812,8 @@ export def PickChar(ch: string)
     return
   endif
   var bn = s_char_to_bufnr[ch]
-  if bn > 0 && bufexists(bn)
-    execute 'buffer ' .. bn
+  if IsEligibleBuffer(bn)
+    OpenTabBuffer(bn)
   else
     echo '[SimpleLine] Invalid buffer'
   endif
@@ -2645,7 +2831,7 @@ export def BufferJump(n: number)
   endif
   var bn = s_idx_to_buf[n]
   if bn > 0 && bufexists(bn)
-    execute 'buffer ' .. bn
+    OpenTabBuffer(bn)
   else
     echo '[SimpleLine] Invalid buffer'
   endif

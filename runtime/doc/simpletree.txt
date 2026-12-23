@@ -303,6 +303,9 @@ D       Delete, preferring the system trash when available.  With marks set,
 gm      Mark every visible node sharing the cursor node's parent directory.
 gM      Clear all marks.  Also available as |:SimpleTreeMarkClear|.
 P       Preview while keeping tree focus.
+K       Show the full name and parent directory without opening the file
+        or overwriting a register. Press K again, change rows or leave the
+        tree to dismiss it.
 V, <C-V>
         Open in a vertical split.
 S, <C-X>
@@ -348,7 +351,7 @@ Available actions: open, expand, collapse, collapse_all, refresh,
 toggle_hidden, toggle_git_ignore, close, root_here, root_up, root_prompt,
 root_cwd, root_current, toggle_root_lock, copy, cut, paste, new_file,
 new_folder, rename, delete, help, open_vsplit, open_split, open_tab,
-preview, reveal_active, yank_name, yank_path, system_open, filter,
+preview, show_path, reveal_active, yank_name, yank_path, system_open, filter,
 filter_quickfix, filter_git, filter_staged, clear_filter, find, find_next,
 find_prev, sort_cycle,
 sort_reverse, bookmark_toggle,
@@ -429,6 +432,12 @@ TREE, ROOT, AND REFRESH ~
                                              *g:simpletree_width*
 g:simpletree_width
         Number, default 45.  Requested tree width, clamped to 10..500.
+
+                                      *g:simpletree_responsive_width*
+g:simpletree_responsive_width
+        Enabled by default in JVide's five terminal profiles. On narrow grids
+        the tree gives space back to the editor. Widening the terminal restores
+        the preferred width. Only manual adjustments change the saved width.
 
                                              *g:simpletree_persist_width*
 g:simpletree_persist_width
@@ -544,6 +553,15 @@ g:simpletree_open_on_create
         Boolean, default 1.  Open a newly created file in the editor.
 
 DISPLAY AND ICONS ~
+
+                                             *g:simpletree_fit_names*
+g:simpletree_fit_names
+        Enabled by default in JVide's five terminal profiles. Shorten long
+        names in the middle, keeping room for the extension and decorations.
+        Below 32 columns, indentation uses one cell per level. Size and time
+        columns yield to the name when space runs out. Search, yank and file
+        operations use the original names and paths. Disable to keep the
+        full text in each buffer line for custom mappings that read it.
 
                                              *g:simpletree_show_modified*
 g:simpletree_show_modified
@@ -921,6 +939,7 @@ on the current tab page: it opens a tree window there when the tab has none,
 and closes only that window when it has one.  Every tab page shows the same
 tree buffer, so the root, the expanded directories, the scan cache, marks and
 Git status are shared and a second tab costs no extra scanning.
+Each tab keeps its own active-file highlight and destination editor window.
 
 Because the tree is shared, |:SimpleTree| without an argument does not re-root
 an already open tree when you open it in another tab; pass a directory or use

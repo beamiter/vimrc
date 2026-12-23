@@ -85,10 +85,19 @@ Default('simpleline_compact_width', 88)
 # mask a user's custom global layout with our compact defaults.
 if g:VimrcNativeIde() || !empty(g:VimrcTerminalHost())
   Default('simpleline_show_view', 1)
+  Default('simpletree_responsive_width', 1)
+  Default('simpletree_fit_names', 1)
+  Default('simpletabline_path_mode', 'unique')
+  # Mathematical digits can fall back to a proportional font and shift
+  # the right edge of the tabline relative to the editor grid.
+  Default('simpletabline_superscript_index', 0)
+  Default('simpletabline_padding', 1)
+  Default('simpletabline_key_sep', ' ')
+  Default('simpletabline_item_sep', ' ')
   if !exists('g:simpleline_sections')
     Default('simpleline_sections_compact', {
       left: ['mode', 'view', 'remote', 'recording', 'selections', 'diagnostics', 'filename'],
-      right: ['position'],
+      right: ['compact_status', 'position'],
     })
   endif
 endif

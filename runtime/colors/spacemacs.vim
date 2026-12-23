@@ -21,10 +21,14 @@ const OPT_TRANSPARENT: bool = get(g:, 'spacemacs_theme_transparent', false)
 const PDark = {
   bg: '#292b2e',      ct_bg: 235,
   bg_alt: '#212026',  ct_bg_alt: 234,
+  row: '#343e4c',     ct_row: 237,
+  gutter: '#8a96a6',  ct_gutter: 246,
+  accent: '#9ed6ff',  ct_accent: 153,
+  active: '#304d6a',  ct_active: 24,
   fg: '#b2b2b2',      ct_fg: 249,
   fg_alt: '#dfdfdf',  ct_fg_alt: 252,
   sel: '#444155',     ct_sel: 238,
-  comment: '#5b6268', ct_comment: 241,
+  comment: '#97a7b2', ct_comment: 248,
   red: '#ff6c6b',     ct_red: 203,
   orange: '#da8548',  ct_orange: 173,
   yellow: '#ecbe7b',  ct_yellow: 179,
@@ -40,17 +44,21 @@ const PDark = {
 const PLight = {
   bg: '#fbf8ef',      ct_bg: 230,
   bg_alt: '#f2efe9',  ct_bg_alt: 224,
+  row: '#e4edf5',     ct_row: 254,
+  gutter: '#776c7d',  ct_gutter: 243,
+  accent: '#164f80',  ct_accent: 24,
+  active: '#cce3f8',  ct_active: 153,
   fg: '#655370',      ct_fg: 60,
   fg_alt: '#4a4a4a',  ct_fg_alt: 242,
   sel: '#d3d3d3',     ct_sel: 188,
-  comment: '#85678f', ct_comment: 96,
-  red: '#f2241f',     ct_red: 160,
-  orange: '#d75f00',  ct_orange: 208,
-  yellow: '#b1951e',  ct_yellow: 136,
-  green: '#67b11d',   ct_green: 70,
-  cyan: '#2aa1ae',    ct_cyan: 37,
-  blue: '#4f97d7',    ct_blue: 74,
-  violet: '#a45bad',  ct_violet: 171,
+  comment: '#71627c', ct_comment: 96,
+  red: '#bb3034',     ct_red: 124,
+  orange: '#a34800',  ct_orange: 130,
+  yellow: '#825c09',  ct_yellow: 94,
+  green: '#426b15',   ct_green: 64,
+  cyan: '#076c76',    ct_cyan: 23,
+  blue: '#245fa2',    ct_blue: 25,
+  violet: '#864290',  ct_violet: 90,
   magenta: '#a0a1c2', ct_magenta: 146,
   border: '#e8e4df',  ct_border: 188,
   shadow: '#e6e3dc',  ct_shadow: 188,
@@ -63,17 +71,17 @@ def HL(group: string, fg: string, bg: string, opts: dict<any>)
   if fg != ''     | cmd ..= ' guifg=' .. fg            | endif
   if bg != ''     | cmd ..= ' guibg=' .. bg            | endif
   if has_key(opts, 'ctermfg') | cmd ..= ' ctermfg=' .. string(opts.ctermfg) | endif
-  if has_key(opts, 'ctermbg') | cmd ..= ' ctermbg=' .. string(opts.ctermbg) | endif
+  if has_key(opts, 'ctermbg') | cmd ..= ' ctermbg=' .. opts.ctermbg | endif
 
   var attrs = []
   if get(opts, 'bold', false)      | add(attrs, 'bold')      | endif
   if get(opts, 'italic', false)    | add(attrs, 'italic')    | endif
   if get(opts, 'underline', false) | add(attrs, 'underline') | endif
   if get(opts, 'undercurl', false) | add(attrs, 'undercurl') | endif
-  if len(attrs) > 0
-    var astr = join(attrs, ',')
-    cmd ..= ' gui=' .. astr .. ' cterm=' .. astr
-  endif
+  # :highlight merges omitted attributes with Vim's built-ins. In particular,
+  # CursorLine and TabLine otherwise inherit a terminal underline.
+  var astr = empty(attrs) ? 'NONE' : join(attrs, ',')
+  cmd ..= ' gui=' .. astr .. ' cterm=' .. astr .. ' term=' .. astr
   if has_key(opts, 'sp')           | cmd ..= ' guisp=' .. opts.sp | endif
   execute cmd
 enddef
@@ -131,12 +139,16 @@ HL('Error', P.bg, P.red, {ctermfg: P.ct_bg, ctermbg: P.ct_red, bold: OPT_BOLD})
 HL('Todo', P.yellow, 'NONE', {ctermfg: P.ct_yellow, bold: OPT_BOLD})
 
 # UI
-HL('CursorLine', 'NONE', P.bg_alt, {ctermbg: P.ct_bg_alt})
+HL('CursorLine', 'NONE', P.row, {ctermbg: P.ct_row})
 HL('CursorColumn', 'NONE', P.bg_alt, {ctermbg: P.ct_bg_alt})
 HL('ColorColumn', 'NONE', P.bg_alt, {ctermbg: P.ct_bg_alt})
 
-HL('LineNr', P.border, 'NONE', {ctermfg: P.ct_border})
-HL('CursorLineNr', P.blue, 'NONE', {ctermfg: P.ct_blue, bold: OPT_BOLD})
+HL('LineNr', P.gutter, 'NONE', {ctermfg: P.ct_gutter})
+HL('CursorLineNr', P.accent, P.row, {ctermfg: P.ct_accent, ctermbg: P.ct_row, bold: OPT_BOLD})
+HL('CursorLineSign', P.fg, P.row, {ctermfg: P.ct_fg, ctermbg: P.ct_row})
+HL('CursorLineFold', P.blue, P.row, {ctermfg: P.ct_blue, ctermbg: P.ct_row})
+# The open file stays identifiable as the tree cursor moves to another row.
+HL('SimpleTreeActiveFile', P.accent, 'NONE', {ctermfg: P.ct_accent, bold: OPT_BOLD})
 HL('SignColumn', P.fg, 'NONE', {ctermfg: P.ct_fg})
 HL('FoldColumn', P.blue, 'NONE', {ctermfg: P.ct_blue})
 HL('Folded', P.comment, P.bg_alt, {ctermfg: P.ct_comment, ctermbg: P.ct_bg_alt})
@@ -149,10 +161,11 @@ else
 endif
 
 HL('StatusLine', P.fg, P.bg_alt, {ctermfg: P.ct_fg, ctermbg: P.ct_bg_alt, bold: OPT_BOLD})
-HL('StatusLineNC', P.comment, P.bg_alt, {ctermfg: P.ct_comment, ctermbg: P.ct_bg_alt})
+HL('StatusLineNC', P.fg, P.bg_alt, {ctermfg: P.ct_fg, ctermbg: P.ct_bg_alt})
+HL('SimpleLineInactive', P.gutter, P.bg_alt, {ctermfg: P.ct_gutter, ctermbg: P.ct_bg_alt})
 
 HL('Visual', 'NONE', P.sel, {ctermbg: P.ct_sel})
-HL('MatchParen', P.yellow, P.bg_alt, {ctermfg: P.ct_yellow, ctermbg: P.ct_bg_alt, bold: OPT_BOLD})
+HL('MatchParen', P.bg, P.yellow, {ctermfg: P.ct_bg, ctermbg: P.ct_yellow, bold: OPT_BOLD})
 
 HL('Pmenu', P.fg, P.bg_alt, {ctermfg: P.ct_fg, ctermbg: P.ct_bg_alt})
 HL('PmenuSel', P.bg, P.blue, {ctermfg: P.ct_bg, ctermbg: P.ct_blue, bold: OPT_BOLD})
@@ -198,9 +211,10 @@ HL('GitSignsChange', P.blue, 'NONE', {ctermfg: P.ct_blue})
 HL('GitSignsDelete', P.red, 'NONE', {ctermfg: P.ct_red})
 
 # Tabline
-HL('TabLine', P.comment, P.bg_alt, {ctermfg: P.ct_comment, ctermbg: P.ct_bg_alt})
-HL('TabLineSel', P.fg, P.bg_alt, {ctermfg: P.ct_fg, ctermbg: P.ct_bg_alt, bold: OPT_BOLD})
+HL('TabLine', P.fg, P.bg_alt, {ctermfg: P.ct_fg, ctermbg: P.ct_bg_alt})
+HL('TabLineSel', P.accent, P.active, {ctermfg: P.ct_accent, ctermbg: P.ct_active, bold: OPT_BOLD})
 HL('TabLineFill', P.comment, P.bg_alt, {ctermfg: P.ct_comment, ctermbg: P.ct_bg_alt})
+HL('SimpleTablinePickHint', P.bg, P.yellow, {ctermfg: P.ct_bg, ctermbg: P.ct_yellow, bold: OPT_BOLD})
 
 # Treesitter（Neovim）
 if has('nvim')

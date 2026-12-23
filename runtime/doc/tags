@@ -736,6 +736,7 @@ g:simpletree_debug	simpletree.txt	/*g:simpletree_debug*
 g:simpletree_file_icon_map	simpletree.txt	/*g:simpletree_file_icon_map*
 g:simpletree_filter_max_results	simpletree.txt	/*g:simpletree_filter_max_results*
 g:simpletree_filter_mode	simpletree.txt	/*g:simpletree_filter_mode*
+g:simpletree_fit_names	simpletree.txt	/*g:simpletree_fit_names*
 g:simpletree_folder_suffix	simpletree.txt	/*g:simpletree_folder_suffix*
 g:simpletree_git_ignore	simpletree.txt	/*g:simpletree_git_ignore*
 g:simpletree_git_status	simpletree.txt	/*g:simpletree_git_status*
@@ -750,6 +751,7 @@ g:simpletree_open_on_create	simpletree.txt	/*g:simpletree_open_on_create*
 g:simpletree_page	simpletree.txt	/*g:simpletree_page*
 g:simpletree_persist_state	simpletree.txt	/*g:simpletree_persist_state*
 g:simpletree_persist_width	simpletree.txt	/*g:simpletree_persist_width*
+g:simpletree_responsive_width	simpletree.txt	/*g:simpletree_responsive_width*
 g:simpletree_restore_last_root	simpletree.txt	/*g:simpletree_restore_last_root*
 g:simpletree_root_locked	simpletree.txt	/*g:simpletree_root_locked*
 g:simpletree_scan_timeout	simpletree.txt	/*g:simpletree_scan_timeout*
