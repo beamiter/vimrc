@@ -190,6 +190,8 @@ def Paint(at: number, previous: number = 0)
   var heading = (panel.symbols ? '符号' : '当前文件') .. '   ' .. query .. '▏'
   var rows: list<dict<any>> = [View.Line(View.Aligned(heading, size, width), 'Title')]
   var cursor = 2
+  var prior = get(panel, 'preview', {})
+  panel.preview = {}
   if count == 0
     add(rows, View.Line(Card.Clip('没有匹配项   Ctrl-U 清空筛选', width), 'Comment'))
     if height >= 4
@@ -224,11 +226,29 @@ def Paint(at: number, previous: number = 0)
       endif
       add(rows, View.Line(View.Aligned(file, site, width),
         empty(failure) ? 'Identifier' : 'VimrcInspectorError'))
-      View.Excerpt(rows, width, preview, target, !empty(failure))
+      # Keep the excerpt on an unrelated background refresh. A different
+      # selection or a new test failure opens at its own source location.
+      var start = get(prior, 'fingerprint', '') ==# selected.public.fingerprint ? prior.first : 0
+      var top = len(rows) + 1
+      var line = View.Excerpt(rows, width, preview, target, !empty(failure), start)
+      panel.preview = {top: top, height: len(rows) - top + 1, first: line,
+        fingerprint: selected.public.fingerprint}
     endif
   endif
   add(rows, View.Line(Card.Clip(hints, width), 'Type'))
   View.Draw(panel, rows, cursor, first, 2, min([count, limit]))
+enddef
+
+def ScrollPreview(row: number, delta: number)
+  var excerpt = panel.preview
+  if empty(excerpt) || row < excerpt.top || row >= excerpt.top + excerpt.height
+    return
+  endif
+  var first = excerpt.first + delta
+  if first >= 1 && first + excerpt.height - 1 <= line('$')
+    excerpt.first = first
+    Paint(panel.at, panel.hit.first)
+  endif
 enddef
 
 def Matching(items: list<dict<any>>, query: string, symbols: bool): list<dict<any>>
@@ -431,7 +451,7 @@ def Key(id: number, event: string): bool
     popup_close(id)
     return true
   endif
-  var key = View.Pointer(panel, event, Paint)
+  var key = View.Pointer(panel, event, Paint, ScrollPreview)
   if has_key(KEYS, key)
     try
       Activate(KEYS[key])

@@ -5,7 +5,7 @@ import './inspector_card.vim' as Card
 # One opaque, Vim-owned window. Selection, headings, and source marks
 # are real text properties, so Vim and the host paint the same rows.
 const STYLES = ['Title', 'PmenuSel', 'Comment', 'Identifier', 'Special', 'MoreMsg',
-  'WarningMsg', 'VimrcInspectorError', 'IncSearch', 'Type', 'Function', 'CursorLine']
+  'WarningMsg', 'VimrcInspectorError', 'IncSearch', 'Type', 'Function', 'CursorLine', 'LineNr']
 
 export def Changed()
   if exists('#User#JTermVim9PopupChanged')
@@ -97,7 +97,7 @@ const WHEEL = {
 
 # Vim decodes double clicks using 'mousetime' and resolves the topmost popup
 # and its padding. Only a complete gesture on one row can become Enter.
-export def Pointer(panel: dict<any>, key: string, Move: func): string
+export def Pointer(panel: dict<any>, key: string, Move: func, Scroll: func = null_function): string
   if index(["\<Ignore>", "\<CursorHold>", "\<MouseMove>"], key) >= 0
     return ''
   endif
@@ -111,13 +111,21 @@ export def Pointer(panel: dict<any>, key: string, Move: func): string
   endif
   var mouse = getmousepos()
   var offset = mouse.line - hit.top
-  if mouse.winid != panel.id || offset < 0 || offset >= hit.count
+  if mouse.winid != panel.id
     return ''
   endif
-  if wheel != 0
+  if offset < 0 || offset >= hit.count
+    if wheel != 0 && Scroll != null_function
+      Scroll(mouse.line, wheel)
+    endif
+  elseif wheel != 0
     Move(hit.at + wheel, hit.first)
   elseif step == 0
-    Move(hit.first + offset, hit.first)
+    # Keep an already selected row in the same frame. Repainting here can
+    # invalidate the second press even though nothing on screen changed.
+    if hit.first + offset != hit.at
+      Move(hit.first + offset, hit.first)
+    endif
     panel.hit.step = 1
   elseif step == expected && hit.first + offset == hit.at
     if step == len(CLICK) - 1
@@ -135,9 +143,33 @@ export def First(at: number, count: number, size: number, previous: number): num
   return max([0, min([start, count - size])])
 enddef
 
-export def Excerpt(rows: list<dict<any>>, width: number, height: number, item: dict<any>, failed: bool)
+# Reuse Tree-sitter's existing source colors on surrounding lines. Never
+# copy virtual text, diagnostics, IDs or local property types into the card.
+# A tab occupies two spaces here, so source byte offsets need translation.
+def SourceColors(row: dict<any>, lnum: number, gutter: number, prefix: string, visible: number)
+  if !has('textprop') || visible <= 0 || get(b:, 'vimrc_large_file', false)
+    return
+  endif
+  for prop in prop_list(lnum)
+    if len(row.props) >= 48
+      break
+    endif
+    if get(prop, 'type', '') !~# '^SimpleTreeSitter_TS' || get(prop, 'type_bufnr', 0) != 0
+        || has_key(prop, 'text') || prop.col < 1 || prop.col > strlen(prefix) || prop.length <= 0
+      continue
+    endif
+    var offset = strlen(Card.Display(strpart(prefix, 0, prop.col - 1)))
+    var length = strlen(Card.Display(strpart(prefix, prop.col - 1, prop.length)))
+    if offset < visible && length > 0
+      add(row.props, {type: prop.type, col: gutter + offset + 1, length: min([length, visible - offset])})
+    endif
+  endfor
+enddef
+
+export def Excerpt(rows: list<dict<any>>, width: number, height: number, item: dict<any>,
+    failed: bool, start: number = 0): number
   var target = item.lnum
-  var first = max([1, min([target - height / 2, line('$') - height + 1])])
+  var first = max([1, min([start > 0 ? start : target - height / 2, line('$') - height + 1])])
   var digits = max([3, strlen(string(first + height - 1))])
   for [i, source] in items(getline(first, first + height - 1))
     var line = first + i
@@ -158,10 +190,18 @@ export def Excerpt(rows: list<dict<any>>, width: number, height: number, item: d
       endif
       add(rows, row)
     else
-      var text = Card.Clip(Card.Display(strcharpart(source, 0, room + 1, true)), room)
+      var prefix = strcharpart(source, 0, room + 1, true)
+      var expanded = Card.Display(prefix)
+      var text = Card.Clip(expanded, room)
       var row = Line(gutter .. text)
-      Mark(row, 'Comment', 1, strlen(gutter))
+      # A slanted comment face breaks the vertical rule between rows.
+      Mark(row, 'LineNr', 1, strlen(gutter))
+      if strlen(source) <= 4096
+        SourceColors(row, line, strlen(gutter), prefix,
+          strlen(text) - (text ==# expanded ? 0 : strlen('…')))
+      endif
       add(rows, row)
     endif
   endfor
+  return first
 enddef

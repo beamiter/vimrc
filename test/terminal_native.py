@@ -240,7 +240,10 @@ class Window:
             nonlocal document
             try:
                 if document is None:
-                    element = next(app for app in desktop if app.name.lower() == "aether")
+                    # A development WebKit build can expose the Cargo binary
+                    # name to AT-SPI while its frame is already titled Aether.
+                    element = next(app for app in desktop
+                                   if app.name.lower() in ("aether", "tauri-terminal-lab"))
                     for _ in range(16):
                         if element.getRole() in (pyatspi.ROLE_DOCUMENT_WEB, pyatspi.ROLE_DOCUMENT_TEXT):
                             document = element.queryCollection()

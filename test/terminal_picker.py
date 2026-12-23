@@ -13,6 +13,10 @@ def mouse(row, column, button=0):
     return event + "M" + (event + "m" if button == 0 else "")
 
 
+def excerpt(rows):
+    return [int(text.partition("│")[0].split()[-1]) for text in rows.values() if "│" in text]
+
+
 class PickerInput(unittest.TestCase):
     def start(self, host):
         self.fixture = bridge.VimrcWorkbenchTests()
@@ -54,7 +58,7 @@ class PickerInput(unittest.TestCase):
                 x, rows = self.card("1 / 17")
                 first = next(y for y, text in rows.items() if "›" in text)
                 preview = next(y for y, text in rows.items() if "▶" in text)
-                # Other split, left padding, title and source excerpt are inert.
+                # Clicks on the excerpt and input outside the rows are inert.
                 editor.keys(mouse(first + 1, 2) + mouse(first + 2, x - 5) +
                             mouse(first - 1, x, 65) + mouse(preview, x) * 2)
                 self.card("1 / 17")
@@ -62,8 +66,17 @@ class PickerInput(unittest.TestCase):
                 _, rows = self.card("9 / 17")
                 self.assertIn("test_row_09", rows[first + 8])
                 self.assertTrue(any("▶" in s and "test_row_09" in s for s in rows.values()))
+                self.assertEqual(list(range(7, 14)), excerpt(rows))
+                editor.keys(mouse(preview, x, 65) * 4)
+                _, shifted = self.card("17 │")
+                self.assertEqual(list(range(11, 18)), excerpt(shifted))
+                self.assertFalse(any("▶" in text for text in shifted.values()))
+                self.assertEqual({y: s for y, s in rows.items() if "│" not in s},
+                                 {y: s for y, s in shifted.items() if "│" not in s})
+                self.assertEqual(self.origin, source_identity(editor.snapshot()))
                 editor.keys(mouse(first + 8, x, 65))
                 _, rows = self.card("10 / 17")
+                self.assertEqual(list(range(8, 15)), excerpt(rows))
                 self.assertIn("test_row_02", rows[first])
                 self.assertIn("test_row_10", rows[first + 8])
                 editor.keys(mouse(first, x, 64))
@@ -80,6 +93,89 @@ class PickerInput(unittest.TestCase):
                 self.assertEqual(0, jumped["workbench"]["task"]["id"])
                 self.assertEqual([], editor.gui_frame()["popups"])
                 self.doCleanups()
+
+    def test_preview_edges_keyboard_and_cancel(self):
+        editor = self.start(HOSTS[0])
+        position = "[win_getid(), winsaveview(), getreg('\"'), getqflist({'id':0,'changedtick':0})]"
+        before = self.fixture.capture(editor, position)
+        quick_query(editor, "[test")
+        x, rows = self.card("1 / 17")
+        body = min(y for y, s in rows.items() if "│" in s)
+        # Upper bound, then one notch back. Neither the heading nor the
+        # footer/padding can take a wheel event on behalf of the excerpt.
+        editor.keys(mouse(body, x, 64) + mouse(body - 1, x, 65) + mouse(body + 7, x, 65) +
+                    mouse(body, x - 5, 65) + mouse(body, x, 65))
+        _, rows = self.card("8 │")
+        self.assertEqual(list(range(2, 9)), excerpt(rows))
+        editor.keys("\x1b[6~")  # PageDown still navigates results.
+        _, rows = self.card("9 / 17")
+        self.assertEqual(list(range(7, 14)), excerpt(rows))
+        editor.keys(mouse(body + 6, x, 65) * 6)
+        _, rows = self.card("18 │")
+        self.assertEqual(list(range(12, 19)), excerpt(rows))
+        editor.keys(mouse(body + 6, x, 64) * 3)
+        _, rows = self.card("9 │")
+        self.assertEqual(list(range(9, 16)), excerpt(rows))
+        self.assertTrue(any("▶" in s and "test_row_09" in s for s in rows.values()))
+        editor.keys("\x0e")
+        _, rows = self.card("10 / 17")
+        self.assertEqual(list(range(8, 15)), excerpt(rows))
+        editor.keys(mouse(body, x, 64) * 2)
+        _, rows = self.card("6 │")
+        self.assertEqual(list(range(6, 13)), excerpt(rows))
+        editor.keys("\x1b")
+        editor.wait(lambda m: m.get("event") in ("render", "render_delta") and m.get("popups") == [])
+        self.assertEqual(self.origin, source_identity(editor.snapshot()))
+        self.assertEqual(before, self.fixture.capture(editor, position))
+
+    def test_preview_scroll_keeps_enter_target(self):
+        editor = self.start(HOSTS[0])
+        quick_query(editor, "[test")
+        x, rows = self.card("1 / 17")
+        body = next(y for y, s in rows.items() if "▶" in s)
+        first = next(y for y, s in rows.items() if "›" in s)
+        # Scrolling between two clicks must disarm double-click activation.
+        editor.keys(mouse(first + 1, x) + mouse(body, x, 65) * 4 + mouse(first + 1, x))
+        _, rows = self.card("11 │")
+        self.assertEqual(list(range(5, 12)), excerpt(rows))
+        self.assertFalse(any("▶" in s for s in rows.values()))
+        self.assertEqual(self.origin, source_identity(editor.snapshot()))
+        editor.keys("\r")
+        jumped = editor.state_where(lambda s: (s["line"], s["column"]) == (3, 5))
+        self.assertEqual(self.origin["window"], jumped["window"])
+        self.assertEqual([], editor.gui_frame()["popups"])
+
+    def test_preview_projects_only_source_colors_after_tabs_and_wide_text(self):
+        editor = self.start("forge")
+        editor.ex('call setline(1, "# 中文\\t小计 = 5") | hi SampleInk guifg=#94cfaa')
+        editor.ex("hi Comment gui=italic | hi LineNr guifg=#8a97b2 gui=NONE")
+        for name, column, length in [("SimpleTreeSitter_TSFixture", 10, 6), ("OtherPlugin", 19, 1)]:
+            editor.ex(f"call prop_type_add('{name}', {{'highlight':'SampleInk','priority':11}}) | "
+                      f"call prop_add(1,{column},{{'type':'{name}','length':{length}}})")
+        quick_query(editor, "[test")
+        _, rows = self.card("1 / 17")
+        self.assertTrue(any("# 中文  小计 = 5" in text for text in rows.values()))
+        runs = editor.gui_frame()["popups"][0]["runs"]
+        gutter = next(run for run in runs if "│" in run["text"])
+        self.assertEqual(0x8a97b2, gutter["style"]["foreground"])
+        self.assertFalse(gutter["style"]["italic"])
+        ink = [run for run in runs if run["style"]["foreground"] == 0x94cfaa]
+        self.assertEqual("小计", "".join(run["text"] for run in ink))
+        self.assertEqual(4, sum(run["cells"] for run in ink))
+
+    def test_double_click_current_row_without_repainting_it(self):
+        editor = self.start("aether")
+        editor.ex("let g:picker_changes = 0")
+        editor.ex("autocmd User JTermVim9PopupChanged let g:picker_changes += 1")
+        quick_query(editor, "[test")
+        x, rows = self.card("1 / 17")
+        first = next(y for y, text in rows.items() if "›" in text)
+        editor.keys(mouse(first, x) * 2)
+        jumped = editor.state_where(lambda s: (s["line"], s["column"]) == (2, 5))
+        self.assertEqual(self.origin["window"], jumped["window"])
+        self.assertEqual([], editor.gui_frame()["popups"])
+        # Only the open and close need to publish a change.
+        self.assertEqual(2, self.fixture.capture(editor, "g:picker_changes"))
 
     def test_removed_target(self):
         editor = self.start(HOSTS[0])

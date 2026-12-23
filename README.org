@@ -52,7 +52,7 @@ ember、frost 或 aether，直接传文件会打开独立编辑窗口。行号�
 
 启动器先找本地构建的宿主，再查找 PATH。=--doctor= 列出实际路径。
 旧宿主只提供其已支持的功能。要在原生列表中直接操作选中项，请使用
-[[file:test/snapshots/vim9-hosts-v22.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
+[[file:test/snapshots/vim9-hosts-v23.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
 Aether 若要在新建的 shell 内接管 =vim=，请在设置里开启
 =Open interactive vim in Vim9 Workbench=。直接使用 =jvide --host aether 文件名=
 无需更改此设置。
@@ -482,7 +482,7 @@ let g:vimrc_action_favorites = ['simple_files', 'simple_git_project_hunks', 'sim
 
 内置 Spacemacs 主题在五端提供浅色和深色两套 GUI 配色，
 可用 =:SpacemacsThemeToggle= 切换。当前行、状态栏、
-补全菜单和预览共用一套颜色。Forge、Anvil 的标题栏和滚动条跟随 Vim
+补全菜单和预览共用一套颜色。Forge、Anvil 的标题栏、滚动条和快速打开窗口跟随 Vim
 的前景与背景色，系统启用高对比度时保留系统样式。
 
 在多层缩进的函数里，用 =j=、=k= 或鼠标换行。光标所在代码块的缩进线会亮起，
@@ -507,13 +507,15 @@ SimpleCC 和语言服务已就绪时，在函数名后输入左括号，稍停�
 自动补齐的右括号不会提前关闭提示。输入逗号后，语言服务返回的当前参数会更新。
 按 =Ctrl-g s= 可看完整文档。过长的签名仅在手动请求时显示。
 
-按 =Space vf= 或执行 =:JVideFile=，单击结果切换源码预览，滚轮逐项移动，
-双击同一行跳转。预览时源光标和分屏保持原位，按 =Esc= 退出。测试运行器和
+按 =Space vf= 或执行 =:JVideFile=，单击结果切换源码预览，双击同一行跳转。
+滚轮在结果列表上逐项移动，在源码摘录上只滚动上下文。移出目标行后按 =Enter=
+仍会跳到选中的结果。摘录里的上下文会沿用已有的 Tree-sitter 着色。
+预览时源光标和分屏保持原位，按 =Esc= 退出。测试运行器和
 调试面板中的列表也支持单击、滚轮和双击。双击等同于 =Enter=，沿用原有的
 确认与状态检查。标题、留白和预览正文不会激活条目。
 
-缩进线需要同时更新 JVide、共享核心和宿主。请按下文“构建配套的五端宿主”
-使用同级目录的源码构建。仅使用 v22 清单中的发布版核心时没有缩进线。
+缩进线需要同时更新 JVide 和宿主。下文 v23 清单的五端都已锁定配套的共享核心。
+旧版 v22 宿主仍可编辑，无法显示缩进线。
 普通 Vim 保留原来的光标，支持鼠标的 Vim 也能操作上述列表。
 
 ** 五终端快速导航
@@ -676,9 +678,9 @@ jvide --host forge tests/test_cart.py
 
 *** 构建配套的五端宿主
 
-[[file:test/snapshots/vim9-hosts-v22.json][v22 五端清单]] 记录了各宿主提交和桥接测试使用的共享核心。
-Anvil 和 Forge 使用新版 GTK 列宽计算。Aether、Ember 和 Frost 继续使用
-各自 Cargo 清单中锁定的核心版本。
+[[file:test/snapshots/vim9-hosts-v23.json][v23 五端清单]] 记录了各宿主提交和桥接测试使用的共享核心。
+五端的 Cargo 锁文件均使用同一个已发布的核心提交。按各宿主的常规构建步骤即可
+使用原生缩进线，无需另行修改依赖或替换桥接脚本。
 开发时，也可把 JVide、jterm_core 和各终端仓库放在同一父目录下，在对应终端的
 构建环境里执行以下命令。把 forge 换成 anvil、ember、frost 或 aether 即可切换宿主。
 
@@ -2282,7 +2284,7 @@ python3 -B test/pinned_preflight.py
 另一项可选的五端回归使用 =jterm_core/runtime/vim9= 的真实认证桥和伪终端。
 在 JVide 根目录执行 =python3 -B test/terminal_bridge.py=。默认查找相邻的
 =jterm_core=，也可以用 =JTERM_CORE_ROOT= 指定共享核心目录。当前测试可使用
-[[file:test/snapshots/vim9-hosts-v22.json][v22 清单]] 复现。测试覆盖五种终端标识、渲染协议 1 和 9、
+[[file:test/snapshots/vim9-hosts-v23.json][v23 清单]] 复现。测试覆盖五种终端标识、渲染协议 1 和 9、
 协议 9 的 =-kitty= 别名、缓冲区与诊断直达、拒绝过期目标、=Ctrl-O= 返回、
 原生中文查询、快捷键和最近文件预填、任务停止与失败重跑、光标过期拒绝、弹窗首键、返回源码、
 收藏并再次执行动作、定位未保存的代码待办、对比两段选区及放大和还原分屏。
@@ -2292,7 +2294,7 @@ python3 -B test/pinned_preflight.py
 定位失败行，并拒绝过期结果和不匹配的筛选条件。上述测试使用真实 Vim 进程和伪终端。
 
 下列测试使用相邻的新版共享核心。它们分别验证分屏和滚动时的原生绘制数据、
-浮窗鼠标输入、使用固定语言服务响应的插入模式参数提示。
+浮窗列表与源码摘录的独立滚动、使用固定语言服务响应的插入模式参数提示。
 
 #+begin_src sh
 python3 -B test/terminal_focus.py
