@@ -126,9 +126,10 @@ var s_comp_preview: dict<dict<any>> = {}
 var s_complete_has_equal: bool = has('patch-9.0.1051')
 # Completion item resolve debounce / stale-response protection
 var s_comp_resolve_timer: number = 0
-var s_comp_resolve_id: number = 0
+# Resolve requests can finish in any order during pointer and wheel travel.
+# Keep IDs within this menu only. A server may reuse item indices next time.
+var s_comp_resolve_pending: dict<string> = {}
 var s_comp_resolve_key: string = ''
-var s_comp_resolve_request_key: string = ''
 var s_comp_resolve_requested: dict<bool> = {}
 var s_comp_resolved_items: dict<dict<any>> = {}
 # Signature help popup
@@ -604,13 +605,9 @@ def OnBackendEvent(ev: dict<any>)
     if id > 0 && id == s_comp_id
       s_comp_requesting = false
     endif
-    if id == s_comp_resolve_id
-      if s_comp_resolve_request_key !=# ''
-            && has_key(s_comp_resolve_requested, s_comp_resolve_request_key)
-        remove(s_comp_resolve_requested, s_comp_resolve_request_key)
-      endif
-      s_comp_resolve_id = 0
-      s_comp_resolve_request_key = ''
+    if has_key(s_comp_resolve_pending, string(id))
+      var failed_item = remove(s_comp_resolve_pending, string(id))
+      remove(s_comp_resolve_requested, failed_item)
     endif
     if id > 0 && has_key(s_navigation_contexts, string(id))
       remove(s_navigation_contexts, string(id))
@@ -1788,9 +1785,8 @@ export def OnInsertLeave()
     s_comp_resolve_timer = 0
   endif
   s_comp_requesting = false
-  s_comp_resolve_id = 0
+  s_comp_resolve_pending = {}
   s_comp_resolve_key = ''
-  s_comp_resolve_request_key = ''
   s_comp_resolve_requested = {}
   s_comp_resolved_items = {}
   s_comp_original_line = ''
@@ -1899,6 +1895,10 @@ def ResolveCompletionItem(key: string, generation: number, item_index: number, f
   if !pumvisible() || s_comp_resolve_key !=# key
     return
   endif
+  if has_key(s_comp_resolved_items, key)
+    ShowCompletionDocumentation(s_comp_resolved_items[key])
+    return
+  endif
   if has_key(s_comp_preview, key)
     # Some servers provide all useful information in the first response and
     # never implement resolve. Show it after the selection has settled.
@@ -1908,8 +1908,7 @@ def ResolveCompletionItem(key: string, generation: number, item_index: number, f
     return
   endif
   var resolve_id = NextId()
-  s_comp_resolve_id = resolve_id
-  s_comp_resolve_request_key = key
+  s_comp_resolve_pending[string(resolve_id)] = key
   s_comp_resolve_requested[key] = true
   Send({
     type: 'completionItem/resolve',
@@ -2206,6 +2205,14 @@ export def OnCompleteChanged()
   var info = complete_info(['selected', 'items'])
   var sel = get(info, 'selected', -1)
   var items = get(info, 'items', [])
+  # Early Vim 9.1 reverses complete_info().items on upward movement,
+  # but 'selected' still indexes the list supplied to complete().
+  if sel >= 0 && len(items) > 1
+    var last = get(items[-1], 'user_data', {})
+    if type(last) == v:t_dict && get(last, 'simplecc_first', false)
+      sel = len(items) - 1 - sel
+    endif
+  endif
   var ci = sel < 0 ? {} : get(items, sel, {})
   var ud = get(ci, 'user_data', {})
   if type(ud) == v:t_dict
@@ -2217,17 +2224,20 @@ export def OnCompleteChanged()
         CloseCompletionDocumentation()
       endif
       s_comp_resolve_key = key
-      if has_key(s_comp_resolved_items, key)
+      var cached = has_key(s_comp_resolved_items, key)
+      if cached && !NativeCompletion()
         ShowCompletionDocumentation(s_comp_resolved_items[key])
         return
       endif
-      if get(s_comp_resolve_requested, key, false) && !has_key(s_comp_preview, key)
+      if !cached && get(s_comp_resolve_requested, key, false) && !has_key(s_comp_preview, key)
         return
       endif
 
+      # A click can step through multiple Vim candidates in one input batch.
+      # Even cached documentation should only be laid out at the final row.
       var ft = BufFt()
-      s_comp_resolve_timer = timer_start(
-        ConfNumber('simplecc_complete_resolve_delay', 120),
+      var delay = ConfNumber('simplecc_complete_resolve_delay', 120)
+      s_comp_resolve_timer = timer_start(cached ? min([delay, 25]) : delay,
         (_) => ResolveCompletionItem(key, generation, item_index, ft))
       return
     endif
@@ -2238,12 +2248,11 @@ export def OnCompleteChanged()
 enddef
 
 def OnCompletionResolve(ev: dict<any>)
-  if get(ev, 'id', 0) != s_comp_resolve_id
+  var id = string(get(ev, 'id', 0))
+  if !has_key(s_comp_resolve_pending, id)
     return
   endif
-  var key = s_comp_resolve_request_key
-  s_comp_resolve_id = 0
-  s_comp_resolve_request_key = ''
+  var key = remove(s_comp_resolve_pending, id)
   var item = get(ev, 'item', {})
   if empty(item)
     return
@@ -2257,7 +2266,7 @@ def OnCompletionResolve(ev: dict<any>)
   endif
   # Selection may have changed while the server was resolving the old item.
   # Cache every valid response, but only display the currently selected one.
-  if key ==# s_comp_resolve_key && (empty(preview)
+  if key ==# s_comp_resolve_key && s_comp_resolve_timer == 0 && (empty(preview)
       || get(item, 'detail', '') !=# get(preview, 'detail', '')
       || get(item, 'documentation', '') !=# get(preview, 'documentation', ''))
     ShowCompletionDocumentation(item)
@@ -2467,9 +2476,8 @@ def RequestCompletion(manual: bool = false)
   s_comp_col = ccol
   s_comp_start_col = start
   s_comp_original_line = line_text
-  s_comp_resolve_id = 0
+  s_comp_resolve_pending = {}
   s_comp_resolve_key = ''
-  s_comp_resolve_request_key = ''
   s_comp_resolve_requested = {}
   s_comp_resolved_items = {}
 
@@ -2694,6 +2702,7 @@ def OnCompletion(ev: dict<any>)
     var saved_completeopt = &completeopt
     try
       execute 'set completeopt=' .. CompletionCompleteopt(s_comp_preselect)
+      complete_items[0].user_data.simplecc_first = true
       complete(start + 1, complete_items)
       s_comp_browse = NativeCompletion() && pumvisible()
     finally
@@ -8667,6 +8676,11 @@ export def OnCompleteDone()
   s_comp_browse = false
   s_comp_preview = {}
   s_comp_resolve_key = ''
+  s_comp_resolve_pending = {}
+  if s_comp_resolve_timer > 0
+    timer_stop(s_comp_resolve_timer)
+    s_comp_resolve_timer = 0
+  endif
   CloseCompletionDocumentation()
   if !s_initialized
     return

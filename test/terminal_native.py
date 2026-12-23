@@ -70,6 +70,7 @@ function! TestObserve(timer) abort
         \ 'actions':get(body,-1,''), 'error':v:errmsg}
   if !empty($TEST_MOTION)
     let snap.first = line('w0')
+    let snap.anchor = mode() ==# 'v' ? line('v') : 0
     let snap.text = getline('.')
     let snap.cc = get(g:, 'simplecc_status', '')
     let snap.pum = pum_getpos()
@@ -349,6 +350,47 @@ class Window:
         self.key("Escape")
         self.wait("return from output", lambda s: not s.get("card") and s.get("line") == self.assertion)
 
+    def paint_band(self, name, rgb, minimum):
+        # Sample the actual window. Font metrics, title bars and pane origins
+        # differ between the five hosts. The fixture uses JVide's dark palette.
+        image = self.out / f"{name}.png"
+        width = int.from_bytes(image.read_bytes()[16:20], 'big')
+        raw = subprocess.check_output(["convert", str(image), "-depth", "8", "rgb:-"],
+                                      env=self.env, timeout=8)
+        stride = width * 3
+        color = bytes.fromhex(rgb)
+        rows = [y for y in range(len(raw) // stride)
+                if raw.count(color, y * stride, (y + 1) * stride) >= minimum]
+        assert rows and rows == list(range(rows[0], rows[-1] + 1)), (name, rgb, rows)
+        y = (rows[0] + rows[-1]) // 2
+        x = raw.index(color * 5, y * stride, (y + 1) * stride) // 3 % width
+        return x, y, len(rows)
+
+    def drag_selection(self, x, centered_first):
+        self.type("21Gzz")
+        # 21G may be presented before zz, especially over WebKit IPC.
+        self.wait("source after undo", lambda s: s.get("line") == 21 and
+                  s["mode"] == "n" and s["first"] == centered_first)
+        self.capture("caret")
+        _, y, pitch = self.paint_band("caret", "202e40", 240)
+        self.xdo("mousemove", "--window", self.window, x, y)
+        self.xdo("mousedown", "1")
+        try:
+            time.sleep(.08)
+            for row in range(1, 4):
+                self.xdo("mousemove", "--window", self.window, x + 2 * row, y + row * pitch)
+                time.sleep(.10)
+            self.wait("drag across empty line", lambda s:
+                      s.get("anchor") == 21 and s["mode"] == "v" and s["line"] == 24)
+        finally:
+            self.xdo("mouseup", "1")
+        self.capture("drag")
+        state = self.observe()
+        assert state["anchor"] == 21 and state["line"] == 24 and state["mode"] == "v", state
+        self.key("Escape")
+        self.wait("leave visual", lambda s: s.get("mode") == "n")
+        return {"anchor": state["anchor"], "end": state["line"], "mode": state["mode"]}
+
     def motion_and_completion(self):
         self.type(":SimpleCCStart")
         self.key("Return")
@@ -378,26 +420,50 @@ class Window:
         first = self.wait("documentation", lambda s: s.get("docs") and s["selected"] >= 0)
         assert first["text"] == initial["text"] and first["column"] == initial["column"]
         self.capture("docs")
-        steps = min(height + 2, count - 1) - first["selected"]
-        self.xdo("key", "--repeat", steps, "--delay", "65", "Tab")
+        left, y, _ = self.paint_band("docs", "294568", 80)
+        _, _, pitch = self.paint_band("docs", "202e40", 240)
+        self.xdo("mousemove", "--window", self.window, left + 50, y + 2 * pitch)
+        self.xdo("click", "1")
+        selected = self.wait("click third candidate", lambda s: s.get("selected") == 2 and s["docs"])
+        assert selected["text"] == initial["text"] and selected["column"] == initial["column"]
+        self.capture("click")
+        self.xdo("click", "5")
+        wheeled = self.wait("wheel over completion", lambda s: s.get("selected", -1) > 2 and s["docs"])
+        assert wheeled["first"] == initial["first"] and wheeled["text"] == initial["text"]
+        target = min(height + 2, count - 1)
+        # Observe each real key before requesting the next. This also checks
+        # that a later key cannot hide a transient insertion during paging.
+        for index in range(wheeled["selected"] + 1, target + 1):
+            self.key("Tab")
+            step = self.wait(f"Tab selects {index}", lambda s: s.get("selected") == index)
+            assert step["text"] == initial["text"] and step["column"] == initial["column"]
         page = self.wait("browse without inserting", lambda s:
-                         s.get("selected") == first["selected"] + steps and s["word"] and s["docs"])
+                         s.get("selected") == target and s["word"] and s["docs"])
         assert page["text"] == initial["text"] and page["column"] == initial["column"]
         self.capture("page")
-        self.key("Return")
-        self.wait("accept selected word", lambda s:
+        x, y, _ = self.paint_band("page", "294568", 80)
+        self.xdo("mousemove", "--window", self.window, x + 50, y)
+        self.xdo("click", "--repeat", "2", "--delay", "85", "1")
+        self.wait("double click highlighted word", lambda s:
                   s.get("text") == initial["text"] + page["word"] and not s["pum"] and not s["docs"])
         self.capture("accepted")
         final = self.observe()
         assert not final["pum"] and not final["docs"]
         self.key("Escape")
-        self.finish(dict(final, candidates=count, menu_rows=height, accepted=page["word"]))
+        self.wait("back to normal on the same line", lambda s:
+                  s.get("mode") == "n" and s["line"] == initial["line"])
+        self.key("u")
+        self.wait("undo accepted insertion", lambda s: s.get("text") == "    return total")
+        self.key("u")
+        self.wait("restore original expression", lambda s:
+                  s.get("text") == self.source.splitlines()[25] and not s["modified"])
+        drag = self.drag_selection(left + 50, before["first"])
+        self.finish(dict(final, candidates=count, menu_rows=height, accepted=page["word"],
+                         clicked=selected["word"], wheeled=wheeled["word"], drag=drag))
 
     def exercise(self):
         self.wait("mapped window", self.mapped, 30)
         self.focus()
-        if self.motion:
-            self.xdo("windowsize", self.window, 1300, 890)
         if self.embedded:
             # A mapped WebKit window can precede PTY attachment. Require a
             # positive acknowledgement before sending the editor command.
@@ -418,6 +484,10 @@ class Window:
             self.key("Return")
         initial = self.wait("authenticated editor", lambda s:
                             s.get("connected") and s["file"] == self.file.name and s["mode"] == "n", 30)
+        if self.motion:
+            # A mapped host can precede PTY attachment. Resize the live editor
+            # so the screenshots and Vim agree on the visible menu rows.
+            self.xdo("windowsize", "--sync", self.window, 1300, 890)
         origin = {k: initial[k] for k in ("file", "win", "buf", "tick", "line", "column", "qf", "windows")}
         unchanged = lambda s: all(s.get(k) == v for k, v in origin.items())
         assert initial["windows"] == 1 and initial["tabs"] == 1, initial
@@ -692,7 +762,7 @@ def main():
     target.add_argument("--launcher", action="store_true", help="use the optimized local JVide host")
     parser.add_argument("--setup", action="store_true", help="start without test configuration")
     parser.add_argument("--debug", action="store_true", help="step into the failing pytest test with debugpy")
-    parser.add_argument("--motion", action="store_true", help="test X11 navigation and paged Pyright completion")
+    parser.add_argument("--motion", action="store_true", help="test X11 navigation, dragging and Pyright menu input")
     parser.add_argument("--direct-actions", action="store_true", help="exercise test, log, failure or debug, and Git actions on native results")
     parser.add_argument("--wayland", action="store_true", help="use a private Wayland compositor instead of Xvfb")
     parser.add_argument("--output", type=Path, required=True)
@@ -707,6 +777,8 @@ def main():
         args.pyright = shutil.which("pyright-langserver")
         if not args.pyright:
             parser.error("--motion requires pyright-langserver on PATH")
+        if not shutil.which("convert"):
+            parser.error("--motion requires ImageMagick convert on PATH")
     if not __debug__:
         parser.error("Assertions must be enabled")
     out = args.output.resolve()

@@ -538,7 +538,13 @@ g:simplecc_native_completion     number  default: 1 in JVide, 0 standalone
         Enter accepts it and CTRL-E cancels. CTRL-N and CTRL-P still
         insert while selecting. The documentation card uses space beside
         the menu or beyond it when the window is narrow. Set to 0 to
-        restore the previous selection and preview behavior.
+        restore the previous keyboard selection and preview behavior.
+
+        On hosts with interactive native completion menus, click to
+        select, scroll over the list to browse and double-click an item
+        to accept. The host handles these gestures independently of this
+        setting. Documentation is cached for the current list. A late
+        reply for another item never replaces the selected item's card.
 
                               *g:SimpleCCTabExpansionProvider*
 g:SimpleCCTabExpansionProvider  Funcref default: none

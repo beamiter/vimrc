@@ -20,6 +20,7 @@ class NativeCompletion(unittest.TestCase):
         daemon.write_text('''#!/usr/bin/env python3
 import json, sys
 from pathlib import Path
+held = None
 for wire in sys.stdin:
     r = json.loads(wire)
     with Path(__file__).with_name("received").open("a") as f:
@@ -38,6 +39,14 @@ for wire in sys.stdin:
             continue
         event = {"type":"completionResolve", "item":{
             "documentation":"Resolved color %02d. 中文" % (r["index"]-40)}}
+        if r["index"] == 41:
+            held = dict(event, id=r["id"])
+            continue
+        if held and r["index"] == 42:
+            print(json.dumps(dict(event, id=r["id"])), flush=True)
+            print(json.dumps(held), flush=True)
+            held = None
+            continue
     elif kind == "shutdown":
         break
     else:
@@ -123,6 +132,36 @@ autocmd VimEnter * set filetype=rust | call g:VimrcConfigureFiletype() | SimpleC
                 e.keys("\x1b")
                 e.state_where(lambda s: s["mode"] == "n")
                 self.assertEqual("layer.paint_06", self.fixture.capture(e, "getline(1)"))
+                self.doCleanups()
+
+    def test_pointer_wheel_and_out_of_order_resolve(self):
+        for host in HOSTS:
+            with self.subTest(host=host):
+                start = self.start(host)
+                e = self.e
+                menu = start["completion"]
+                self.assertTrue(menu["scrollbar"])
+
+                def hit(motion, index):
+                    e.request("completion_input", menu_id=menu["menu_id"], index=index, motion=motion)
+
+                hit("select", 1)
+                self.frame(lambda f: "Apply color 01" in self.doc(f))
+                hit("next", 1)
+                second = self.frame(lambda f: self.selected(f, "paint_02") and "Resolved color 02" in self.doc(f))
+                self.assertEqual(second["cursor"], start["cursor"])
+                hit("previous", 1)
+                first = self.frame(lambda f: self.selected(f, "paint_01") and "Resolved color 01" in self.doc(f))
+                self.assertNotIn("Resolved color 02", self.doc(first))
+                requests = [json.loads(line) for line in self.requests.read_text().splitlines()]
+                self.assertEqual([41, 42], [r["index"] for r in requests if r["type"] == "completionItem/resolve"])
+                hit("accept", 3)
+                self.frame(lambda f: not f.get("completion") and not f.get("popups")
+                           and f["cursor"].get("byte_column") == 14)
+                e.keys("!\x1b")
+                state = e.state_where(lambda s: s["mode"] == "n")
+                self.assertEqual(state["line"], 1)
+                self.assertEqual("layer.paint_03!", self.fixture.capture(e, "getline(1)"))
                 self.doCleanups()
 
     def test_document_sides_and_cancel(self):
