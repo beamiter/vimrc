@@ -676,6 +676,10 @@ g:simplecc_signature_help        number  default: 1
         Automatically show signature help while typing call arguments.
         Triggered by '(' and ',' inside a call; closed by the matching ')'
         or when leaving insert mode.
+        With native popup cards, automatic hints use a single signature
+        line, with the active parameter highlighted. A long signature is
+        available through :SimpleCCSignatureHelp or CTRL-G s in JVide.
+        Set this option to 0 before loading JVide to keep only manual help.
 
                                                     *g:simplecc_status*
 g:simplecc_status                string  default: ''

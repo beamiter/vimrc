@@ -2,7 +2,7 @@ vim9script
 
 import './inspector_card.vim' as Card
 
-# One opaque, keyboard-owned window. Selection, headings, and source marks
+# One opaque, Vim-owned window. Selection, headings, and source marks
 # are real text properties, so Vim and the host paint the same rows.
 const STYLES = ['Title', 'PmenuSel', 'Comment', 'Identifier', 'Special', 'MoreMsg',
   'WarningMsg', 'VimrcInspectorError', 'IncSearch', 'Type', 'Function', 'CursorLine']
@@ -77,10 +77,62 @@ export def Aligned(left: string, right: string, width: number): string
   return tail + 10 < width ? Pad(left, width - tail - 1) .. ' ' .. right : Card.Clip(left, width)
 enddef
 
-export def Draw(id: number, rows: list<dict<any>>, cursorline: number)
-  popup_settext(id, rows)
-  win_execute(id, printf('call cursor(%d, 1)', cursorline))
+# first is the controller's index of the first displayed item. top is its
+# one-based popup buffer line. Replace the hit map on every redraw, so a
+# refreshed test, debugger stop or filter invalidates an unfinished click.
+export def Draw(panel: dict<any>, rows: list<dict<any>>, cursorline: number,
+    first: number, top: number, count: number)
+  popup_settext(panel.id, rows)
+  win_execute(panel.id, printf('call cursor(%d, 1)', cursorline))
+  panel.hit = {first: first, top: top, count: count, at: first + cursorline - top, step: 0}
   Changed()
+enddef
+
+const CLICK = ["\<LeftMouse>", "\<LeftRelease>", "\<2-LeftMouse>", "\<2-LeftRelease>"]
+# Vim can carry a previous mouse click count over to the next wheel event.
+const WHEEL = {
+  "\<ScrollWheelDown>": 1, "\<2-ScrollWheelDown>": 1, "\<3-ScrollWheelDown>": 1, "\<4-ScrollWheelDown>": 1,
+  "\<ScrollWheelUp>": -1, "\<2-ScrollWheelUp>": -1, "\<3-ScrollWheelUp>": -1, "\<4-ScrollWheelUp>": -1,
+}
+
+# Vim decodes double clicks using 'mousetime' and resolves the topmost popup
+# and its padding. Only a complete gesture on one row can become Enter.
+export def Pointer(panel: dict<any>, key: string, Move: func): string
+  if index(["\<Ignore>", "\<CursorHold>", "\<MouseMove>"], key) >= 0
+    return ''
+  endif
+  var hit = panel.hit
+  var expected = hit.step
+  hit.step = 0
+  var step = index(CLICK, key)
+  var wheel = get(WHEEL, key, 0)
+  if step < 0 && wheel == 0
+    return key
+  endif
+  var mouse = getmousepos()
+  var offset = mouse.line - hit.top
+  if mouse.winid != panel.id || offset < 0 || offset >= hit.count
+    return ''
+  endif
+  if wheel != 0
+    Move(hit.at + wheel, hit.first)
+  elseif step == 0
+    Move(hit.first + offset, hit.first)
+    panel.hit.step = 1
+  elseif step == expected && hit.first + offset == hit.at
+    if step == len(CLICK) - 1
+      return "\<CR>"
+    endif
+    hit.step = step + 1
+  endif
+  return ''
+enddef
+
+# Keyboard navigation recenters. Pointer navigation keeps rows under the
+# pointer and scrolls only when the selection crosses a viewport edge.
+export def First(at: number, count: number, size: number, previous: number): number
+  var start = previous < 0 ? at - size / 2 : max([at - size + 1, min([previous, at])])
+  return max([0, min([start, count - size])])
 enddef
 
 export def Excerpt(rows: list<dict<any>>, width: number, height: number, item: dict<any>, failed: bool)

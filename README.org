@@ -233,7 +233,7 @@ g:vimrc_root_markers = ['.git']   # 自定义项目根标记
 g:vimrc_whitespace_highlight = 0  # 关闭尾随空白提示
 #+end_src
 
-在 Anvil、Ember、Forge、Frost 的 Vim9 IDE 中，普通文件窗口自动使用
+在 Anvil、Ember、Forge、Frost、Aether 的 Vim9 IDE 中，普通文件窗口自动使用
 =nospell nolist conceallevel=0 foldcolumn=0= 和单列 =signcolumn=yes=，
 让诊断标记和滚动保持原生绘制。自动换行保持开启：协商到 render protocol 9
 的终端把续行（含 =showbreak=、=breakindent=、=linebreak= 与 =smoothscroll=
@@ -250,13 +250,10 @@ URI、连接 generation 必须与当前工作区一致；断线、过期连接�
 缓冲区保留各自配置。设置 =g:vimrc_native_remote_view = 0= 可关闭远端视图同步。
 diff 和插件窗口仍保留自身显示与折叠；RTL 不会被自动关闭。
 
-IDE 默认关闭 SimpleCC 的自动 inlay hints 与签名弹窗，保留补全、诊断、Git signs
-及手动 hover/minimap 等命令。若需要提示，可在 =~/.vimrc.before= 显式设置
-=g:simplecc_inlay_hints = 1= 或 =g:simplecc_signature_help = 1=；此类用户设置在
-重载后仍然生效。更新后的四终端可原生绘制不换行视图中的单行 inline hints，
-以及 CodeLens 和诊断的单行行末文字；复杂布局仍由 Vim 兼容视图显示。
-下文的原生文字浮层可用于手动 hover、
-签名提示和 Git hunk 预览。
+IDE 默认关闭 SimpleCC 自动 inlay hints。可在 =~/.vimrc.before= 中加入
+~let g:simplecc_inlay_hints = 1~。不换行视图中的单行 inline hints、CodeLens
+和诊断的单行行末文字支持原生绘制，复杂布局由 Vim 兼容视图显示。
+有原生文档卡片的宿主默认启用下文的参数提示。旧宿主仍可手动请求签名。
 
 ** 从项目导航到多选编辑
 
@@ -480,6 +477,44 @@ let g:vimrc_action_favorites = ['simple_files', 'simple_git_project_hunks', 'sim
 =id=、中文 =label=、英文 =title=、命令名 =command= 和固定参数 =argument=。脚本中请通过
 =g:VimrcWorkbenchAction(id)= 执行，保留参数、确认流程和实时检查。
 外部终端的原生命令面板只显示对应桥接版本支持的动作。
+
+** 五端编辑体验
+
+内置 Spacemacs 主题在五端提供浅色和深色两套 GUI 配色，
+可用 =:SpacemacsThemeToggle= 切换。当前行、状态栏、
+补全菜单和预览共用一套颜色。Forge、Anvil 的标题栏和滚动条跟随 Vim
+的前景与背景色，系统启用高对比度时保留系统样式。
+
+在多层缩进的函数里，用 =j=、=k= 或鼠标换行。光标所在代码块的缩进线会亮起，
+焦点切到另一个分屏时，原窗口只保留浅色参考线。五端根据每个窗口的字体和滚动
+位置绘制细线，不插入字符。层级按 Vim 实际缩进和 =shiftwidth= 计算，最多 12 层；
+只跨过两端都有相同层级的空行。折叠、续行和带虚拟文字的行留空。
+普通文本、Markdown、diff、插件窗口和大文件保护模式不显示参考线。
+
+默认配色下，普通模式用浅蓝色实心方块，插入用青色竖线，替换用红色下划线，
+可视模式用紫色方块。已有的自定义 =guicursor= 保持不变。用
+=:highlight JVideActiveGuide guifg=#86a5c5= 调整当前层级颜色，
+=JVideIndentGuide= 控制普通层级。也可按需在 =~/.vimrc.before= 中关闭各项。
+
+#+begin_src vim
+let g:jvide_native_palette = 0
+let g:jvide_indent_guides = 0
+let g:jvide_mode_cursor = 0
+let g:simplecc_signature_help = 0
+#+end_src
+
+SimpleCC 和语言服务已就绪时，在函数名后输入左括号，稍停即可看到单行签名。
+自动补齐的右括号不会提前关闭提示。输入逗号后，语言服务返回的当前参数会更新。
+按 =Ctrl-g s= 可看完整文档。过长的签名仅在手动请求时显示。
+
+按 =Space vf= 或执行 =:JVideFile=，单击结果切换源码预览，滚轮逐项移动，
+双击同一行跳转。预览时源光标和分屏保持原位，按 =Esc= 退出。测试运行器和
+调试面板中的列表也支持单击、滚轮和双击。双击等同于 =Enter=，沿用原有的
+确认与状态检查。标题、留白和预览正文不会激活条目。
+
+缩进线需要同时更新 JVide、共享核心和宿主。请按下文“构建配套的五端宿主”
+使用同级目录的源码构建。仅使用 v22 清单中的发布版核心时没有缩进线。
+普通 Vim 保留原来的光标，支持鼠标的 Vim 也能操作上述列表。
 
 ** 五终端快速导航
 
@@ -1224,7 +1259,7 @@ buffer 会限制不适用的语义/编辑动作。菜单显示后如果上下文
 
 *** 原生文字浮层：现有 simple* 动作直接受益
 
-更新 JVide 和四终端后，render protocol 6 可以在原生编辑区上
+更新 JVide 和五终端后，render protocol 6 可以在原生编辑区上
 绘制它们声明支持的矩形文字浮层。内容、位置、关闭时机及按键仍由 Vim/插件管理，
 终端直接绘制 GUI RGB 颜色、语法文字、边框和留白。短且完整可见的 hover、签名、
 当前行诊断、补全文档、Git hunk 和 blame 因而无需切换整个编辑区的绘制方式。
@@ -1246,7 +1281,7 @@ buffer 会限制不适用的语义/编辑动作。菜单显示后如果上下文
 文字浮层，避免把不透明矩形错误盖在其他 UI 上。
 
 =Space vw= 的 =Popups= 一行显示当前已认证桥接是否支持该协议。旧终端和普通
-Vim 仍使用原有弹窗。自动 inlay hints、自动签名提示及侧栏默认值保持现有配置。
+Vim 仍使用原有弹窗。各项功能均尊重个人配置。
 Markdown 动作同时尊重 =g:simplemarkdown_filetypes=，包括 Pandoc、Rmd、VimWiki、
 GitHub Markdown、自定义类型和显式空列表；无 filetype 的 =remote://= Markdown
 buffer 也可通过文件扩展名识别。此入口调整不等于新增富文本 Markdown 渲染器。
@@ -1977,7 +2012,7 @@ SimpleCC 已发布的快照，每个文件最多 256 条，面板合计最多 10
 当前光标处插入文本，或替换 Visual 选区。此菜单需要 Vim 的 =+menu= 和可用
 的系统剪贴板，保留已有右键映射。普通模式的 =Ctrl-V= 仍用于块选区。
 
-在支持文档卡片的四终端中，SimpleCC 的 hover、签名、诊断和补全文档使用原生
+在支持文档卡片的五终端中，SimpleCC 的 hover、签名、诊断和补全文档使用原生
 圆角、阴影和细边框，并按 Vim 主题颜色绘制。长文档先在 popup buffer 中换行，
 滚动时仍保留原生绘制。Normal 模式有文档弹窗时，=Ctrl-f= / =Ctrl-b= 滚动文档；
 没有弹窗时仍是 Vim 原生翻页。插入模式用 =Ctrl-G f= / =Ctrl-G b= 滚动文档，
@@ -2255,6 +2290,15 @@ python3 -B test/pinned_preflight.py
 =TerminalBridge.test_file_peek= 验证源码浮窗、取消、单项运行和精确失败位置。
 =TerminalBridge.test_native_file_actions= 验证从原生结果直接运行、读取对应日志、
 定位失败行，并拒绝过期结果和不匹配的筛选条件。上述测试使用真实 Vim 进程和伪终端。
+
+下列测试使用相邻的新版共享核心。它们分别验证分屏和滚动时的原生绘制数据、
+浮窗鼠标输入、使用固定语言服务响应的插入模式参数提示。
+
+#+begin_src sh
+python3 -B test/terminal_focus.py
+python3 -B test/terminal_picker.py
+python3 -B test/terminal_signature.py
+#+end_src
 
 使用已构建的优化版，可在独立显示会话中操作实际窗口。需安装 pytest。
 X11 使用 Xvfb、dbus-run-session、xdotool 和 ImageMagick 的 import。

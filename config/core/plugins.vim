@@ -154,7 +154,17 @@ Default('simplecc_auto_complete', 1)
 Default('simplecc_complete_delay', 80)
 Default('simplecc_complete_max_items', 80)
 ManagedDefault('simplecc_inlay_hints', g:VimrcNativeIde() ? 0 : 1)
-ManagedDefault('simplecc_signature_help', g:VimrcNativeIde() ? 0 : 1)
+def SignatureDefault()
+  # Only enable automatic native hints after the bridge confirms card
+  # support. A personal SimpleCC setting still owns the option.
+  var cards = get(g:, 'jterm_vim9_popup_cards', false) && get(g:, 'simplecc_popup_cards', true)
+  ManagedDefault('simplecc_signature_help', !g:VimrcNativeIde() || cards ? 1 : 0)
+enddef
+SignatureDefault()
+augroup jvide_signature_default
+  autocmd!
+  autocmd User JTermVim9Ready,JTermVim9Disconnected call SignatureDefault()
+augroup END
 Default('simplecc_virtual_diag', 0)
 Default('simplecc_semantic_tokens', 0)
 # Project SimpleCC files can choose executable commands.  Default to a trusted,

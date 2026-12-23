@@ -123,6 +123,7 @@ enddef
 Load('core/lib.vim')
 Load('core/core.vim')
 Load('core/plugins.vim')
+Load('core/native.vim')
 Load('core/behavior.vim')
 Load('core/compat.vim')
 Load('core/workflow.vim')

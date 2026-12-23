@@ -174,7 +174,7 @@ def Failure(item: dict<any>): dict<any>
   return panel.failures[key]
 enddef
 
-def Paint(at: number)
+def Paint(at: number, previous: number = 0)
   var width = panel.width
   var count = len(panel.visible)
   var height = max([3, &lines - 4])
@@ -182,7 +182,7 @@ def Paint(at: number)
   var limit = min([9, max([1, height - 2 - (preview > 0 ? preview + 1 : 0)])])
   panel.at = max([1, min([at, count])])
   panel.list_height = limit
-  var first = max([1, min([panel.at - limit / 2, count - limit + 1])])
+  var first = View.First(panel.at - 1, count, limit, previous - 1) + 1
   var selected = Selected()
   var hints = Hints(selected, width)
   var size = printf('%d / %d', count == 0 ? 0 : panel.at, count)
@@ -228,7 +228,7 @@ def Paint(at: number)
     endif
   endif
   add(rows, View.Line(Card.Clip(hints, width), 'Type'))
-  View.Draw(panel.id, rows, cursor)
+  View.Draw(panel, rows, cursor, first, 2, min([count, limit]))
 enddef
 
 def Matching(items: list<dict<any>>, query: string, symbols: bool): list<dict<any>>
@@ -276,7 +276,7 @@ def UpdateRun()
       if row.target.phase !=# 'running'
         panel.running = {}
       endif
-      Paint(panel.at)
+      Paint(panel.at, panel.hit.first)
       return
     endif
   endfor
@@ -423,10 +423,16 @@ const KEYS = {
   "\<C-X>": 'fix', "\<C-A>": 'code', "\<C-D>": 'diff', "\<C-T>": 'setup',
 }
 
-def Key(id: number, key: string): bool
-  if key ==# "\<Esc>" || key ==# "\<C-C>" || !Current()
+def Key(id: number, event: string): bool
+  if id != get(panel, 'id', -1)
+    return true
+  endif
+  if event ==# "\<Esc>" || event ==# "\<C-C>" || !Current()
     popup_close(id)
-  elseif has_key(KEYS, key)
+    return true
+  endif
+  var key = View.Pointer(panel, event, Paint)
+  if has_key(KEYS, key)
     try
       Activate(KEYS[key])
     catch

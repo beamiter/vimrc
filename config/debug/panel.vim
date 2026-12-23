@@ -60,7 +60,7 @@ def Content(s: dict<any>): list<dict<any>>
   return result
 enddef
 
-def Draw(pos: number)
+def Draw(pos: number, previous: number = -1)
   var s = panel.state
   var width = panel.width
   var height = max([3, &lines - 4])
@@ -98,8 +98,9 @@ def Draw(pos: number)
     add(rows, View.Line(View.Aligned(tabs, Card.Clip(detail, width / 2), width), 'Type'))
   endif
   var size = max([1, min([11, height - len(rows) - 1])])
-  var first = max([0, min([panel.at - size / 2, count - size])])
-  var cursor = len(rows) + 1
+  var first = View.First(panel.at, count, size, previous)
+  var top = len(rows) + 1
+  var cursor = top
   if count == 0
     var prompt = s.waiting ? '正在读取…' : s.phase ==# 'paused' ? '暂无数据'
       : panel.tab ==# 'output' ? '暂无输出' : '在 Python 源码中按 b 设置断点'
@@ -125,7 +126,7 @@ def Draw(pos: number)
     endfor
   endif
   add(rows, View.Line(Shortcuts(s, width), 'Type'))
-  View.Draw(panel.id, rows, cursor)
+  View.Draw(panel, rows, cursor, first, top, min([count, size]))
 enddef
 
 def Fill(tab: string, keep: bool)
@@ -149,10 +150,11 @@ export def SelectName(name: string)
   endif
 enddef
 
-def Key(id: number, key: string): bool
+def Key(id: number, event: string): bool
   if id != get(panel, 'id', -1)
     return true
   endif
+  var key = View.Pointer(panel, event, Draw)
   if index(["\<Esc>", "\<C-C>", 'q'], key) >= 0
     Close()
   elseif index(['j', "\<Down>", "\<C-N>", 'k', "\<Up>", "\<C-P>"], key) >= 0

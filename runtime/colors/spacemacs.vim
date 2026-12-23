@@ -64,7 +64,23 @@ const PLight = {
   shadow: '#e6e3dc',  ct_shadow: 188,
 }
 
-const P = mode ==# 'dark' ? PDark : PLight
+# Keep the shell palette intact. On the GUI surface use quieter foregrounds
+# for identifiers and numbers, with one background across the editor edges.
+const NATIVE = exists('*g:VimrcNativeIde') && g:VimrcNativeIde()
+  && get(g:, 'jvide_native_palette', true)
+const P = extend(copy(mode ==# 'dark' ? PDark : PLight), !NATIVE ? {} : mode ==# 'dark' ? {
+  bg: '#121720', bg_alt: '#1b2330', row: '#202e40', gutter: '#78889e',
+  accent: '#94c8ff', active: '#294568', fg: '#c7d3e3', fg_alt: '#e0e9f6',
+  sel: '#314762', comment: '#8b9db4', border: '#2d394a', shadow: '#10151d',
+  red: '#ff8790', orange: '#f2a880', yellow: '#eac07e', green: '#a6d6a0',
+  cyan: '#73d7cc', blue: '#86bdfb', violet: '#c4a4fa', magenta: '#d7a5fa',
+} : {
+  bg: '#fafbfd', bg_alt: '#edf1f7', row: '#e7f0fc', gutter: '#65758a',
+  accent: '#195a9d', active: '#d3e5fb', fg: '#364257', fg_alt: '#14243c',
+  sel: '#cbdef6', comment: '#5c6d84', border: '#dce3ec', shadow: '#e3eaf2',
+  red: '#bb3034', orange: '#9f4719', yellow: '#855800', green: '#346c42',
+  cyan: '#01726f', blue: '#1d5ca7', violet: '#7841a6', magenta: '#93429e',
+})
 
 def HL(group: string, fg: string, bg: string, opts: dict<any>)
   var cmd = 'highlight ' .. group
@@ -109,7 +125,7 @@ HL('Number', P.yellow, 'NONE', {ctermfg: P.ct_yellow})
 HL('Boolean', P.yellow, 'NONE', {ctermfg: P.ct_yellow})
 HL('Float', P.yellow, 'NONE', {ctermfg: P.ct_yellow})
 
-HL('Identifier', P.cyan, 'NONE', {ctermfg: P.ct_cyan})
+HL('Identifier', NATIVE ? P.fg : P.cyan, 'NONE', {ctermfg: NATIVE ? P.ct_fg : P.ct_cyan})
 HL('Function', P.blue, 'NONE', {ctermfg: P.ct_blue, bold: OPT_BOLD})
 
 HL('Statement', P.violet, 'NONE', {ctermfg: P.ct_violet})
@@ -139,6 +155,12 @@ HL('Error', P.bg, P.red, {ctermfg: P.ct_bg, ctermbg: P.ct_red, bold: OPT_BOLD})
 HL('Todo', P.yellow, 'NONE', {ctermfg: P.ct_yellow, bold: OPT_BOLD})
 
 # UI
+HL('JVideNormalCursor', P.bg, P.accent, {})
+HL('JVideInsertCursor', P.bg, P.cyan, {})
+HL('JVideReplaceCursor', P.bg, P.red, {})
+HL('JVideVisualCursor', P.bg, P.magenta, {})
+HL('JVideIndentGuide', P.border, 'NONE', {})
+HL('JVideActiveGuide', mode ==# 'dark' ? '#628db2' : '#7694ad', 'NONE', {})
 HL('CursorLine', 'NONE', P.row, {ctermbg: P.ct_row})
 HL('CursorColumn', 'NONE', P.bg_alt, {ctermbg: P.ct_bg_alt})
 HL('ColorColumn', 'NONE', P.bg_alt, {ctermbg: P.ct_bg_alt})
@@ -168,7 +190,12 @@ HL('Visual', 'NONE', P.sel, {ctermbg: P.ct_sel})
 HL('MatchParen', P.bg, P.yellow, {ctermfg: P.ct_bg, ctermbg: P.ct_yellow, bold: OPT_BOLD})
 
 HL('Pmenu', P.fg, P.bg_alt, {ctermfg: P.ct_fg, ctermbg: P.ct_bg_alt})
-HL('PmenuSel', P.bg, P.blue, {ctermfg: P.ct_bg, ctermbg: P.ct_blue, bold: OPT_BOLD})
+if NATIVE
+  HL('PmenuSel', P.fg_alt, P.active, {ctermfg: P.ct_fg_alt, ctermbg: P.ct_active, bold: OPT_BOLD})
+  HL('SimpleCCActiveParameter', P.accent, P.active, {bold: OPT_BOLD})
+else
+  HL('PmenuSel', P.bg, P.blue, {ctermfg: P.ct_bg, ctermbg: P.ct_blue, bold: OPT_BOLD})
+endif
 HL('PmenuSbar', 'NONE', P.border, {ctermbg: P.ct_border})
 HL('PmenuThumb', 'NONE', P.sel, {ctermbg: P.ct_sel})
 
@@ -215,6 +242,24 @@ HL('TabLine', P.fg, P.bg_alt, {ctermfg: P.ct_fg, ctermbg: P.ct_bg_alt})
 HL('TabLineSel', P.accent, P.active, {ctermfg: P.ct_accent, ctermbg: P.ct_active, bold: OPT_BOLD})
 HL('TabLineFill', P.comment, P.bg_alt, {ctermfg: P.ct_comment, ctermbg: P.ct_bg_alt})
 HL('SimpleTablinePickHint', P.bg, P.yellow, {ctermfg: P.ct_bg, ctermbg: P.ct_yellow, bold: OPT_BOLD})
+
+# SimpleLine uses the same mode colors as the caret. Keep position, filename
+# and diagnostics on a continuous strip, including when the split is narrow.
+if NATIVE
+  for [name, color] in items({Normal: P.accent, Insert: P.cyan, Visual: P.magenta,
+      Replace: P.red, Command: P.yellow, Terminal: P.green})
+    HL('SimpleLine' .. name, P.bg, color, {bold: OPT_BOLD})
+    HL('SimpleLine' .. name .. 'Sep', color, P.bg_alt, {})
+  endfor
+  for [name, color] in items({Mid: P.fg, Right: P.comment, Pos: P.accent, LSP: P.cyan,
+      Git: P.yellow, Hunks: P.green, Search: P.green, Remote: P.magenta,
+      DiagError: P.red, DiagWarn: P.yellow})
+    HL('SimpleLine' .. name, color, P.bg_alt, {})
+  endfor
+  for name in ['MidSep', 'RightSep', 'PosSep']
+    HL('SimpleLine' .. name, P.bg_alt, P.bg, {})
+  endfor
+endif
 
 # Treesitter（Neovim）
 if has('nvim')

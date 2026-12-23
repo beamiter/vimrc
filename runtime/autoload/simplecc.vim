@@ -1705,6 +1705,9 @@ export def OnTextChanged()
   endif
 
   ScheduleDidChange(bufnr('%'))
+  if mode() =~# '^i' && g:simplecc_signature_help && PopupCards()
+    TriggerArgumentHint()
+  endif
   if pending_lens
     # An awaiting codeLens/resolve must learn about this invalidation before
     # the normal edit debounce expires.
@@ -1727,6 +1730,11 @@ enddef
 
 export def OnCursorMovedI()
   PrunePopupRequests()
+  # SimplePairs can step over an existing ')' without InsertCharPre.
+  if s_sig_popup > 0 && getwinvar(s_sig_popup, 'simplecc_argument_hint', false)
+      && col('.') > 1 && strpart(getline('.'), col('.') - 2, 1) ==# ')'
+    CloseSignaturePopup()
+  endif
   SnippetCheckRange()
   if !s_initialized || !g:simplecc_auto_complete
     return
@@ -1787,6 +1795,43 @@ export def OnInsertLeave()
   CloseSignaturePopup()
 enddef
 
+# Native hints observe the edit after insert mappings have finished. In
+# particular, SimplePairs inserts both delimiters and moves back between them.
+def TriggerArgumentHint()
+  var column = col('.')
+  if column < 2 || pumvisible() || get(b:, 'vimrc_large_file', false)
+    return
+  endif
+  # A comma and its following space often arrive in one TextChangedI.
+  # Only inspect a few bytes, including on long lines.
+  var length = min([column - 1, 4])
+  var delimiter = matchstr(strpart(getline('.'), column - 1 - length, length), '\m[(,]\s*$')
+  if empty(delimiter)
+    return
+  endif
+  # Keep the card still as the highlighted parameter advances. A nested
+  # opening parenthesis starts a new call at a fresh screen position.
+  var anchor = 0
+  if delimiter[0] ==# ',' && s_sig_popup > 0 && getwinvar(s_sig_popup, 'simplecc_argument_hint', false)
+    anchor = get(popup_getpos(s_sig_popup), 'col', 0)
+  endif
+  CloseSignaturePopup()
+  if s_sig_timer > 0
+    timer_stop(s_sig_timer)
+  endif
+  var source = [win_getid(), bufnr(), b:changedtick, line('.'), column]
+  s_sig_timer = timer_start(ConfNumber('simplecc_complete_delay', 80), (_) => {
+    s_sig_timer = 0
+    if mode() !=# 'i' || source !=# [win_getid(), bufnr(), b:changedtick, line('.'), col('.')]
+        || !s_initialized || !g:simplecc_signature_help || !PopupCards() || pumvisible()
+        || empty(BufFt()) || !BufferServable() || !has_key(s_doc_versions, BufUri())
+      return
+    endif
+    FlushDidChange(bufnr())
+    RequestSignature(true, anchor)
+  })
+enddef
+
 # Debounced signature help while typing.  InsertCharPre fires before the char
 # is inserted, so the request is deferred until the cursor has moved past it.
 def TriggerSignatureHelpDebounced()
@@ -1808,7 +1853,7 @@ export def OnInsertCharPre()
 
   # F14: signature help auto-trigger on '(' and ','; ')' at depth zero means
   # the call the popup described is finished, so the popup would be stale.
-  if s_initialized && g:simplecc_signature_help && BufFt() !=# ''
+  if s_initialized && g:simplecc_signature_help && !PopupCards() && BufFt() !=# ''
     if key ==# '('
       s_sig_depth += 1
       TriggerSignatureHelpDebounced()
@@ -2295,6 +2340,13 @@ def RequestCompletion(manual: bool = false)
   var start = ctx.start
   var prefix = ctx.prefix
   var is_trigger = ctx.trigger !=# ''
+  # A server can answer an empty argument with every in-scope identifier.
+  # Give the signature the anchor until the user types a prefix or presses
+  # Tab. Otherwise response order decides whether the hint is ever visible.
+  if !manual && empty(prefix) && (ctx.trigger ==# '(' || ctx.trigger ==# ',')
+      && g:simplecc_signature_help && PopupCards() && !get(b:, 'vimrc_large_file', false)
+    return
+  endif
   if strchars(prefix) < ConfNumber('simplecc_complete_min_chars', 1) && !is_trigger
     return
   endif
@@ -3284,12 +3336,22 @@ enddef
 # ═════════════════════════════════════════════════════════
 
 export def SignatureHelp()
+  if s_sig_timer > 0
+    timer_stop(s_sig_timer)
+    s_sig_timer = 0
+  endif
+  RequestSignature(false)
+enddef
+
+def RequestSignature(compact: bool, anchor: number = 0)
   if !s_initialized
     return
   endif
 
   var id = NextId()
   RememberPopupRequest('signature', id)
+  s_popup_requests.signature.compact = compact
+  s_popup_requests.signature.anchor = anchor
   Send({
     type: 'textDocument/signatureHelp',
     id: id,
@@ -3301,6 +3363,9 @@ export def SignatureHelp()
 enddef
 
 def OnSignatureHelp(ev: dict<any>)
+  var request = get(s_popup_requests, 'signature', {})
+  var compact = get(request, 'compact', false)
+  var anchor = get(request, 'anchor', 0)
   if !TakePopupRequest('signature', ev)
     return
   endif
@@ -3312,10 +3377,16 @@ def OnSignatureHelp(ev: dict<any>)
 
   var sig = sigs[0]
   var label = get(sig, 'label', '')
+  # Never turn an automatic hint into a scrolling document over the code.
+  # Explicit signature help below retains all overloads and documentation.
+  if compact && (!PopupCards() || !g:simplecc_signature_help || pumvisible()
+      || empty(label) || label =~# '[[:cntrl:]]' || strdisplaywidth(label) > min([80, &columns - 5]))
+    return
+  endif
   var lines = [label]
   var spans: list<dict<any>> = []
   var overload_count = get(sig, 'overload_count', len(sigs))
-  if overload_count > 1
+  if !compact && overload_count > 1
     add(lines, printf('Overload %d / %d', get(sig, 'overload_index', 0) + 1, overload_count))
   endif
 
@@ -3344,14 +3415,14 @@ def OnSignatureHelp(ev: dict<any>)
       endfor
     endif
     var pdoc = get(params[active], 'documentation', '')
-    if pdoc !=# ''
+    if !compact && pdoc !=# ''
       add(lines, '')
       add(lines, plabel .. ': ' .. pdoc)
     endif
   endif
 
   var doc = get(sig, 'documentation', '')
-  if doc !=# ''
+  if !compact && doc !=# ''
     add(lines, '')
     extend(lines, split(doc, "\n"))
   endif
@@ -3366,10 +3437,14 @@ def OnSignatureHelp(ev: dict<any>)
     maxheight: 10,
     pos: 'botleft',
     line: 'cursor-1',
-    moved: [0, 0, 0],
+    col: anchor > 0 ? anchor : 'cursor',
+    moved: compact ? [line('.'), col('.'), 2147483647] : [0, 0, 0],
     close: 'none',
     callback: (id, result) => DocumentationPopupClosed('signature', id, result),
   }, 'signature', true, spans)
+  if compact && s_sig_popup > 0
+    setwinvar(s_sig_popup, 'simplecc_argument_hint', true)
+  endif
   NativeTextPopup(s_sig_popup)
 enddef
 

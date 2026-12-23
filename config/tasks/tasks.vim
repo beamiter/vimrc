@@ -951,13 +951,14 @@ def SetupPaint(position: number)
     add(rows, selected ? View.Line(View.Pad(text, setup.width), 'PmenuSel') : View.Line(text))
   endfor
   add(rows, View.Line('↑↓ 选择   Enter 确认   Esc 取消', 'Type'))
-  View.Draw(setup.id, rows, cursor)
+  View.Draw(setup, rows, cursor, 0, len(setup.path) + 2, len(setup.rows))
 enddef
 
-def SetupKey(id: number, key: string): bool
+def SetupKey(id: number, event: string): bool
   if id != get(setup, 'id', -1)
     return true
   endif
+  var key = View.Pointer(setup, event, (pos, _) => SetupPaint(pos))
   var cancel = index(["\<Esc>", "\<C-C>", '0', 'q'], key) >= 0
   var index = setup.index
   if !cancel && index(["\<CR>", "\<kEnter>"], key) < 0

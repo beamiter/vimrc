@@ -1,0 +1,96 @@
+vim9script
+
+# Let the bridge sample Vim's own mode and highlights. Keep personal cursor
+# settings, including an intentionally empty value, across reloads.
+if g:VimrcNativeIde() && exists('+guicursor') && get(g:, 'jvide_mode_cursor', true)
+  if &guicursor ==# 'n-v-c:block,o:hor50,i-ci:hor15,r-cr:hor30,sm:block'
+      || &guicursor ==# 'n-v-c:block-Cursor/lCursor,ve:ver35-Cursor,o:hor50-Cursor,i-ci:ver25-Cursor/lCursor,r-cr:hor20-Cursor/lCursor,sm:block-Cursor-blinkwait175-blinkoff150-blinkon175'
+    &guicursor = 'n-c:block-JVideNormalCursor-blinkon0,v:block-JVideVisualCursor-blinkon0,'
+      .. 'o:hor50-JVideNormalCursor,i-ci:ver22-JVideInsertCursor-blinkwait700-blinkon550-blinkoff350,'
+      .. 'r-cr:hor22-JVideReplaceCursor,sm:block-JVideNormalCursor'
+  endif
+endif
+
+def PaintDefaults()
+  if &background ==# 'dark'
+    highlight default JVideIndentGuide guifg=#434953
+    highlight default JVideActiveGuide guifg=#7097ba
+  else
+    highlight default JVideIndentGuide guifg=#e1dfe0
+    highlight default JVideActiveGuide guifg=#7694ad
+  endif
+  if !get(g:, 'jvide_mode_cursor', true)
+    return
+  endif
+  for group in ['JVideNormalCursor', 'JVideVisualCursor', 'JVideInsertCursor', 'JVideReplaceCursor']
+    execute 'highlight default ' .. group .. ' guifg=bg guibg=fg'
+  endfor
+enddef
+
+augroup jvide_native_cursor
+  autocmd!
+  if g:VimrcNativeIde()
+    autocmd ColorScheme * call PaintDefaults()
+    PaintDefaults()
+  endif
+augroup END
+
+# Called only for a supported native split, in its own Vim context. Each
+# entry is a sampled line number or zero for a display row that must stay
+# untouched (fold, wrap continuation or virtual text). Never scan hidden
+# lines, insert characters or create matches that might intercept a click.
+def g:JVideIndentGuides(lines: list<number>, top: number, active: bool,
+    left: number, start: number, width: number): list<dict<any>>
+  if !get(b:, 'jvide_indent_guides', get(g:, 'jvide_indent_guides', true))
+      || get(b:, 'vimrc_large_file', false) || !empty(&buftype) || &diff || &list
+      || empty(&filetype) || index(['markdown', 'org', 'text', 'gitcommit', 'startify'], &filetype) >= 0
+      || len(lines) > 216
+    return []
+  endif
+  var step = max([1, shiftwidth()])
+  var depths: list<number> = []
+  var focus = -1
+  var previous = 0
+  var blanks = 0
+  for [row, lnum] in items(lines)
+    if active && lnum == line('.')
+      focus = row
+    endif
+    if lnum > 0 && empty(getline(lnum))
+      blanks += 1
+      continue
+    endif
+    var depth = lnum > 0 ? min([12, indent(lnum) / step]) : 0
+    # Only bridge empty lines enclosed by both sides of the same scope.
+    if blanks > 0
+      extend(depths, repeat([min([previous, depth])], blanks))
+      blanks = 0
+    endif
+    add(depths, depth)
+    previous = depth
+  endfor
+
+  # Closing a level emits one continuous stroke for that block. Limit the
+  # number of strokes even on pathological alternating deep/shallow lines.
+  var result: list<dict<any>> = []
+  var stack: list<number> = []
+  add(depths, 0)
+  for [row, depth] in items(depths)
+    while len(stack) > depth
+      var first = remove(stack, -1)
+      var column = len(stack) * step - left
+      if column < 0 || column >= width
+        continue
+      endif
+      if len(result) >= 256
+        return []
+      endif
+      var current = first <= focus && focus < row && depths[focus] == len(stack) + 1
+      add(result, {row: first - top, rows: row - first, column: start + column, active: current})
+    endwhile
+    while len(stack) < depth
+      add(stack, row)
+    endwhile
+  endfor
+  return result
+enddef
