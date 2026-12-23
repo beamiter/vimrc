@@ -269,12 +269,15 @@ simplemulti#SelectionTexts()
     Return a detached list of the selected strings in file order. Any empty
     cursor or stale selection returns an empty list. No register is written.
 
-simplemulti#SelectRanges([{lnum: 1, col: 3, length: 4}, ...])
+simplemulti#SelectRanges([{lnum: 1, col: 3, length: 4}, ...] [, preferred])
     Select nonempty single-line spans in the current editable buffer. The
     line and byte column are 1-based, length counts bytes. Invalid boundaries,
     overlap, duplicates or exceeding the cap reject the entire list, returning
-    false and retaining prior selections. On success the cursor's span (or
-    the first one) is primary. Next and All stay within this set, including
+    false and retaining prior selections. The optional {preferred} is a
+    position such as {lnum: 1, col: 3}, using 1-based byte columns. The span
+    at that position becomes primary without moving the cursor. By default
+    the cursor position is used. If no span contains the position, the first
+    span is primary. Next and All stay within this set, including
     after removals. Recheck the source buffer and changedtick before handing
     off asynchronous results.
 

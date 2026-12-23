@@ -1,19 +1,34 @@
 vim9script
 
-# A symbol lookup owns its popups only. Keep the source window in place
-# until the user explicitly accepts the displayed location.
+import '../workbench/picker_view.vim' as View
+import './peek_view.vim' as Peek
+
+# Only a location the user accepts may move the source. Text matches and
+# language-server locations share the same UTF-16 address and snapshot checks.
 const KINDS = ['definition', 'references', 'implementation', 'typeDefinition']
-const TITLES = ['定义', '引用', '实现', '类型定义']
+const TITLES = {definition: '定义', references: '引用', implementation: '实现',
+  typeDefinition: '类型定义', text: '项目文本'}
 var panel: dict<any> = {}
+# Resume by searching again. Never cache source excerpts or jump to old bytes.
+var last: dict<any> = {}
 
 def Source(): list<any>
-  return [win_getid(), bufnr(), expand('%:p'), &filetype, b:changedtick, line('.'), col('.')]
+  # Use the same canonical name that :ls and the buffer search report,
+  # including when a file was opened through a directory symlink.
+  return [win_getid(), bufnr(), getbufinfo(bufnr())[0].name, &filetype, b:changedtick, line('.'), col('.'), getcwd()]
 enddef
 
-def StopTimer()
-  if panel.timer >= 0
-    timer_stop(panel.timer)
-    panel.timer = -1
+def Selected(): dict<any>
+  return get(panel.rows, panel.at, {})
+enddef
+
+def Address(row: dict<any>): list<any>
+  return empty(row) ? [] : [row.path, row.lnum, row.character]
+enddef
+
+def Remember()
+  if panel.kind ==# 'text' && !empty(panel.all)
+    last = {root: panel.root, needle: panel.needle, query: panel.query, address: Address(Selected())}
   endif
 enddef
 
@@ -24,16 +39,22 @@ def StopRead()
   endif
 enddef
 
-def Close(id: number, _: any)
-  if get(panel, 'id', 0) != id
-    return
-  endif
-  StopTimer()
+def StopRequest()
   StopRead()
-  var preview = panel.preview
-  panel = {}
-  if preview > 0
-    popup_close(preview)
+  if panel.timer >= 0
+    timer_stop(panel.timer)
+    panel.timer = -1
+  endif
+  g:VimrcPeekTextCancel()
+  panel.sequence += 1
+enddef
+
+def Close(id: number, _: any)
+  if get(panel, 'id', 0) == id
+    StopRequest()
+    Remember()
+    panel = {}
+    View.Changed()
   endif
 enddef
 
@@ -44,7 +65,7 @@ def g:VimrcClosePeek()
 enddef
 
 def Current(): bool
-  if panel.source ==# Source() && g:VimrcLocalSource() && !get(b:, 'vimrc_large_file', 0)
+  if panel.source ==# Source() && g:VimrcLocalProjectSource()
     return true
   endif
   g:VimrcClosePeek()
@@ -52,122 +73,72 @@ def Current(): bool
   return false
 enddef
 
-def Selected(): dict<any>
-  return get(panel.rows, line('.', panel.id) - 1, {})
+def Read()
+  panel.error = ''
+  try
+    panel.snapshot = g:VimrcPeekTarget(panel.selected, 64)
+  catch
+    panel.error = v:exception
+  endtry
 enddef
 
-def Read(timer: number = -1)
-  if empty(panel) || timer != panel.read || !Current()
-    return
+def DelayedRead(timer: number)
+  if !empty(panel) && timer == panel.read && Current()
+    panel.read = -1
+    Read()
+    Peek.Draw(panel, panel.hit.first)
   endif
-  panel.read = -1
-  var row = panel.selected
-  var error = ''
-  if !empty(row)
-    try
-      panel.snapshot = g:VimrcPeekTarget(row)
-    catch
-      error = v:exception
-    endtry
-  endif
-  if panel.preview <= 0
-    if !empty(error)
-      g:VimrcWarn(error)
-    endif
-    return
-  endif
-  clearmatches(panel.preview)
-  var snapshot = panel.snapshot
-  if empty(snapshot)
-    popup_settext(panel.preview, [error])
-    popup_setoptions(panel.preview, {firstline: 1})
-    return
-  endif
-  g:VimrcSourceExcerpt(panel, '', snapshot.lines, snapshot.first, row.lnum, snapshot.col,
-    get(snapshot, 'length', 1))
 enddef
 
-def Preview()
-  # A burst of movement keys can precede the very first popup redraw.
-  # Keep the selected list row and the excerpt visible in the same frame.
-  var at = line('.', panel.id)
-  var top = max([at - panel.list_height + 1, min([panel.top, at])])
-  if top != panel.top
-    panel.top = top
-    popup_setoptions(panel.id, {firstline: top})
-  endif
+def Move(at: number, previous: number = -1)
+  panel.at = max([0, min([at, len(panel.rows) - 1])])
   var row = Selected()
-  if !empty(row) && row is panel.selected
-    return
+  if row isnot panel.selected
+    StopRead()
+    panel.selected = row
+    panel.snapshot = {}
+    panel.scroll = 0
+    panel.error = ''
+    if !empty(row)
+      # Avoid reading and hashing every large file during key repeat.
+      if getfsize(row.path) >= 512 * 1024
+          && indexof(getbufinfo({bufloaded: 1}), (_, info) => info.name ==# row.path) < 0
+        panel.error = '正在读取…'
+        panel.read = timer_start(45, DelayedRead)
+      else
+        Read()
+      endif
+    endif
   endif
-  StopRead()
-  panel.selected = row
-  panel.snapshot = {}
-  # Avoid hashing a succession of large files when holding a movement key.
-  if !empty(row) && panel.preview > 0 && getfsize(row.path) >= 512 * 1024
-      && indexof(getbufinfo({bufloaded: 1}), (_, info) => info.name ==# row.path) < 0
-    clearmatches(panel.preview)
-    popup_settext(panel.preview, ['正在读取…'])
-    panel.read = timer_start(45, Read)
-    return
-  endif
-  Read()
+  Peek.Draw(panel, previous)
 enddef
 
-def Fit()
-  # Single definitions and empty replies need only one result line. Leave
-  # the list stationary while moving between excerpts of different lengths.
-  var count = min([panel.list_height, max([1, len(panel.rows)])])
-  var height = panel.excerpt_height
-  if empty(panel.rows)
-    height = 0
-  elseif len(panel.rows) == 1 && !empty(panel.snapshot)
-    height = min([height, len(panel.snapshot.lines)])
+def Scroll(line: number, delta: number)
+  if empty(panel.snapshot) || line < panel.preview_top || line >= panel.preview_top + panel.preview_count
+    return
   endif
-  var top = max([1, (&lines - count - (height > 0 ? height + 2 : 0) - 1) / 2])
-  popup_move(panel.id, {line: top, minheight: count, maxheight: count})
-  if height > 0
-    popup_move(panel.preview, {line: top + count + 2, minheight: 1, maxheight: panel.excerpt_height})
-    popup_show(panel.preview)
-  elseif panel.preview > 0
-    popup_hide(panel.preview)
-  endif
+  panel.scroll += delta
+  Peek.Draw(panel, panel.hit.first)
 enddef
 
-def Render()
-  var rows = copy(panel.all)
+def Filter(keep: list<any> = [])
+  panel.rows = copy(panel.all)
   for word in split(tolower(panel.query))
-    filter(rows, (_, row) => stridx(row.search, word) >= 0)
+    filter(panel.rows, (_, row) => stridx(row.search, word) >= 0)
   endfor
-  panel.rows = rows
-  var suffix = empty(panel.query) ? 'Ctrl-F 切换  Ctrl-R 刷新' : '> ' .. panel.query
-  var title = printf(' %s · %s  %d/%d%s%s  %s ', TITLES[panel.kind], panel.symbol,
-    len(rows), len(panel.all), panel.limited ? '+' : '',
-    panel.skipped > 0 ? printf('  跳过 %d', panel.skipped) : '', suffix)
-  panel.top = 1
-  popup_setoptions(panel.id, {title: title, firstline: 1})
-  var message = empty(panel.all) ? panel.message : '没有匹配的位置，Ctrl-U 清空筛选'
-  popup_settext(panel.id, empty(rows) ? [message] : mapnew(rows, (_, row) => row.display))
-  win_execute(panel.id, 'call cursor(1, 1)')
-  Preview()
-  Fit()
-enddef
-
-def Display(location: string): string
-  # Retain the filename and both coordinates in narrow terminals. Filtering
-  # still sees the entire label, including the omitted directories.
-  var width = panel.width
-  if strdisplaywidth(location) <= width
-    return location
+  panel.selectable = 0
+  if &modifiable && !&readonly && exists('*simplemulti#SelectRanges')
+    for row in panel.rows
+      if row.path ==# panel.source[2]
+        if !has_key(row, 'end_character')
+          panel.selectable = 0
+          break
+        endif
+        panel.selectable += 1
+      endif
+    endfor
   endif
-  var room = max([0, width - strdisplaywidth('…')])
-  var tail = strcharpart(location, max([0, strchars(location) - room]))
-  var excess = strdisplaywidth(tail) - room
-  while excess > 0
-    tail = strcharpart(tail, (excess + 1) / 2)
-    excess = strdisplaywidth(tail) - room
-  endwhile
-  return '…' .. tail
+  Move(empty(keep) ? 0 : indexof(panel.rows, (_, row) => Address(row) ==# keep))
 enddef
 
 def Failure(message: string): string
@@ -177,62 +148,90 @@ def Failure(message: string): string
   return '查询失败  ' .. strtrans(strcharpart(message, 0, 240))
 enddef
 
+def Results(result: dict<any>)
+  panel.skipped = result.skipped
+  panel.limited = result.limited
+  panel.all = result.rows
+  panel.message = get(result, 'message', empty(panel.all) ? '没有可预览的' .. panel.title : '')
+  for row in panel.all
+    row.search = tolower(printf('%s:%d:%d %s', row.label, row.lnum, row.character + 1, get(row, 'text', '')))
+  endfor
+  Filter(panel.keep)
+enddef
+
 def Receive(id: number, sequence: number, event: dict<any>)
-  # Cancellation, timeout and reload retire the display, while the core
-  # still consumes the reply so SimpleCC cannot dispatch it as a normal jump.
-  if get(panel, 'id', 0) != id || sequence != panel.sequence || panel.timer < 0 || !Current()
+  # The LSP transport still consumes abandoned replies. Neither an abandoned
+  # lookup nor a cancelled text job can repaint a later panel.
+  if get(panel, 'id', 0) != id || sequence != panel.sequence || !Current()
     return
   endif
-  StopTimer()
+  if panel.kind ==# 'text'
+    Results(event)
+    return
+  endif
+  if panel.timer < 0
+    return
+  endif
+  timer_stop(panel.timer)
+  panel.timer = -1
   if get(event, 'type', '') ==# 'error' || get(event, '_failed', false)
     var message = get(event, 'message', '')
     panel.message = Failure(type(message) == v:t_string ? message : 'SimpleCC')
-  elseif get(event, 'type', '') !=# KINDS[panel.kind] || type(get(event, 'locations', 0)) != v:t_list
+  elseif get(event, 'type', '') !=# panel.kind || type(get(event, 'locations', 0)) != v:t_list
     panel.message = 'SimpleCC 返回的位置格式无效'
   else
     try
-      var result = g:VimrcPeekLocations(event.locations, panel.root)
-      panel.skipped = result.skipped
-      panel.limited = result.limited
-      panel.all = result.rows
-      panel.message = '没有可预览的' .. TITLES[panel.kind]
-      for row in panel.all
-        var location = printf('%s:%d:%d', row.label, row.lnum, row.character + 1)
-        row.display = Display(location)
-        row.search = tolower(location)
-      endfor
+      Results(g:VimrcPeekLocations(event.locations, panel.root))
+      return
     catch
       panel.all = []
       panel.message = Failure(v:exception)
     endtry
   endif
-  Render()
+  Filter()
 enddef
 
 def Expire(timer: number)
   if !empty(panel) && timer == panel.timer && Current()
     panel.timer = -1
     panel.message = '查询超时，Ctrl-R 重试'
-    Render()
+    Filter()
   endif
 enddef
 
-def Request()
-  StopTimer()
-  panel.sequence += 1
+def Request(kind: string, keep: list<any> = [])
+  StopRequest()
+  if kind !=# panel.kind
+    Remember()
+    panel.query = ''
+  endif
+  panel.kind = kind
+  panel.title = TITLES[kind]
+  panel.semantic_title = kind !=# 'text' || g:VimrcCanPeek() ? TITLES[panel.semantic] : ''
+  if kind ==# 'text' && panel.needle !=# panel.word && !empty(panel.semantic_title)
+    panel.semantic_title = '光标' .. panel.semantic_title
+  endif
+  var symbol = kind ==# 'text' ? panel.needle : panel.word
+  panel.symbol = empty(symbol) ? '光标位置' : strtrans(strcharpart(symbol, 0, 64))
+  panel.keep = keep
   panel.all = []
   panel.skipped = 0
   panel.limited = false
   panel.message = '正在查询…  Esc 取消'
-  Render()
-  var timeout = get(g:, 'vimrc_peek_timeout', 8000)
-  panel.timer = timer_start(type(timeout) == v:t_number && timeout > 0 ? timeout : 8000, Expire)
+  Filter()
+  var Callback = function(Receive, [panel.id, panel.sequence])
   try
-    g:VimrcPeekRequest(KINDS[panel.kind], function(Receive, [panel.id, panel.sequence]))
+    if kind ==# 'text'
+      g:VimrcPeekTextRequest(panel.needle, panel.root, Callback)
+    else
+      var timeout = get(g:, 'vimrc_peek_timeout', 8000)
+      panel.timer = timer_start(type(timeout) == v:t_number && timeout > 0 ? timeout : 8000, Expire)
+      g:VimrcPeekRequest(kind, Callback)
+    endif
   catch
-    StopTimer()
+    StopRequest()
     panel.message = Failure(v:exception)
-    Render()
+    Filter()
   endtry
 enddef
 
@@ -241,78 +240,182 @@ def Jump(split: bool)
   if panel.read >= 0
     StopRead()
     Read()
+    Peek.Draw(panel, panel.hit.first)
   endif
   if empty(row) || empty(panel.snapshot) || row isnot panel.selected
     return
   endif
   var snapshot = panel.snapshot
+  var source = panel.source
   g:VimrcClosePeek()
-  try
+  if source ==# Source()
     g:VimrcPeekJump(row, snapshot, split)
-  catch
-    g:VimrcWarn(v:exception)
-  endtry
+  endif
 enddef
 
-def Key(id: number, key: string): bool
-  if key ==# "\<Esc>" || key ==# "\<C-C>"
+def Switch(text: bool)
+  if panel.kind ==# 'text'
+    if !g:VimrcCanPeek()
+      if empty(panel.message)
+        panel.message = '语言服务未就绪，当前为项目文本匹配'
+        Peek.Draw(panel, panel.hit.first)
+      endif
+      return
+    endif
+    Request(panel.semantic)
+  elseif text
+    panel.semantic = panel.kind
+    Request('text')
+  else
+    Request(KINDS[(index(KINDS, panel.kind) + 1) % len(KINDS)])
+  endif
+enddef
+
+def NextFile(direction: number)
+  var count = len(panel.rows)
+  for i in range(1, count)
+    var next = (panel.at + direction * i + count) % count
+    if panel.rows[next].path !=# panel.selected.path
+      Move(next)
+      break
+    endif
+  endfor
+enddef
+
+def Key(id: number, event: string): bool
+  if get(panel, 'id', -1) != id
+    return true
+  endif
+  if event ==# "\<Esc>" || event ==# "\<C-C>"
     popup_close(id)
+    return true
   elseif !Current()
     return true
-  elseif index(["\<CR>", "\<kEnter>", "\<C-V>"], key) >= 0
-    Jump(key ==# "\<C-V>")
-  elseif key ==# "\<C-F>" || key ==# "\<C-R>"
-    if key ==# "\<C-F>"
-      panel.kind = (panel.kind + 1) % len(KINDS)
-      panel.query = ''
-    endif
-    Request()
-  elseif index(["\<Down>", "\<C-N>", "\<Tab>", "\<Up>", "\<C-P>", "\<S-Tab>"], key) >= 0
-    popup_filter_menu(id, index(["\<Down>", "\<C-N>", "\<Tab>"], key) >= 0 ? "\<Down>" : "\<Up>")
-    Preview()
-  elseif key ==# "\<Home>" || key ==# "\<End>"
-    win_execute(id, key ==# "\<Home>" ? 'call cursor(1, 1)' : "call cursor(line('$'), 1)")
-    Preview()
-  else
-    if key ==# "\<C-U>"
-      panel.query = ''
-    elseif key ==# "\<C-W>"
-      panel.query = substitute(panel.query, '\S*\s*$', '', '')
-    elseif index(["\<BS>", "\<C-H>", "\<Del>"], key) >= 0
-      panel.query = strcharpart(panel.query, 0, max([0, strchars(panel.query) - 1]))
-    elseif key =~# '^[[:print:]]$' && strchars(panel.query) < 80
-      panel.query ..= key
-    else
-      return true
-    endif
-    Render()
   endif
+  try
+    var key = View.Pointer(panel, event, Move, Scroll)
+    if index(["\<CR>", "\<kEnter>", "\<C-V>"], key) >= 0
+      Jump(key ==# "\<C-V>")
+    elseif key ==# "\<C-A>"
+      if panel.selectable > 0 && g:VimrcPeekSelect(panel.rows, panel.at)
+        g:VimrcClosePeek()
+      endif
+    elseif key ==# "\<C-Q>" || key ==# "\<C-L>"
+      var title = panel.title .. ' · ' .. panel.symbol .. (empty(panel.query) ? '' : ' / ' .. panel.query)
+      if !empty(panel.rows) && g:VimrcPeekExport(panel.rows, title, key ==# "\<C-L>", panel.at) > 0
+        g:VimrcClosePeek()
+      endif
+    elseif key ==# "\<C-F>" || key ==# "\<C-T>"
+      Switch(key ==# "\<C-T>")
+    elseif key ==# "\<C-R>" || key ==# "\<C-G>"
+      Request(panel.kind, Address(Selected()))
+    elseif key ==# "\<C-D>" || key ==# "\<C-Y>"
+      Scroll(panel.preview_top, (key ==# "\<C-D>" ? 1 : -1) * max([1, panel.preview_count / 2]))
+    elseif key ==# "\<C-J>" || key ==# "\<C-K>"
+      NextFile(key ==# "\<C-J>" ? 1 : -1)
+    elseif index(["\<Down>", "\<C-N>", "\<Tab>", "\<Up>", "\<C-P>", "\<S-Tab>"], key) >= 0
+      var delta = index(["\<Down>", "\<C-N>", "\<Tab>"], key) >= 0 ? 1 : -1
+      var count = max([1, len(panel.rows)])
+      Move((panel.at + delta + count) % count)
+    elseif index(["\<Home>", "\<End>", "\<PageUp>", "\<PageDown>"], key) >= 0
+      var step = max([1, panel.list_height - 1])
+      Move(key ==# "\<Home>" ? 0 : key ==# "\<End>" ? len(panel.rows) - 1
+        : panel.at + (key ==# "\<PageUp>" ? -step : step))
+    else
+      if key ==# "\<C-U>"
+        panel.query = ''
+      elseif key ==# "\<C-W>"
+        panel.query = substitute(panel.query, '\S*\s*$', '', '')
+      elseif index(["\<BS>", "\<C-H>", "\<Del>"], key) >= 0
+        panel.query = strcharpart(panel.query, 0, max([0, strchars(panel.query) - 1]))
+      elseif key =~# '^[[:print:]]$' && strchars(panel.query) < 128
+        panel.query ..= key
+      else
+        return true
+      endif
+      Filter()
+    endif
+  catch
+    g:VimrcClosePeek()
+    g:VimrcWarn(v:exception)
+  endtry
   return true
+enddef
+
+def Open(kind: string, needle: string, resume: bool = false): bool
+  if !has('popupwin') || !g:VimrcLocalProjectSource()
+    g:VimrcWarn('请在本地项目源码中预览')
+    return false
+  endif
+  var root = g:VimrcProjectRoot('', true)
+  g:VimrcClosePeek()
+  if resume && (empty(last) || root !=# last.root || !empty(needle))
+    g:VimrcWarn('请在上次搜索的项目中执行 :JVidePeek!，无需附加搜索词')
+    return false
+  endif
+  var word = expand('<cword>')
+  var literal = resume ? last.needle : empty(needle) ? word : needle
+  if kind ==# 'text' && (empty(literal) || strlen(literal) > 512 || literal =~# '[\r\n]')
+    g:VimrcWarn('请指定不超过 512 字节的单行搜索词')
+    return false
+  endif
+  var width = View.Width(108)
+  var id = View.Open('vimrc_peek', width, Key, Close)
+  if id <= 0
+    return false
+  endif
+  panel = {id: id, width: width, root: root, source: Source(), word: word, needle: literal,
+    kind: kind, semantic: 'references', query: resume ? last.query : '', sequence: 0,
+    timer: -1, read: -1, selected: {}, rows: [], at: 0}
+  try
+    Request(kind, resume ? last.address : [])
+  catch
+    g:VimrcClosePeek()
+    g:VimrcWarn(v:exception)
+    return false
+  endtry
+  return true
+enddef
+
+def g:JVidePeek(needle: string = '', resume: bool = false): bool
+  return Open('text', needle, resume)
 enddef
 
 def g:VimrcPeek(kind: string = ''): bool
-  var index = empty(kind) ? 0 : index(KINDS, kind)
-  if index < 0
+  var lookup = empty(kind) ? 'definition' : kind
+  if index(KINDS, lookup) < 0
     g:VimrcWarn('可预览 ' .. join(KINDS, '、'))
     return false
-  elseif !has('popupwin') || !g:VimrcCanPeek()
+  elseif !g:VimrcCanPeek()
+    # A text match is never a claim that the target defines a symbol.
+    if lookup ==# 'references'
+      return g:JVidePeek()
+    endif
     g:VimrcWarn('请在 SimpleCC 语言服务已就绪的本地源码中预览')
     return false
   endif
-  g:VimrcClosePeek()
-  var symbol = strcharpart(expand('<cword>'), 0, 24)
-  panel = {source: Source(), root: g:VimrcProjectRoot('', true), kind: index, query: '',
-    symbol: empty(symbol) ? '光标位置' : symbol, sequence: 0, timer: -1, read: -1, selected: {}}
-  extend(panel, g:VimrcSourceWindows('vimrc_peek', 8, min([13, &lines / 2 - 2]),
-    ' 输入筛选  Enter 跳转  Ctrl-V 分屏  Esc 关闭 ', Key, Close))
-  Request()
-  return true
+  return Open(lookup, '')
+enddef
+
+def g:JVidePeekVisual()
+  execute "normal! \<Esc>"
+  var kind = visualmode()
+  if line("'<") != line("'>") || (kind !=# 'v' && kind !=# 'V') || !exists('*getregion')
+    g:VimrcWarn('请在支持 getregion() 的 Vim 中选取单行文字')
+    return
+  endif
+  var text = call('getregion', [getpos("'<"), getpos("'>"),
+    {type: kind, exclusive: &selection ==# 'exclusive'}])
+  if len(text) == 1 && !empty(text[0])
+    g:JVidePeek(text[0])
+  endif
 enddef
 
 def Complete(lead: string, _: string, _: number): list<string>
   return filter(copy(KINDS), (_, name) => stridx(name, lead) == 0)
 enddef
 
+command! -bang -nargs=* JVidePeek call g:JVidePeek(<q-args>, <bang>0 ? true : false)
 command! -nargs=? -complete=customlist,Complete VimrcPeek call g:VimrcPeek(<q-args>)
 augroup vimrc_peek
   autocmd!

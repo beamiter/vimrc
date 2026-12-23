@@ -146,11 +146,11 @@ enddef
 # Reuse Tree-sitter's existing source colors on surrounding lines. Never
 # copy virtual text, diagnostics, IDs or local property types into the card.
 # A tab occupies two spaces here, so source byte offsets need translation.
-def SourceColors(row: dict<any>, lnum: number, gutter: number, prefix: string, visible: number)
-  if !has('textprop') || visible <= 0 || get(b:, 'vimrc_large_file', false)
+def SourceColors(row: dict<any>, lnum: number, gutter: number, prefix: string, visible: number, buf: number)
+  if buf <= 0 || !has('textprop') || visible <= 0 || getbufvar(buf, 'vimrc_large_file', false)
     return
   endif
-  for prop in prop_list(lnum)
+  for prop in prop_list(lnum, {bufnr: buf})
     if len(row.props) >= 48
       break
     endif
@@ -164,6 +164,22 @@ def SourceColors(row: dict<any>, lnum: number, gutter: number, prefix: string, v
       add(row.props, {type: prop.type, col: gutter + offset + 1, length: min([length, visible - offset])})
     endif
   endfor
+enddef
+
+# Pass zero for disk excerpts or when the buffer changed since the snapshot.
+export def SourceLine(lnum: number, gutter: string, source: string, room: number,
+    buf: number = bufnr()): dict<any>
+  var prefix = strcharpart(source, 0, room + 1, true)
+  var expanded = Card.Display(prefix)
+  var text = Card.Clip(expanded, room)
+  var row = Line(gutter .. text)
+  # A slanted comment face breaks the vertical rule between rows.
+  Mark(row, 'LineNr', 1, strlen(gutter))
+  if strlen(source) <= 4096
+    SourceColors(row, lnum, strlen(gutter), prefix,
+      strlen(text) - (text ==# expanded ? 0 : strlen('…')), buf)
+  endif
+  return row
 enddef
 
 export def Excerpt(rows: list<dict<any>>, width: number, height: number, item: dict<any>,
@@ -190,17 +206,7 @@ export def Excerpt(rows: list<dict<any>>, width: number, height: number, item: d
       endif
       add(rows, row)
     else
-      var prefix = strcharpart(source, 0, room + 1, true)
-      var expanded = Card.Display(prefix)
-      var text = Card.Clip(expanded, room)
-      var row = Line(gutter .. text)
-      # A slanted comment face breaks the vertical rule between rows.
-      Mark(row, 'LineNr', 1, strlen(gutter))
-      if strlen(source) <= 4096
-        SourceColors(row, line, strlen(gutter), prefix,
-          strlen(text) - (text ==# expanded ? 0 : strlen('…')))
-      endif
-      add(rows, row)
+      add(rows, SourceLine(line, gutter, source, room))
     endif
   endfor
   return first

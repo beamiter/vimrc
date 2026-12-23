@@ -52,7 +52,7 @@ ember、frost 或 aether，直接传文件会打开独立编辑窗口。行号�
 
 启动器先找本地构建的宿主，再查找 PATH。=--doctor= 列出实际路径。
 旧宿主只提供其已支持的功能。要在原生列表中直接操作选中项，请使用
-[[file:test/snapshots/vim9-hosts-v26.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
+[[file:test/snapshots/vim9-hosts-v27.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
 Aether 若要在新建的 shell 内接管 =vim=，请在设置里开启
 =Open interactive vim in Vim9 Workbench=。直接使用 =jvide --host aether 文件名=
 无需更改此设置。
@@ -545,7 +545,7 @@ SimpleCC 和语言服务已就绪时，在函数名后输入左括号，稍停�
 调试面板中的列表也支持单击、滚轮和双击。双击等同于 =Enter=，沿用原有的
 确认与状态检查。标题、留白和预览正文不会激活条目。
 
-要使用上述滚动、拖选、输入法和补全交互，请同时更新 JVide 和宿主。下文 v26 清单列出了配套版本。
+要使用上述滚动、拖选、输入法和补全交互，请同时更新 JVide 和宿主。下文 v27 清单列出了配套版本。
 [[file:test/snapshots/vim9-hosts-v24.json][v24 宿主]] 仍支持平滑移动和键盘翻页补全。
 普通 Vim 保留原来的光标，支持鼠标的 Vim 也能操作上述列表。
 
@@ -609,6 +609,20 @@ let g:vimrc_focus_cursorline = 0
 选择器。若文件、光标或目标已变，请重新搜索。各来源轮流提供数据，合计最多
 128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
 将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
+
+*** v27 从五端 Quick Open 预览项目匹配并多选编辑
+
+在 Forge、Anvil、Ember、Frost 或 Aether 中，按 =Ctrl+Shift+P= 输入 =!!price=
+并回车。面板会列出项目里每一处 =price=，包括尚未保存的改动。再输入 =price(=
+按源码片段缩小范围。检查高亮位置和底部的本文件匹配数，按 =Ctrl-A= 交给
+SimpleMulti。此时只选中了打开面板时所在文件里的匹配。执行
+=:SimpleMultiReplace subtotal= 统一替换，按一次 =u= 撤销整组修改。
+
+在原生命令面板输入 =>peek project= 或 =>项目文本预览= 可直接搜索光标词。
+单个 =!= 沿用 SimpleFinder 实时搜索，要搜索以感叹号开头的词可输入 =! !price=。
+普通 Vim 可用 =:JVidePeek price= 进入同一面板。=Space fj= 打开的菜单中，
+按 =Ctrl-T= 预览光标词。要追踪语言服务识别出的符号引用，
+从调用点按 =Space lV=。详见[[*原地预览符号和项目文本][原地预览符号和项目文本]]。
 
 *** v21 在原生搜索结果上运行、调试和修复
 
@@ -709,9 +723,9 @@ jvide --host forge tests/test_cart.py
 
 *** 构建配套的五端宿主
 
-[[file:test/snapshots/vim9-hosts-v26.json][v26 五端清单]] 记录了各宿主提交和桥接测试使用的共享核心。
+[[file:test/snapshots/vim9-hosts-v27.json][v27 五端清单]] 记录了各宿主提交和桥接测试使用的共享核心。
 五端的 Cargo 锁文件均使用同一个已发布的核心提交。按各宿主的常规构建步骤即可
-使用原生缩进线、触摸板滚动、光标过渡和多页补全，无需另行修改依赖或替换桥接脚本。
+使用原生项目预览、触摸板滚动、光标过渡和多页补全，无需另行修改依赖或替换桥接脚本。
 开发时，也可把 JVide、jterm_core 和各终端仓库放在同一父目录下，在对应终端的
 构建环境里执行以下命令。把 forge 换成 anvil、ember、frost 或 aether 即可切换宿主。
 
@@ -1018,6 +1032,7 @@ Aether 在 Vim9 的 =Simple= 栏提供相同入口，点击 =Simple= 或展开�
 | =^#FIXME @lee= | 定位写有 =FIXME(Lee)= 的代码待办 |
 | =#Parser= | 语言服务声明支持时使用 SimpleCC 实时工作区符号，否则使用 SimpleFinder 项目符号 |
 | =!TODO= | 在当前项目中实时搜索文本 |
+| =!!price= | 逐处预览项目文本，含未保存改动，可筛选、导出或在当前文件多选 |
 | =+TODO= | 在本地 Git 改动文件中搜索，包含未保存的缓冲区内容 |
 | =&delete= | 在 quickfix 中筛选结果，例如项目中的删除块 |
 | =;@build error= | 查找任务名含 build、输出含 error 的历史日志行 |
@@ -1037,8 +1052,8 @@ SimpleCC 工作区符号面板可用 =Ctrl-R= 刷新，=Ctrl-Q= 导出到 quickf
 按 =c= 审阅改动，按 =q= 关闭。在下方的动作行按回车，会返回源窗口并在动作面板中
 预选该项，再次按回车才执行。源窗口已切换文件、正文或光标有变化时请重新打开报告。
 仅有 =TERM_PROGRAM= 或 =-kitty= 后缀不代表认证完成。
-配套的 =jterm_core= 支持 137 个工作台动作和 4 种语义操作。
-认证桥只检查前 144 项。JVide 将旧版动作排在调试动作前面，保留本地完整清单。
+配套的 =jterm_core= 支持 138 个工作台动作和 4 种语义操作。
+认证桥只检查前 144 项。JVide 将旧版动作排在调试和项目文本预览动作前面，保留本地完整清单。
 交互弹窗由 Vim 接收输入。已登记的文件选择器和运行器菜单可直接绘制在原生编辑区。
 
 在窄于 88 列的五端分屏中，SimpleLine 默认保留模式、远端身份、录制、多选、
@@ -1229,6 +1244,7 @@ buffer 缓存，不会为了显示数字改写 quickfix、请求 LSP 或启动 G
 | =simple_disk_diff= / =simple_replace= | =VimrcDiff= / =VimrcReplace= |
 | =simple_git_pick_diff= / =simple_git_pick_log= / =simple_git_pick_file_log= | =SimpleGitPickDiff= / =SimpleGitPickLog= / =SimpleGitPickLog!= |
 | =simple_next_project_diagnostic= / =simple_prev_project_diagnostic= | =SimpleCCNextProjectDiag= / =SimpleCCPrevProjectDiag= |
+| =simple_peek_text= | =JVidePeek= |
 | =simple_peek_definition= / =simple_peek_references= | =VimrcPeek definition= / =VimrcPeek references= |
 | =simple_task_history= / =simple_task_log= / =simple_task_find= | =VimrcTaskHistory= / =VimrcTaskLog= / =VimrcTaskFind= |
 | =simple_files= / =simple_buffers= / =simple_grep= | =SimpleFinderFiles= / =SimpleFinderBuffers= / =SimpleFinderIGrep= |
@@ -1854,6 +1870,7 @@ SimpleRemote 异步读完 =remote://= 文件后也会重新检测，后台分屏
 |-
 | =gd= / =gr= | 定义 / 引用 |
 | =<leader>lv= / =lV= | 原地预览定义 / 引用 |
+| =<leader>sP= | 在项目中预览光标词或单行选区的文本匹配 |
 | =K= | Hover 文档 |
 | =gi= / =gy= | 实现 / 类型定义 |
 | =[d= / =]d= | 上一条 / 下一条诊断 |
@@ -1886,36 +1903,52 @@ Julia 项目环境用 =:SimpleCCJuliaActivate [dir]=。远端 workspace 的语�
 SimpleCC 直接经 SimpleRemote agent 启动，=remote://= buffer 的补全、诊断和导航
 与本地一致。
 
-*** 原地预览定义、引用、实现和类型定义
+*** 原地预览符号和项目文本
 
-在调用点按 =Space lv= 查看定义，按 =Space lV= 查找引用。即使只有一个结果也会
-先显示源码。比如想看哪些测试调用了这个函数，可以按 =Space lV=，输入 =test=
-筛选文件路径，用上下键浏览各处调用，按 =Ctrl-V= 在右侧打开选中的文件。
-单纯查看时按 =Esc= 返回，原光标、跳转记录、quickfix 和位置列表保持不变。
+在调用点按 =Space lv= 查看定义，按 =Space lV= 查找引用。输入 =test= 筛选测试
+文件，用上下键浏览各处调用，按 =Ctrl-V= 竖分打开选中的文件。只想查看时按
+=Esc=，原光标、跳转记录、quickfix 和位置列表保持不变。
 
-| 面板键位 | 功能 |
+按 =Space sP= 搜索光标词或可视模式下的单行选区，也可用 =:JVidePeek 订单= 或
+=:VimrcGo !!订单=。项目文本搜索区分大小写，按字面匹配子串，注释和字符串也会
+命中。同一行的多个匹配分别列出，搜索词限单行 512 字节。=:JVidePeek!= 在原项目中
+重新执行上一次有结果的文本搜索，恢复筛选，尽量选中同一文件、行和列。
+
+| 面板操作 | 功能 |
 |-
-| =↑= / =↓=、=Ctrl-P= / =Ctrl-N=、=Shift-Tab= / =Tab= | 选择位置，显示目标上下各最多 6 行源码 |
-| =Home= / =End= | 移到首项 / 末项 |
-| 输入文字、=Ctrl-W=、=Ctrl-U= | 按路径和位置筛选，空格分隔多个词、删除末词、清空 |
-| =Ctrl-F= | 依次切换定义、引用、实现、类型定义，清空筛选 |
-| =Ctrl-R= | 重新查询，保留筛选文字 |
-| =Enter= / =Ctrl-V= | 跳到选中位置 / 竖分打开，跳转后可用 =Ctrl-O= 回到原处 |
-| =Esc= | 关闭预览，忽略迟到的结果 |
+| =↑= / =↓=、=Ctrl-P= / =Ctrl-N=、=Shift-Tab= / =Tab= | 选择位置，查看源码 |
+| =Home= / =End=、=PageUp= / =PageDown= | 首项 / 末项、前一页 / 后一页 |
+| =Ctrl-J= / =Ctrl-K= | 下一个 / 上一个文件 |
+| 输入文字、=Ctrl-W=、=Ctrl-U= | 按路径和位置筛选，文本结果还可按摘要筛选。空格分词，忽略大小写，所有词都需匹配。删除末词 / 清空 |
+| 单击 / 双击结果 | 选择 / 跳转 |
+| 滚轮 | 在列表上切换结果，在源码上独立滚动，跳转位置不变 |
+| =Ctrl-D= / =Ctrl-Y= | 向下 / 向上滚动半页源码 |
+| =Ctrl-F= | 依次切换定义、引用、实现、类型定义 |
+| =Ctrl-T= | 在项目文本和语义查询之间切换，切换时清空筛选 |
+| =Ctrl-R= 或 =Ctrl-G= | 重新查询，保留筛选和仍可用的选中位置 |
+| =Enter= / =Ctrl-V= | 跳到选中位置 / 竖分打开，跳转后可用 =Ctrl-O= 返回 |
+| =Ctrl-Q= / =Ctrl-L= | 将筛选结果放入新的 quickfix / 当前窗口的位置列表，保留选中项 |
+| =Ctrl-A= | 将筛选结果中属于源文件的精确范围交给 SimpleMulti 多选 |
+| =Esc= | 取消，忽略迟到的结果 |
 
-=:VimrcPeek= 默认查看定义，也可在命令后加 =definition=、=references=、
-=implementation= 或 =typeDefinition=。按 =Space vA= 搜索 =peek= 可直接选择四种
-查询。具体支持取决于当前语言服务器，原有 =gd=、=gr=、=gi=、=gy= 仍直接执行。
+=:VimrcPeek= 默认查看定义，也可指定 =definition=、=references=、=implementation=
+或 =typeDefinition=。按 =Space vA= 搜索 =peek= 可选择各类预览。语义查询需要
+SimpleCC 和相应的语言服务。服务未就绪时，=Space lV= 会显示标为“项目文本”的
+结果。从文本搜索按 =Ctrl-T= 查询的是原光标处的引用。若从语义查询切到文本，
+再按一次会回到原查询类型。原有 =gd=、=gr=、=gi=、=gy= 仍直接执行。
 
-预览仅用于 SimpleCC 已就绪的本地源码。列表中的行、列从 1 开始，列按 UTF-16
-计数，跳转时换算为 Vim 的字节列。已打开的目标优先显示未保存的编辑，其他目标
-按需只读查看，项目外的库文件显示绝对路径。跳转前再次核对目标，若内容已变化，
-请按 =Ctrl-R= 重新查询或重新打开面板。超小终端只显示列表。
+面板显示本地源码，行列从 1 开始，列按 UTF-16 计数，跳转和导出时换算为 Vim
+的字节列。=[+]= 标出未保存的文件。源码最多同时显示 13 行，可在命中行上下
+各 64 行内滚动。小窗口只显示列表。跳转前重新核对目标，如有变化请刷新。
+导出最多读取 128 个文件、16 MiB 磁盘内容，跳过失效位置。用 =:copen= 或
+=:lopen= 查看。多选要求源文件可编辑且匹配范围有效、互不重叠。选中源文件里的
+某处再按 =Ctrl-A= 可指定主选区。其他文件保持原样。
 
-结果去重后最多列出 512 个位置，标题的 =+= 表示可能有未列出的结果。跳过远端
-URI、非法位置，限制大文件与非 UTF-8 文本。默认等待 8 秒，可设置
-=g:vimrc_peek_timeout=（毫秒）。超时或关闭只结束本次预览，SimpleCC 仍会接收
-并忽略迟到的回复，避免意外跳转。最多同时等待 8 个尚未返回的请求。
+项目文本搜索优先读取未保存的本地缓冲区，再异步运行 ripgrep。磁盘搜索遵循
+ripgrep 的忽略规则，包含隐藏文件。两者都跳过 =.git=、=.hg=、=.svn=、
+=node_modules= 和 =target= 目录。缺少 =rg= 或 Vim 作业支持时只搜索已加载的项目
+缓冲区。限制大文件、超长行及非 UTF-8 文本。面板最多列出 512 个位置，标题的
+=+= 表示结果可能不完整。默认等待 8 秒，可设置 =g:vimrc_peek_timeout=（毫秒）。
 
 *** 预览符号重命名
 
@@ -2315,7 +2348,7 @@ python3 -B test/pinned_preflight.py
 另一项可选的五端回归使用 =jterm_core/runtime/vim9= 的真实认证桥和伪终端。
 在 JVide 根目录执行 =python3 -B test/terminal_bridge.py=。默认查找相邻的
 =jterm_core=，也可以用 =JTERM_CORE_ROOT= 指定共享核心目录。当前测试可使用
-[[file:test/snapshots/vim9-hosts-v26.json][v26 清单]] 复现。测试覆盖五种终端标识、渲染协议 1 和 9、
+[[file:test/snapshots/vim9-hosts-v27.json][v27 清单]] 复现。测试覆盖五种终端标识、渲染协议 1 和 9、
 协议 9 的 =-kitty= 别名、缓冲区与诊断直达、拒绝过期目标、=Ctrl-O= 返回、
 原生中文查询、快捷键和最近文件预填、任务停止与失败重跑、光标过期拒绝、弹窗首键、返回源码、
 收藏并再次执行动作、定位未保存的代码待办、对比两段选区及放大和还原分屏。
@@ -2328,12 +2361,22 @@ python3 -B test/pinned_preflight.py
 浮窗列表与源码摘录的独立滚动、插入模式参数提示、补全翻页、鼠标选词与文档乱序返回。
 后两项使用固定的语言服务响应。=terminal_focus.py= 还会在五种终端身份下验证
 滚动确认、跨行拖选中文、复制、插入中英混排文字时的光标位置和撤销。
+=terminal_picker.py= 的项目预览用例会在五种终端身份下检查中文筛选、鼠标定位、
+未保存的匹配、多选替换和一次撤销。
 
 #+begin_src sh
 python3 -B test/terminal_focus.py
 python3 -B test/terminal_picker.py
 python3 -B test/terminal_signature.py
 python3 -B test/terminal_completion.py
+#+end_src
+
+安装 Pyright、ripgrep 并构建 =jvide-daemon= 后，可在五个宿主身份下验证真实语言服务。
+用例区分同名函数和方法，在两处语义引用与四处文本匹配间切换，并检查取消后
+光标、跳转记录和 quickfix 均保持原样。
+
+#+begin_src sh
+VIMRC_TEST_PEEK=1 python3 -B test/terminal_bridge.py TerminalBridge.test_live_peek
 #+end_src
 
 使用已构建的优化版，可在独立显示会话中操作实际窗口。需安装 pytest。
@@ -2346,6 +2389,13 @@ Git 差异。此模式需要 Git 和已构建的 JVide 后端，加上 =--debug=
 省略 =--direct-actions= 则通过 Vim 浮窗操作。去掉 =--embedded= 可测独立编辑器。
 换成 =--shell-launcher= 可在托管 shell 中测试 =jvide test_cart.py:4:5= 入口。
 测试只在临时配置中为 Aether 工作区启用 Vim 接管，并在 Aether 和 Ember 中关闭共享伙伴。
+
+用 =--peek= 验证从原生 Quick Open 进入项目预览、导出、恢复、往返跳转、多选编辑
+和撤销。此模式需要 ripgrep，跳过 pytest。
+
+#+begin_src sh
+python3 -B test/terminal_native.py forge --launcher --wayland --scale 1.5 --peek --output /tmp/jvide-forge-peek
+#+end_src
 
 用 =--wayland --input-fixtures= 可单独验证高分屏输入。以下示例使用相邻的
 Ember 仓库内的协议文件和共享核心的测试客户端。构建客户端需要 C 编译器、

@@ -44,7 +44,12 @@ def Lines(): list<string>
 enddef
 
 def Details(): string
-  return join(getbufline(winbufnr(Popup('vimrc_peek_preview')), 1, '$'), "\n")
+  return join(Lines(), "\n")
+enddef
+
+def Locations(): list<string>
+  var rows = filter(Lines(), (_, text) => text =~# '^[› ] .*:\d\+:\d\+\s*$')
+  return mapnew(rows, (_, row) => trim(strcharpart(row, 2)))
 enddef
 
 def Reply(event: dict<any>, n: number = -1)
@@ -100,49 +105,73 @@ for action in ['definition', 'references', 'implementation', 'type_definition']
   assert_true(index(g:VimrcWorkbenchCapabilities(), 'simple_peek_' .. action) >= 0)
 endfor
 assert_equal([], g:requests)
+JVidePeek other
+assert_match('\^T 光标引用', Lines()[-1])
+feedkeys("\<Esc>", 'xt')
 VimrcAction simple_peek_definition
-assert_match('正在查询', Lines()[0])
+assert_match('正在查询', Lines()[1])
 assert_equal('definition', g:requests[0].kind)
 feedkeys("\<CR>\<C-F>", 'xt')
 assert_equal('references', g:requests[-1].kind)
 Reply({locations: [LOC1, LOC2, LOC1, {uri: 'remote://foo', line: 1, character: 1}]})
-assert_equal(['lib/甲 file.py:2:4', 'lib/second.py:1:5'], Lines())
-assert_match('引用.*test.*2/2.*跳过 1', popup_getoptions(Popup()).title)
+assert_equal(['lib/甲 file.py:2:4', 'lib/second.py:1:5'], Locations())
+assert_match('引用.*test.*跳过 1.*1/2', Lines()[0])
 assert_match('unsaved', Details())
 assert_match('▶.*😀拼test()', Details())
-var preview = Popup('vimrc_peek_preview')
-var pos = getmatches(preview)[0].pos1
-assert_equal('test', strpart(getbufline(winbufnr(preview), pos[0])[0], pos[1] - 1, pos[2]))
+var preview = winbufnr(Popup())
+var hit = match(Lines(), '^▶') + 1
+var pos = prop_list(hit, {bufnr: preview, types: ['JVidePickerIncSearch']})[0]
+assert_equal('test', strpart(Lines()[hit - 1], pos.col - 1, pos.length))
+assert_equal([Popup()], popup_list())
 Reply({locations: []})
-assert_equal(2, len(Lines()), 'older request cannot replace the active list')
+assert_equal(2, len(Locations()), 'older request cannot replace the active list')
 feedkeys("\<Down>", 'xt')
 assert_match('return 7', Details())
 assert_false(bufexists(SECOND))
 feedkeys("SEC LIBx\<BS>", 'xt')
-assert_equal(['lib/second.py:1:5'], Lines())
+assert_equal(['lib/second.py:1:5'], Locations())
 feedkeys("x\<CR>", 'xt')
-assert_match('没有匹配', Lines()[0])
+assert_match('没有匹配', Lines()[1])
 feedkeys("\<C-U>甲", 'xt')
-assert_equal(1, len(Lines()))
+assert_equal(1, len(Locations()))
 feedkeys("\<C-F>", 'xt')
 assert_equal('implementation', g:requests[-1].kind)
 Reply({type: 'error', message: '-32601'})
-assert_match('不支持', Lines()[0])
+assert_match('不支持', Lines()[1])
 feedkeys("\<C-F>", 'xt')
 assert_equal('typeDefinition', g:requests[-1].kind)
 Reply({locations: []})
-assert_match('没有可预览', Lines()[0])
+assert_match('没有可预览', Lines()[1])
 feedkeys("\<C-R>", 'xt')
 Reply({locations: [LOC2]})
 assert_match('def test', Details())
 redraw!
-assert_equal(1, popup_getpos(Popup()).core_height)
-var short = popup_getpos(Popup('vimrc_peek_preview'))
-assert_equal([1, 2], [short.firstline, short.core_height])
+assert_equal(['lib/second.py:1:5'], Locations())
+assert_equal(2, len(filter(Lines(), (_, row) => row =~# '│')))
+assert_equal(len(Lines()), popup_getpos(Popup()).core_height)
 feedkeys("\<Esc>", 'xt')
 assert_equal([], popup_list())
 assert_equal(VIEW, winsaveview())
 assert_equal(HISTORY, getjumplist())
+Intact()
+
+# A pending definition must not take control back from a literal search.
+# Switching back to LSP always looks up the original source cursor.
+VimrcPeek definition
+feedkeys("\<C-T>main.py", 'xt')
+Reply({locations: [LOC2]})
+var started = reltime()
+while Details() !~# '▶.*test()' && reltimefloat(reltime(started)) < 3
+  sleep 10m
+endwhile
+assert_match('项目文本.*test.*main.py.*1/1', Lines()[0])
+assert_match('▶.*test()', Details())
+feedkeys("\<C-T>", 'xt')
+assert_equal('definition', g:requests[-1].kind)
+Reply({locations: [LOC1]})
+assert_match('定义', Lines()[0])
+assert_match('▶.*😀拼test()', Details())
+feedkeys("\<Esc>", 'xt')
 Intact()
 
 # Stale replies from an abandoned request must not jump or claim a later panel.
@@ -151,7 +180,7 @@ feedkeys("\<Esc>", 'xt')
 VimrcActions peek references
 feedkeys("\<CR>", 'xt')
 Reply({locations: [LOC1]}, 0)
-assert_match('正在查询', Lines()[0])
+assert_match('正在查询', Lines()[1])
 Reply({locations: [LOC2, LOC1]})
 feedkeys("\<End>\<CR>", 'xt')
 assert_equal(TARGET, bufnr())
@@ -177,13 +206,14 @@ Reply({locations: mapnew(range(21), (_, n) => ({uri: DEEP, line: n, character: 0
 feedkeys("\<End>", 'xt')
 redraw!
 var list = popup_getpos(Popup())
-assert_equal(21, line('.', Popup()))
-assert_equal(21, list.firstline + list.core_height - 1)
-assert_match('^….*tail.py:21:1$', Lines()[-1])
-assert_true(strdisplaywidth(Lines()[-1]) <= list.core_width)
+assert_match('21/21', Lines()[0])
+assert_equal(len(Locations()) + 1, line('.', Popup()))
+assert_equal(1, list.firstline)
+assert_match('^….*tail.py:21:1$', Locations()[-1])
+assert_true(strdisplaywidth(Lines()[line('.', Popup()) - 1]) <= list.core_width)
 assert_match('▶.*call_21', Details())
 feedkeys("hidden-prefix 11:1", 'xt')
-assert_equal(1, len(Lines()))
+assert_equal(1, len(Locations()))
 assert_match('▶.*call_11', Details())
 feedkeys("\<C-U>\<Home>\<Esc>", 'xt')
 assert_false(bufexists(DEEP))
@@ -223,16 +253,16 @@ assert_equal([], popup_list())
 Intact()
 VimrcPeek
 Reply({type: 'definition', locations: 'invalid'})
-assert_match('格式无效', Lines()[0])
+assert_match('格式无效', Lines()[1])
 feedkeys("\<Esc>", 'xt')
 
 # A local timeout leaves the core callback in place, consuming any late reply.
 g:vimrc_peek_timeout = 25
 VimrcPeek
 sleep 75m
-assert_match('超时', Lines()[0])
+assert_match('超时', Lines()[1])
 Reply({locations: [LOC2]})
-assert_match('超时', Lines()[0])
+assert_match('超时', Lines()[1])
 feedkeys("\<Esc>", 'xt')
 unlet g:vimrc_peek_timeout
 VimrcPeek

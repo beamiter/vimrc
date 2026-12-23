@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise JVide's Vim-owned pickers through authenticated frames and real PTY mouse input."""
 
+import shutil
 import time
 import unittest
 
@@ -26,7 +27,7 @@ class PickerInput(unittest.TestCase):
         path.write_text("# 中文\n" + "".join(f"def test_row_{n:02}(): pass\n" for n in range(1, 18)))
         self.editor = self.fixture.editor(
             authenticate=False, extra_env={"TERM_PROGRAM": host},
-            plugins=(*bridge.PLUGINS, "simplefinder", "simpleline"),
+            plugins=(*bridge.PLUGINS, "simplefinder", "simpleline", "simplemulti"),
             extra_setup="set mouse=a ttymouse=sgr mousetime=1000\n")
         self.editor.send({"action": "auth", "token": self.editor.token, "protocol": 1, "render_protocol": 9})
         self.editor.wait(lambda m: m.get("event") == "state")
@@ -49,6 +50,70 @@ class PickerInput(unittest.TestCase):
                     self.assertFalse(any(w["native_scroll"] or w["native_pointer"] for w in frame["windows"]))
                     return popup["view"]["column"] + 6, rows
         self.fail(f"Missing {needle!r} in picker, PTY ended with {self.editor.screen[-350:]!r}")
+
+    @unittest.skipUnless(shutil.which("rg"), "project disk search needs ripgrep")
+    def test_project_peek(self):
+        for host in HOSTS:
+            with self.subTest(host=host):
+                editor = self.start(host)
+                calls = self.fixture.root / "调用.py"
+                calls.write_text("订单 = price_for(3)\n")
+                # Both calls occur after multibyte text. Neither exists on disk.
+                editor.ex("call setline(1, '单价 = price_for(1) + price_for(2)') | call cursor(1, 1)")
+                state = editor.snapshot()
+                source = source_identity(state)
+                self.assertIn("simple_peek_text", state["capabilities"])
+                self.fixture.workbench(editor, "simple_peek_text", state=state)
+                self.card("项目文本 · 单价")
+                editor.keys("\x1b")
+                editor.wait(lambda m: m.get("event") in ("render", "render_delta") and m.get("popups") == [])
+                quick_query(editor, "!!price_for")
+                x, rows = self.card("1/3")
+                first = next(y for y, text in rows.items() if "› " in text)
+                self.assertIn("test_pick.py:1:6", rows[first])
+                self.assertTrue(any("▶" in text and "单价" in text for text in rows.values()))
+                body = next(y for y, text in rows.items() if "▶" in text)
+                editor.keys(mouse(body, x, 65) * 2)
+                # Wait for the newly revealed line. The old frame also has line 3.
+                _, shifted = self.card(f"{max(excerpt(rows)) + 2:3d} │")
+                self.assertEqual(3, min(excerpt(shifted)))
+                self.assertEqual(source, source_identity(editor.snapshot()))
+                editor.keys(mouse(first + 1, x))
+                _, rows = self.card("2/3")
+                self.assertIn("test_pick.py:1:21", rows[first + 1])
+                editor.keys(mouse(first + 1, x, 65))
+                _, rows = self.card("3/3")
+                self.assertTrue(any("▶" in text and "订单" in text for text in rows.values()))
+                # Narrow by Unicode path and accept the filtered match. A
+                # double click on a preview line must never accept a result.
+                editor.keys("调用")
+                x, rows = self.card("1/1")
+                body = next(y for y, text in rows.items() if "▶" in text)
+                editor.keys(mouse(body, x) * 2)
+                self.card("1/1")
+                self.assertEqual(source, source_identity(editor.snapshot()))
+                editor.keys("\r")
+                jumped = editor.state_where(lambda s: s["buffer"] != source["buffer"])
+                self.assertEqual((1, len("订单 = ".encode()) + 1), (jumped["line"], jumped["column"]))
+                self.assertEqual([], editor.gui_frame()["popups"])
+                editor.keys("\x0f")
+                editor.state_where(lambda s: source_identity(s) == source)
+                quick_query(editor, "!!price_for")
+                self.card("1/3")
+                editor.keys("test_pick\x0e")
+                self.card("2/2")
+                editor.keys("\x01")
+                editor.wait(lambda m: m.get("event") in ("render", "render_delta") and m.get("popups") == [])
+                self.assertEqual({"primary": 2, "count": 2, "kind": "ranges"},
+                                 self.fixture.capture(editor, "simplemulti#Summary()"))
+                editor.ex("SimpleMultiReplace price")
+                self.assertEqual("单价 = price(1) + price(2)", self.fixture.capture(editor, "getline(1)"))
+                editor.keys("u")
+                editor.state_where(lambda s: s["changedtick"] > source["changedtick"] + 1)
+                self.assertEqual("单价 = price_for(1) + price_for(2)", self.fixture.capture(editor, "getline(1)"))
+                self.assertEqual("订单 = price_for(3)\n", calls.read_text())
+                self.assertTrue((self.fixture.root / "test_pick.py").read_text().startswith("# 中文\n"))
+                self.doCleanups()
 
     def test_file_picker(self):
         for host in HOSTS:

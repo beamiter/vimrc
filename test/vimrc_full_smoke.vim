@@ -68,6 +68,7 @@ for id in ['simple_workbench', 'simple_actions', 'simple_quick_open', 'simple_pr
     'definition', 'hover', 'references', 'format']
   assert_true(index(advertised[: 127], id) >= 0, 'missing bridge action ' .. id)
 endfor
+assert_true(index(advertised[: 143], 'simple_peek_text') >= 0, 'missing project preview')
 if get(g:, 'simplefinder_initial_query', 0) == 1
   assert_true(len(advertised) > 128, 'fixture must exercise the bridge limit')
 endif

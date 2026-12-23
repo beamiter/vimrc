@@ -300,6 +300,22 @@ endif
 WaitForTask('done')
 assert_equal('quick', g:VimrcTaskState().name)
 assert_false(filereadable(PROJECT .. '/INJECTION'))
+# Closing both pipes does not imply success. Keep waiting for the real
+# exit status, and retire any pending exit check when the task is stopped.
+g:vimrc_tasks[PROJECT].early = ['sh', '-c', 'exec 1>&- 2>&-; sleep 0.3; exit 9']
+VimrcTask early
+sleep 140m
+assert_true(g:VimrcTaskState().running)
+WaitForTask('failed')
+assert_equal(9, g:VimrcTaskState().exit_code)
+VimrcTask early
+sleep 120m
+VimrcTaskStop
+VimrcTask quick
+WaitForTask('done')
+sleep 230m
+assert_equal(['quick', 'done', 0], [g:VimrcTaskState().name, g:VimrcTaskState().phase, g:VimrcTaskState().exit_code])
+
 g:simpleremote_workspace = {kind: 'ssh', root: PROJECT}
 assert_equal(['simple_task_log'], Actions())
 assert_match('本地文件', execute('VimrcTask quick'))

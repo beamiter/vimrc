@@ -217,6 +217,8 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
   elseif scope ==# 'problems'
     return cache.file && has('popupwin') && exists('*simplecc#DiagnosticSnapshot')
       && !get(g:VimrcSourceWorkspace(), 'invalid', false)
+  elseif scope ==# 'peek-text'
+    return cache.file && has('popupwin') && g:VimrcLocalProjectSource()
   elseif scope ==# 'peek'
     return cache.file && g:VimrcCanPeek()
   elseif scope ==# 'rename-preview'
@@ -653,16 +655,17 @@ def g:VimrcWorkbenchCapabilities(only: list<string> = []): list<string>
     return offered
   endif
   var bridge: list<string> = []
-  var debug: list<string> = []
+  var extended: list<string> = []
   var local: list<string> = []
   for id in offered
-    if stridx(id, 'simple_debug_') == 0
-      add(debug, id)
+    if stridx(id, 'simple_debug_') == 0 || id ==# 'simple_peek_text'
+      # Newer hosts read 144 IDs. Leave the original 128 undisturbed.
+      add(extended, id)
     else
       add(has_key(Catalog.BRIDGE_IDS, id) ? bridge : local, id)
     endif
   endfor
-  return bridge + debug + local
+  return bridge + extended + local
 enddef
 
 # Index the fixed set of possible shortcut targets, including commands
@@ -878,6 +881,10 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
         if !g:VimrcDocumentPreview(strpart(entry.scope, strlen('document-')))
           return false
         endif
+      elseif entry.scope ==# 'peek-text'
+        if !g:JVidePeek()
+          return false
+        endif
       elseif entry.scope ==# 'peek'
         if !g:VimrcPeek(entry.argument)
           return false
@@ -1004,7 +1011,7 @@ def g:VimrcWorkbenchReport()
     'Render protocol: ' .. (state.native && type(render_protocol) == v:t_number && render_protocol > 0
       ? string(render_protocol) : 'not negotiated'),
     'Quick open: :VimrcGo  ·  : line   > actions   @ document   # project   = problems   + changes   & results   ^ TODO',
-    "            ~ windows   , edits   * related   ] compare   $ commits   ; tasks   ! text   % buffers   ' recent   ? keys",
+    "            ~ windows   , edits   * related   ] compare   $ commits   ; tasks   ! text   !! peek   % buffers   ' recent   ? keys",
     'Editor: ' .. (state.native ? 'authenticated native Vim bridge' : 'ordinary Vim / bridge disconnected'),
     'This file: :JVideFile  ·  Space vf  ·  ' .. (native_picker ? 'native picker' : 'Vim picker'),
     'Popups: ' .. (native_popups ? 'native text surfaces from opted-in plugins; complex popups use Vim compatibility'

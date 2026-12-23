@@ -974,8 +974,12 @@ enddef
 # Public hand-off for semantic providers. Validate the complete snapshot
 # before replacing any existing selections. Do not retain caller-owned data
 # or fall back to a buffer-wide text scan on a later SelectAll().
-export def SelectRanges(ranges: list<any>): bool
-  return InstallRanges(ranges, {})
+export def SelectRanges(ranges: list<any>, preferred: dict<any> = {}): bool
+  if !empty(preferred) && (type(get(preferred, 'lnum', '')) != v:t_number
+      || type(get(preferred, 'col', '')) != v:t_number || preferred.lnum < 1 || preferred.col < 1)
+    return false
+  endif
+  return InstallRanges(ranges, preferred)
 enddef
 
 def InstallRanges(ranges: list<any>, preferred: dict<any>): bool

@@ -441,7 +441,7 @@ let g:vimrc_tasks[getcwd()] = {
         editor = fixture.editor(
             plugins=(*bridge.PLUGINS, "simplefinder"),
             extra_env={"TERM_PROGRAM": host, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
-            extra_setup="let g:vimrc_tests = {}\nlet g:vimrc_tests[getcwd()] = "
+            extra_setup="set cmdheight=3\nlet g:vimrc_tests = {}\nlet g:vimrc_tests[getcwd()] = "
                         "{'pytest': [" + bridge.vim_string(Path(sys.executable))
                         + ", '-m', 'pytest', '-q', '--tb=short']}\n")
         editor.ex("edit test_math.py | call cursor(2, 5)")
@@ -726,13 +726,9 @@ let g:vimrc_tasks[getcwd()] = {
                 finally:
                     fixture.tearDown()
 
-    def live_symbols(self, fixture, host):
-        # The same spelling denotes a module function and a method. Verify
-        # routing with real providers, including the final UTF-8 byte column.
+    def pyright_editor(self, fixture, host, source, *extra_plugins):
         project = fixture.root
         (project / "pyproject.toml").touch()
-        source = ("def render(): pass\n\nclass Canvas:\n    def render(self): pass\n"
-                  "\n值 = missing_value\n")
         (project / "module.py").write_text(source, encoding="utf-8")
         config = project / "servers.json"
         config.write_text(json.dumps({"languageServers": {"pyright": {
@@ -741,14 +737,82 @@ let g:vimrc_tasks[getcwd()] = {
         }}}), encoding="utf-8")
         setup = ["let g:simplecc_config_path = " + bridge.vim_string(config)]
         self.assertTrue(DAEMON and os.access(DAEMON, os.X_OK), "Run ./utils/build.sh first")
-        setup.extend(["let g:simplecc_auto_install = 0", "let g:simpletreesitter_auto_install = 0"])
+        setup.extend(["let g:simplecc_daemon_path = " + bridge.vim_string(DAEMON),
+                      "let g:simplecc_auto_install = 0", "let g:simpletreesitter_auto_install = 0",
+                      "let g:vimrc_peek_timeout = 30000"])
         editor = fixture.editor(authenticate=False, extra_env={"TERM_PROGRAM": host},
                                 extra_setup="\n".join(setup),
-                                plugins=(*bridge.PLUGINS, "simplefinder", "simpletreesitter"))
+                                plugins=(*bridge.PLUGINS, "simplefinder", *extra_plugins))
         editor.send({"action": "auth", "token": editor.token, "protocol": 1, "render_protocol": 9})
         editor.wait(lambda m: m.get("event") == "state")
         editor.ex("edit module.py")
         editor.ex("SimpleCCStart")
+        return editor
+
+    @unittest.skipUnless(os.getenv("VIMRC_TEST_PEEK") == "1", "opt-in Pyright + project Peek")
+    def test_live_peek(self):
+        for host in HOSTS:
+            with self.subTest(host=host):
+                fixture = bridge.VimrcWorkbenchTests()
+                fixture.setUp()
+                try:
+                    self.live_peek(fixture, host)
+                finally:
+                    fixture.tearDown()
+
+    def live_peek(self, fixture, host):
+        project = fixture.root
+        source = ("def render(): pass\n\nclass Canvas:\n    def render(self): pass\n"
+                  "\n值 = render()\nCanvas().render()\n")
+        editor = self.pyright_editor(fixture, host, source)
+        deadline = time.monotonic() + 45
+        while not fixture.capture(editor, "g:VimrcCanPeek()"):
+            self.assertLess(time.monotonic(), deadline, "Pyright did not start")
+            editor.pump(0.2)
+
+        def card(title, expected):
+            deadline = time.monotonic() + 35
+            while True:
+                editor.pump(0.1)
+                frame = editor.gui_frame()
+                self.assertTrue(frame["supported"], frame.get("fallback_reason"))
+                popups = frame.get("popups", [])
+                text = "".join(r["text"] for p in popups for r in p["runs"])
+                locations = set(re.findall(r"module\.py:(\d+:\d+)", text))
+                if title in text and locations == expected and bool(popups) == bool(title):
+                    if title:
+                        self.assertEqual(["picker"], [p["kind"] for p in popups])
+                    return
+                self.assertLess(time.monotonic(), deadline, (title, expected, text))
+
+        function = {"1:5", "6:5"}
+        method = {"4:9", "7:10"}
+        for (line, column), semantic in [((6, 7), function), ((7, 10), method)]:
+            editor.ex(f"call cursor({line}, {column})")
+            start = editor.snapshot()
+            origin = source_identity(start)
+            self.assertEqual((origin["line"], origin["column"]), (line, column))
+            history = fixture.capture(editor, "getjumplist()")
+            fixture.workbench(editor, "simple_peek_references", state=start)
+            card("引用", semantic)
+            editor.keys(b"\x14")
+            card("项目文本", function | method)
+            editor.keys(b"\x14")
+            card("引用", semantic)
+            editor.keys(b"\x1b")
+            card("", set())
+            self.assertEqual(source_identity(editor.snapshot()), origin)
+            self.assertEqual(fixture.capture(editor, "getjumplist()"), history)
+            self.assertEqual(fixture.capture(editor, "[&modified, getqflist(), len(popup_list())]"), [0, [], 0])
+        self.assertEqual((project / "module.py").read_text(encoding="utf-8"), source)
+
+    def live_symbols(self, fixture, host):
+        # The same spelling denotes a module function and a method. Verify
+        # routing with real providers, including the final UTF-8 byte column.
+        project = fixture.root
+        source = ("def render(): pass\n\nclass Canvas:\n    def render(self): pass\n"
+                  "\n值 = missing_value\n")
+        editor = self.pyright_editor(fixture, host, source, "simpletreesitter")
         deadline = time.monotonic() + 15
         while not fixture.capture(editor, "simplecc#WorkbenchSupports('workspace_symbol')"):
             self.assertLess(time.monotonic(), deadline, "Pyright did not start")

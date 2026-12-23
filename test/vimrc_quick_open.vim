@@ -308,6 +308,12 @@ for [prefix, provider] in items({'@': 'PickSymbol', '#': 'WorkspaceSymbolLive',
   assert_equal([provider, literal], g:called)
 endfor
 assert_false(exists('g:injected'))
+assert_true(g:VimrcWorkbenchQuery('! !foo'))
+assert_equal(['IGrep', '!foo'], g:called)
+g:vimrc_workbench_disabled_actions = ['simple_peek_text']
+assert_true(g:VimrcWorkbenchQuery('!!foo'))
+assert_equal(['IGrep', '!foo'], g:called)
+unlet g:vimrc_workbench_disabled_actions
 assert_true(g:VimrcWorkbenchQuery('!' .. repeat('😀', 255)))
 assert_equal(['IGrep', repeat('😀', 255)], g:called)
 assert_true(g:VimrcWorkbenchQueryV2('?' .. repeat('😀', 255)))

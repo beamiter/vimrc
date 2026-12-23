@@ -21,6 +21,7 @@ const ROUTES = [
   ['=', '项目问题与诊断', 'simple_problems', 'problems'],
   ['&', '快速修复列表', 'simple_finder_quickfix', 'simplefinder#QuickfixList'],
   [';', '搜索任务日志', 'simple_task_find', 'VimrcTaskFind'],
+  ['!!', '项目文本预览 · 包含未保存改动', 'simple_peek_text', 'JVidePeek'],
   ['!', '项目全文搜索', 'simple_grep', 'simplefinder#IGrep'],
   ['%', '已打开的缓冲区', 'simple_buffers', 'simplefinder#Buffers'],
   ["'", '最近文件', 'simple_recent', 'simplefinder#RecentFiles'],
@@ -148,6 +149,10 @@ def Dispatch(prefix: string, query: string, native: bool = false): bool
     if empty(query) && !empty(route[2])
       # The regular action already wakes the picker and refreshes the host.
       return g:VimrcWorkbenchAction(route[2])
+    elseif prefix ==# '!!'
+      if !g:JVidePeek(query)
+        return false
+      endif
     elseif prefix ==# '['
       if !g:JVideFile(query)
         return false
@@ -197,7 +202,12 @@ def WorkbenchQuery(input: string, prefixes: string): bool
   if stridx(prefixes, prefix) < 0 || (prefix ==# '~' && stridx(input, '/') > 0)
     return false
   endif
-  return Dispatch(prefix, trim(strpart(input, 1), ' ', 1), true)
+  # Only an adjacent pair selects literal preview. '! !foo' continues to
+  # search for '!foo' in the existing live grep picker.
+  if stridx(input, '!!') == 0 && !empty(g:VimrcWorkbenchCapabilities(['simple_peek_text']))
+    prefix = '!!'
+  endif
+  return Dispatch(prefix, trim(strpart(input, strlen(prefix)), ' ', 1), true)
 enddef
 
 def g:VimrcWorkbenchQuery(input: string): bool
@@ -248,7 +258,13 @@ def Select(menu: dict<any>, win: number, key: string): bool
     Preview(win, menu.query)
     return true
   endif
-  if index(["\<Up>", "\<C-P>", "\<S-Tab>"], key) >= 0
+  # The interactive menu must dispatch ! immediately to live grep. Use
+  # Ctrl-T for the text preview route that takes !! in a complete query.
+  if key ==# "\<C-T>" && indexof(menu.rows, (_, row) => row[0] ==# '!!') >= 0
+    popup_close(win)
+    Dispatch('!!', '')
+    return true
+  elseif index(["\<Up>", "\<C-P>", "\<S-Tab>"], key) >= 0
     return popup_filter_menu(win, "\<Up>")
   elseif index(["\<Down>", "\<C-N>", "\<Tab>"], key) >= 0
     return popup_filter_menu(win, "\<Down>")
@@ -281,11 +297,11 @@ def Open(query: string)
     return
   endif
   if !empty(query)
-    var prefix = strcharpart(query, 0, 1)
+    var prefix = stridx(query, '!!') == 0 ? '!!' : strcharpart(query, 0, 1)
     if stridx(PREFIXES, prefix) < 0 || (prefix ==# '~' && stridx(query, '/') > 0)
       Dispatch('', query)
     else
-      Dispatch(prefix, trim(strpart(query, 1), ' ', 1))
+      Dispatch(prefix, trim(strpart(query, strlen(prefix)), ' ', 1))
     endif
     return
   endif
@@ -295,7 +311,7 @@ def Open(query: string)
   endif
   var rows = Choices()
   var menu = {rows: rows, source: Source(), query: '', line: false}
-  var items = mapnew(rows, (_, route) => printf('  %-3s %s', empty(route[0]) ? '↵' : route[0], route[1]))
+  var items = mapnew(rows, (_, route) => printf('  %-3s %s', empty(route[0]) ? '↵' : route[0] ==# '!!' ? '^T' : route[0], route[1]))
   var width = max([1, min([52, &columns - 5])])
   var win = popup_menu(items, {
     title: ' 快速导航   输入搜索   ↑↓ 选择   Esc 取消 ',

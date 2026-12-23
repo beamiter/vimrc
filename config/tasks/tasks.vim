@@ -622,6 +622,9 @@ def Finish(phase: string)
   if current.timer >= 0
     timer_stop(current.timer)
   endif
+  if current.exit_timer >= 0
+    timer_stop(current.exit_timer)
+  endif
   Render()
   g:VimrcInfo(printf('任务 %s  %s  %.2fs  :VimrcTaskLog', current.name, current.phase,
     reltimefloat(reltime(current.started))))
@@ -640,6 +643,17 @@ def Stop(reason: string = 'cancelled')
       job_stop(job, 'kill')
     endif
   endtry
+enddef
+
+# An idle PTY can miss both EOF and the exit notification until a
+# key arrives. Reap the child while a task is active. job_status() may
+# synchronously call exit_cb, which owns the status and timer cleanup.
+def AwaitExit(token: number, timer: number)
+  if token != sequence || current.exit_timer != timer
+    timer_stop(timer)
+    return
+  endif
+  job_status(current.job)
 enddef
 
 # Process exit and EOF can arrive in either order. Invalidate callbacks before
@@ -716,7 +730,7 @@ def Launch(root: string, name: string, argv: list<any>, test: dict<any> = {}): b
   current = {
     id: token + 1, phase: 'running', name: name, root: root, argv: copy(argv),
     lines: [], pending: '', clipped: false, timer: -1, started: reltime(),
-    closed: false, exited: false, exit_code: -1,
+    closed: false, exited: false, exit_code: -1, exit_timer: -1,
   }
   if !empty(test)
     current.test = test
@@ -739,6 +753,7 @@ def Launch(root: string, name: string, argv: list<any>, test: dict<any> = {}): b
     return false
   endtry
   if token == sequence
+    current.exit_timer = timer_start(250, function(AwaitExit, [token]), {repeat: -1})
     var timeout: any = get(g:, 'vimrc_task_timeout', 600000)
     current.timer = timer_start(type(timeout) == v:t_number && timeout > 0 ? timeout : 600000, (_) => {
       if token == sequence

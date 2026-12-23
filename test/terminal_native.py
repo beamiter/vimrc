@@ -72,6 +72,14 @@ function! TestObserve(timer) abort
         \ 'selection':menu ? get(getbufline(winbufnr(menu), line('.', menu)),0,'') : '',
         \ 'preview':filter(copy(body), {_,txt -> stridx(txt,'│') >= 0}),
         \ 'actions':get(body,-1,''), 'error':v:errmsg}
+  if !empty($TEST_PEEK)
+    let lookup = get(filter(popup_list(), {_,id -> getwinvar(id, 'vimrc_peek', 0)}), 0, 0)
+    let snap.lookup = lookup ? getbufline(winbufnr(lookup), 1, '$') : []
+    let snap.multi = exists('*simplemulti#Summary') ? simplemulti#Summary() : {}
+    let snap.prices = count(join(getline(1, '$'), " "), 'price(')
+    let snap.kind = lookup ? getwinvar(lookup, 'jterm_native_popup_kind', '') : ''
+    let snap.location = getloclist(0, {'size':0, 'idx':0})
+  endif
   if !empty($TEST_MOTION)
     let snap.first = line('w0')
     let snap.anchor = mode() ==# 'v' ? line('v') : 0
@@ -142,6 +150,7 @@ class Window:
         self.setup = args.setup
         self.direct_actions = args.direct_actions
         self.debug = args.debug
+        self.peek = args.peek
         self.motion = args.motion
         self.input_fixtures = args.input_fixtures
         self.source = DEBUG_SOURCE if self.debug else SOURCE
@@ -159,6 +168,11 @@ class Window:
         self.file = self.project / "test_cart.py"
         self.state = out / "vim.json"
         self.file.write_text(self.source)
+        if self.peek:
+            self.env["TEST_PEEK"] = "1"
+            (self.project / "orders.py").write_text(
+                "# 订单结算\nfrom cart import price\n\n"
+                "def total(items, discount):\n    return sum(price(item, discount) for item in items)\n")
         if self.direct_actions:
             # The temporary index preserves the failed assertion for a diff
             # after the fix, without changing the calling project's Git state.
@@ -179,7 +193,7 @@ class Window:
                              "let g:simplecc_auto_install = 0\nlet g:simpletreesitter_auto_install = 0\n")
         # Allow room for a long filename and optional daemon notice before
         # Vim enters Normal mode in the private high-DPI fixture.
-        options = "set cmdheight=3\n" if self.input_fixtures else ""
+        options = "set cmdheight=3\n" if self.input_fixtures or self.peek else ""
         (out / "home/.vimrc.local").write_text(options + RECORDER)
         if self.host == "aether":
             # This private display has no shared companion coordinator.
@@ -221,7 +235,7 @@ class Window:
         self.xdo("type", "--clearmodifiers", "--delay", 35, text)
 
     def capture(self, name):
-        time.sleep(0.75 if self.host == "aether" else 0.25)
+        time.sleep(0.75 if self.peek or self.host == "aether" else 0.25)
         subprocess.run(["import", "-window", self.window or "root", str(self.out / f"{name}.png")],
                        env=self.env, check=True, timeout=6)
 
@@ -231,7 +245,9 @@ class Window:
         except (FileNotFoundError, json.JSONDecodeError):
             return {}
 
-    def wait(self, label, predicate, timeout=12):
+    def wait(self, label, predicate, timeout=None):
+        if timeout is None:
+            timeout = 60 if self.peek and self.host == "aether" else 12
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.app.poll() is not None:
@@ -278,8 +294,11 @@ class Window:
                     # A development WebKit build can expose the Cargo binary
                     # name to AT-SPI while its frame is already titled Aether.
                     element = next(app for app in desktop
-                                   if app.name.lower() in ("aether", "tauri-terminal-lab"))
+                                   if app and (app.name or "").lower() in ("aether", "tauri-terminal-lab"))
                     for _ in range(16):
+                        # WebKit can detach a child between two palette openings.
+                        if element is None:
+                            return []
                         if element.getRole() in (pyatspi.ROLE_DOCUMENT_WEB, pyatspi.ROLE_DOCUMENT_TEXT):
                             document = element.queryCollection()
                             break
@@ -288,7 +307,8 @@ class Window:
                         return []
                 rule = document.createMatchRule(pyatspi.StateSet(), match, {}, match, [pyatspi.ROLE_LIST_ITEM],
                                                 collection.MATCH_ANY, [], match, False)
-                return [row.name for row in document.getMatches(rule, collection.SORT_ORDER_CANONICAL, 18, True)]
+                return [row.name or "" for row in document.getMatches(rule, collection.SORT_ORDER_CANONICAL, 18, True)
+                        if row is not None]
             except (GLib.Error, IndexError, StopIteration):
                 # The WebKit process may still be attaching its document.
                 document = None
@@ -298,7 +318,9 @@ class Window:
 
     def palette(self, query):
         self.key("ctrl+shift+p")
-        time.sleep(0.55)
+        # Losing the leading > while the native picker is opening would
+        # turn the command into a filename search.
+        time.sleep(1 if self.peek else 0.55)
         self.type(query)
         if self.host != "aether":
             time.sleep(0.45)
@@ -306,7 +328,8 @@ class Window:
         if self.choices is None:
             time.sleep(0.8)
             self.choices = self.aether_choices()
-        expected = {">tests last": "Rerun last test selection", ">debug stack": "Show call stack",
+        expected = {"!!price": "Peek project text · price", ">peek project": "Peek project text",
+                    ">tests last": "Rerun last test selection", ">debug stack": "Show call stack",
                     "[git": "assert price"}.get(query, "test_discount")
         self.wait(f"WebKit shows {query}", lambda _: any(expected in row for row in self.choices()))
 
@@ -478,6 +501,83 @@ class Window:
         self.finish(dict(final, candidates=count, menu_rows=height, accepted=page["word"],
                          clicked=selected["word"], wheeled=wheeled["word"], drag=drag))
 
+    def peek_project(self):
+        # The fourth match in test_cart.py exists only in the running editor.
+        # On a busy WebKit display the Vim bridge may authenticate before
+        # keyboard focus reaches the editor. G is idempotent in Normal mode.
+        if self.host == "aether":
+            for _ in range(4):
+                self.type("G")
+                time.sleep(1.5)
+                if self.observe().get("line") == len(self.source.splitlines()):
+                    break
+            self.wait("move to last line", lambda s: s.get("line") == len(self.source.splitlines()))
+        else:
+            self.type("G")
+        self.type("oprice(99, 4)")
+        self.key("Escape")
+        self.type("0")
+        origin = self.wait("unsaved call", lambda s: s.get("mode") == "n"
+                           and s["modified"] and s["column"] == 1)
+
+        def result(state, count, location):
+            return (state.get("kind") == "picker" and state["lookup"] and
+                    count in state["lookup"][0] and any("› " + location in row for row in state["lookup"]))
+
+        self.palette(">peek project")
+        self.key("Return")
+        self.wait("preview word under cursor", lambda s: result(s, "1/6", "orders.py:2:"))
+        self.key("Escape")
+        self.wait("dismiss preview", lambda s: not s.get("lookup"))
+        self.palette("!!price")
+        self.capture("00-quick-open")
+        self.key("Return")
+        self.wait("native project matches", lambda s: result(s, "1/6", "orders.py:2:"))
+        self.capture("01-project")
+        self.type("test_cart")
+        self.wait("filter by filename", lambda s: result(s, "1/4", "test_cart.py:1:"))
+        self.key("End")
+        last = self.wait("preview unsaved call", lambda s: result(s, "4/4", "test_cart.py:") and
+                         any("▶" in row and "price(99, 4)" in row for row in s["lookup"]))
+        self.capture("02-unsaved")
+        fields = ("win", "buf", "line", "column", "tick", "qf", "location")
+        assert all(origin[k] == last[k] for k in fields)
+        self.key("ctrl+l")
+        exported = self.wait("export filtered locations", lambda s: not s.get("lookup") and
+                             s.get("location") == {"size": 4, "idx": 4})
+        assert all(origin[k] == exported[k] for k in fields if k != "location")
+        self.type(":JVidePeek!")
+        self.key("Return")
+        self.wait("resume selected call", lambda s: result(s, "4/4", "test_cart.py:"))
+        self.key("ctrl+u")
+        self.key("Home")
+        self.wait("return to first file", lambda s: result(s, "1/6", "orders.py:2:"))
+        self.key("Return")
+        self.wait("jump to match", lambda s: s.get("file") == "orders.py" and
+                  (s["line"], s["column"]) == (2, 18))
+        self.key("ctrl+o")
+        self.wait("restore unsaved source", lambda s: s.get("file") == self.file.name and
+                  s["modified"] and all(origin[k] == s[k] for k in fields if k != "location"))
+        self.type(":JVidePeek price")
+        self.key("Return")
+        self.wait("reopen all six matches", lambda s: result(s, "1/6", "orders.py:2:"))
+        self.type("price(")
+        self.key("End")
+        self.wait("filter to code", lambda s: result(s, "4/4", "test_cart.py:14:"))
+        self.key("ctrl+a")
+        picked = self.wait("select only source matches", lambda s: not s.get("lookup") and
+                           s.get("multi") == {"count": 3, "primary": 3, "kind": "ranges"})
+        assert picked["location"] == exported["location"] and picked["qf"] == origin["qf"]
+        self.capture("03-selections")
+        self.type(":SimpleMultiReplace subtotal")
+        self.key("Return")
+        self.wait("apply three selections", lambda s: s.get("prices") == 0)
+        self.key("u")
+        restored = self.wait("undo multi-edit", lambda s: s.get("prices") == 3 and s["modified"])
+        assert self.file.read_text() == self.source
+        assert restored["location"] == exported["location"] and restored["qf"] == origin["qf"]
+        self.finish(restored)
+
     def exercise(self):
         self.wait("mapped window", self.mapped, 30)
         self.focus()
@@ -512,6 +612,8 @@ class Window:
             assert (initial["line"], initial["column"]) == (4, 5), initial
             self.checks.append("launched at exact byte position")
         time.sleep(0.55)
+        if self.peek:
+            return self.peek_project()
         if self.input_fixtures:
             return self.precision_input()
         if self.motion:
@@ -632,7 +734,7 @@ class Window:
         self.type(":qa!")
         self.key("Return")
         exit_marker = Path(str(self.state) + ".exit")
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + (20 if self.peek and self.host == "aether" else 5)
         while not exit_marker.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         assert exit_marker.exists(), "Vim did not acknowledge quit"
@@ -802,7 +904,12 @@ class WaylandWindow(Window):
                 return True
             return any(walk(child) for child in node.get("nodes", []) + node.get("floating_nodes", []))
 
-        return walk(self.sway("-t", "get_tree"))
+        # The IPC socket may exist before headless Sway can serve its
+        # first tree. The upper bound comes from the mapped-window wait.
+        try:
+            return walk(self.sway("-t", "get_tree"))
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            return False
 
     def focus(self):
         self.sway(f"[con_id={self.window}]", "focus")
@@ -824,7 +931,10 @@ class WaylandWindow(Window):
         subprocess.run(["wtype", "-s", "70", "-d", "45", text], env=self.env, timeout=8, check=True)
 
     def capture(self, name):
-        time.sleep(0.75 if self.input_fixtures or self.host == "aether" else 0.28)
+        # Vim can acknowledge the new selection several composited frames
+        # before software WebKit finishes painting a scaled canvas.
+        delay = 0.75 if self.input_fixtures or self.peek or self.host == "aether" else 0.28
+        time.sleep(4 if self.peek and self.host == "aether" else delay)
         subprocess.run(["grim", str(self.out / f"{name}.png")], env=self.env, timeout=7, check=True)
 
     def seed_clipboard(self):
@@ -917,6 +1027,7 @@ def main():
     target.add_argument("--launcher", action="store_true", help="use the optimized local JVide host")
     parser.add_argument("--setup", action="store_true", help="start without test configuration")
     parser.add_argument("--debug", action="store_true", help="step into the failing pytest test with debugpy")
+    parser.add_argument("--peek", action="store_true", help="exercise project text preview, unsaved files and list export")
     parser.add_argument("--motion", action="store_true", help="test X11 navigation, dragging and Pyright menu input")
     parser.add_argument("--direct-actions", action="store_true", help="exercise test, log, failure or debug, and Git actions on native results")
     parser.add_argument("--wayland", action="store_true", help="use a private Wayland compositor instead of Xvfb")
@@ -928,6 +1039,11 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.scale <= 3 or (not args.wayland and args.scale != 1):
         parser.error("--scale requires --wayland and a value from 1 to 3")
+    if args.peek:
+        if args.motion or args.input_fixtures or args.debug or args.setup or args.direct_actions:
+            parser.error("--peek uses its own project")
+        if not shutil.which("rg"):
+            parser.error("--peek requires ripgrep")
     if args.input_fixtures:
         if not args.wayland or args.motion or args.debug or args.direct_actions or args.setup:
             parser.error("--input-fixtures uses its own --wayland project")
@@ -976,7 +1092,7 @@ def main():
         env.update(VIMINIT="execute 'source ' . fnameescape($JTERM_VIM9_VIMRC)", JTERM_VIM9_VIMRC=str(ROOT / ".vimrc"))
     if args.shell_launcher:
         env["PATH"] = f"{ROOT}/utils:" + env["PATH"]
-    if not args.input_fixtures:
+    if not args.input_fixtures and not args.peek:
         subprocess.run([sys.executable, "-m", "pytest", "--version"], env=env, cwd=out, check=True)
     if args.wayland:
         run_wayland(args, out, env, binary)
