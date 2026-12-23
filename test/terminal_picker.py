@@ -60,6 +60,11 @@ class PickerInput(unittest.TestCase):
                 calls.write_text("订单 = price_for(3)\n")
                 # Both calls occur after multibyte text. Neither exists on disk.
                 editor.ex("call setline(1, '单价 = price_for(1) + price_for(2)') | call cursor(1, 1)")
+                # A syntax property covers both hits. Native renderers must
+                # still show both selections and distinguish the primary.
+                editor.ex("call prop_type_add('PeekSyntax', {'bufnr':bufnr(), 'priority':11, "
+                          "'highlight':'Title', 'override':1}) | "
+                          "call prop_add(1, 1, {'type':'PeekSyntax', 'length':strlen(getline(1))})")
                 state = editor.snapshot()
                 source = source_identity(state)
                 self.assertIn("simple_peek_text", state["capabilities"])
@@ -106,6 +111,10 @@ class PickerInput(unittest.TestCase):
                 editor.wait(lambda m: m.get("event") in ("render", "render_delta") and m.get("popups") == [])
                 self.assertEqual({"primary": 2, "count": 2, "kind": "ranges"},
                                  self.fixture.capture(editor, "simplemulti#Summary()"))
+                selected = [run for run in editor.gui_frame()["runs"]
+                            if run["window"] == source["window"] and run["line"] == 1 and run["style"]["reverse"]]
+                self.assertEqual([("price_for", False), ("price_for", True)],
+                                 [(run["text"], run["style"]["bold"]) for run in selected])
                 editor.ex("SimpleMultiReplace price")
                 self.assertEqual("单价 = price(1) + price(2)", self.fixture.capture(editor, "getline(1)"))
                 editor.keys("u")

@@ -79,11 +79,13 @@ enddef
 
 export def Setup()
   SetupHighlights()
+  # A native frame chooses the highest-priority text property at each
+  # glyph. Selections must win over syntax and semantic tokens.
   if empty(prop_type_get('SimpleMultiSelection'))
-    prop_type_add('SimpleMultiSelection', {highlight: 'SimpleMultiSelection', combine: true})
+    prop_type_add('SimpleMultiSelection', {highlight: 'SimpleMultiSelection', combine: true, priority: 120, override: true})
   endif
   if empty(prop_type_get('SimpleMultiPrimary'))
-    prop_type_add('SimpleMultiPrimary', {highlight: 'SimpleMultiPrimary', combine: true})
+    prop_type_add('SimpleMultiPrimary', {highlight: 'SimpleMultiPrimary', combine: true, priority: 120, override: true})
   endif
 enddef
 
