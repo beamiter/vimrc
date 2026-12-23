@@ -5,6 +5,11 @@ function! simplecc#docs#Decorate(id, source, spans) abort
   call setbufvar(bnr, 'simplecc_doc_source', copy(a:source))
   call setbufvar(bnr, 'simplecc_doc_spans', deepcopy(a:spans))
   call setbufvar(bnr, 'simplecc_doc_tabs', {'tabstop': &l:tabstop, 'vartabstop': &l:vartabstop})
+  " Plain completion text needs no source-to-screen map. The saved source
+  " above is still available if the reader pins it in a split.
+  if empty(a:spans) && match(a:source, '^\s*```') < 0
+    return
+  endif
   let rendered = getbufline(bnr, 1, '$')
   let preflowed = rendered !=# a:source
   " Project source byte offsets onto preflowed display text, including tabs.

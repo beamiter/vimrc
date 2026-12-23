@@ -531,6 +531,15 @@ g:simplecc_resource_operations   number  default: 1
 g:simplecc_auto_complete         number  default: 1
         Enable automatic completion.
 
+                                       *g:simplecc_native_completion*
+g:simplecc_native_completion     number  default: 1 in JVide, 0 standalone
+        With native popup cards and render protocol 9, Tab, Shift-Tab
+        and the arrow keys move the selection without inserting the word.
+        Enter accepts it and CTRL-E cancels. CTRL-N and CTRL-P still
+        insert while selecting. The documentation card uses space beside
+        the menu or beyond it when the window is narrow. Set to 0 to
+        restore the previous selection and preview behavior.
+
                               *g:SimpleCCTabExpansionProvider*
 g:SimpleCCTabExpansionProvider  Funcref default: none
         Optional zero-argument callback evaluated by the smart Insert-mode
@@ -545,7 +554,7 @@ g:simplecc_change_delay          number  default: 120
 
                                             *g:simplecc_complete_delay*
 g:simplecc_complete_delay        number  default: 80
-        Completion debounce in milliseconds.
+        Completion debounce in milliseconds. JVide uses 55 in native IDEs.
 
                                   *g:simplecc_complete_min_chars*
 g:simplecc_complete_min_chars    number  default: 1
@@ -557,7 +566,8 @@ g:simplecc_complete_max_items    number  default: 100
 
                               *g:simplecc_complete_resolve_delay*
 g:simplecc_complete_resolve_delay number default: 120
-        Completion-item resolve debounce in milliseconds.
+        Completion-item resolve debounce in milliseconds. JVide uses 90
+        in native IDEs.
 
                                       *g:simplecc_complete_sort*
 g:simplecc_complete_sort         number  default: 1

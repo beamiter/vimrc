@@ -126,6 +126,16 @@ call assert_equal('abc', s:ctx.prefix)
 call assert_equal('.', s:ctx.trigger,
       \ 'the trigger is the punctuation immediately before the keyword')
 
+" Documentation wraps in display cells, with tabs measured on the original
+" line. A combining accent stays attached even at the right edge.
+let s:Wrap = function(printf('<SNR>%d_PopupCardLines', s:sid))
+setlocal vartabstop=3,5
+call assert_equal(["中 é", "文", ""], s:Wrap(["中\té文", ""], 4))
+call assert_equal(["abc ", "    ", "z"], s:Wrap(["abc\tz"], 4))
+call assert_equal(repeat(['汉字ab'], 500), s:Wrap([repeat('汉字ab', 500)], 6))
+call assert_equal(['def adjusted() -> ', 'int'], s:Wrap(['def adjusted() -> int'], 19, v:true))
+call assert_equal(['a ', '汉字'], s:Wrap(['a 汉字'], 4, v:true))
+
 if len(v:errors)
   call writefile(v:errors, s:root .. '/tests/completion-items-errors.log')
   for s:e in v:errors

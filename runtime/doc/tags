@@ -502,6 +502,7 @@ g:simplecc_diag_sources	simplecc.txt	/*g:simplecc_diag_sources*
 g:simplecc_inlay_hints	simplecc.txt	/*g:simplecc_inlay_hints*
 g:simplecc_inlay_margin	simplecc.txt	/*g:simplecc_inlay_margin*
 g:simplecc_max_restarts	simplecc.txt	/*g:simplecc_max_restarts*
+g:simplecc_native_completion	simplecc.txt	/*g:simplecc_native_completion*
 g:simplecc_native_options	simplecc.txt	/*g:simplecc_native_options*
 g:simplecc_no_default_maps	simplecc.txt	/*g:simplecc_no_default_maps*
 g:simplecc_pull_diagnostics	simplecc.txt	/*g:simplecc_pull_diagnostics*

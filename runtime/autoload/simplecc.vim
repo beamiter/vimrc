@@ -117,6 +117,10 @@ var s_comp_original_line: string = ''
 # Whether the last reply carried a `preselect` item, which decides whether the
 # menu keeps `noselect`.
 var s_comp_preselect: bool = false
+# Only our own complete() session can opt into non-inserting navigation.
+var s_comp_browse: bool = false
+var s_comp_closed_at: list<number> = []
+var s_comp_preview: dict<dict<any>> = {}
 # complete()'s `equal` item field, without which an item whose filterText
 # differs from its inserted word cannot survive Vim's own prefix filter.
 var s_complete_has_equal: bool = has('patch-9.0.1051')
@@ -1770,6 +1774,9 @@ export def OnBufLeave()
 enddef
 
 export def OnInsertLeave()
+  s_comp_browse = false
+  s_comp_closed_at = []
+  s_comp_preview = {}
   s_popup_requests = {}
   CloseCompletionDocumentation()
   if s_comp_timer > 0
@@ -1892,6 +1899,14 @@ def ResolveCompletionItem(key: string, generation: number, item_index: number, f
   if !pumvisible() || s_comp_resolve_key !=# key
     return
   endif
+  if has_key(s_comp_preview, key)
+    # Some servers provide all useful information in the first response and
+    # never implement resolve. Show it after the selection has settled.
+    ShowCompletionDocumentation(s_comp_preview[key])
+  endif
+  if get(s_comp_resolve_requested, key, false)
+    return
+  endif
   var resolve_id = NextId()
   s_comp_resolve_id = resolve_id
   s_comp_resolve_request_key = key
@@ -1928,41 +1943,44 @@ def PopupCards(): bool
 enddef
 
 # Wrap only authenticated native cards. Vim remains the sole layout authority.
-# strcharpart(..., true) keeps a base character and its combining marks together.
-def PopupCardLines(lines: list<string>, width: number): list<string>
+# Iterating a Vim string preserves combining marks without rescanning the
+# prefix of a long documentation line for every character.
+def PopupCardLines(lines: list<string>, width: number, words: bool = false): list<string>
   var result: list<string> = []
   for text in lines
     # Expand tabs using the source's display columns before wrapping. This
     # honors both tabstop and vartabstop and permits a tab to span wraps.
-    var expanded = ''
-    var source_index = 0
-    while true
-      var source_character = strcharpart(text, source_index, 1, true)
-      if source_character ==# ''
-        break
-      endif
-      if source_character ==# "\t"
-        var before = strdisplaywidth(expanded)
-        expanded ..= repeat(' ', strdisplaywidth(expanded .. "\t") - before)
-      else
-        expanded ..= source_character
-      endif
-      source_index += 1
-    endwhile
+    var expanded = text
+    if stridx(text, "\t") >= 0
+      expanded = ''
+      var column = 0
+      for ch in text
+        var cells = strdisplaywidth(ch, column)
+        expanded ..= ch ==# "\t" ? repeat(' ', cells) : ch
+        column += cells
+      endfor
+    endif
+    if strdisplaywidth(expanded) <= width
+      add(result, expanded)
+      continue
+    endif
     var current = ''
-    var index = 0
-    while true
-      var character = strcharpart(expanded, index, 1, true)
-      if character ==# ''
-        break
-      endif
+    for character in expanded
       if current !=# '' && strdisplaywidth(current .. character) > width
-        add(result, current)
-        current = ''
+        # Keep short type names and words together. Retain spaces in the
+        # preceding row so the original byte offsets still map to the card.
+        var cut = words && character !~# '\s' ? match(current, '\S\+$') : -1
+        if cut > 0 && strdisplaywidth(strpart(current, cut) .. character) <= width
+              && strpart(current, 0, cut) =~# '\S'
+          add(result, strpart(current, 0, cut))
+          current = strpart(current, cut)
+        else
+          add(result, current)
+          current = ''
+        endif
       endif
       current ..= character
-      index += 1
-    endwhile
+    endfor
     add(result, current)
   endfor
   return result
@@ -1973,9 +1991,14 @@ def CreateTextPopup(lines: list<string>, options: dict<any>, kind: string,
   var rendered = lines
   if PopupCards()
     var width = max([1, min([get(options, 'maxwidth', 80), &columns - 5])])
-    rendered = PopupCardLines(lines, width)
+    var completion = kind ==# 'completion_documentation' && get(options, 'fixed', false)
+    # On a tight side of the menu, trade two padding cells for text without
+    # increasing the card's footprint or obscuring the scrollbar.
+    var inset = completion && width < 28 ? 1 : 2
+    width += 2 * (2 - inset)
+    rendered = PopupCardLines(lines, width, completion)
     options.border = [0, 0, 0, 0]
-    options.padding = [1, 2, 1, 2]
+    options.padding = [1, inset, 1, inset]
     options.wrap = 0
     options.maxwidth = width
     options.highlight = 'SimpleCCPopupCard'
@@ -2055,6 +2078,7 @@ export def DocPin(): number
 enddef
 
 export def PopupClose()
+  s_comp_resolve_key = ''
   OnPopupContextLeave()
   for id in [s_hover_popup, s_sig_popup, s_diag_popup]
     if id > 0 && !empty(popup_getpos(id))
@@ -2065,6 +2089,56 @@ export def PopupClose()
   s_sig_popup = 0
   s_diag_popup = 0
   NativePopupsChanged()
+enddef
+
+def NativeCompletion(): bool
+  return get(g:, 'simplecc_native_completion', false)
+    && PopupCards() && g:jterm_vim9_render_protocol >= 9
+enddef
+
+# pum_getpos() is zero-based and excludes the leading margin and scrollbar.
+# Use a fixed screen anchor so the card does not follow the inserted word.
+# Keep one clear column next to the menu and reserve room for card padding.
+def CompletionAnchor(options: dict<any>): bool
+  var menu = pum_getpos()
+  if empty(menu)
+    return false
+  endif
+  var right = menu.col + menu.width + (menu.scrollbar ? 1 : 0) + 1
+  var left = max([0, menu.col - 2])
+  var space = &columns - right
+  var onRight = space >= 40 || space >= left
+  var width = min([60, (onRight ? space : left) - 5])
+  if width < 18
+    # Narrow screen: use the free rows on the far side of the menu, never
+    # between the menu and the insertion point.
+    var below = menu.row >= screenrow()
+    var room = below ? &lines - &cmdheight - menu.row - menu.height - 1 : menu.row - 1
+    if room < 5 || &columns < 24
+      return false
+    endif
+    options.pos = below ? 'topleft' : 'botleft'
+    options.line = below ? menu.row + menu.height + 2 : menu.row - 1
+    options.maxheight = min([options.maxheight, room - 2])
+    options.maxwidth = min([60, &columns - 6])
+    options.col = max([1, min([menu.col, &columns - options.maxwidth - 4])])
+  else
+    options.pos = onRight ? 'topleft' : 'topright'
+    options.col = onRight ? right + 1 : left
+    options.maxwidth = width
+    var room = &lines - &cmdheight - menu.row
+    if room < 5
+      options.pos = onRight ? 'botleft' : 'botright'
+      options.line = menu.row + menu.height
+      room = options.line
+    else
+      options.line = menu.row + 1
+    endif
+    options.maxheight = min([options.maxheight, room - 2])
+  endif
+  options.fixed = true
+  options.posinvert = false
+  return options.maxheight > 0
 enddef
 
 def ShowCompletionDocumentation(item: dict<any>)
@@ -2087,7 +2161,7 @@ def ShowCompletionDocumentation(item: dict<any>)
     return
   endif
 
-  s_hover_popup = CreateTextPopup(split(text, "\n", true), {
+  var options: dict<any> = {
     border: [1, 1, 1, 1],
     borderchars: ['─', '│', '─', '│', '╭', '╮', '╯', '╰'],
     padding: [0, 1, 0, 1],
@@ -2099,7 +2173,14 @@ def ShowCompletionDocumentation(item: dict<any>)
     moved: 'any',
     highlight: 'Normal',
     borderhighlight: ['SimpleCCFloatBorder'],
-  }, 'completion_documentation', false)
+  }
+  if NativeCompletion() && !CompletionAnchor(options)
+    if closed
+      NativePopupsChanged()
+    endif
+    return
+  endif
+  s_hover_popup = CreateTextPopup(split(text, "\n", true), options, 'completion_documentation', false)
   NativeTextPopup(s_hover_popup)
 enddef
 
@@ -2124,29 +2205,23 @@ export def OnCompleteChanged()
 
   var info = complete_info(['selected', 'items'])
   var sel = get(info, 'selected', -1)
-  if sel < 0
-    CloseCompletionDocumentation()
-    s_comp_resolve_key = ''
-    return
-  endif
   var items = get(info, 'items', [])
-  if sel >= len(items)
-    return
-  endif
-
-  var ci = items[sel]
+  var ci = sel < 0 ? {} : get(items, sel, {})
   var ud = get(ci, 'user_data', {})
   if type(ud) == v:t_dict
     var generation = get(ud, 'generation', 0)
     var item_index = get(ud, 'index', -1)
     if generation > 0 && item_index >= 0
       var key = printf('%d:%d', generation, item_index)
+      if key !=# s_comp_resolve_key
+        CloseCompletionDocumentation()
+      endif
       s_comp_resolve_key = key
       if has_key(s_comp_resolved_items, key)
         ShowCompletionDocumentation(s_comp_resolved_items[key])
         return
       endif
-      if get(s_comp_resolve_requested, key, false)
+      if get(s_comp_resolve_requested, key, false) && !has_key(s_comp_preview, key)
         return
       endif
 
@@ -2154,8 +2229,12 @@ export def OnCompleteChanged()
       s_comp_resolve_timer = timer_start(
         ConfNumber('simplecc_complete_resolve_delay', 120),
         (_) => ResolveCompletionItem(key, generation, item_index, ft))
+      return
     endif
   endif
+  # No selection, a buffer word or another provider's menu.
+  CloseCompletionDocumentation()
+  s_comp_resolve_key = ''
 enddef
 
 def OnCompletionResolve(ev: dict<any>)
@@ -2169,12 +2248,18 @@ def OnCompletionResolve(ev: dict<any>)
   if empty(item)
     return
   endif
+  var preview = get(s_comp_preview, key, {})
+  if !empty(preview)
+    item = extend(copy(item), preview, 'keep')
+  endif
   if key !=# ''
     s_comp_resolved_items[key] = item
   endif
   # Selection may have changed while the server was resolving the old item.
   # Cache every valid response, but only display the currently selected one.
-  if key ==# s_comp_resolve_key
+  if key ==# s_comp_resolve_key && (empty(preview)
+      || get(item, 'detail', '') !=# get(preview, 'detail', '')
+      || get(item, 'documentation', '') !=# get(preview, 'documentation', ''))
     ShowCompletionDocumentation(item)
   endif
 enddef
@@ -2215,7 +2300,7 @@ enddef
 # placeholder is still selectable with <Tab>.
 export def SelectTabKey(): string
   if pumvisible()
-    return "\<C-n>"
+    return s_comp_browse ? "\<Down>" : "\<C-n>"
   endif
   if s_snippet_active
     # Defer via <Cmd>: SnippetJump selects the placeholder with :normal, which
@@ -2249,7 +2334,7 @@ enddef
 # Smart <S-Tab>: mirror of SelectTabKey for backward movement.
 export def SelectShiftTabKey(): string
   if pumvisible()
-    return "\<C-p>"
+    return s_comp_browse ? "\<Up>" : "\<C-p>"
   endif
   if s_snippet_active
     return "\<Cmd>call simplecc#SnippetPrev()\<CR>"
@@ -2260,7 +2345,7 @@ enddef
 export def SelectDownKey(): string
   if pumvisible()
     # Menu is open, move down
-    return "\<C-n>"
+    return s_comp_browse ? "\<Down>" : "\<C-n>"
   else
     # Menu is closed, move cursor down normally
     return "\<Down>"
@@ -2270,7 +2355,7 @@ enddef
 export def SelectUpKey(): string
   if pumvisible()
     # Menu is open, move up
-    return "\<C-p>"
+    return s_comp_browse ? "\<Up>" : "\<C-p>"
   else
     # Menu is closed, move cursor up normally
     return "\<Up>"
@@ -2325,7 +2410,16 @@ def CompletionContext(line_text: string, byte_col: number): dict<any>
   }
 enddef
 
+def CompletionPosition(): list<number>
+  return [win_getid(), bufnr(), b:changedtick, line('.'), col('.')]
+enddef
+
 def RequestCompletion(manual: bool = false)
+  # Accepting a word also fires TextChangedI. Do not reopen the same menu
+  # at that exact edit. A deliberate Tab always requests a fresh list.
+  if !manual && !empty(s_comp_closed_at) && s_comp_closed_at == CompletionPosition()
+    return
+  endif
   var ft = BufFt()
   if ft ==# '' || pumvisible()
     return
@@ -2580,6 +2674,7 @@ def OnCompletion(ev: dict<any>)
   # Words already offered by the server, so buffer completion never duplicates
   # them. Keyed with the same case-folding used when matching buffer words.
   var existing: dict<bool> = {}
+  s_comp_preview = {}
   var complete_items = ServerCompletionItems(items, generation, existing)
 
   # Supplement server results with keyword matches from open buffers. This also
@@ -2597,10 +2692,13 @@ def OnCompletion(ev: dict<any>)
   if mode() ==# 'i'
     # Save original completeopt and configure
     var saved_completeopt = &completeopt
-    execute 'set completeopt=' .. CompletionCompleteopt(s_comp_preselect)
-    complete(start + 1, complete_items)
-    # Restore after complete() returns
-    &completeopt = saved_completeopt
+    try
+      execute 'set completeopt=' .. CompletionCompleteopt(s_comp_preselect)
+      complete(start + 1, complete_items)
+      s_comp_browse = NativeCompletion() && pumvisible()
+    finally
+      &completeopt = saved_completeopt
+    endtry
   endif
 enddef
 
@@ -2627,6 +2725,7 @@ def ServerCompletionItems(items: list<any>, generation: number,
   # max_items cut), filterText and preselect.  One switch covers all three
   # because they are one decision — trust the server's ranking or do not.
   var honour_hints = get(g:, 'simplecc_complete_sort', 1)
+  var native = NativeCompletion()
   var preselected = -1
   for item in items
     if idx >= max_items
@@ -2675,6 +2774,18 @@ def ServerCompletionItems(items: list<any>, generation: number,
     var doc = get(item, 'documentation', '')
     if doc !=# ''
       ci.info = get(ci, 'info', '') !=# '' ? ci.info .. "\n\n" .. doc : doc
+    endif
+    if native
+      # Preserve the insert word, snippet and LSP edit range. Only the
+      # display columns belong to the menu. Keep Vim's info popup from
+      # duplicating the native card when completeopt is restored.
+      ci.kind = get(item, 'kind', '')
+      ci.menu = is_snippet && ci.kind !=# 'Snippet' ? 'Snippet' : ''
+      if has_key(ci, 'info')
+        remove(ci, 'info')
+        s_comp_preview[printf('%d:%d', generation, item_index)] = {
+          detail: detail, documentation: doc}
+      endif
     endif
     if honour_hints && preselected < 0 && get(item, 'preselect', false)
       preselected = len(complete_items)
@@ -8551,6 +8662,11 @@ def ApplyCompletionAdditionalEdits(edits: list<dict<any>>)
 enddef
 
 export def OnCompleteDone()
+  var native = s_comp_browse
+  s_comp_closed_at = native ? CompletionPosition() : []
+  s_comp_browse = false
+  s_comp_preview = {}
+  s_comp_resolve_key = ''
   CloseCompletionDocumentation()
   if !s_initialized
     return
@@ -8580,6 +8696,9 @@ export def OnCompleteDone()
   endif
 
   ApplyCompletionAdditionalEdits(get(data, 'additional_text_edits', []))
+  if native
+    s_comp_closed_at = CompletionPosition()
+  endif
 enddef
 
 def ExpandSnippet(ci: dict<any>, snippet: string)

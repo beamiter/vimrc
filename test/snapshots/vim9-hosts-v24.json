@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "runtime": "bundled",
+  "core": {
+    "url": "https://github.com/beamiter/jterm_core.git",
+    "commit": "690713576ae164ad49042036053a6b44f9f10528"
+  },
+  "hosts": {
+    "anvil": {
+      "url": "https://github.com/beamiter/anvil.git",
+      "commit": "abd866931d77b5db5f21846efafaf53f346f71a0"
+    },
+    "forge": {
+      "url": "https://github.com/beamiter/forge.git",
+      "commit": "0581706d4cee069e4cee3078fe34b9eb7a1de88e"
+    },
+    "ember": {
+      "url": "https://github.com/beamiter/ember.git",
+      "commit": "1d01a028feceb0d21e16261d0ab8dd9eacde2e14"
+    },
+    "frost": {
+      "url": "https://github.com/beamiter/frost.git",
+      "commit": "da45431b80a9f5761a9cde0635f58a0f61f39090"
+    },
+    "aether": {
+      "url": "https://github.com/beamiter/aether.git",
+      "commit": "81b9c098a04cf2ed2258c7defe7f5f69798c4578"
+    }
+  }
+}

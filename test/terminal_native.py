@@ -68,6 +68,17 @@ function! TestObserve(timer) abort
         \ 'selection':menu ? get(getbufline(winbufnr(menu), line('.', menu)),0,'') : '',
         \ 'preview':filter(copy(body), {_,txt -> stridx(txt,'│') >= 0}),
         \ 'actions':get(body,-1,''), 'error':v:errmsg}
+  if !empty($TEST_MOTION)
+    let snap.first = line('w0')
+    let snap.text = getline('.')
+    let snap.cc = get(g:, 'simplecc_status', '')
+    let snap.pum = pum_getpos()
+    let info = complete_info(['selected', 'completed'])
+    let snap.selected = info.selected
+    let snap.word = get(get(info, 'completed', {}), 'word', '')
+    let snap.docs = !empty(filter(popup_list(), {_,id ->
+          \ getwinvar(id, 'simplecc_popup_kind', '') ==# 'completion_documentation'}))
+  endif
   call writefile([json_encode(snap)], $TEST_STATE . '.tmp')
   call rename($TEST_STATE . '.tmp', $TEST_STATE)
 endfunction
@@ -126,7 +137,10 @@ class Window:
         self.setup = args.setup
         self.direct_actions = args.direct_actions
         self.debug = args.debug
+        self.motion = args.motion
         self.source = DEBUG_SOURCE if self.debug else SOURCE
+        if self.motion:
+            self.source = (ROOT / "test/fixtures/terminal_cart.py").read_text()
         self.assertion = 15 if self.debug else 13
         self.out = out
         self.env = env
@@ -145,6 +159,14 @@ class Window:
         (self.project / "pyproject.toml").touch()
         (out / "home/.vimrc.before").write_text(
             "let g:simplecc_auto_start = 0\nlet g:simplegit_auto_enable = 0\n")
+        if self.motion:
+            self.env["TEST_MOTION"] = "1"
+            (self.project / "servers.json").write_text(json.dumps({"languageServers": {"pyright": {
+                "command": args.pyright, "args": ["--stdio"], "filetypes": ["python"],
+                "rootPatterns": ["pyproject.toml"]}}}))
+            with (out / "home/.vimrc.before").open("a") as config:
+                config.write("let g:simplecc_config_path = $TEST_ROOT .. '/servers.json'\n"
+                             "let g:simplecc_auto_install = 0\nlet g:simpletreesitter_auto_install = 0\n")
         (out / "home/.vimrc.local").write_text(RECORDER)
         if self.host == "aether":
             # This private display has no shared companion coordinator.
@@ -327,9 +349,55 @@ class Window:
         self.key("Escape")
         self.wait("return from output", lambda s: not s.get("card") and s.get("line") == self.assertion)
 
+    def motion_and_completion(self):
+        self.type(":SimpleCCStart")
+        self.key("Return")
+        self.wait("Pyright ready", lambda s: s.get("cc") in ("ready", "pyright"), 20)
+        self.type("21Gzz")
+        self.key("asciicircum")
+        self.wait("nested block", lambda s: s.get("line") == 21 and s["column"] == 17)
+        self.capture("cursor")
+        self.key("j")
+        self.wait("step", lambda s: s.get("line") == 22)
+        self.key("k")
+        before = self.wait("step back", lambda s: s.get("line") == 21)
+        self.key("ctrl+e")
+        moved = self.wait("keyboard scroll", lambda s: s.get("first") == before["first"] + 1)
+        self.xdo("mousemove", "--window", self.window, 800, 480)
+        self.xdo("click", "5")
+        self.wait("wheel after keyboard scroll", lambda s: s.get("first", 0) > moved["first"])
+        self.capture("scroll")
+        self.type("26Gzz0f.D")
+        self.wait("member access", lambda s: s.get("text") == "    return total")
+        self.key("a")
+        self.key("period")
+        initial = self.wait("paged completion", lambda s: s.get("pum", {}).get("scrollbar"), 16)
+        count, height = initial["pum"]["size"], initial["pum"]["height"]
+        self.capture("menu")
+        self.key("Tab")
+        first = self.wait("documentation", lambda s: s.get("docs") and s["selected"] >= 0)
+        assert first["text"] == initial["text"] and first["column"] == initial["column"]
+        self.capture("docs")
+        steps = min(height + 2, count - 1) - first["selected"]
+        self.xdo("key", "--repeat", steps, "--delay", "65", "Tab")
+        page = self.wait("browse without inserting", lambda s:
+                         s.get("selected") == first["selected"] + steps and s["word"] and s["docs"])
+        assert page["text"] == initial["text"] and page["column"] == initial["column"]
+        self.capture("page")
+        self.key("Return")
+        self.wait("accept selected word", lambda s:
+                  s.get("text") == initial["text"] + page["word"] and not s["pum"] and not s["docs"])
+        self.capture("accepted")
+        final = self.observe()
+        assert not final["pum"] and not final["docs"]
+        self.key("Escape")
+        self.finish(dict(final, candidates=count, menu_rows=height, accepted=page["word"]))
+
     def exercise(self):
         self.wait("mapped window", self.mapped, 30)
         self.focus()
+        if self.motion:
+            self.xdo("windowsize", self.window, 1300, 890)
         if self.embedded:
             # A mapped WebKit window can precede PTY attachment. Require a
             # positive acknowledgement before sending the editor command.
@@ -357,6 +425,8 @@ class Window:
             assert (initial["line"], initial["column"]) == (4, 5), initial
             self.checks.append("launched at exact byte position")
         time.sleep(0.55)
+        if self.motion:
+            return self.motion_and_completion()
         self.capture("01-editor")
         self.palette("[test")
         self.key("Down")
@@ -467,6 +537,9 @@ class Window:
                       and any(row.startswith("-") and "== 16" in row for row in s["diff"])
                       and any(row.startswith("+") and "== 15" in row for row in s["diff"]))
             self.capture("09-git")
+        self.finish(final)
+
+    def finish(self, final):
         self.type(":qa!")
         self.key("Return")
         exit_marker = Path(str(self.state) + ".exit")
@@ -619,6 +692,7 @@ def main():
     target.add_argument("--launcher", action="store_true", help="use the optimized local JVide host")
     parser.add_argument("--setup", action="store_true", help="start without test configuration")
     parser.add_argument("--debug", action="store_true", help="step into the failing pytest test with debugpy")
+    parser.add_argument("--motion", action="store_true", help="test X11 navigation and paged Pyright completion")
     parser.add_argument("--direct-actions", action="store_true", help="exercise test, log, failure or debug, and Git actions on native results")
     parser.add_argument("--wayland", action="store_true", help="use a private Wayland compositor instead of Xvfb")
     parser.add_argument("--output", type=Path, required=True)
@@ -627,6 +701,12 @@ def main():
     args = parser.parse_args()
     if args.shell_launcher:
         args.embedded = True
+    if args.motion:
+        if args.wayland or args.debug or args.direct_actions or args.setup:
+            parser.error("--motion uses its own X11 project and language server")
+        args.pyright = shutil.which("pyright-langserver")
+        if not args.pyright:
+            parser.error("--motion requires pyright-langserver on PATH")
     if not __debug__:
         parser.error("Assertions must be enabled")
     out = args.output.resolve()

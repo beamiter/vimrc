@@ -192,6 +192,13 @@ HL('MatchParen', P.bg, P.yellow, {ctermfg: P.ct_bg, ctermbg: P.ct_yellow, bold: 
 HL('Pmenu', P.fg, P.bg_alt, {ctermfg: P.ct_fg, ctermbg: P.ct_bg_alt})
 if NATIVE
   HL('PmenuSel', P.fg_alt, P.active, {ctermfg: P.ct_fg_alt, ctermbg: P.ct_active, bold: OPT_BOLD})
+  # Completion runs keep Vim's exact columns. Match spans vary by Vim version.
+  highlight! link PmenuMatch Pmenu
+  highlight! link PmenuMatchSel PmenuSel
+  HL('PmenuKind', P.cyan, P.bg_alt, {ctermfg: P.ct_cyan, ctermbg: P.ct_bg_alt})
+  HL('PmenuKindSel', P.cyan, P.active, {ctermfg: P.ct_cyan, ctermbg: P.ct_active})
+  HL('PmenuExtra', P.comment, P.bg_alt, {ctermfg: P.ct_comment, ctermbg: P.ct_bg_alt})
+  HL('PmenuExtraSel', P.accent, P.active, {ctermfg: P.ct_accent, ctermbg: P.ct_active})
   HL('SimpleCCActiveParameter', P.accent, P.active, {bold: OPT_BOLD})
 else
   HL('PmenuSel', P.bg, P.blue, {ctermfg: P.ct_bg, ctermbg: P.ct_blue, bold: OPT_BOLD})
