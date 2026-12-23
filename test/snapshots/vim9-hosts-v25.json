@@ -8,11 +8,11 @@
   "hosts": {
     "anvil": {
       "url": "https://github.com/beamiter/anvil.git",
-      "commit": "833a7d5dd4b5fc39bd95b2387b2aacb8def6a11d"
+      "commit": "48bb9d41d0de51b25f8b9a49526a76fad5f06d33"
     },
     "forge": {
       "url": "https://github.com/beamiter/forge.git",
-      "commit": "115c1395f9a20c24d42e34e068b0cc32084e845f"
+      "commit": "de0aa2b007062a09129451e595988f3817831dbb"
     },
     "ember": {
       "url": "https://github.com/beamiter/ember.git",
