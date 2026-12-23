@@ -26,9 +26,23 @@ def Address(row: dict<any>): list<any>
   return empty(row) ? [] : [row.path, row.lnum, row.character]
 enddef
 
+# Never carry a checkbox over to another occurrence at a recycled address.
+def Fingerprint(row: dict<any>): string
+  return string(Address(row) + [row.line_hash])
+enddef
+
+def g:VimrcCanResumePeek(root: string): bool
+  return !empty(last) && last.root ==# root && g:VimrcLocalProjectSource()
+enddef
+
 def Remember()
   if panel.kind ==# 'text' && !empty(panel.all)
-    last = {root: panel.root, needle: panel.needle, query: panel.query, address: Address(Selected())}
+    var changed = empty(last) || last.root !=# panel.root
+    last = {root: panel.root, needle: panel.needle, query: panel.query, address: Address(Selected()),
+      excluded: copy(panel.excluded)}
+    if changed && exists('#User#JVidePeekHistoryChanged')
+      silent! doautocmd <nomodeline> User JVidePeekHistoryChanged
+    endif
   endif
 enddef
 
@@ -121,14 +135,14 @@ def Scroll(line: number, delta: number)
   Peek.Draw(panel, panel.hit.first)
 enddef
 
-def Filter(keep: list<any> = [])
-  panel.rows = copy(panel.all)
-  for word in split(tolower(panel.query))
-    filter(panel.rows, (_, row) => stridx(row.search, word) >= 0)
-  endfor
+# The checkboxes restrict actions, never browsing. Share the same ordered
+# subset across multi-select, both list exports and replacement review.
+def Recount()
+  panel.checked = filter(copy(panel.rows), (_, row) => !get(row, 'excluded', false))
+  panel.included = len(panel.checked)
   panel.selectable = 0
   if &modifiable && !&readonly && exists('*simplemulti#SelectRanges')
-    for row in panel.rows
+    for row in panel.checked
       if row.path ==# panel.source[2]
         if !has_key(row, 'end_character')
           panel.selectable = 0
@@ -138,7 +152,50 @@ def Filter(keep: list<any> = [])
       endif
     endfor
   endif
+enddef
+
+def Filter(keep: list<any> = [])
+  panel.rows = copy(panel.all)
+  for word in split(tolower(panel.query))
+    filter(panel.rows, (_, row) => stridx(row.search, word) >= 0)
+  endfor
+  Recount()
   Move(empty(keep) ? 0 : indexof(panel.rows, (_, row) => Address(row) ==# keep))
+enddef
+
+def CheckedIndex(): number
+  # When the focus is unchecked, prefer the next included hit, or the
+  # preceding one at the end of the list.
+  for i in range(panel.at, len(panel.rows) - 1)
+    if !get(panel.rows[i], 'excluded', false)
+      return indexof(panel.checked, (_, row) => row is panel.rows[i])
+    endif
+  endfor
+  return panel.included - 1
+enddef
+
+def Toggle(file: bool)
+  if panel.kind !=# 'text' || empty(panel.rows)
+    return
+  endif
+  var rows = file ? filter(copy(panel.rows), (_, row) => row.path ==# panel.selected.path) : [panel.selected]
+  var exclude = indexof(rows, (_, row) => !row.excluded) >= 0
+  for row in rows
+    if row.excluded == exclude
+      continue
+    endif
+    row.excluded = exclude
+    if exclude
+      panel.excluded[Fingerprint(row)] = true
+    else
+      remove(panel.excluded, Fingerprint(row))
+    endif
+  endfor
+  Recount()
+  if panel.editing && !panel.overflow
+    panel.message = panel.notice
+  endif
+  Peek.Draw(panel, panel.hit.first)
 enddef
 
 def Failure(message: string): string
@@ -153,9 +210,20 @@ def Results(result: dict<any>)
   panel.limited = result.limited
   panel.all = result.rows
   panel.message = get(result, 'message', empty(panel.all) ? '没有可预览的' .. panel.title : '')
+  var restored: dict<bool> = {}
   for row in panel.all
     row.search = tolower(printf('%s:%d:%d %s', row.label, row.lnum, row.character + 1, get(row, 'text', '')))
+    if panel.kind ==# 'text'
+      row.excluded = !empty(panel.excluded) && has_key(panel.excluded, Fingerprint(row))
+      if row.excluded
+        restored[Fingerprint(row)] = true
+      endif
+    endif
   endfor
+  if panel.kind ==# 'text' && !empty(panel.all) && len(restored) < len(panel.excluded)
+    panel.message = printf('%d 处排除已失效，请复核勾选  ', len(panel.excluded) - len(restored)) .. panel.message
+    panel.excluded = restored
+  endif
   Filter(panel.keep)
 enddef
 
@@ -282,33 +350,96 @@ def NextFile(direction: number)
   endfor
 enddef
 
+def Checkbox(event: string): bool
+  if get(panel, 'toggle_width', 0) == 0 || event !=# "\<LeftMouse>"
+    return false
+  endif
+  var mouse = getmousepos()
+  var hit = panel.hit
+  var offset = mouse.line - hit.top
+  if mouse.winid != panel.id || offset < 0 || offset >= hit.count
+      || mouse.column < 1 || mouse.column > panel.toggle_width
+    return false
+  endif
+  if hit.first + offset != hit.at
+    Move(hit.first + offset, hit.first)
+  endif
+  Toggle(false)
+  return true
+enddef
+
+def g:VimrcPeekReplaceWarning(message: string): bool
+  if !get(panel, 'editing', false)
+    return false
+  endif
+  panel.message = message
+  Peek.Draw(panel, panel.hit.first)
+  return true
+enddef
+
+def Input(key: string)
+  var value = panel.editing ? panel.replacement : panel.query
+  if key ==# "\<C-U>"
+    value = ''
+  elseif key ==# "\<C-W>"
+    value = substitute(value, '\S*\s*$', '', '')
+  elseif index(["\<BS>", "\<C-H>", "\<Del>"], key) >= 0
+    value = strcharpart(value, 0, max([0, strchars(value, true) - 1]), true)
+  elseif key =~# '^[[:print:]]$' && (panel.editing || strchars(value) < 128)
+    if panel.editing && (panel.overflow || strlen(value .. key) > 512)
+      if !panel.overflow
+        panel.overflow = true
+        g:VimrcPeekReplaceWarning('替换内容超过 512 字节，请退格或按 Ctrl-U 重新输入')
+      endif
+      return
+    endif
+    value ..= key
+  else
+    return
+  endif
+  if panel.editing
+    panel.message = panel.notice
+    panel.overflow = false
+    panel.replacement = value
+    Peek.Draw(panel, panel.hit.first)
+  else
+    panel.query = value
+    Filter()
+  endif
+enddef
+
+def Replacement()
+  if panel.kind !=# 'text' || panel.included == 0
+    return
+  endif
+  panel.editing = true
+  panel.notice = panel.message
+  panel.overflow = false
+  if panel.selected.excluded
+    var next = panel.checked[CheckedIndex()]
+    Move(indexof(panel.rows, (_, row) => row is next))
+  else
+    Peek.Draw(panel, panel.hit.first)
+  endif
+enddef
+
 def Key(id: number, event: string): bool
   if get(panel, 'id', -1) != id
     return true
   endif
-  if event ==# "\<Esc>" || event ==# "\<C-C>"
+  if (event ==# "\<Esc>" && !panel.editing) || event ==# "\<C-C>"
     popup_close(id)
     return true
   elseif !Current()
     return true
   endif
   try
+    if Checkbox(event)
+      return true
+    endif
     var key = View.Pointer(panel, event, Move, Scroll)
-    if index(["\<CR>", "\<kEnter>", "\<C-V>"], key) >= 0
-      Jump(key ==# "\<C-V>")
-    elseif key ==# "\<C-A>"
-      if panel.selectable > 0 && g:VimrcPeekSelect(panel.rows, panel.at)
-        g:VimrcClosePeek()
-      endif
-    elseif key ==# "\<C-Q>" || key ==# "\<C-L>"
-      var title = panel.title .. ' · ' .. panel.symbol .. (empty(panel.query) ? '' : ' / ' .. panel.query)
-      if !empty(panel.rows) && g:VimrcPeekExport(panel.rows, title, key ==# "\<C-L>", panel.at) > 0
-        g:VimrcClosePeek()
-      endif
-    elseif key ==# "\<C-F>" || key ==# "\<C-T>"
-      Switch(key ==# "\<C-T>")
-    elseif key ==# "\<C-R>" || key ==# "\<C-G>"
-      Request(panel.kind, Address(Selected()))
+    if key ==# "\<C-X>" || key ==# "\<C-B>"
+      Toggle(key ==# "\<C-B>")
     elseif key ==# "\<C-D>" || key ==# "\<C-Y>"
       Scroll(panel.preview_top, (key ==# "\<C-D>" ? 1 : -1) * max([1, panel.preview_count / 2]))
     elseif key ==# "\<C-J>" || key ==# "\<C-K>"
@@ -321,19 +452,41 @@ def Key(id: number, event: string): bool
       var step = max([1, panel.list_height - 1])
       Move(key ==# "\<Home>" ? 0 : key ==# "\<End>" ? len(panel.rows) - 1
         : panel.at + (key ==# "\<PageUp>" ? -step : step))
-    else
-      if key ==# "\<C-U>"
-        panel.query = ''
-      elseif key ==# "\<C-W>"
-        panel.query = substitute(panel.query, '\S*\s*$', '', '')
-      elseif index(["\<BS>", "\<C-H>", "\<Del>"], key) >= 0
-        panel.query = strcharpart(panel.query, 0, max([0, strchars(panel.query) - 1]))
-      elseif key =~# '^[[:print:]]$' && strchars(panel.query) < 128
-        panel.query ..= key
+    elseif panel.editing
+      if key ==# "\<Esc>"
+        panel.editing = false
+        panel.message = panel.notice
+        panel.replacement = ''
+        Peek.Draw(panel, panel.hit.first)
+      elseif index(["\<CR>", "\<kEnter>"], event) >= 0
+        # A double-click in the results is never a confirmation.
+        if !panel.overflow && panel.included > 0
+          g:VimrcReplaceFromPeek(panel.root, panel.needle, panel.replacement, panel.checked)
+        elseif !panel.overflow
+          g:VimrcPeekReplaceWarning('请先勾选要替换的匹配')
+        endif
       else
-        return true
+        Input(key)
       endif
-      Filter()
+    elseif key ==# "\<C-E>"
+      Replacement()
+    elseif index(["\<CR>", "\<kEnter>", "\<C-V>"], key) >= 0
+      Jump(key ==# "\<C-V>")
+    elseif key ==# "\<C-A>"
+      if panel.selectable > 0 && g:VimrcPeekSelect(panel.checked, CheckedIndex())
+        g:VimrcClosePeek()
+      endif
+    elseif key ==# "\<C-Q>" || key ==# "\<C-L>"
+      var title = panel.title .. ' · ' .. panel.symbol .. (empty(panel.query) ? '' : ' / ' .. panel.query)
+      if panel.included > 0 && g:VimrcPeekExport(panel.checked, title, key ==# "\<C-L>", CheckedIndex()) > 0
+        g:VimrcClosePeek()
+      endif
+    elseif key ==# "\<C-F>" || key ==# "\<C-T>"
+      Switch(key ==# "\<C-T>")
+    elseif key ==# "\<C-R>" || key ==# "\<C-G>"
+      Request(panel.kind, Address(Selected()))
+    else
+      Input(key)
     endif
   catch
     g:VimrcClosePeek()
@@ -366,6 +519,7 @@ def Open(kind: string, needle: string, resume: bool = false): bool
   endif
   panel = {id: id, width: width, root: root, source: Source(), word: word, needle: literal,
     kind: kind, semantic: 'references', query: resume ? last.query : '', sequence: 0,
+    excluded: resume ? copy(last.excluded) : {}, editing: false, replacement: '',
     timer: -1, read: -1, selected: {}, rows: [], at: 0}
   try
     Request(kind, resume ? last.address : [])

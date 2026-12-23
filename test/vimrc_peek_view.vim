@@ -152,11 +152,108 @@ def SourceStyles()
   prop_type_delete(name)
 enddef
 
+def Replacement(width: number)
+  var id = View.Open('vimrc_test_peek_view', width, Ignore, Close)
+  var buf = winbufnr(id)
+  var needle = '函数'
+  var prefix = "😀\t值 = "
+  var line = prefix .. '函数(函数, 函数)'
+  var all: list<dict<any>> = []
+  for at in [strlen(prefix), strlen(prefix .. '函数('), strridx(line, needle)]
+    add(all, {label: 'src/例子.py', lnum: 17, character: utf16idx(line, at, true),
+      needle: needle, text: line, text_col: at + 1})
+  endfor
+  var source = mapnew(range(1, 34), (_, n) => 'line' .. n)
+  source[16] = line
+  var site = {first: 1, lnum: 17, col: strridx(line, needle) + 1, lines: source, length: strlen(needle)}
+  var panel: dict<any> = {id: id, width: width, title: '项目文本', symbol: needle, query: '例子',
+    kind: 'text', rows: all, all: all, at: 2, included: 3, selectable: 3,
+    limited: false, skipped: 0, message: '', snapshot: site, scroll: 0, error: ''}
+  Peek.Draw(panel)
+  var rows = Check(panel)
+  assert_equal(3, panel.toggle_width)
+  assert_match('3/3', rows[0])
+  assert_match('^\[x\] › ', rows[line('.', id) - 1])
+  if width >= 100
+    assert_match('Enter.*\^E 替换.*\^X 排除.*\^Q 导出.*\^A 本文件多选(3).*\^B 同文件', rows[-1])
+  endif
+  all[1].excluded = true
+  panel.included = 2
+  panel.selectable = 2
+  Peek.Draw(panel, panel.hit.first)
+  rows = Check(panel)
+  assert_match('^\[ \] ', rows[panel.hit.top])
+  assert_equal(['JVidePickerComment'], mapnew(prop_list(panel.hit.top + 1, {bufnr: buf}), (_, p) => p.type))
+  if width >= 32
+    assert_match('已选 2.*3/3', rows[0])
+  endif
+  panel.editing = true
+  panel.replacement = '求值&\1'
+  Peek.Draw(panel)
+  rows = Check(panel)
+  assert_match('Enter.*Esc', rows[-1])
+  assert_notmatch('\^A\|\^T\|\^Q\|\^V', rows[-1])
+  if width >= 100
+    assert_match('替换 函数.*求值&.*筛选 例子.*已选 2', rows[0])
+    assert_match('^▶.*函数(函数, 函数)', rows[match(rows, '^▶')])
+    var after = match(rows, '^+')
+    assert_true(after >= panel.preview_top && after < panel.preview_top - 1 + panel.preview_count)
+    assert_true(stridx(rows[after], '求值&\1(函数, 求值&\1)') >= 0, rows[after])
+    var marks = prop_list(after + 1, {bufnr: buf, types: ['JVidePickerMoreMsg']})
+    assert_equal(2, len(marks))
+    assert_equal(strridx(rows[after], panel.replacement) + 1, marks[-1].col)
+    assert_equal(strlen(panel.replacement), marks[-1].length)
+    panel.scroll = 100
+    Peek.Draw(panel)
+    rows = Check(panel)
+    assert_match('line34', join(rows))
+    assert_equal(-1, match(rows, '^+'))
+    panel.scroll = 0
+  endif
+  panel.replacement = ''
+  Peek.Draw(panel)
+  rows = Check(panel)
+  assert_match('删除', rows[0])
+  if width >= 100
+    assert_match('^+.*值 = (函数, )', rows[match(rows, '^+')])
+  endif
+  panel.replacement = repeat("中文😀é", 64) .. '末'
+  Peek.Draw(panel)
+  rows = Check(panel)
+  assert_match('末▏', rows[0])
+  assert_equal(line, source[16])
+  all[0].excluded = true
+  all[2].excluded = true
+  panel.included = 0
+  panel.selectable = 0
+  Peek.Draw(panel)
+  rows = Check(panel)
+  assert_match('^\[ \] › ', rows[line('.', id) - 1])
+  if panel.preview_count > 0
+    assert_match('此项已排除', join(rows))
+  endif
+  panel.editing = false
+  Peek.Draw(panel)
+  rows = Check(panel)
+  if width >= 100
+    assert_match('\^X 勾选', rows[-1])
+    assert_notmatch('\^A\|\^L\|\^E\|\^Q', rows[-1])
+  endif
+  panel.rows = []
+  panel.at = 0
+  Peek.Draw(panel)
+  rows = Check(panel)
+  assert_equal(0, panel.toggle_width)
+  assert_match('没有匹配', join(rows))
+  popup_close(id)
+enddef
+
 set lines=36 columns=120
 SummaryColumns()
 SourceStyles()
 for width in [104, 75, 32, 24, 12]
   Test(width)
+  Replacement(width)
 endfor
 
 if !empty(v:errors)

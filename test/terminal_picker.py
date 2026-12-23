@@ -124,6 +124,48 @@ class PickerInput(unittest.TestCase):
                 self.assertTrue((self.fixture.root / "test_pick.py").read_text().startswith("# 中文\n"))
                 self.doCleanups()
 
+    @unittest.skipUnless(shutil.which("rg"), "project disk search needs ripgrep")
+    def test_checked_peek_replacement(self):
+        for host in HOSTS:
+            with self.subTest(host=host):
+                editor = self.start(host)
+                action = "simple_resume_peek"
+                peer = self.fixture.root / "订单.py"
+                peer.write_text("金额 = price(3)\n")
+                original = "单价 = price(1) + price(2)"
+                editor.ex(f"call setline(1, '{original}') | call cursor(1, 1)")
+                state = editor.snapshot()
+                self.assertNotIn(action, state["capabilities"])
+                self.fixture.workbench(editor, action, state=state, ok=False)
+                quick_query(editor, "!!price")
+                x, rows = self.card("1/3")
+                first = next(y for y, text in rows.items() if "› " in text)
+                # Checkbox starts at column 2 inside the padded frame.
+                editor.keys(mouse(first, x - 3))
+                _, selected = self.card("[ ] ›")
+                self.assertIn("[ ] › test_pick.py:1:6", selected[first])
+                editor.keys("\x1b")
+                ready = editor.state_where(lambda s: action in s["capabilities"])
+                self.assertEqual(source_identity(state), source_identity(ready))
+                self.fixture.workbench(editor, action, state=ready)
+                _, resumed = self.card("[ ] ›")
+                self.assertIn("[ ] › test_pick.py:1:6", resumed[first])
+                editor.keys("\x05小计")
+                self.card("单价 = price(1) + 小计(2)")
+                self.assertEqual(source_identity(state), source_identity(editor.snapshot()))
+                editor.keys("\r")
+                editor.state_where(lambda s: s["buffer"] != state["buffer"])
+                self.assertIn("2/2 处", self.fixture.capture(editor, "getline(1)"))
+                self.assertEqual("金额 = price(3)\n", peer.read_text())
+                editor.keys("a")
+                editor.state_where(lambda s: s["buffer"] == state["buffer"] and s["changedtick"] > state["changedtick"])
+                text = "[getline(1), getbufline('订单.py', 1)[0]]"
+                self.assertEqual(["单价 = price(1) + 小计(2)", "金额 = 小计(3)"], self.fixture.capture(editor, text))
+                editor.ex("VimrcReplaceUndo")
+                self.assertEqual([original, "金额 = price(3)"], self.fixture.capture(editor, text))
+                self.assertEqual("金额 = price(3)\n", peer.read_text())
+                self.doCleanups()
+
     def test_file_picker(self):
         for host in HOSTS:
             with self.subTest(host=host):

@@ -111,7 +111,9 @@ for suite in editing workflow search replace_scan replace_edit replace \
     changes diskdiff compare selected_save git_status git_diff git_review merge_plan merge merge_keys \
     timeline_git timeline_undo timeline timeline_keys hunk_plan restore_git restore restore_keys \
     update reports native_ide workbench \
-    workbench_services suite_actions list_history refine_results result_actions palette quick_open problems todos diagnostic_actions peek_request peek_target peek_export peek_text peek_view peek peek_flow tasks task_results test_discovery test_runs \
+    workbench_services suite_actions list_history refine_results result_actions palette quick_open problems todos diagnostic_actions \
+    peek_request peek_target peek_export peek_text peek_view peek peek_flow peek_checked peek_replace \
+    tasks task_results test_discovery test_runs \
     inspector inspector_card file_items test_index debug save save_ack buffers zoom batch_save remote_reopen; do
   mkdir -p "$tmp/$suite-home" "$tmp/$suite-state"
   if HOME="$tmp/$suite-home" \

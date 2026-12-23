@@ -3,11 +3,43 @@ vim9script
 import '../workbench/inspector_card.vim' as Card
 import '../workbench/picker_view.vim' as View
 
+def Editing(panel: dict<any>): bool
+  return get(panel, 'kind', '') ==# 'text' && get(panel, 'editing', false)
+enddef
+
+def Replacement(panel: dict<any>, width: number): string
+  var value = empty(panel.replacement) ? '▏(空值删除)' : Card.Display(panel.replacement) .. '▏'
+  var prompt = '替换 ' .. Card.Display(panel.symbol)
+  var arrow = ' → '
+  var room = width - strwidth(arrow) - min([strwidth(value), max([8, width * 2 / 3])])
+  if room < 5
+    return empty(panel.replacement) ? (width >= 8 ? '空值删除' : '删除') : Card.Clip(value, width, true)
+  endif
+  var label = Card.Clip(prompt, room) .. arrow
+  var field = label .. Card.Clip(value, width - strwidth(label), !empty(panel.replacement))
+  if !empty(panel.query) && width - strwidth(field) >= 16
+    field ..= '    筛选 ' .. Card.Clip(Card.Display(panel.query), width - strwidth(field) - 9)
+  endif
+  return field
+enddef
+
 # Like JVideFile, keep the entire page in a single unscrolled popup. The
 # renderer can then reproduce both scroll regions from Vim text properties.
 def Heading(panel: dict<any>): dict<any>
   var count = len(panel.rows)
   var size = printf('%d/%d%s', count > 0 ? panel.at + 1 : 0, count, panel.limited ? '+' : '')
+  var editing = Editing(panel)
+  if panel.toggle_width > 0 && (editing || get(panel, 'included', count) < count)
+    var included = get(panel, 'included', count)
+    var selected = printf('已选 %d   ', included)
+    if strwidth(selected .. size) + 10 <= panel.width
+      size = selected .. size
+    elseif !editing && strwidth(printf('选%d ', included) .. size) < panel.width
+      size = printf('选%d ', included) .. size
+    else
+      size = printf('选%d', included)
+    endif
+  endif
   if panel.skipped > 0
     var skipped = printf('跳过 %d   ', panel.skipped)
     if strwidth(skipped .. size) + 12 <= panel.width
@@ -15,6 +47,9 @@ def Heading(panel: dict<any>): dict<any>
     endif
   endif
   var width = panel.width - strwidth(size) - 1
+  if editing
+    return View.Line(View.Pad(Replacement(panel, width), width) .. ' ' .. size, 'Title')
+  endif
   var query = empty(panel.query) ? '' : Card.Display(panel.query)
   var name = panel.title .. ' · ' .. Card.Display(panel.symbol)
   var left = ''
@@ -30,16 +65,49 @@ def Heading(panel: dict<any>): dict<any>
 enddef
 
 def Hints(panel: dict<any>): string
+  var text = panel.toggle_width > 0
+  var included = text ? get(panel, 'included', len(panel.rows)) : len(panel.rows)
+  if Editing(panel)
+    if included == 0
+      return panel.width >= 33 ? '^X 勾选  ^B 同文件  Esc 返回' : '^X  ^B  Esc'
+    endif
+    for hint in ['Enter 预览替换  ^U 清空  ↑↓ 移动  ^X 勾选  ^B 同文件  Esc 返回',
+        'Enter 预览替换  ^U 清空  Esc 返回', 'Enter 预览  Esc 返回', 'Enter / Esc']
+      if strwidth(hint) <= panel.width
+        return hint
+      endif
+    endfor
+    return 'Esc'
+  endif
   var semantic = get(panel, 'semantic_title', '引用')
-  var actions: list<string> = empty(panel.rows) ? [] : ['Enter 跳转', '^Q 导出']
+  var actions: list<string> = empty(panel.rows) ? [] : ['Enter 跳转']
+  if text
+    if panel.width < 40
+      var compact = included > 0 ? '^E  ^X' : '^X  ^B'
+      return (panel.width >= 20 ? 'Enter  ' : '') .. compact .. '  Esc'
+    endif
+    if included > 0
+      add(actions, '^E 替换')
+    endif
+    add(actions, get(panel.rows[panel.at], 'excluded', false) ? '^X 勾选' : '^X 排除')
+  endif
+  if included > 0
+    add(actions, '^Q 导出')
+  endif
   if get(panel, 'selectable', 0) > 0
     add(actions, printf('^A 本文件多选(%d)', panel.selectable))
+  endif
+  if text
+    add(actions, '^B 同文件')
   endif
   if !empty(semantic)
     add(actions, panel.title ==# '项目文本' ? '^T ' .. semantic : '^T 文本')
   endif
+  if included > 0
+    add(actions, '^L 位置')
+  endif
   if !empty(panel.rows)
-    extend(actions, ['^V 分屏', '^L 位置'])
+    add(actions, '^V 分屏')
   endif
   if !empty(semantic) && panel.title !=# '项目文本'
     add(actions, '^F 切换')
@@ -70,12 +138,14 @@ enddef
 # Filtering replaces the list. Reuse its column layout while stepping
 # through results and scrolling the excerpt, even for a 512-hit page.
 def Layout(panel: dict<any>)
-  if get(panel, 'layout_rows', null_list) is panel.rows
+  var toggle = get(panel, 'kind', '') ==# 'text' && !empty(panel.rows) ? 3 : 0
+  if get(panel, 'layout_rows', null_list) is panel.rows && get(panel, 'toggle_width', -1) == toggle
     return
   endif
+  panel.toggle_width = toggle
   panel.layout_rows = panel.rows
   panel.multiple_files = false
-  var room = panel.width - strwidth('› ')
+  var room = panel.width - strwidth('› ') - (toggle > 0 ? toggle + 1 : 0)
   var limit = room * 3 / 5
   var span = room / 3
   for item in panel.rows
@@ -103,8 +173,14 @@ def Summary(item: dict<any>, width: number): dict<any>
   return {text: Card.Clip(Card.Display(text), width), offset: 0, length: 0}
 enddef
 
-def Result(item: dict<any>, width: number, span: number, selected: bool): dict<any>
-  var prefix = selected ? '› ' : repeat(' ', strwidth('› '))
+def Result(panel: dict<any>, index: number): dict<any>
+  var item = panel.rows[index]
+  var width = panel.width
+  var span = panel.span
+  var selected = index == panel.at
+  var excluded = panel.toggle_width > 0 && get(item, 'excluded', false)
+  var box = panel.toggle_width > 0 ? (excluded ? '[ ] ' : '[x] ') : ''
+  var prefix = box .. (selected ? '› ' : repeat(' ', strwidth('› ')))
   var room = width - strwidth(prefix)
   var show = !empty(get(item, 'text', '')) && room >= 40
   var path = Location(item, show ? span : room)
@@ -114,7 +190,11 @@ def Result(item: dict<any>, width: number, span: number, selected: bool): dict<a
   if selected
     return View.Line(View.Pad(text, width), 'PmenuSel')
   endif
+  if excluded
+    return View.Line(text, 'Comment')
+  endif
   var row = View.Line(text)
+  View.Mark(row, 'MoreMsg', 1, panel.toggle_width)
   View.Mark(row, 'Comment', strlen(prefix) + 1, strridx(path, '/') + 1)
   if show
     View.Mark(row, 'Title', strlen(label) + snippet.offset + 1, snippet.length)
@@ -141,6 +221,62 @@ def Focus(source: string, site: dict<any>, width: number): dict<any>
   return {text: before .. hit .. after, offset: strlen(before), length: strlen(hit)}
 enddef
 
+def SameLine(a: dict<any>, b: dict<any>): bool
+  return a.lnum == b.lnum && a.label ==# b.label
+enddef
+
+# The text provider sorts by path, line and UTF-16 column. Rebuild just
+# the target line using the checked, filtered occurrences on it. A literal
+# replacement may itself contain the search term, backslashes or ampersands.
+def After(panel: dict<any>, source: string, gutter: string, room: number): dict<any>
+  var active = panel.rows[panel.at]
+  if get(active, 'excluded', false)
+    return View.Line(Card.Clip('此项已排除，不参与替换', panel.width), 'Comment')
+  endif
+  var site = panel.snapshot
+  var length = get(site, 'length', 0)
+  var needle = strpart(source, site.col - 1, length)
+  var first = panel.at
+  while first > 0 && SameLine(active, panel.rows[first - 1])
+    first -= 1
+  endwhile
+  var pieces: list<string> = []
+  var offset = 0
+  var units = 0
+  var step = utf16idx(needle, length, true)
+  var column = site.col
+  for index in range(first, len(panel.rows) - 1)
+    var item = panel.rows[index]
+    if !SameLine(active, item)
+      break
+    endif
+    if get(item, 'excluded', false)
+      continue
+    endif
+    # Avoid rescanning a long Unicode prefix for every hit on the line.
+    var pos = index == panel.at ? site.col - 1
+      : offset + byteidxcomp(strpart(source, offset), item.character - units, true)
+    if length <= 0 || pos < offset || strpart(source, pos, length) !=# needle
+      return View.Line(Card.Clip('匹配已变化  ^R 刷新', panel.width), 'WarningMsg')
+    endif
+    add(pieces, strpart(source, offset, pos - offset))
+    add(pieces, panel.replacement)
+    if index < panel.at
+      column += strlen(panel.replacement) - length
+    endif
+    offset = pos + length
+    units = item.character + step
+  endfor
+  add(pieces, strpart(source, offset))
+  var focus = Focus(join(pieces, ''), {col: column, length: strlen(panel.replacement)}, room)
+  var row = View.Line(View.Pad(gutter .. focus.text, panel.width), 'CursorLine')
+  View.Mark(row, 'MoreMsg', 1, strlen(gutter))
+  if !empty(panel.replacement)
+    View.Mark(row, 'MoreMsg', strlen(gutter) + focus.offset + 1, focus.length)
+  endif
+  return row
+enddef
+
 def Excerpt(panel: dict<any>, rows: list<dict<any>>, height: number)
   var site = panel.snapshot
   var width = panel.width
@@ -159,7 +295,8 @@ def Excerpt(panel: dict<any>, rows: list<dict<any>>, height: number)
   var end = top + count - 1
   # A background edit must not attach colors from newer text to this page.
   var buf = get(site, 'buf', 0)
-  if buf > 0 && (!bufloaded(buf) || getbufvar(buf, 'changedtick') != get(site, 'tick', -1))
+  var stale = buf > 0 && (!bufloaded(buf) || getbufvar(buf, 'changedtick') != get(site, 'tick', -1))
+  if stale
     buf = 0
     add(rows, View.Line(Card.Clip('目标已变化  ^R 刷新', width), 'WarningMsg'))
   else
@@ -184,6 +321,11 @@ def Excerpt(panel: dict<any>, rows: list<dict<any>>, height: number)
       View.Mark(row, 'Title', 1, strlen(gutter))
       View.Mark(row, 'IncSearch', strlen(gutter) + focus.offset + 1, focus.length)
       add(rows, row)
+      if Editing(panel) && !stale
+        var added = '+' .. repeat(' ', digits + strwidth('▶')) .. ' │ '
+        add(rows, After(panel, source, added, available))
+        panel.preview_count += 1
+      endif
     else
       add(rows, View.SourceLine(lnum, gutter, source, available, buf))
     endif
@@ -212,18 +354,18 @@ export def Draw(panel: dict<any>, previous: number = -1)
     add(rows, View.Line(Card.Clip(Card.Display(notice), width), 'Comment'))
   else
     for index in range(first, first + visible - 1)
-      add(rows, Result(panel.rows[index], width, panel.span, index == panel.at))
+      add(rows, Result(panel, index))
     endfor
   endif
   if preview
-    var size = min([13, room - visible - 1])
+    var size = min([13, room - visible - 1 - (Editing(panel) ? 1 : 0)])
     Excerpt(panel, rows, size)
   elseif count > 0 && !empty(panel.error) && room > visible
     add(rows, View.Line(Card.Clip(Card.Display(panel.error), width), 'WarningMsg'))
   endif
   add(rows, View.Line(Hints(panel), 'Type'))
   # Keep results stationary as the pointer moves between short and long files.
-  var extent = preview && count > 1 ? min([height, top + visible + 14]) : len(rows)
+  var extent = preview && count > 1 ? min([height, top + visible + (Editing(panel) ? 15 : 14)]) : len(rows)
   popup_move(panel.id, {line: max([1, (&lines - extent - 2) / 2 + 1])})
   View.Draw(panel, rows, count > 0 ? top + panel.at - first : top, first, top, visible)
 enddef

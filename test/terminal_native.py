@@ -77,6 +77,9 @@ function! TestObserve(timer) abort
     let snap.lookup = lookup ? getbufline(winbufnr(lookup), 1, '$') : []
     let snap.multi = exists('*simplemulti#Summary') ? simplemulti#Summary() : {}
     let snap.prices = count(join(getline(1, '$'), " "), 'price(')
+    let snap.review = &filetype ==# 'vimrcreplace' ? getline(1) : ''
+    let snap.cart = getbufline('test_cart.py', 1, '$')
+    let snap.orders = getbufline('orders.py', 1, '$')
     let snap.kind = lookup ? getwinvar(lookup, 'jterm_native_popup_kind', '') : ''
     let snap.location = getloclist(0, {'size':0, 'idx':0})
   endif
@@ -329,6 +332,7 @@ class Window:
             time.sleep(0.8)
             self.choices = self.aether_choices()
         expected = {"!!price": "Peek project text · price", ">peek project": "Peek project text",
+                    ">resume peek": "Resume project Peek",
                     ">tests last": "Rerun last test selection", ">debug stack": "Show call stack",
                     "[git": "assert price"}.get(query, "test_discount")
         self.wait(f"WebKit shows {query}", lambda _: any(expected in row for row in self.choices()))
@@ -546,7 +550,7 @@ class Window:
         exported = self.wait("export filtered locations", lambda s: not s.get("lookup") and
                              s.get("location") == {"size": 4, "idx": 4})
         assert all(origin[k] == exported[k] for k in fields if k != "location")
-        self.type(":JVidePeek!")
+        self.palette(">resume peek")
         self.key("Return")
         self.wait("resume selected call", lambda s: result(s, "4/4", "test_cart.py:"))
         self.key("ctrl+u")
@@ -569,14 +573,60 @@ class Window:
                            s.get("multi") == {"count": 3, "primary": 3, "kind": "ranges"})
         assert picked["location"] == exported["location"] and picked["qf"] == origin["qf"]
         self.capture("03-selections")
+        # A scaled software WebKit canvas can paint each character before
+        # it dispatches the next one. Give the two long Ex commands room
+        # to drain without relaxing the deadlines on individual shortcuts.
+        command_timeout = 120 if self.host == "aether" else None
         self.type(":SimpleMultiReplace subtotal")
         self.key("Return")
-        self.wait("apply three selections", lambda s: s.get("prices") == 0)
+        self.wait("apply three selections", lambda s: s.get("prices") == 0, command_timeout)
         self.key("u")
         restored = self.wait("undo multi-edit", lambda s: s.get("prices") == 3 and s["modified"])
         assert self.file.read_text() == self.source
         assert restored["location"] == exported["location"] and restored["qf"] == origin["qf"]
-        self.finish(restored)
+        # Exclude the unsaved call and transfer exactly the remaining three
+        # hits to a two-file review. The native command must restore both
+        # the filter and the unchecked row after the original popup closed.
+        self.type(":JVidePeek!")
+        self.key("Return")
+        self.wait("resume code filter", lambda s: result(s, "4/4", "test_cart.py:14:"))
+        self.key("ctrl+x")
+
+        def excluded(state):
+            return (result(state, "4/4", "test_cart.py:14:") and
+                    any("[ ] › test_cart.py:14:" in line for line in state["lookup"]))
+
+        self.wait("exclude unsaved call", excluded)
+        self.key("Escape")
+        self.wait("retain exclusions", lambda s: not s.get("lookup"))
+        self.palette(">resume peek")
+        self.key("Return")
+        self.wait("native resume with exclusion", excluded)
+        self.capture("04-resume")
+        self.key("ctrl+e")
+        self.type("subtotal")
+        self.wait("inline replacement", lambda s: s.get("lookup") and "subtotal" in s["lookup"][0]
+                  and any("subtotal(20, 5)" in line for line in s["lookup"]))
+        self.capture("05-inline")
+        self.key("Return")
+        review = self.wait("review selected changes", lambda s: "3/3 处" in s.get("review", "")
+                           and "2/2 文件" in s["review"])
+        assert review["cart"] == restored["cart"] and review["orders"] == restored["orders"]
+        self.capture("06-review")
+        self.type("a")
+        applied = self.wait("apply across files", lambda s: s.get("file") == self.file.name and
+                            s["cart"] == [line.replace("price(", "subtotal(") if "99, 4" not in line else line
+                                          for line in restored["cart"]] and
+                            s["orders"] == [line.replace("price(", "subtotal(") for line in restored["orders"]])
+        assert applied["modified"] and applied["prices"] == 1 and applied["orders"] != restored["orders"]
+        assert self.file.read_text() == self.source
+        assert (self.project / "orders.py").read_text().splitlines() == restored["orders"]
+        self.type(":VimrcReplaceUndo")
+        self.key("Return")
+        final = self.wait("undo across files", lambda s: s.get("cart") == restored["cart"] and
+                          s["orders"] == restored["orders"] and s["modified"], command_timeout)
+        assert final["location"] == restored["location"] and final["qf"] == origin["qf"]
+        self.finish(final)
 
     def exercise(self):
         self.wait("mapped window", self.mapped, 30)
@@ -1027,7 +1077,7 @@ def main():
     target.add_argument("--launcher", action="store_true", help="use the optimized local JVide host")
     parser.add_argument("--setup", action="store_true", help="start without test configuration")
     parser.add_argument("--debug", action="store_true", help="step into the failing pytest test with debugpy")
-    parser.add_argument("--peek", action="store_true", help="exercise project text preview, unsaved files and list export")
+    parser.add_argument("--peek", action="store_true", help="exercise Peek, native resume and checked cross-file replacement")
     parser.add_argument("--motion", action="store_true", help="test X11 navigation, dragging and Pyright menu input")
     parser.add_argument("--direct-actions", action="store_true", help="exercise test, log, failure or debug, and Git actions on native results")
     parser.add_argument("--wayland", action="store_true", help="use a private Wayland compositor instead of Xvfb")

@@ -219,6 +219,9 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
       && !get(g:VimrcSourceWorkspace(), 'invalid', false)
   elseif scope ==# 'peek-text'
     return cache.file && has('popupwin') && g:VimrcLocalProjectSource()
+  elseif scope ==# 'resume-peek'
+    return cache.file && has('popupwin') && exists('*g:VimrcCanResumePeek')
+      && g:VimrcCanResumePeek(g:VimrcCachedRoot())
   elseif scope ==# 'peek'
     return cache.file && g:VimrcCanPeek()
   elseif scope ==# 'rename-preview'
@@ -504,7 +507,8 @@ def AvailableActions(entries: list<dict<string>> = Catalog.ACTIONS, cache: dict<
   cache.file = FileBuffer()
   for entry in entries
     if filter_ids && (index(disabled, entry.id) >= 0
-        || (entry.id ==# 'simple_file_items' && index(disabled, 'simple_inspector') >= 0))
+        || (entry.id ==# 'simple_file_items' && index(disabled, 'simple_inspector') >= 0)
+        || (entry.id ==# 'simple_resume_peek' && index(disabled, 'simple_peek_text') >= 0))
       continue
     endif
     var requires = get(entry, 'requires', '')
@@ -658,7 +662,7 @@ def g:VimrcWorkbenchCapabilities(only: list<string> = []): list<string>
   var extended: list<string> = []
   var local: list<string> = []
   for id in offered
-    if stridx(id, 'simple_debug_') == 0 || id ==# 'simple_peek_text'
+    if stridx(id, 'simple_debug_') == 0 || id ==# 'simple_peek_text' || id ==# 'simple_resume_peek'
       # Newer hosts read 144 IDs. Leave the original 128 undisturbed.
       add(extended, id)
     else
@@ -881,8 +885,8 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
         if !g:VimrcDocumentPreview(strpart(entry.scope, strlen('document-')))
           return false
         endif
-      elseif entry.scope ==# 'peek-text'
-        if !g:JVidePeek()
+      elseif entry.scope ==# 'peek-text' || entry.scope ==# 'resume-peek'
+        if !g:JVidePeek('', entry.scope ==# 'resume-peek')
           return false
         endif
       elseif entry.scope ==# 'peek'

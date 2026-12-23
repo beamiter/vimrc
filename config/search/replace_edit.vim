@@ -40,6 +40,13 @@ def Group(rows: list<dict<any>>): list<dict<any>>
       }
     endif
     var file = files[row.path]
+    if has_key(row, 'disk_hash')
+      if type(row.disk_hash) != v:t_string || row.disk_hash !~# '^[0-9a-f]\{64}$'
+          || get(file, 'disk_hash', row.disk_hash) !=# row.disk_hash
+        throw '替换预览中有冲突的磁盘版本 ' .. row.path
+      endif
+      file.disk_hash = row.disk_hash
+    endif
     if file.buf != row.buf || file.tick != row.tick || file.mtime != row.mtime || file.size != row.size
         || has_key(file.lines, string(row.lnum))
       throw '替换预览中有重复行或冲突的版本 ' .. row.path
@@ -155,9 +162,8 @@ def Check(root: string, file: dict<any>, undo: bool)
     throw '缓冲区已变化、保存或关闭 ' .. file.path
   endif
   if getbufvar(buf, '&buftype') !=# '' || getbufvar(buf, '&readonly')
-      || !empty(getbufvar(buf, 'vimrc_remote', {}))
+      || !g:VimrcProjectBuffer(buf)
       || !getbufvar(buf, '&modifiable') || getbufvar(buf, '&undolevels') < 0
-      || getbufvar(buf, 'vimrc_large_file', 0) || getbufvar(buf, '&binary')
       || index(['', 'utf-8'], getbufvar(buf, '&fileencoding')) < 0
     throw '只支持可编辑、启用撤销且未受大文件保护的 UTF-8 文件 ' .. file.path
   endif
@@ -181,6 +187,10 @@ def Check(root: string, file: dict<any>, undo: bool)
     if indexof(raw, (_, s) => stridx(s, "\n") >= 0) >= 0 || sha256(join(raw, "\n")) !=# file.disk_hash
       throw '磁盘文件已变化，请重新预览 ' .. file.path
     endif
+  endif
+  # Scoped Peek replacements also fingerprint disk, but their selected
+  # lines may change in the review. Validate those individual lines below.
+  if has_key(file, 'before_hash')
     if sha256(join(text, "\n")) !=# (undo ? file.after_hash : file.before_hash)
       throw '原文已变化，请重新预览 ' .. file.path
     endif

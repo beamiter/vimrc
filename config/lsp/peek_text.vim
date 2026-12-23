@@ -34,7 +34,7 @@ def Finish(s: dict<any>, error: string = '', limit: string = '')
   endif
   g:VimrcPeekTextCancel()
   var message = error
-  for file in s.tracked
+  for file in values(s.loaded)
     if !bufloaded(file.bufnr) || getbufvar(file.bufnr, 'changedtick', -1) != file.changedtick
         || getbufinfo(file.bufnr)[0].name !=# file.name
       message = '缓冲区已变化，请重新搜索'
@@ -74,6 +74,14 @@ def Add(s: dict<any>, path: string, lnum: number, line: string)
     return
   endif
   var label = strpart(path, strlen(s.prefix))
+  # A filtered replacement must be able to prove it is editing the same
+  # occurrences, including in a clean buffer whose hits came from rg.
+  if !has_key(s.versions, path)
+    var info = get(s.loaded, path, {})
+    s.versions[path] = {buf: get(info, 'bufnr', 0), tick: get(info, 'changedtick', -1),
+      size: getfsize(path), mtime: getftime(path)}
+  endif
+  var digest = sha256(line)
   # Peek uses UTF-16 including combining characters. Keep the snippet small
   # even for a short identifier repeated hundreds of times on a long line.
   var part = line
@@ -89,7 +97,8 @@ def Add(s: dict<any>, path: string, lnum: number, line: string)
     var clean = trim(part)
     var text = prefix .. strtrans(clean) .. (length > 120 && first + 116 < length ? '…' : '')
     var row = {path: path, label: label, lnum: lnum, character: units,
-      end_character: units + s.units, needle: s.needle, text: text}
+      end_character: units + s.units, needle: s.needle, text: text, line_hash: digest}
+    extend(row, s.versions[path])
     # Do not confuse repeated matches on a line. The view uses 1-based
     # bytes in the displayed snippet, independently of source UTF-16 units.
     var at = start - byteidxcomp(line, first) - stridx(part, clean)
@@ -316,7 +325,7 @@ def g:VimrcPeekTextRequest(needle: string, root: string, Callback: func)
   var s: dict<any> = {root: root, prefix: root .. '/', needle: needle, Callback: Callback,
     units: utf16idx(needle, strlen(needle), true), disk: executable('rg') && has('job') && has('channel'),
     timer: -1, step: -1, job: v:null, pending: '', code: v:null, closed: false, maxfile: FILE_BYTES,
-    bytes: 0, queue: [], head: 0, tracked: [], rows: [], path: '', skipped: 0,
+    bytes: 0, queue: [], head: 0, loaded: {}, versions: {}, rows: [], path: '', skipped: 0,
     shadow: {}, live: [], index: 0, next: 1, begin: 0, size: 0}
   var threshold: any = get(g:, 'vimrc_large_file_bytes', 0)
   if type(threshold) == v:t_number && threshold > 0
@@ -333,7 +342,7 @@ def g:VimrcPeekTextRequest(needle: string, root: string, Callback: func)
       s.skipped += 1
       continue
     endif
-    add(s.tracked, info)
+    s.loaded[info.name] = info
     if !s.disk || info.changed || empty(getftype(info.name))
       s.shadow[info.name] = true
       add(s.live, info)

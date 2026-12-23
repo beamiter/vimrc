@@ -1,5 +1,7 @@
 vim9script
 
+import './replace_peek.vim' as Peek
+
 # A review lives in one disposable split. Its text is presentation only:
 # neither paths nor proposed edits are parsed back out of displayed lines.
 var panel: dict<any> = {}
@@ -74,7 +76,8 @@ def Summary(): string
     endif
   endfor
   return printf('%s   %d/%d 处   %d/%d 文件%s   %s',
-    panel.phase ==# 'limited' ? '部分预览' : '替换预览', selected, panel.count,
+    has_key(panel, 'peek') ? '替换预览 · 项目文本筛选结果'
+      : panel.phase ==# 'limited' ? '部分预览' : '替换预览', selected, panel.count,
     len(files), panel.files, panel.notice, strtrans(fnamemodify(panel.root, ':~')))
 enddef
 
@@ -135,7 +138,7 @@ def Render(id: number, initial: bool, previous: dict<any>, result: dict<any>)
   endif
 enddef
 
-def Scan()
+def Scan(scoped: list<dict<any>> = [])
   var initial = panel.phase ==# 'idle'
   var previous: dict<any> = {}
   for row in panel.rows
@@ -145,6 +148,11 @@ def Scan()
   panel.at = {}
   panel.count = 0
   panel.files = 0
+  if has_key(panel, 'peek')
+    # A refresh or a new replacement must never fall through to a project scan.
+    Render(panel.buf, initial, previous, {phase: 'done', rows: scoped, skipped: 0, reason: ''})
+    return
+  endif
   panel.phase = 'running'
   b:vimrc_replace_phase = 'running'
   setlocal modifiable
@@ -164,15 +172,30 @@ def Refresh(edit: bool)
   if panel.phase ==# 'running'
     return
   endif
+  var replacement = panel.replacement
   if edit
     var id = panel.buf
-    var replacement = inputdialog('替换为（留空删除） ', panel.replacement, "\n")
+    replacement = inputdialog('替换为（留空删除） ', panel.replacement, "\n")
     if empty(panel) || bufnr() != id || replacement =~# '[\r\n]' || panel.needle ==# replacement
       return
     endif
-    panel.replacement = replacement
   endif
-  Scan()
+  var rows: list<dict<any>> = []
+  if has_key(panel, 'peek')
+    try
+      rows = Peek.Plan(panel.root, panel.needle, replacement, panel.peek)
+      for [i, row] in items(rows)
+        if row.disk_hash !=# panel.rows[i].disk_hash
+          throw '磁盘文件已变化，请从项目文本重新搜索 ' .. row.path
+        endif
+      endfor
+    catch
+      g:VimrcWarn(v:exception)
+      return
+    endtry
+  endif
+  panel.replacement = replacement
+  Scan(rows)
 enddef
 
 def Index(): number
@@ -240,7 +263,15 @@ def Visit()
       return
     endif
     if bufnr() != target
-      execute 'buffer ' .. target
+      if has_key(panel, 'peek')
+        if index(['', 'hide'], &bufhidden) < 0
+          throw '切换文件会卸载原缓冲区'
+        endif
+        # Keep the source intact even with 'autowriteall' and 'nohidden'.
+        execute 'hide buffer ' .. target
+      else
+        execute 'buffer ' .. target
+      endif
     endif
     if bufnr() == target && getline(row.lnum) ==# row.before
       setlocal buflisted
@@ -290,21 +321,41 @@ def Undo(): bool
   endtry
 enddef
 
-def g:VimrcReplace(needle: string, replacement: string): bool
+def Refuse(scope: dict<any>, reason: string): bool
+  if empty(scope) || !exists('*g:VimrcPeekReplaceWarning') || !g:VimrcPeekReplaceWarning(reason)
+    g:VimrcWarn(reason)
+  endif
+  return false
+enddef
+
+def Open(needle: string, replacement: string, scope: dict<any> = {}): bool
   if g:VimrcRenameActive() || g:VimrcDocumentActive()
-    g:VimrcWarn('请先关闭编辑预览')
-    return false
+    return Refuse(scope, '请先关闭编辑预览')
   elseif !empty(panel)
+    if !empty(scope)
+      return Refuse(scope, '请先关闭已有的替换预览')
+    endif
     Resume()
     return false
   elseif !g:VimrcLocalSource() || get(b:, 'vimrc_large_file', 0)
-    g:VimrcWarn('请从本地普通文件发起替换')
-    return false
+    return Refuse(scope, '请从本地普通文件发起替换')
   elseif empty(needle) || needle ==# replacement || needle =~# '[\r\n]' || replacement =~# '[\r\n]'
-    g:VimrcWarn('请提供不同的单行查找词和替换内容')
-    return false
+    return Refuse(scope, '请提供不同的单行查找词和替换内容')
   endif
   var root = g:VimrcProjectRoot('', true)
+  var rows: list<dict<any>> = []
+  if !empty(scope)
+    if scope.root !=# root || !g:VimrcLocalProjectSource()
+      return Refuse(scope, '请在原项目中预览替换')
+    endif
+    try
+      rows = Peek.Plan(root, needle, replacement, scope.hits)
+    catch
+      return Refuse(scope, v:exception)
+    endtry
+    scope.hits = deepcopy(scope.hits)
+    g:VimrcClosePeek()
+  endif
   var origin = win_getid()
   var source = bufnr()
   var tick = b:changedtick
@@ -316,6 +367,9 @@ def g:VimrcReplace(needle: string, replacement: string): bool
   panel = {buf: bufnr(), win: win_getid(), origin: origin, source: source, tick: tick, view: view,
     root: root, needle: needle,
     replacement: replacement, phase: 'idle', rows: []}
+  if !empty(scope)
+    panel.peek = scope.hits
+  endif
   autocmd BufWipeout <buffer> ++once call Abandon(str2nr(expand('<abuf>')))
   nnoremap <buffer> <silent> <nowait> <Space> <Cmd>call <SID>Toggle('line')<CR>
   nnoremap <buffer> <silent> <nowait> x <Cmd>call <SID>Toggle('line')<CR>
@@ -336,8 +390,16 @@ def g:VimrcReplace(needle: string, replacement: string): bool
   matchadd('DiffAdd', '^           + .*')
   matchadd('Comment', '^\[ \].*')
   matchadd('Comment', '^        · .*')
-  Scan()
+  Scan(rows)
   return true
+enddef
+
+def g:VimrcReplace(needle: string, replacement: string): bool
+  return Open(needle, replacement)
+enddef
+
+def g:VimrcReplaceFromPeek(root: string, needle: string, replacement: string, rows: list<dict<any>>): bool
+  return Open(needle, replacement, {root: root, hits: rows})
 enddef
 
 def g:VimrcReplacePrompt(text: string = ''): bool

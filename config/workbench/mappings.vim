@@ -118,6 +118,7 @@ const LOCAL_KEYS = [
   ['sR', 'VimrcReplaceWord', 'replace-current-word'],
   ['sp', 'VimrcReplacePreview', 'return-to-replace-preview'],
   ['sP', 'JVidePeek', 'peek-project-text'],
+  ['sH', 'JVidePeek!', 'resume-project-peek'],
   ['su', 'VimrcReplaceUndo', 'undo-project-replace'],
 ]
 # Compile the registry loops once, including the per-action binding checks.
