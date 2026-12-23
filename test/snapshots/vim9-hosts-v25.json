@@ -8,23 +8,23 @@
   "hosts": {
     "anvil": {
       "url": "https://github.com/beamiter/anvil.git",
-      "commit": "48bb9d41d0de51b25f8b9a49526a76fad5f06d33"
+      "commit": "3324fda94d164ca9203d0b87268ca7ecf1f710c2"
     },
     "forge": {
       "url": "https://github.com/beamiter/forge.git",
-      "commit": "de0aa2b007062a09129451e595988f3817831dbb"
+      "commit": "15ee9dfe963c35a03384b910457aa0eedf219367"
     },
     "ember": {
       "url": "https://github.com/beamiter/ember.git",
-      "commit": "67448370f26b293d22d494fb85ed664e64eaae70"
+      "commit": "f004cc91230e9db7d79d6af3ecb65875ed3c5aef"
     },
     "frost": {
       "url": "https://github.com/beamiter/frost.git",
-      "commit": "15ba08bdd713b7ca7dcf62cdf2801f88d5baf49a"
+      "commit": "d2cd8b167451b2bd452781f62e982500f1893d9f"
     },
     "aether": {
       "url": "https://github.com/beamiter/aether.git",
-      "commit": "c4fa0f85813d1d79318763904dd2d1f769778904"
+      "commit": "881149d5549a15f2dc48cb02437daa704fd5f5f3"
     }
   }
 }
