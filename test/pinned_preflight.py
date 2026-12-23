@@ -29,6 +29,7 @@ class PublishedSnapshot(unittest.TestCase):
         self.assertIn(directory / "vim9-hosts-v23.json", snapshots)
         self.assertIn(directory / "vim9-hosts-v24.json", snapshots)
         self.assertIn(directory / "vim9-hosts-v25.json", snapshots)
+        self.assertIn(directory / "vim9-hosts-v26.json", snapshots)
         for path in snapshots:
             with self.subTest(snapshot=path.name):
                 snapshot = json.loads(path.read_text(encoding="utf-8"))

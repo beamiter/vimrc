@@ -2,16 +2,19 @@
 """Drive JVide through a real host window, Vim, PTY and test runner.
 
 Run e.g. python3 -B test/terminal_native.py forge --output /tmp/jvide-forge-check
-Requires the matching local host, Vim 9.1+ and pytest. Direct actions also
+Requires a matching local host, Vim 9.1+ and, for test runner checks, pytest. Direct actions also
 use Git and a built JVide daemon. X11 uses Xvfb,
 dbus-run-session, xdotool and ImageMagick import. Wayland uses headless
-Sway, dbus-daemon, wtype and grim. Aether also uses pyatspi and, on X11,
-xprop. Uses neither the current display nor user state.
+Sway, dbus-daemon, wtype and grim. For --input-fixtures, supply the directory
+built by jterm_core/crates/jterm_gtk_view/tests/build-wayland-fixtures.sh
+and install ImageMagick convert. Aether's picker checks also use pyatspi
+and, on X11, xprop. Uses neither the current display nor user state.
 """
 import argparse
 import contextlib
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
@@ -22,6 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOSTS = ("anvil", "forge", "ember", "frost", "aether")
+WAYLAND_SIZE = (1440, 900)
 SOURCE = '''"""Discounts are calculated from the original price."""
 
 
@@ -139,9 +143,13 @@ class Window:
         self.direct_actions = args.direct_actions
         self.debug = args.debug
         self.motion = args.motion
+        self.input_fixtures = args.input_fixtures
         self.source = DEBUG_SOURCE if self.debug else SOURCE
         if self.motion:
             self.source = (ROOT / "test/fixtures/terminal_cart.py").read_text()
+        if self.input_fixtures:
+            self.source = "".join("\n" if n == 61 else f"# {n:03} 行 " + "中文 mixed " * 3 + "\n"
+                                  for n in range(1, 161))
         self.assertion = 15 if self.debug else 13
         self.out = out
         self.env = env
@@ -160,15 +168,19 @@ class Window:
         (self.project / "pyproject.toml").touch()
         (out / "home/.vimrc.before").write_text(
             "let g:simplecc_auto_start = 0\nlet g:simplegit_auto_enable = 0\n")
-        if self.motion:
+        if self.motion or self.input_fixtures:
             self.env["TEST_MOTION"] = "1"
+        if self.motion:
             (self.project / "servers.json").write_text(json.dumps({"languageServers": {"pyright": {
                 "command": args.pyright, "args": ["--stdio"], "filetypes": ["python"],
                 "rootPatterns": ["pyproject.toml"]}}}))
             with (out / "home/.vimrc.before").open("a") as config:
                 config.write("let g:simplecc_config_path = $TEST_ROOT .. '/servers.json'\n"
                              "let g:simplecc_auto_install = 0\nlet g:simpletreesitter_auto_install = 0\n")
-        (out / "home/.vimrc.local").write_text(RECORDER)
+        # Allow room for a long filename and optional daemon notice before
+        # Vim enters Normal mode in the private high-DPI fixture.
+        options = "set cmdheight=3\n" if self.input_fixtures else ""
+        (out / "home/.vimrc.local").write_text(options + RECORDER)
         if self.host == "aether":
             # This private display has no shared companion coordinator.
             # Only the embedded fixture opts into interactive Vim routing.
@@ -350,11 +362,16 @@ class Window:
         self.key("Escape")
         self.wait("return from output", lambda s: not s.get("card") and s.get("line") == self.assertion)
 
+    def screenshot_size(self, name):
+        with (self.out / f"{name}.png").open("rb") as image:
+            image.seek(16)
+            return int.from_bytes(image.read(4), "big"), int.from_bytes(image.read(4), "big")
+
     def paint_band(self, name, rgb, minimum):
         # Sample the actual window. Font metrics, title bars and pane origins
         # differ between the five hosts. The fixture uses JVide's dark palette.
         image = self.out / f"{name}.png"
-        width = int.from_bytes(image.read_bytes()[16:20], 'big')
+        width, _ = self.screenshot_size(name)
         raw = subprocess.check_output(["convert", str(image), "-depth", "8", "rgb:-"],
                                       env=self.env, timeout=8)
         stride = width * 3
@@ -495,6 +512,8 @@ class Window:
             assert (initial["line"], initial["column"]) == (4, 5), initial
             self.checks.append("launched at exact byte position")
         time.sleep(0.55)
+        if self.input_fixtures:
+            return self.precision_input()
         if self.motion:
             return self.motion_and_completion()
         self.capture("01-editor")
@@ -657,6 +676,122 @@ class Window:
 
 
 class WaylandWindow(Window):
+    def wait_for_cursorline(self, name, ready):
+        # A Vim acknowledgement can arrive before the compositor presents
+        # the corresponding frame, especially on a software-rendered output.
+        deadline = time.monotonic() + 8
+        while True:
+            self.capture(name)
+            left, y, pitch = self.paint_band(name, "202e40", 240)
+            if ready(y, pitch):
+                return left, y, pitch
+            if time.monotonic() >= deadline:
+                raise AssertionError((name, y, pitch))
+
+    def precision_input(self):
+        # All coordinates here are screenshot pixels. Send the actual output
+        # extent to the compositor, which converts to logical coordinates once.
+        self.type("60Gzz0")
+        self.wait("center on source", lambda s: s.get("line") == 60 and s["first"] > 1)
+
+        def centered_on_screen(y, _):
+            _, height = self.screenshot_size("center")
+            return height // 3 < y < 2 * height // 3
+
+        left, center_y, center_pitch = self.wait_for_cursorline("center", centered_on_screen)
+        centered = self.observe()
+        width, height = self.screenshot_size("center")
+        # Start inside the source even when a sidebar precedes the gutter.
+        x = left + 7 * center_pitch
+        pointer = self.pointer
+
+        def send(event):
+            pointer.stdin.write(event + "\n")
+            pointer.stdin.flush()
+            if not select.select([pointer.stdout], [], [], 4)[0] or pointer.stdout.readline() != "done\n":
+                raise RuntimeError(f"Wayland pointer failed at {event}")
+
+        def move(action, y):
+            send(f"{action} {x} {y} {width} {height}")
+
+        move("move", center_y)
+        time.sleep(.1)
+        for _ in range(10):
+            send("finger 8")
+            time.sleep(.016)
+        send("finger 0")
+        self.wait("finger scroll", lambda s: s.get("first", 0) > centered["first"])
+        # Leave enough time for the bounded coast and any pending Vim reply.
+        time.sleep(1.5)
+        scrolled = self.observe()
+        self.capture("rest")
+        assert self.observe()["first"] == scrolled["first"] and not scrolled["modified"]
+        _, rest_y, _ = self.paint_band("rest", "202e40", 240)
+        # The source caret may have crossed scrolloff. Account for its row
+        # change when measuring how far the text travelled after 80 input px.
+        travel = center_y - rest_y + (scrolled["line"] - centered["line"]) * center_pitch
+        self.key("j")
+        self.wait("key after lift", lambda s: s.get("line") == scrolled["line"] + 1)
+        self.type("60Gzz0")
+        self.wait("return to source", lambda s: s.get("line") == 60 and s["first"] == centered["first"])
+        # Let the keyboard transition finish before a precise adjustment.
+        self.wait_for_cursorline("recenter", lambda y, _: y == center_y)
+        # WebKit maps the finger axis to a browser wheel distance before
+        # dispatch. Use a smaller input to keep that adjustment below a row.
+        nudge = 1.0 if self.host == "aether" else 3.5
+        send(f"finger {nudge}")
+        send("finger 0")
+        _, y, pitch = self.wait_for_cursorline(
+            "partial", lambda y, pitch: 0 < center_y - y < pitch)
+        displacement = center_y - y
+        # This strip belongs to line 60 on screen but would hit line 59
+        # if the host forgot to apply its fractional offset to the pointer.
+        old_top = center_y - (center_pitch - 1) // 2
+        new_top = y - (pitch - 1) // 2
+        if self.host != "aether":
+            assert abs(displacement - nudge * width / WAYLAND_SIZE[0]) <= 1.5, (displacement, width)
+        press_y = (old_top + new_top) // 2
+        move("move", press_y)
+        time.sleep(.1)
+        move("down", press_y)
+        try:
+            time.sleep(.1)
+            for row in range(1, 4):
+                move("move", y + pitch * row)
+                time.sleep(.1)
+            self.wait("fractional drag across blank row", lambda s:
+                      s.get("mode") == "v" and s["anchor"] == 60 and s["line"] == 63)
+        finally:
+            move("up", y + pitch * 3)
+        self.capture("drag")
+        drag = self.observe()
+        assert (drag["anchor"], drag["line"], drag["mode"]) == (60, 63, "v")
+        self.key("Escape")
+        self.wait("release selection", lambda s: s.get("mode") == "n")
+        self.type("0i")
+        insert = self.wait("insert at line start", lambda s: s.get("mode") == "i" and s["column"] == 1)
+        control = self.out / "ime"
+        (control / "start").touch()
+        self.wait("Wayland preedit", lambda _: (control / "preedit").exists())
+        self.capture("preedit")
+        preedit = self.observe()
+        assert all(preedit[k] == insert[k] for k in ("text", "tick", "column", "line", "mode"))
+        (control / "commit").touch()
+        committed = self.wait("single Chinese commit", lambda s: (control / "committed").exists()
+                              and s.get("text") == "你" + insert["text"] and s["column"] == 4)
+        self.capture("committed")
+        self.key("Escape")
+        normal = self.wait("return to normal", lambda s: s.get("mode") == "n")
+        assert normal["text"] == committed["text"] and normal["line"] == insert["line"]
+        self.key("u")
+        self.wait("undo entire commit", lambda s: s.get("line") == insert["line"] and
+                  s["text"] == insert["text"] and not s["modified"])
+        self.finish(dict(committed, output=[width, height], first_before=centered["first"],
+                         input_logical_pixels=80, travel_pixels=travel,
+                         first_after=scrolled["first"], adjustment_logical_pixels=nudge,
+                         partial_pixels=displacement, row_pixels=pitch,
+                         drag=[drag["anchor"], drag["line"]]))
+
     def sway(self, *args):
         return json.loads(subprocess.check_output(["swaymsg", "-r", *args], env=self.env, timeout=5))
 
@@ -689,7 +824,7 @@ class WaylandWindow(Window):
         subprocess.run(["wtype", "-s", "70", "-d", "45", text], env=self.env, timeout=8, check=True)
 
     def capture(self, name):
-        time.sleep(0.75 if self.host == "aether" else 0.28)
+        time.sleep(0.75 if self.input_fixtures or self.host == "aether" else 0.28)
         subprocess.run(["grim", str(self.out / f"{name}.png")], env=self.env, timeout=7, check=True)
 
     def seed_clipboard(self):
@@ -724,7 +859,7 @@ def run_wayland(args, out, env, binary):
                                          "--address=" + env["DBUS_SESSION_BUS_ADDRESS"]],
                                         bus_env, out, out / "bus.log"))
         wait_socket(runtime, "bus", dbus)
-        if args.host == "aether":
+        if args.host == "aether" and not args.input_fixtures:
             # Start the registry before WebKit creates its document. Never
             # route accessibility reads to the user's existing session.
             for key in ("DISPLAY", "WAYLAND_DISPLAY", "AT_SPI_BUS_ADDRESS"):
@@ -742,7 +877,9 @@ def run_wayland(args, out, env, binary):
             env.update(AT_SPI_BUS_ADDRESS=os.environ["AT_SPI_BUS_ADDRESS"], GTK_A11Y="atspi")
             Atspi.init()
         config = out / "sway.conf"
-        config.write_text("xwayland disable\noutput * resolution 1440x900\nseat seat0 fallback true\ndefault_border none\n")
+        width, height = (round(size * args.scale) for size in WAYLAND_SIZE)
+        config.write_text(f"xwayland disable\noutput * resolution {width}x{height} scale {args.scale}\n"
+                          "seat seat0 fallback true\ndefault_border none\n")
         compositor = stack.enter_context(child(
             ["sway", "--unsupported-gpu", "-c", str(config)],
             dict(env, WLR_BACKENDS="headless", WLR_RENDERER="pixman", WLR_LIBINPUT_NO_DEVICES="1"),
@@ -751,7 +888,25 @@ def run_wayland(args, out, env, binary):
                    SWAYSOCK=str(wait_socket(runtime, "sway-ipc.*.sock", compositor)))
         # Retain a keyboard on the seat while each short-lived wtype call exits.
         stack.enter_context(child(["wtype", "-s", "600000", "-k", "F24"], env, out, out / "seat.log"))
-        WaylandWindow(args, out, env).run(binary)
+        window = WaylandWindow(args, out, env)
+        if args.input_fixtures:
+            control = out / "ime"
+            control.mkdir(mode=0o700)
+            stack.enter_context(child([args.input_fixtures / "native-ime-client", control],
+                                      env, out, out / "ime.log"))
+            window.pointer = stack.enter_context(subprocess.Popen(
+                [args.input_fixtures / "native-pointer"], env=env, cwd=out,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
+            pipe = window.pointer.stdout
+            if not select.select([pipe], [], [], 5)[0] or pipe.readline() != "ready\n":
+                raise RuntimeError("Private Wayland pointer did not start")
+            for _ in range(100):
+                if (control / "connected").exists():
+                    break
+                time.sleep(.05)
+            else:
+                raise RuntimeError("Private Wayland input method did not start")
+        window.run(binary)
 
 
 def main():
@@ -765,10 +920,23 @@ def main():
     parser.add_argument("--motion", action="store_true", help="test X11 navigation, dragging and Pyright menu input")
     parser.add_argument("--direct-actions", action="store_true", help="exercise test, log, failure or debug, and Git actions on native results")
     parser.add_argument("--wayland", action="store_true", help="use a private Wayland compositor instead of Xvfb")
+    parser.add_argument("--input-fixtures", type=Path, help="run the private Wayland finger, drag and IME clients from this directory")
+    parser.add_argument("--scale", type=float, default=1, help="Wayland output scale (1 to 3)")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--embedded", action="store_true", help="type vim in a managed shell")
     parser.add_argument("--shell-launcher", action="store_true", help="type jvide in a managed shell")
     args = parser.parse_args()
+    if not 1 <= args.scale <= 3 or (not args.wayland and args.scale != 1):
+        parser.error("--scale requires --wayland and a value from 1 to 3")
+    if args.input_fixtures:
+        if not args.wayland or args.motion or args.debug or args.direct_actions or args.setup:
+            parser.error("--input-fixtures uses its own --wayland project")
+        args.input_fixtures = args.input_fixtures.resolve(strict=True)
+        for tool in ("native-ime-client", "native-pointer"):
+            if not os.access(args.input_fixtures / tool, os.X_OK):
+                parser.error(f"Missing executable {tool} in --input-fixtures")
+        if not shutil.which("convert"):
+            parser.error("--input-fixtures requires ImageMagick convert")
     if args.shell_launcher:
         args.embedded = True
     if args.motion:
@@ -808,7 +976,8 @@ def main():
         env.update(VIMINIT="execute 'source ' . fnameescape($JTERM_VIM9_VIMRC)", JTERM_VIM9_VIMRC=str(ROOT / ".vimrc"))
     if args.shell_launcher:
         env["PATH"] = f"{ROOT}/utils:" + env["PATH"]
-    subprocess.run([sys.executable, "-m", "pytest", "--version"], env=env, cwd=out, check=True)
+    if not args.input_fixtures:
+        subprocess.run([sys.executable, "-m", "pytest", "--version"], env=env, cwd=out, check=True)
     if args.wayland:
         run_wayland(args, out, env, binary)
         return

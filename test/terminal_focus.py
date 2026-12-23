@@ -95,6 +95,45 @@ class NativeFocus(unittest.TestCase):
         # Both stroke starts now lie in the retained rows above the viewport.
         self.assertEqual([(-2, 7, 0, False), (-1, 3, 4, True), (3, 1, 4, False)], strokes(after))
 
+    def test_scroll_drag_then_commit_chinese(self):
+        for host in HOSTS:
+            with self.subTest(host=host):
+                editor = self.start(host)
+                editor.ex("call append('$', repeat(['界a中b'], 80)) | setlocal scrolloff=0 | normal! 20Gzt")
+                view = self.frame()["windows"][0]
+                source = {k: view[k] for k in ("window", "buffer", "changedtick")}
+                for step in (2, 1, -1):
+                    request = editor.request("scroll_view", lines=step, **source,
+                                             **{k: view[k] for k in ("leftcol", "topline", "skipcol")})
+                    after = self.frame()["windows"][0]
+                    self.assertEqual((request["id"], view["topline"] + step),
+                                     (after["scroll_ack"], after["topline"]))
+                    view = after
+
+                # The second wide character starts after four bytes, three cells.
+                # The drag still belongs to the source that Vim acknowledged.
+                for phase, line, byte in (("press", 24, 4), ("drag", 25, 0), ("release", 25, 0)):
+                    editor.request("pointer", phase=phase, gesture=1, line=line, byte_column=byte, **source)
+                drag = self.frame()
+                self.assertEqual(("v", 25, 2), (drag["mode"], drag["cursor"]["line"], drag["cursor"]["width"]))
+                editor.keys("y")
+                editor.state_where(lambda s: s["mode"] == "n")
+                self.assertEqual(["中b", "界"], self.fixture.capture(editor, "getreg('\"', 1, 1)"))
+                editor.keys("i你好")
+                editor.state_where(lambda s: s["mode"] == "i" and s["column"] == 11)
+                committed = self.frame()
+                cursor = committed["cursor"]
+                self.assertEqual((24, 10, "vertical"),
+                                 (cursor["line"], cursor["byte_column"], cursor["appearance"]["shape"]))
+                self.assertEqual(view["view"]["column"] + view["textoff"] + 7, cursor["column"])
+                editor.keys("\x1b")
+                editor.state_where(lambda s: s["mode"] == "n")
+                self.assertEqual("界a你好中b", self.fixture.capture(editor, "getline(24)"))
+                editor.keys("u")
+                editor.state_where(lambda s: s["changedtick"] > committed["changedtick"])
+                self.assertEqual("界a中b", self.fixture.capture(editor, "getline(24)"))
+                self.doCleanups()
+
     def test_wrap_and_fold_ownership(self):
         editor = self.start()
         editor.ex("call setline(3, repeat(' ',8) .. repeat('x',160)) | setlocal wrap | call cursor(5,9)")
