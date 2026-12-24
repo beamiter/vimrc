@@ -749,6 +749,112 @@ let g:vimrc_tasks[getcwd()] = {
         editor.ex("SimpleCCStart")
         return editor
 
+    @unittest.skipUnless(os.getenv("VIMRC_TEST_PEEK") == "1", "opt-in Pyright + call hierarchy")
+    def test_live_calls(self):
+        for host in HOSTS:
+            with self.subTest(host=host):
+                fixture = bridge.VimrcWorkbenchTests()
+                fixture.setUp()
+                try:
+                    self.live_calls(fixture, host)
+                finally:
+                    fixture.tearDown()
+
+    def live_calls(self, fixture, host):
+        source = (ROOT / "test/fixtures/terminal_calls.py").read_text(encoding="utf-8")
+        editor = self.pyright_editor(fixture, host, source)
+        deadline = time.monotonic() + 45
+        while not fixture.capture(editor, "g:JVideCanCalls()"):
+            self.assertLess(time.monotonic(), deadline, "No Pyright call hierarchy provider")
+            editor.pump(0.2)
+
+        def card(*labels):
+            deadline = time.monotonic() + 35
+            while True:
+                editor.pump(0.06)
+                frame = editor.gui_frame()
+                self.assertTrue(frame["supported"], frame.get("fallback_reason"))
+                popups = frame.get("popups", [])
+                text = "".join(r["text"] for p in popups for r in p["runs"])
+                if bool(labels) == bool(popups) and all(label in text for label in labels):
+                    if labels:
+                        self.assertEqual(["picker"], [p["kind"] for p in popups])
+                        self.assertFalse(any(w["native_scroll"] or w["native_pointer"] for w in frame["windows"]))
+                        rows = {}
+                        for run in popups[0]["runs"]:
+                            rows[run["row"]] = rows.get(run["row"], "") + run["text"]
+                        return popups[0]["view"]["column"] + 6, rows
+                    return
+                self.assertLess(time.monotonic(), deadline, (labels, text))
+
+        editor.ex("set mouse=a ttymouse=sgr | call cursor(8, 6)")
+        origin = source_identity(editor.snapshot())
+        history = fixture.capture(editor, "getjumplist()")
+
+        def jump(line, column):
+            self.assertEqual(source_identity(editor.snapshot()), origin)
+            editor.keys(b"\r")
+            target = dict(origin, line=line, column=column)
+            editor.state_where(lambda s: source_identity(s) == target)
+            card()
+            editor.keys(b"\x0f")
+            editor.state_where(lambda s: source_identity(s) == origin)
+
+        fixture.workbench(editor, "simple_incoming_calls")
+        card("调用者 · gross", "module.py:12:5", "module.py:16:5")
+        editor.keys("checkout")
+        card("筛选 checkout", "module.py:13:16")
+        editor.keys(b"\t")
+        card("gross / checkout", "test_checkout", "module.py:21:12")
+        editor.keys(b"\x0f")
+        card("筛选 checkout", "module.py:13:16")
+        editor.keys(b"\x1b")
+        card()
+        self.assertEqual(fixture.capture(editor, "getjumplist()"), history)
+        self.assertEqual(fixture.capture(editor, "[getqflist(), getloclist(0)]"), [[], []])
+        self.assertEqual(source_identity(editor.snapshot()), origin)
+        fixture.workbench(editor, "simple_incoming_calls")
+        # Drive the list and excerpt with real SGR mouse sequences. Derive
+        # screen positions from this frame, not a fixed popup geometry.
+        x, rows = card("调用者 · gross", "module.py:16:5")
+        target = next(y for y, text in rows.items() if "module.py:16:5" in text)
+        click = f"\x1b[<0;{x + 1};{target + 1}"
+        editor.keys(click + "M" + click + "m")
+        x, rows = card("› compare", "调用点 1/2", "module.py:17:12")
+        body = next(y for y, text in rows.items() if "▶" in text)
+        first = min(int(text.partition("│")[0].split()[-1]) for text in rows.values() if "│" in text)
+        editor.keys(f"\x1b[<64;{x + 1};{body + 1}M")
+        card("› compare", "调用点 1/2", "module.py:17:12", f"{first - 1:3d} │")
+        self.assertEqual(source_identity(editor.snapshot()), origin)
+        editor.keys(b"\x0a")
+        card("调用点 2/2", "module.py:17:23")
+        editor.keys(b"\x0b")
+        card("调用点 1/2", "module.py:17:12")
+        editor.keys(b"\x0a")
+        card("调用点 2/2", "module.py:17:23")
+        jump(17, 23)
+
+        # Outgoing sites live at the caller. Ctrl-F switches to the callee.
+        fixture.workbench(editor, "simple_outgoing_calls")
+        card("被调用者 · gross", "tax", "module.py:9:20")
+        editor.keys(b"\x06")
+        card("声明", "module.py:4:5")
+        jump(4, 5)
+        fixture.workbench(editor, "simple_outgoing_calls")
+        card("被调用者 · gross", "module.py:9:20")
+        editor.keys(b"\x14")
+        card("调用者 · gross", "module.py:16:5")
+        editor.keys("compare")
+        card("调用点 1/2", "module.py:17:12")
+        editor.keys(b"\x0a\x11")
+        card()
+        exported = fixture.capture(editor, "getqflist({'title': 0, 'idx': 0, 'items': 0})")
+        self.assertEqual((exported["title"], exported["idx"]), ("调用者 · gross", 2))
+        self.assertEqual([(r["lnum"], r["col"]) for r in exported["items"]], [(17, 12), (17, 23)])
+        self.assertEqual(source_identity(editor.snapshot()), origin)
+        self.assertEqual(fixture.capture(editor, "[&modified, getloclist(0)]"), [0, []])
+        self.assertEqual((fixture.root / "module.py").read_text(encoding="utf-8"), source)
+
     @unittest.skipUnless(os.getenv("VIMRC_TEST_PEEK") == "1", "opt-in Pyright + project Peek")
     def test_live_peek(self):
         for host in HOSTS:

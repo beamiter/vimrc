@@ -501,6 +501,7 @@ def Open(kind: string, needle: string, resume: bool = false): bool
     return false
   endif
   var root = g:VimrcProjectRoot('', true)
+  g:JVideCloseCalls()
   g:VimrcClosePeek()
   if resume && (empty(last) || root !=# last.root || !empty(needle))
     g:VimrcWarn('请在上次搜索的项目中执行 :JVidePeek!，无需附加搜索词')

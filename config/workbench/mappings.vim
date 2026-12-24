@@ -69,6 +69,8 @@ const LOCAL_KEYS = [
   ['fU', 'VimrcTimeline undo', 'undo-history'],
   ['fH', 'VimrcRestore', 'restore-from-disk'],
   ['sc', 'VimrcReplaceChanges', 'review-applied-replacements'],
+  ['lk', 'JVideCalls incoming', 'incoming-calls'],
+  ['lK', 'JVideCalls outgoing', 'outgoing-calls'],
   ['lv', 'VimrcPeek definition', 'peek-definition'],
   ['lV', 'VimrcPeek references', 'peek-references'],
   ['lN', 'VimrcRenamePreview', 'preview-symbol-rename'],
@@ -353,8 +355,6 @@ if get(C, 'plugins_ready', false)
   nnoremap <silent> <leader>lm <Cmd>SimpleCCImplementation<CR>
   nnoremap <silent> <leader>lp <Cmd>SimpleCCInlayHints<CR>
   nnoremap <silent> <leader>lH <Cmd>SimpleCCHighlight<CR>
-  nnoremap <silent> <leader>lk <Cmd>SimpleCCIncomingCalls<CR>
-  nnoremap <silent> <leader>lK <Cmd>SimpleCCOutgoingCalls<CR>
   nnoremap <silent> <leader>lT <Cmd>SimpleCCSemanticTokens<CR>
   nnoremap <silent> <leader>lL <Cmd>SimpleCCCodeLens<CR>
   nnoremap <silent> <leader>lF <Cmd>SimpleCCFold<CR>
@@ -554,8 +554,6 @@ if get(C, 'plugins_ready', false)
       H: 'highlight-symbol',
       i: 'status',
       I: 'install-server',
-      k: 'incoming-calls',
-      K: 'outgoing-calls',
       l: 'show-log',
       m: 'implementation',
       n: 'rename',

@@ -889,6 +889,10 @@ def g:VimrcWorkbenchAction(action: string, diagnostic: dict<any> = {}): bool
         if !g:JVidePeek('', entry.scope ==# 'resume-peek')
           return false
         endif
+      elseif action ==# 'simple_incoming_calls' || action ==# 'simple_outgoing_calls'
+        if !g:JVideCalls(action ==# 'simple_incoming_calls' ? 'incoming' : 'outgoing')
+          return false
+        endif
       elseif entry.scope ==# 'peek'
         if !g:VimrcPeek(entry.argument)
           return false

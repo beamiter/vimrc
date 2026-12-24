@@ -52,7 +52,7 @@ ember、frost 或 aether，直接传文件会打开独立编辑窗口。行号�
 
 启动器先找本地构建的宿主，再查找 PATH。=--doctor= 列出实际路径。
 旧宿主只提供其已支持的功能。要在原生列表中直接操作选中项，请使用
-[[file:test/snapshots/vim9-hosts-v28.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
+[[file:test/snapshots/vim9-hosts-v29.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
 Aether 若要在新建的 shell 内接管 =vim=，请在设置里开启
 =Open interactive vim in Vim9 Workbench=。直接使用 =jvide --host aether 文件名=
 无需更改此设置。
@@ -502,6 +502,8 @@ let g:vimrc_action_favorites = ['simple_files', 'simple_git_project_hunks', 'sim
 
 文字停在两行之间时按住鼠标左键拖选，选区锚定在按下时指向的文字。
 拖过空行、行尾或行号区时，选区端点取当前分屏内最近的文本位置。
+即使按下、移动和松开的消息一起到达，Vim 也会按顺序处理。快速跨过空行后，
+按 =y= 可以复制到松手处，松手后迟到的移动消息不会再延长选区。
 按住并移出分屏上沿或下沿可继续向外选，松手即停止。可延伸的范围取决于 Vim
 提供的屏外行。自定义鼠标映射等需要 Vim 处理的场景沿用兼容输入路径。
 
@@ -545,7 +547,7 @@ SimpleCC 和语言服务已就绪时，在函数名后输入左括号，稍停�
 调试面板中的列表也支持单击、滚轮和双击。双击等同于 =Enter=，沿用原有的
 确认与状态检查。标题、留白和预览正文不会激活条目。
 
-要使用上述滚动、拖选、输入法和补全交互，请同时更新 JVide 和宿主。下文 v28 清单列出了配套版本。
+要使用上述滚动、拖选、输入法和补全交互，请同时更新 JVide 和宿主。下文 v29 清单列出了配套版本。
 [[file:test/snapshots/vim9-hosts-v24.json][v24 宿主]] 仍支持平滑移动和键盘翻页补全。
 普通 Vim 保留原来的光标，支持鼠标的 Vim 也能操作上述列表。
 
@@ -609,6 +611,37 @@ let g:vimrc_focus_cursorline = 0
 选择器。若文件、光标或目标已变，请重新搜索。各来源轮流提供数据，合计最多
 128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
 将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
+
+*** v29 沿调用链逐层看源码
+
+在支持调用层次的本地项目中，把光标放到函数名上。五端均可用 =Ctrl+Shift+P=
+打开原生命令面板。普通 Vim 也可以用快捷键或命令。
+
+| 想查什么 | 原生命令面板 | 默认按键 | Vim 命令 |
+|----------+--------------+----------+----------|
+| 谁调用了这个函数 | =>调用方= 或 =>callers= | =Space lk= | =:JVideCalls incoming= |
+| 这个函数又调用了谁 | =>被调用方= 或 =>callees= | =Space lK= | =:JVideCalls outgoing= |
+
+例如在 [[file:test/fixtures/terminal_calls.py][订单结算示例]] 的 =gross= 上查看调用方。列表中有 =checkout= 和 =compare=
+两个函数，合计三个调用点。
+
+1. 输入 =compare= 筛选。按 =Ctrl-J= 或 =Ctrl-K= 在同一行的两处 =gross= 间切换。
+   按 =Ctrl-F= 查看 =compare= 的声明，再按一次回到刚才的调用点。
+2. 按 =Ctrl-U= 清空筛选，选中 =checkout= 后按 =→= 或 =Tab=，就能看到
+   =test_checkout= 在哪里调用它。用 =←= 或 =Ctrl-O= 返回，恢复上层的筛选与选择。
+3. 在 =gross= 这一层按 =Ctrl-T= 切到被调用者，预览会指向 =gross= 里的
+   =tax(price)=。按回车跳到这次调用，或按 =Ctrl-V= 在竖分窗口打开。跳转后
+   用 Vim 的 =Ctrl-O= 返回。只想看一眼可按 =Esc=，原窗口和跳转记录不变。
+
+单击选择，双击跳转。滚轮在列表里切换符号，在源码区域只滚动摘录。
+=Ctrl-Q= 将筛选结果的调用点导出到 quickfix，=Ctrl-L= 导出到当前窗口的位置列表。
+在声明视图导出声明。没有调用范围时也会显示声明。若有多个起点，先回车选一个。
+=Ctrl-R= 重试当前层。单条路径最多 16 层，每层最多 512 个符号、2,048 个调用点，
+达到截断上限时计数带 =+=。导出最多 512 项。
+
+更新后运行 =:JVideBuild= 并重启 Vim。新面板需要主语言服务声明支持调用层次，
+例如 Pyright。未满足条件时，原快捷键和原生动作仍可使用已有的 SimpleCC 单层查询。
+见 =:help :JVideCalls=。
 
 *** v28 在五端勾选匹配并跨文件替换
 
@@ -741,9 +774,9 @@ jvide --host forge tests/test_cart.py
 
 *** 构建配套的五端宿主
 
-[[file:test/snapshots/vim9-hosts-v28.json][v28 五端清单]] 记录了各宿主提交和桥接测试使用的共享核心。
+[[file:test/snapshots/vim9-hosts-v29.json][v29 五端清单]] 记录了各宿主提交和桥接测试使用的共享核心。
 五端的 Cargo 锁文件均使用同一个已发布的核心提交。按各宿主的常规构建步骤即可
-使用原生项目预览、触摸板滚动、光标过渡和多页补全，无需另行修改依赖或替换桥接脚本。
+使用调用链导航、项目预览、触摸板滚动、光标过渡和多页补全，无需另行修改依赖或替换桥接脚本。
 开发时，也可把 JVide、jterm_core 和各终端仓库放在同一父目录下，在对应终端的
 构建环境里执行以下命令。把 forge 换成 anvil、ember、frost 或 aether 即可切换宿主。
 
@@ -2377,7 +2410,7 @@ python3 -B test/pinned_preflight.py
 另一项可选的五端回归使用 =jterm_core/runtime/vim9= 的真实认证桥和伪终端。
 在 JVide 根目录执行 =python3 -B test/terminal_bridge.py=。默认查找相邻的
 =jterm_core=，也可以用 =JTERM_CORE_ROOT= 指定共享核心目录。当前测试可使用
-[[file:test/snapshots/vim9-hosts-v28.json][v28 清单]] 复现。测试覆盖五种终端标识、渲染协议 1 和 9、
+[[file:test/snapshots/vim9-hosts-v29.json][v29 清单]] 复现。测试覆盖五种终端标识、渲染协议 1 和 9、
 协议 9 的 =-kitty= 别名、缓冲区与诊断直达、拒绝过期目标、=Ctrl-O= 返回、
 原生中文查询、快捷键和最近文件预填、任务停止与失败重跑、光标过期拒绝、弹窗首键、返回源码、
 收藏并再次执行动作、定位未保存的代码待办、对比两段选区及放大和还原分屏。
@@ -2405,7 +2438,7 @@ python3 -B test/terminal_completion.py
 光标、跳转记录和 quickfix 均保持原样。
 
 #+begin_src sh
-VIMRC_TEST_PEEK=1 python3 -B test/terminal_bridge.py TerminalBridge.test_live_peek
+VIMRC_TEST_PEEK=1 python3 -B test/terminal_bridge.py TerminalBridge.test_live_peek TerminalBridge.test_live_calls
 #+end_src
 
 使用已构建的优化版，可在独立显示会话中操作实际窗口。需安装 pytest。
@@ -2418,6 +2451,13 @@ Git 差异。此模式需要 Git 和已构建的 JVide 后端，加上 =--debug=
 省略 =--direct-actions= 则通过 Vim 浮窗操作。去掉 =--embedded= 可测独立编辑器。
 换成 =--shell-launcher= 可在托管 shell 中测试 =jvide test_cart.py:4:5= 入口。
 测试只在临时配置中为 Aether 工作区启用 Vim 接管，并在 Aether 和 Ember 中关闭共享伙伴。
+
+用 =--calls= 和真实 Pyright 验证两个原生命令、同一行两个调用点、深入和回退、
+跳转与导出。需要新版 =jvide-daemon= 和可执行的 =pyright-langserver=，无需 pytest。
+
+#+begin_src sh
+python3 -B test/terminal_native.py forge --launcher --wayland --scale 1.5 --calls --output /tmp/jvide-forge-calls
+#+end_src
 
 用 =--peek= 验证从原生 Quick Open 进入项目预览、导出、往返跳转、多选编辑和撤销。
 还会排除未保存的一处调用，通过 =>resume peek= 恢复勾选，再检查跨文件替换、

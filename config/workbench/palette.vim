@@ -81,6 +81,10 @@ enddef
 def Presentation(entry: dict<string>): dict<any>
   var command = empty(entry.argument) ? entry.command : entry.command .. ' ' .. entry.argument
   var hint = Shortcut('<Cmd>VimrcAction ' .. entry.id .. '<CR>')
+  if empty(hint) && (entry.id ==# 'simple_incoming_calls' || entry.id ==# 'simple_outgoing_calls')
+    var direction = entry.id ==# 'simple_incoming_calls' ? 'incoming' : 'outgoing'
+    hint = Shortcut('<Cmd>JVideCalls ' .. direction .. '<CR>')
+  endif
   if empty(hint) && entry.id !=# 'simple_terminal_send_line'
     hint = Shortcut('<Cmd>' .. command .. '<CR>')
   endif

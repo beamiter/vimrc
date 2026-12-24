@@ -1720,6 +1720,10 @@ impl LspClient {
             "definition": provides(&caps.definition_provider),
             "references": provides(&caps.references_provider),
             "workspace_symbol": provides(&caps.workspace_symbol_provider),
+            "call_hierarchy": !matches!(
+                caps.call_hierarchy_provider,
+                None | Some(lsp_types::CallHierarchyServerCapability::Simple(false))
+            ),
             "document_highlight": provides(&caps.document_highlight_provider),
             "linked_editing": !matches!(
                 caps.linked_editing_range_provider,
@@ -2280,7 +2284,7 @@ impl LspClient {
         uri: &str,
         line: u32,
         character: u32,
-    ) -> Result<Vec<lsp_types::CallHierarchyItem>> {
+    ) -> Result<Vec<types::CallHierarchyItem>> {
         let result = self
             .request(
                 "textDocument/prepareCallHierarchy",
@@ -2293,7 +2297,8 @@ impl LspClient {
         if result.is_null() {
             return Ok(vec![]);
         }
-        Ok(serde_json::from_value(result)?)
+        let items: Vec<lsp_types::CallHierarchyItem> = serde_json::from_value(result)?;
+        Ok(items.into_iter().map(convert_call_hierarchy_item).collect())
     }
 
     pub async fn call_hierarchy_incoming(
@@ -2313,9 +2318,9 @@ impl LspClient {
         }
         let calls: Vec<lsp_types::CallHierarchyIncomingCall> = serde_json::from_value(result)?;
         Ok(calls
-            .iter()
+            .into_iter()
             .map(|c| types::CallHierarchyCall {
-                item: convert_call_hierarchy_item(&c.from),
+                item: convert_call_hierarchy_item(c.from),
                 from_ranges: c
                     .from_ranges
                     .iter()
@@ -2347,9 +2352,9 @@ impl LspClient {
         }
         let calls: Vec<lsp_types::CallHierarchyOutgoingCall> = serde_json::from_value(result)?;
         Ok(calls
-            .iter()
+            .into_iter()
             .map(|c| types::CallHierarchyCall {
-                item: convert_call_hierarchy_item(&c.to),
+                item: convert_call_hierarchy_item(c.to),
                 from_ranges: c
                     .from_ranges
                     .iter()
@@ -2842,6 +2847,7 @@ impl LspClient {
                 line: i.selection_range.start.line,
                 character: i.selection_range.start.character,
                 detail: i.detail.clone(),
+                raw: None,
             })
             .collect())
     }
@@ -2871,6 +2877,7 @@ impl LspClient {
                 line: i.selection_range.start.line,
                 character: i.selection_range.start.character,
                 detail: i.detail.clone(),
+                raw: None,
             })
             .collect())
     }
@@ -3310,7 +3317,7 @@ fn convert_doc_symbols(syms: &[lsp_types::DocumentSymbol]) -> Vec<types::Documen
         .collect()
 }
 
-fn convert_call_hierarchy_item(item: &lsp_types::CallHierarchyItem) -> types::CallHierarchyItem {
+fn convert_call_hierarchy_item(item: lsp_types::CallHierarchyItem) -> types::CallHierarchyItem {
     types::CallHierarchyItem {
         name: item.name.clone(),
         kind: types::symbol_kind_label(item.kind).to_string(),
@@ -3318,6 +3325,7 @@ fn convert_call_hierarchy_item(item: &lsp_types::CallHierarchyItem) -> types::Ca
         line: item.selection_range.start.line,
         character: item.selection_range.start.character,
         detail: item.detail.clone(),
+        raw: Some(item),
     }
 }
 
@@ -3710,6 +3718,94 @@ fn configuration_response(params: Option<&Value>, settings: &Value) -> Vec<Value
                 .collect()
         })
         .unwrap_or_default()
+}
+
+#[cfg(all(test, unix))]
+mod call_hierarchy_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn each_direction_preserves_the_next_request_and_all_call_sites() {
+        // The opaque token is different at every level. Feeding the first
+        // item back for deeper requests must fail even though its URI matches.
+        let server = r#"
+import json, sys
+def span(i):
+    return dict(start=dict(line=i, character=4), end=dict(line=i, character=9))
+def node(i):
+    return dict(uri='file:///tmp/a.py', name='f'+str(i), kind=12, tags=[1],
+                range=span(i), selectionRange=span(i), data=dict(token=[i, '中文']))
+while True:
+    headers = {}
+    for line in sys.stdin.buffer:
+        if line == b'\r\n':
+            break
+        key, value = line.split(b':', 1)
+        headers[key.lower()] = value
+    if not headers:
+        break
+    msg = json.loads(sys.stdin.buffer.read(int(headers[b'content-length'])))
+    if 'id' not in msg:
+        continue
+    method = msg['method']
+    if method == 'initialize':
+        assert 'callHierarchy' in msg['params']['capabilities']['textDocument']
+        result = dict(capabilities=dict(callHierarchyProvider={}))
+    elif method == 'textDocument/prepareCallHierarchy':
+        result = [node(0)]
+    elif method == 'callHierarchy/incomingCalls':
+        assert msg['params']['item'] == node(0)
+        result = [{'from': node(1), 'fromRanges': [span(2), span(3)]}]
+    elif method == 'callHierarchy/outgoingCalls':
+        assert msg['params']['item'] == node(1)
+        result = [dict(to=node(2), fromRanges=[span(4)])]
+    else:
+        result = None
+    body = json.dumps(dict(jsonrpc='2.0', id=msg['id'], result=result)).encode()
+    sys.stdout.buffer.write(b'Content-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body)
+    sys.stdout.buffer.flush()
+"#;
+        let (client, _events) = LspClient::start(
+            "call-hierarchy-test",
+            "python3",
+            &["-u".into(), "-c".into(), server.into()],
+            "file:///tmp/",
+            "/tmp",
+            Some("/tmp"),
+            None,
+            None,
+            Some(std::process::id()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(client.editor_capabilities().await["call_hierarchy"], true);
+        let root = client
+            .call_hierarchy_prepare("file:///tmp/a.py", 0, 4)
+            .await
+            .unwrap();
+        let callers = client
+            .call_hierarchy_incoming(root[0].raw.as_ref().unwrap())
+            .await
+            .unwrap();
+        let calls = json!(&callers);
+        assert_eq!(calls[0]["item"]["kind"], "Function");
+        assert_eq!(calls[0]["item"]["raw"]["tags"], json!([1]));
+        assert_eq!(
+            calls[0]["from_ranges"],
+            json!([
+                {"line": 2, "character": 4, "end_line": 2, "end_character": 9},
+                {"line": 3, "character": 4, "end_line": 3, "end_character": 9}
+            ])
+        );
+        let next = serde_json::from_value(calls[0]["item"]["raw"].clone()).unwrap();
+        let callees = client.call_hierarchy_outgoing(&next).await.unwrap();
+        assert_eq!(callees[0].from_ranges[0].line, 4);
+        assert_eq!(
+            json!(callees)[0]["item"]["raw"]["data"]["token"],
+            json!([2, "中文"])
+        );
+        client.shutdown().await.unwrap();
+    }
 }
 
 #[cfg(all(test, unix))]

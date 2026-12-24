@@ -312,6 +312,10 @@ pub struct CallHierarchyItem {
     pub character: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// A hierarchy node is also the next request's argument. Preserve the
+    /// server's original ranges, tags and opaque data on each edge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw: Option<lsp_types::CallHierarchyItem>,
 }
 
 /// Call hierarchy call (incoming or outgoing).

@@ -9051,9 +9051,9 @@ export def WorkbenchSupports(feature: string): bool
   if feature ==# 'clear_highlights'
     return s_dochighlight_bufnr == bufnr() && bufexists(s_dochighlight_bufnr)
   endif
-  if feature ==# 'workspace_symbol'
-    # A caller with a project-index fallback needs a positive answer; an
-    # older daemon with no capability field cannot establish support.
+  if feature ==# 'workspace_symbol' || feature ==# 'call_hierarchy'
+    # Require positive primary-server support. Older daemons can handle
+    # one-shot call lists but do not preserve the item needed to descend.
     var ft = BufFt()
     if !s_initialized || ft ==# '' || !BufferServable()
       return false

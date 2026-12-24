@@ -73,6 +73,37 @@ Settings for ~/.vimrc.before (optional) ~
   g:vimrc_native_picker = 0         Use Vim compatibility paint for pickers
   g:vimrc_native_compact_tabs = 0   Always show the SimpleLine tab bar
 
+Call hierarchy                                           *:JVideCalls*
+
+:JVideCalls [incoming]  Show callers of the symbol under the cursor.
+:JVideCalls outgoing    Show symbols it calls.
+
+In a local source buffer use Space lk or Space lK. In native Quick Open
+use >callers or >callees. The primary language server must support call
+hierarchy. Rebuild the daemon with |:JVideBuild| and restart Vim after
+updating. For the original one-level commands see |:SimpleCCIncomingCalls|
+and |:SimpleCCOutgoingCalls|.
+
+If the server offers several starting symbols, select one with Enter.
+Type to filter the current level by name, detail, kind or file. The list
+shows declarations. The excerpt initially shows the selected call site in
+the caller's file. It shows the declaration if no call range is available.
+
+  Up / Down, CTRL-P / CTRL-N    Select a symbol
+  CTRL-J / CTRL-K               Cycle through calls to the same symbol
+  CTRL-F                        Toggle declaration and call site
+  Right or Tab                  Follow the selected symbol one level deeper
+  Left or CTRL-O                Restore the previous level and its filter
+  CTRL-T                        Change direction at the current level
+  CTRL-D / CTRL-Y               Scroll the excerpt down or up
+  CTRL-U, CTRL-R, Esc           Clear the filter, retry, close
+  Enter, CTRL-V                 Jump to the preview here or in a split
+  CTRL-Q, CTRL-L                Export to quickfix or the window location list
+
+Export uses all sites of the filtered symbols, or their declarations in
+declaration view. Up to 512 locations can be exported. Use |CTRL-O| after
+a jump to return to the source. Each path can have up to 16 levels.
+
 Python debugging                                         *:JVideDebug*
 
 Run "jvide --setup-debug" once in a shell to install debugpy in JVide's

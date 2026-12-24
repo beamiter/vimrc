@@ -277,7 +277,8 @@ def After(panel: dict<any>, source: string, gutter: string, room: number): dict<
   return row
 enddef
 
-def Excerpt(panel: dict<any>, rows: list<dict<any>>, height: number)
+# A call site can belong to a different file than its list entry.
+export def Excerpt(panel: dict<any>, rows: list<dict<any>>, height: number, location: dict<any>)
   var site = panel.snapshot
   var width = panel.width
   if empty(site)
@@ -303,8 +304,8 @@ def Excerpt(panel: dict<any>, rows: list<dict<any>>, height: number)
     var modified = buf > 0 && getbufvar(buf, '&modified')
     var range = printf('%s%d–%d', modified ? '[+]  ' : '', top, end)
     var room = width - strwidth(range) - 1
-    var label = room >= 12 ? View.Pad(Location(panel.rows[panel.at], room), room) .. ' ' .. range
-      : Location(panel.rows[panel.at], width)
+    var label = room >= 12 ? View.Pad(Location(location, room), room) .. ' ' .. range
+      : Location(location, width)
     add(rows, View.Line(label, 'Identifier'))
   endif
   panel.preview_top = len(rows) + 1
@@ -359,7 +360,7 @@ export def Draw(panel: dict<any>, previous: number = -1)
   endif
   if preview
     var size = min([13, room - visible - 1 - (Editing(panel) ? 1 : 0)])
-    Excerpt(panel, rows, size)
+    Excerpt(panel, rows, size, panel.rows[panel.at])
   elseif count > 0 && !empty(panel.error) && room > visible
     add(rows, View.Line(Card.Clip(Card.Display(panel.error), width), 'WarningMsg'))
   endif

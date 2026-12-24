@@ -31,6 +31,15 @@ def g:VimrcCanPeek(): bool
   endtry
 enddef
 
+def g:JVideCanCalls(): bool
+  try
+    return g:VimrcCanPeek() && g:VimrcLocalProjectSource()
+      && call('simplecc#WorkbenchSupports', ['call_hierarchy'])
+  catch
+    return false
+  endtry
+enddef
+
 def Reply(id: number, event: dict<any>)
   var Callback = remove(pending, id)
   if Callback != null_function
@@ -38,7 +47,7 @@ def Reply(id: number, event: dict<any>)
   endif
 enddef
 
-def Request(kind: string, Callback: func, name: string = '')
+def Request(kind: string, Callback: func, name: string = '', item: dict<any> = {})
   # IsRunning calls job_status(), which can invoke an exit callback. Only
   # poll the process on explicit invocation, never when enumerating actions.
   if !g:VimrcCanPeek() || !call('simplecc#core#IsRunning', [])
@@ -49,9 +58,16 @@ def Request(kind: string, Callback: func, name: string = '')
   endif
   serial += 1
   var id = serial
-  var req = {type: 'textDocument/' .. kind, id: id,
-    uri: call('simplecc#PathToUri', [bufname()]), languageId: &filetype,
-    line: line('.') - 1, character: utf16idx(getline('.'), col('.') - 1, true)}
+  var req: dict<any> = {id: id, languageId: &filetype}
+  if !empty(item)
+    req.type = 'callHierarchy/' .. kind
+    req.item = item
+  else
+    req.type = 'textDocument/' .. kind
+    req.uri = call('simplecc#PathToUri', [bufname()])
+    req.line = line('.') - 1
+    req.character = utf16idx(getline('.'), col('.') - 1, true)
+  endif
   if kind ==# 'definition'
     req.symbol = expand('<cword>')
   elseif kind ==# 'rename'
@@ -70,6 +86,19 @@ def Request(kind: string, Callback: func, name: string = '')
       throw '未能发送 SimpleCC 预览请求'
     endif
   endtry
+enddef
+
+def g:JVideCallRequest(kind: string, item: dict<any>, Callback: func)
+  if !g:JVideCanCalls()
+    throw '请在支持调用层次的 SimpleCC 本地源码中查询'
+  endif
+  if kind ==# 'prepare' && empty(item)
+    Request('prepareCallHierarchy', Callback)
+  elseif kind ==# 'incoming' || kind ==# 'outgoing'
+    Request(kind .. 'Calls', Callback, '', g:JVideCallRaw(item))
+  else
+    throw '无效的调用层次请求'
+  endif
 enddef
 
 def g:VimrcPeekRequest(kind: string, Callback: func)

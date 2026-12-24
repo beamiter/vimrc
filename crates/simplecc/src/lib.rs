@@ -1884,26 +1884,10 @@ async fn handle_request(
             if let Some(client) = primary_client_or_error(&registry, &out, id, &language_id).await {
                 let c = client;
                 match c.call_hierarchy_prepare(&uri, line, character).await {
-                    Ok(items) => {
-                        let converted: Vec<_> = items
-                            .iter()
-                            .map(|i| {
-                                json!({
-                                    "name": i.name,
-                                    "kind": types::symbol_kind_label(i.kind),
-                                    "uri": i.uri.to_string(),
-                                    "line": i.selection_range.start.line,
-                                    "character": i.selection_range.start.character,
-                                    "detail": i.detail,
-                                    "raw": serde_json::to_value(i).ok(),
-                                })
-                            })
-                            .collect();
-                        send_event!(
-                            &out,
-                            json!({"type": "callHierarchyPrepare", "id": id, "items": converted}),
-                        );
-                    }
+                    Ok(items) => send_event!(
+                        &out,
+                        json!({"type": "callHierarchyPrepare", "id": id, "items": items}),
+                    ),
                     Err(e) => send_event!(
                         &out,
                         json!({"type": "error", "id": id, "message": e.to_string()}),

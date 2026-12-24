@@ -3,7 +3,7 @@
 
 Run e.g. python3 -B test/terminal_native.py forge --output /tmp/jvide-forge-check
 Requires a matching local host, Vim 9.1+ and, for test runner checks, pytest. Direct actions also
-use Git and a built JVide daemon. X11 uses Xvfb,
+use Git and a built JVide daemon. --calls uses the daemon and Pyright. X11 uses Xvfb,
 dbus-run-session, xdotool and ImageMagick import. Wayland uses headless
 Sway, dbus-daemon, wtype and grim. For --input-fixtures, supply the directory
 built by jterm_core/crates/jterm_gtk_view/tests/build-wayland-fixtures.sh
@@ -83,6 +83,13 @@ function! TestObserve(timer) abort
     let snap.kind = lookup ? getwinvar(lookup, 'jterm_native_popup_kind', '') : ''
     let snap.location = getloclist(0, {'size':0, 'idx':0})
   endif
+  if !empty($TEST_CALLS)
+    let calls = get(filter(popup_list(), {_,id -> getwinvar(id, 'jvide_calls', 0)}), 0, 0)
+    let snap.lookup = calls ? getbufline(winbufnr(calls), 1, '$') : []
+    let snap.kind = calls ? getwinvar(calls, 'jterm_native_popup_kind', '') : ''
+    let snap.ready = JVideCanCalls()
+    let snap.location = getloclist(0, {'size':0, 'idx':0})
+  endif
   if !empty($TEST_MOTION)
     let snap.first = line('w0')
     let snap.anchor = mode() ==# 'v' ? line('v') : 0
@@ -154,9 +161,12 @@ class Window:
         self.direct_actions = args.direct_actions
         self.debug = args.debug
         self.peek = args.peek
+        self.calls = args.calls
         self.motion = args.motion
         self.input_fixtures = args.input_fixtures
         self.source = DEBUG_SOURCE if self.debug else SOURCE
+        if self.calls:
+            self.source = (ROOT / "test/fixtures/terminal_calls.py").read_text()
         if self.motion:
             self.source = (ROOT / "test/fixtures/terminal_cart.py").read_text()
         if self.input_fixtures:
@@ -187,7 +197,9 @@ class Window:
             "let g:simplecc_auto_start = 0\nlet g:simplegit_auto_enable = 0\n")
         if self.motion or self.input_fixtures:
             self.env["TEST_MOTION"] = "1"
-        if self.motion:
+        if self.calls:
+            self.env["TEST_CALLS"] = "1"
+        if self.motion or self.calls:
             (self.project / "servers.json").write_text(json.dumps({"languageServers": {"pyright": {
                 "command": args.pyright, "args": ["--stdio"], "filetypes": ["python"],
                 "rootPatterns": ["pyproject.toml"]}}}))
@@ -196,7 +208,7 @@ class Window:
                              "let g:simplecc_auto_install = 0\nlet g:simpletreesitter_auto_install = 0\n")
         # Allow room for a long filename and optional daemon notice before
         # Vim enters Normal mode in the private high-DPI fixture.
-        options = "set cmdheight=3\n" if self.input_fixtures or self.peek else ""
+        options = "set cmdheight=3\n" if self.input_fixtures or self.peek or self.calls else ""
         (out / "home/.vimrc.local").write_text(options + RECORDER)
         if self.host == "aether":
             # This private display has no shared companion coordinator.
@@ -238,7 +250,7 @@ class Window:
         self.xdo("type", "--clearmodifiers", "--delay", 35, text)
 
     def capture(self, name):
-        time.sleep(0.75 if self.peek or self.host == "aether" else 0.25)
+        time.sleep(0.75 if self.peek or self.calls or self.host == "aether" else 0.25)
         subprocess.run(["import", "-window", self.window or "root", str(self.out / f"{name}.png")],
                        env=self.env, check=True, timeout=6)
 
@@ -250,7 +262,7 @@ class Window:
 
     def wait(self, label, predicate, timeout=None):
         if timeout is None:
-            timeout = 60 if self.peek and self.host == "aether" else 12
+            timeout = 60 if (self.peek or self.calls) and self.host == "aether" else 12
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.app.poll() is not None:
@@ -323,7 +335,7 @@ class Window:
         self.key("ctrl+shift+p")
         # Losing the leading > while the native picker is opening would
         # turn the command into a filename search.
-        time.sleep(1 if self.peek else 0.55)
+        time.sleep(1 if self.peek or self.calls else 0.55)
         self.type(query)
         if self.host != "aether":
             time.sleep(0.45)
@@ -333,6 +345,7 @@ class Window:
             self.choices = self.aether_choices()
         expected = {"!!price": "Peek project text · price", ">peek project": "Peek project text",
                     ">resume peek": "Resume project Peek",
+                    ">callers": "Show incoming calls", ">callees": "Show outgoing calls",
                     ">tests last": "Rerun last test selection", ">debug stack": "Show call stack",
                     "[git": "assert price"}.get(query, "test_discount")
         self.wait(f"WebKit shows {query}", lambda _: any(expected in row for row in self.choices()))
@@ -505,6 +518,63 @@ class Window:
         self.finish(dict(final, candidates=count, menu_rows=height, accepted=page["word"],
                          clicked=selected["word"], wheeled=wheeled["word"], drag=drag))
 
+    def call_hierarchy(self):
+        def at(state, line, column):
+            return (state.get("line"), state.get("column")) == (line, column) and not state.get("lookup")
+
+        def shows(state, *parts):
+            return state.get("kind") == "picker" and all(
+                any(part in row for row in state["lookup"]) for part in parts)
+
+        self.type("8G0w")
+        self.wait("cursor on gross", lambda s: at(s, 8, 5))
+        self.type(":SimpleCCStart")
+        self.key("Return")
+        origin = self.wait("Pyright call hierarchy", lambda s: s.get("ready"), 60)
+        self.palette(">callers")
+        self.capture("00-callers")
+        self.key("Return")
+        self.wait("both callers", lambda s: shows(s, "调用者", "checkout", "compare", "2 处"))
+        self.capture("01-incoming")
+        self.type("compare")
+        self.wait("first call", lambda s: shows(s, "调用点 1/2", "test_cart.py:17:12"))
+        self.key("ctrl+j")
+        self.wait("second call", lambda s: shows(s, "调用点 2/2", "test_cart.py:17:23"))
+        self.capture("02-second-call")
+        self.key("ctrl+f")
+        self.wait("declaration", lambda s: shows(s, "test_cart.py:16:5")
+                  and "声明" in s["lookup"][1] and any("▶" in line and "def compare" in line
+                                                       for line in s["lookup"]))
+        self.capture("03-declaration")
+        self.key("ctrl+f")
+        self.key("ctrl+u")
+        self.type("checkout")
+        self.wait("checkout call", lambda s: shows(s, "调用点 1/1", "test_cart.py:13:16"))
+        self.key("Right")
+        self.wait("call chain", lambda s: shows(s, "gross / checkout", "test_checkout", "test_cart.py:21:12"))
+        self.capture("04-chain")
+        self.key("Left")
+        self.wait("filtered parent", lambda s: shows(s, "checkout", "test_cart.py:13:16", "1/1")
+                  and "checkout" in s["lookup"][1])
+        self.key("ctrl+t")
+        outgoing = self.wait("outgoing call", lambda s: shows(s, "被调用者", "tax", "test_cart.py:9:20"))
+        self.capture("05-outgoing")
+        assert all(origin[k] == outgoing[k] for k in (
+            "file", "win", "buf", "tick", "line", "column", "windows", "modified", "qf", "location"))
+        self.checks.append("Pyright callers, repeated call, declaration, child, filtered parent and callee")
+        self.key("Return")
+        self.wait("outgoing site jump", lambda s: at(s, 9, 20))
+        self.key("ctrl+o")
+        self.wait("jump back", lambda s: at(s, 8, 5))
+        self.palette(">callees")
+        self.key("Return")
+        self.wait("native callees", lambda s: shows(s, "被调用者", "tax", "test_cart.py:9:20"))
+        self.key("ctrl+l")
+        final = self.wait("location list", lambda s: at(s, 8, 5) and s["location"] == {"size": 1, "idx": 1})
+        assert final["qf"] == origin["qf"] and not final["modified"] and self.file.read_text() == self.source
+        self.checks.append("call-site jump, Vim jump back and location list without quickfix changes")
+        self.finish(final)
+
     def peek_project(self):
         # The fourth match in test_cart.py exists only in the running editor.
         # On a busy WebKit display the Vim bridge may authenticate before
@@ -649,8 +719,11 @@ class Window:
                 time.sleep(2)
             self.type("jvide test_cart.py:4:5" if self.shell_launcher else "vim test_cart.py")
             self.key("Return")
+        # At high DPI a software-rendered WebKit window may appear well
+        # before the initial editor process attaches to the surface.
         initial = self.wait("authenticated editor", lambda s:
-                            s.get("connected") and s["file"] == self.file.name and s["mode"] == "n", 30)
+                            s.get("connected") and s["file"] == self.file.name and s["mode"] == "n",
+                            60 if self.host == "aether" else 30)
         if self.motion:
             # A mapped host can precede PTY attachment. Resize the live editor
             # so the screenshots and Vim agree on the visible menu rows.
@@ -662,6 +735,8 @@ class Window:
             assert (initial["line"], initial["column"]) == (4, 5), initial
             self.checks.append("launched at exact byte position")
         time.sleep(0.55)
+        if self.calls:
+            return self.call_hierarchy()
         if self.peek:
             return self.peek_project()
         if self.input_fixtures:
@@ -784,7 +859,7 @@ class Window:
         self.type(":qa!")
         self.key("Return")
         exit_marker = Path(str(self.state) + ".exit")
-        deadline = time.monotonic() + (20 if self.peek and self.host == "aether" else 5)
+        deadline = time.monotonic() + (20 if (self.peek or self.calls) and self.host == "aether" else 5)
         while not exit_marker.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         assert exit_marker.exists(), "Vim did not acknowledge quit"
@@ -844,7 +919,7 @@ class WaylandWindow(Window):
         # All coordinates here are screenshot pixels. Send the actual output
         # extent to the compositor, which converts to logical coordinates once.
         self.type("60Gzz0")
-        self.wait("center on source", lambda s: s.get("line") == 60 and s["first"] > 1)
+        self.wait("center on source", lambda s: s.get("line") == 60 and s["first"] > 1, 30)
 
         def centered_on_screen(y, _):
             _, height = self.screenshot_size("center")
@@ -982,10 +1057,26 @@ class WaylandWindow(Window):
 
     def capture(self, name):
         # Vim can acknowledge the new selection several composited frames
-        # before software WebKit finishes painting a scaled canvas.
-        delay = 0.75 if self.input_fixtures or self.peek or self.host == "aether" else 0.28
-        time.sleep(4 if self.peek and self.host == "aether" else delay)
-        subprocess.run(["grim", str(self.out / f"{name}.png")], env=self.env, timeout=7, check=True)
+        # before the software renderer finishes painting a scaled canvas.
+        delay = 0.75 if self.input_fixtures or self.peek or self.calls or self.host == "aether" else 0.28
+        if (self.peek or self.calls) and self.host == "aether":
+            delay = 4
+        elif self.calls and self.host in ("ember", "forge"):
+            delay = 7
+        time.sleep(delay)
+        path = self.out / f"{name}.png"
+        for _ in range(4):
+            subprocess.run(["grim", str(path)], env=self.env, timeout=7, check=True)
+            if not self.calls:
+                return
+            # Every hierarchy step changes the visible picker. A duplicate
+            # capture means the compositor still has the previous frame.
+            frame = path.read_bytes()
+            if frame != getattr(self, "_last_call_frame", None):
+                self._last_call_frame = frame
+                return
+            time.sleep(0.5)
+        raise AssertionError(f"Unchanged Wayland call hierarchy frame at {name}")
 
     def seed_clipboard(self):
         if shutil.which("wl-copy", path=self.env["PATH"]):
@@ -1077,6 +1168,7 @@ def main():
     target.add_argument("--launcher", action="store_true", help="use the optimized local JVide host")
     parser.add_argument("--setup", action="store_true", help="start without test configuration")
     parser.add_argument("--debug", action="store_true", help="step into the failing pytest test with debugpy")
+    parser.add_argument("--calls", action="store_true", help="exercise native call hierarchy with Pyright")
     parser.add_argument("--peek", action="store_true", help="exercise Peek, native resume and checked cross-file replacement")
     parser.add_argument("--motion", action="store_true", help="test X11 navigation, dragging and Pyright menu input")
     parser.add_argument("--direct-actions", action="store_true", help="exercise test, log, failure or debug, and Git actions on native results")
@@ -1089,6 +1181,12 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.scale <= 3 or (not args.wayland and args.scale != 1):
         parser.error("--scale requires --wayland and a value from 1 to 3")
+    if args.calls:
+        if args.peek or args.motion or args.input_fixtures or args.debug or args.setup or args.direct_actions:
+            parser.error("--calls uses its own project")
+        args.pyright = shutil.which("pyright-langserver")
+        if not args.pyright:
+            parser.error("--calls requires pyright-langserver on PATH")
     if args.peek:
         if args.motion or args.input_fixtures or args.debug or args.setup or args.direct_actions:
             parser.error("--peek uses its own project")
@@ -1138,11 +1236,15 @@ def main():
         "WGPU_BACKEND": "gl", "LIBGL_ALWAYS_SOFTWARE": "1", "WINIT_UNIX_BACKEND": "x11",
         "WEBKIT_DISABLE_DMABUF_RENDERER": "1",
     }
+    if (args.calls or args.motion) and (node := shutil.which("node")):
+        # The npm entry point uses /usr/bin/env node, which may live
+        # outside the standard system directories in the private session.
+        env["PATH"] += os.pathsep + str(Path(node).parent)
     if not args.launcher:
         env.update(VIMINIT="execute 'source ' . fnameescape($JTERM_VIM9_VIMRC)", JTERM_VIM9_VIMRC=str(ROOT / ".vimrc"))
     if args.shell_launcher:
         env["PATH"] = f"{ROOT}/utils:" + env["PATH"]
-    if not args.input_fixtures and not args.peek:
+    if not args.input_fixtures and not args.peek and not args.calls:
         subprocess.run([sys.executable, "-m", "pytest", "--version"], env=env, cwd=out, check=True)
     if args.wayland:
         run_wayland(args, out, env, binary)

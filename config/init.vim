@@ -96,7 +96,7 @@ g:vimrc_context = {
 
 # Close transient UI before replacing its script-local callbacks.
 for cleanup in [
-  'VimrcCloseFileItems', 'VimrcCloseProblems', 'VimrcClosePeek', 'VimrcCancelRename',
+  'VimrcCloseFileItems', 'VimrcCloseProblems', 'VimrcClosePeek', 'JVideCloseCalls', 'VimrcCancelRename',
   'VimrcCancelDocument', 'VimrcCloseMerge', 'VimrcCancelReplace',
   'VimrcCloseChanges', 'VimrcCloseTimeline', 'VimrcCloseGitReview',
 ]
@@ -157,8 +157,10 @@ Load('lsp/peek_request.vim', 'VimrcConfigurePeekRequest')
 Load('lsp/format_request.vim', 'VimrcConfigureFormatRequest')
 Load('lsp/fix_request.vim', 'VimrcConfigureFixRequest')
 Load('lsp/peek_target.vim')
+Load('lsp/call_target.vim')
 Load('lsp/peek_text.vim', 'VimrcConfigurePeekText')
 Load('lsp/peek.vim')
+Load('lsp/calls.vim')
 Load('lsp/rename_plan.vim')
 Load('lsp/rename_preview.vim')
 Load('lsp/hunk_plan.vim')
