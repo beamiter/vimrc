@@ -178,6 +178,11 @@ assert_equal(WIN, win_getid())
 
 # A stale callback cannot reopen the popup or replace another level.
 JVideCalls
+popup_clear()
+Reply([COST])
+assert_equal([], g:requests, 'popup_clear() must cancel the follow-up request')
+assert_equal([], popup_list())
+JVideCalls
 feedkeys("\<Esc>", 'xt')
 VimrcAction simple_outgoing_calls
 Reply([COST])

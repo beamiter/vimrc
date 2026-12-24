@@ -41,11 +41,20 @@ enddef
 
 def g:JVideCloseCalls()
   if !empty(panel)
-    popup_close(panel.id)
+    var id = panel.id
+    popup_close(id)
+    # An external popup_clear() removes the window without calling Closed.
+    if !empty(panel)
+      Closed(id, 0)
+    endif
   endif
 enddef
 
 def Current(): bool
+  if empty(popup_getpos(panel.id))
+    Closed(panel.id, 0)
+    return false
+  endif
   if panel.source ==# Source() && g:VimrcLocalProjectSource()
     return true
   endif
