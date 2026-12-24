@@ -1063,9 +1063,9 @@ class WaylandWindow(Window):
             delay = 4
         elif self.calls and self.host in ("ember", "forge"):
             delay = 7
-        elif self.calls and name == "00-callers":
-            # The native command palette opens before its filtered results
-            # are painted. There is no previous picker frame to compare yet.
+        elif self.calls:
+            # The palette and hierarchy can both paint a loading state
+            # before the requested rows, even when the frame has changed.
             delay = 4
         time.sleep(delay)
         path = self.out / f"{name}.png"

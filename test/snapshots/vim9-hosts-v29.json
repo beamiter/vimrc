@@ -20,7 +20,7 @@
     },
     "frost": {
       "url": "https://github.com/beamiter/frost.git",
-      "commit": "a6b2d012e8bedf952fdac294bf97d1c6fbe2f04f"
+      "commit": "9dc4fc37c94c70380d31ba0600244ffd451c65bf"
     },
     "aether": {
       "url": "https://github.com/beamiter/aether.git",
