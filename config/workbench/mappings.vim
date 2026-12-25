@@ -243,9 +243,26 @@ nnoremap <silent> <C-Up> <Cmd>resize -5<CR>
 nnoremap <silent> <C-Right> <C-w>5>
 
 # Buffer / quickfix
-nnoremap <silent> <leader>bn <Cmd>bnext<CR>
-nnoremap <silent> <leader>bk <Cmd>bprevious<CR>
-nnoremap <silent> <leader>bl <Cmd>buffer #<CR>
+def SwitchBuffer(command: string)
+  var editor = win_getid()
+  var previous = bufnr()
+  execute command
+  # :bnext on the only file is a no-op, even if this window has old history.
+  if win_getid() == editor && bufnr() != previous
+    g:VimrcRestoreBufferView()
+  endif
+enddef
+
+if !has('gui_running') && !g:VimrcNativeIde() && !empty(g:VimrcTerminalHost())
+  nnoremap <silent> <leader>bn <ScriptCmd>SwitchBuffer('bnext')<CR>
+  nnoremap <silent> <leader>bk <ScriptCmd>SwitchBuffer('bprevious')<CR>
+  # In Vim9 :execute a space before # would start a comment.
+  nnoremap <silent> <leader>bl <ScriptCmd>SwitchBuffer('legacy buffer #')<CR>
+else
+  nnoremap <silent> <leader>bn <Cmd>bnext<CR>
+  nnoremap <silent> <leader>bk <Cmd>bprevious<CR>
+  nnoremap <silent> <leader>bl <Cmd>buffer #<CR>
+endif
 nnoremap <silent> <leader>bd <Cmd>VimrcCloseBuffer<CR>
 nnoremap <silent> <leader>bR <Cmd>VimrcReopenBuffer<CR>
 nnoremap <silent> ]q <Cmd>cnext<CR>

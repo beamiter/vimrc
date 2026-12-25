@@ -12,6 +12,50 @@ def FileBuffer(number: number): bool
   return index(['', 'acwrite'], getbufvar(number, '&buftype')) >= 0
 enddef
 
+# Only file navigation initiated by JVide restores a view. A global
+# 'nostartofline' would also change G, page motions and linewise operators.
+const terminal_views = !has('gui_running') && exists('*g:VimrcNativeIde')
+    && exists('*g:VimrcTerminalHost') && !g:VimrcNativeIde() && !empty(g:VimrcTerminalHost())
+
+def TrackView(): bool
+  return terminal_views && get(g:, 'jvide_terminal_views', true) && empty(&buftype) && !empty(bufname())
+      && !&previewwindow && !&diff && !&scrollbind && !&cursorbind && empty(win_gettype())
+enddef
+
+def RememberView()
+  if !TrackView()
+    return
+  endif
+  # A window's history dies with the split. Do not copy the view from
+  # another split showing the same file, or keep a cache of source text.
+  var views = get(w:, 'jvide_buffer_views', [])
+  var number = bufnr()
+  filter(views, (_, item) => item.buf != number)
+  insert(views, {buf: number, tick: b:changedtick, view: winsaveview()})
+  if len(views) > 32
+    remove(views, 32, -1)
+  endif
+  w:jvide_buffer_views = views
+enddef
+
+def SavedView(number: number): dict<number>
+  for item in get(w:, 'jvide_buffer_views', [])
+    if item.buf == number && item.tick == getbufvar(number, 'changedtick', -1)
+      return item.view
+    endif
+  endfor
+  return {}
+enddef
+
+def g:VimrcRestoreBufferView()
+  if TrackView()
+    var view = SavedView(bufnr())
+    if !empty(view)
+      winrestview(view)
+    endif
+  endif
+enddef
+
 def Replacement(number: number): number
   var alternate = bufnr('#')
   if alternate > 0 && alternate != number && buflisted(alternate) && FileBuffer(alternate)
@@ -51,12 +95,18 @@ def g:VimrcCloseBuffer(number: number = 0)
   elseif !empty(windows)
     var position = getcurpos(windows[0])
     entry.view = {lnum: position[1], col: position[2] - 1}
+  elseif terminal_views && get(g:, 'jvide_terminal_views', true)
+    var saved = SavedView(target)
+    if !empty(saved)
+      entry.view = saved
+    endif
   endif
   try
     # Switch each existing window before bdelete so Vim keeps split/tab geometry.
     for window in windows
       var replacement = Replacement(target)
-      win_execute(window, 'keepalt keepjumps buffer ' .. replacement)
+      win_execute(window, 'keepalt keepjumps buffer ' .. replacement
+          .. (terminal_views ? ' | call g:VimrcRestoreBufferView()' : ''))
     endfor
     if !empty(win_findbuf(target))
       throw 'A plugin kept the buffer visible; close was cancelled'
@@ -134,6 +184,10 @@ enddef
 augroup vimrc_buffer_history
   autocmd!
   autocmd User SimpleRemoteBufferRead call RestoreRemoteReopen()
+  if terminal_views
+    # BufWinLeave is skipped while another split still shows this buffer.
+    autocmd BufLeave * call RememberView()
+  endif
 augroup END
 
 command! VimrcCloseBuffer call g:VimrcCloseBuffer()

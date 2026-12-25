@@ -626,6 +626,40 @@ let g:vimrc_focus_cursorline = 0
 128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
 将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
 
+*** v35 在普通终端里切换文件和修改查询
+
+在 Anvil、Forge、Ember、Frost 或 Aether 的 shell 中运行 =jvide src/cart.py:4:5=。
+打开另一份文件后，按 =Space bl= 切回，光标会回到第 4 行第 5 字节。
+也可以用 =Space bn=、=Space bk=、文件栏或文件树切换。每个分屏独立记住最近
+32 个文件的光标和滚动位置。文件在后台被修改后，旧视图会失效。只剩一个文件时，
+按 =Space bn= 或 =Space bk= 不会跳回旧位置。
+
+- 只剩文件树时，按 =q= 或单击「收起」返回刚才的编辑窗。未保存的文字仍在。
+  内容未变时也恢复自动换行设置和横向滚动位置，便于接着读长行。
+- 文件栏放得下时，当前文件名旁的 =×= 可以关闭文件，单击「重开」可撤回。
+  对应按键是 =Space bd= 和 =Space bR=。至少打开两个文件才显示 =×=，
+  有未保存修改或正在等待远端写入确认时隐藏。按住按钮拖开会取消操作。
+- 按 =Space vA= 打开动作面板，或用 =:VimrcGoLine= 预览行号。标题里的 =▏=
+  标出插入位置。输入 =13:5= 后按三次左方向键，按 =Del= 再输入 =4=，
+  即可预览 =14:5= 的位置。按回车跳转，=Esc= 取消，预览时正文光标保持原位。
+- 可以单击查询文字定位。点汉字左半格定位到字前，点右半格定位到字后。
+  =Ctrl-A= 和 =Ctrl-E= 跳到开头和末尾。=Ctrl-←= 和 =Ctrl-→= 按词移动，
+  行号预览中按行、列两个字段移动。=Ctrl-W= 向前删一个词或字段，=Ctrl-U=
+  清空查询。按 =F1= 看按键说明，再按 =Esc= 继续编辑。
+
+标题编辑用于直连终端。文件栏按钮需要 Vim 支持 =has('statusline_click')= 及
+JVide 默认的直连 SGR 鼠标映射。可在 =~/.vimrc.before= 中单独设置以下选项。
+
+#+begin_src vim
+" 关闭切换文件和收起文件树时的视图恢复
+let g:jvide_terminal_views = 0
+" 隐藏关闭和重开按钮，保留文件栏切换
+let g:simpletabline_file_buttons = 0
+#+end_src
+
+本轮沿用 [[file:test/snapshots/vim9-hosts-v34.json][v34 五端清单]]。下文的 =--terminal-explorer= 测试也会核对文件关闭与重开、
+返回编辑窗后的字节列、修改行号预览和退出后所在的 shell 目录。
+
 *** v34 在普通终端里浏览项目和跳转
 
 在 Anvil、Forge、Ember、Frost 或 Aether 的普通 shell 里用 =jvide src/cart.py=

@@ -201,7 +201,7 @@ def Preview(menu: dict<any>, win: number, previous: number = -1)
     endfor
   endif
   var counter = empty(target) ? '1–' .. line('$') : printf('%d/%d', at, line('$'))
-  var title = View.MenuTitle(menu, '跳转', menu.width, counter, LINE_HINTS, ':' .. menu.query)
+  var title = View.MenuTitle(menu, '跳转', menu.width, counter, LINE_HINTS, ':')
   popup_setoptions(win, {title: title})
   View.MenuRows(win, lines, 1, menu.height)
   menu.hit = {first: first, top: 1, count: empty(target) ? 0 : len(lines), at: at, step: 0}
@@ -217,6 +217,9 @@ enddef
 def MoveLine(menu: dict<any>, win: number, row: number, previous: number)
   var column = get(Location(menu.query), 1, 1)
   menu.query = string(max([1, min([line('$'), row])])) .. (column > 1 ? ':' .. column : '')
+  if has_key(menu, 'caret')
+    menu.caret = strlen(menu.query)
+  endif
   Preview(menu, win, previous)
 enddef
 
@@ -229,16 +232,9 @@ def LineKey(menu: dict<any>, win: number, event: string)
       Jump(target, key)
     endif
     return
-  elseif key ==# "\<BS>" || key ==# "\<C-H>" || key ==# "\<Del>"
-    if empty(menu.query)
-      ShowChoices(menu, win)
-      return
-    endif
-    menu.query = strpart(menu.query, 0, strlen(menu.query) - 1)
-  elseif key ==# "\<C-U>"
-    menu.query = ''
-  elseif key =~# '^[-+:0-9]$' && strlen(menu.query) < 20
-    menu.query ..= key
+  elseif empty(menu.query) && index(["\<BS>", "\<C-H>", "\<Del>"], key) >= 0
+    ShowChoices(menu, win)
+    return
   elseif index(["\<Down>", "\<C-N>", "\<Up>", "\<C-P>", "\<PageDown>", "\<PageUp>"], key) >= 0
     var step = key ==# "\<PageDown>" || key ==# "\<PageUp>" ? max([1, menu.height - 1]) : 1
     var forward = index(["\<Down>", "\<C-N>", "\<PageDown>"], key) >= 0
@@ -247,10 +243,9 @@ def LineKey(menu: dict<any>, win: number, event: string)
   elseif key ==# "\<Home>" || key ==# "\<End>"
     MoveLine(menu, win, key ==# "\<Home>" ? 1 : line('$'), -1)
     return
-  else
-    return
+  elseif View.EditQuery(menu, key, true)
+    Preview(menu, win)
   endif
-  Preview(menu, win)
 enddef
 
 def Dispatch(prefix: string, query: string, native: bool = false): bool
@@ -446,7 +441,7 @@ def Open(query: string, start_line: bool = false)
   })
   menu.id = win
   setwinvar(win, 'vimrc_go', true)
-  View.SetupMenu(win, function(Layout, [menu, win]), true)
+  View.SetupMenu(win, menu, function(Layout, [menu, win]), true)
   Layout(menu, win, 1)
 enddef
 

@@ -54,6 +54,15 @@ views show the current file, the cursor stays in its current view. A plus
 marks unsaved changes. Middle-click a saved file to close it while keeping
 the split layout. Space bR reopens the most recently closed file.
 
+Space bn, Space bk and Space bl switch to the next, previous or alternate
+buffer. Returning to a hidden file restores that split's cursor and scroll
+position if the text is unchanged. This also works from the buffer bar
+and the local tree. See |g:jvide_terminal_views|.
+
+When there is room, click × next to the active file to close it (Space bd)
+or 重开 to reopen the last file (Space bR). Press and release in the same
+cell. Drag away to cancel. See |g:simpletabline_file_buttons|.
+
 The numbers next to ‹ and › count hidden files. Click one to visit the
 nearest hidden file on that side. With space to spare the bar also offers
 Quick Open (Space fj) and actions (Space vA). Clicks on the bar require
@@ -129,6 +138,20 @@ CTRL-C closes the entire menu even when viewing the key list.
 In a direct terminal session on the five hosts, these menus avoid the
 source cursor when space permits. Click F1 or Esc in the title to use
 the displayed key. Click outside to cancel without moving the cursor.
+
+The line preview and actions menu show the insertion point in the title.
+Try typing 13:5 in |:VimrcGoLine|, pressing Left three times, then Del and
+4. The preview now shows 14:5. Enter confirms the jump. Esc cancels it.
+
+  Left / Right                 Move one character
+  CTRL-A / CTRL-E              Go to the start or end of the query
+  CTRL-Left / CTRL-Right       Move by word or by line and column field
+  Backspace / Del              Delete before or after the insertion point
+  CTRL-W / CTRL-U              Delete the previous word or clear the query
+
+These editing keys apply in direct terminal sessions on the five hosts.
+Click either half of a double-width character to place the insertion point
+before or after it. Moving the insertion point keeps the selected action.
 
 In the line preview, CTRL-V opens the target to the right, CTRL-X below
 and CTRL-T in a new tab. The new view shares unsaved text with the

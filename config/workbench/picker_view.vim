@@ -142,7 +142,7 @@ enddef
 
 # The border title and the scrollbar never consume a selectable buffer
 # row. Use the user's colors and fall back to ASCII on double-width boxes.
-export def SetupMenu(id: number, Callback: func, preview: bool = false)
+export def SetupMenu(id: number, menu: dict<any>, Callback: func, preview: bool = false)
   var border = strwidth('─│┌┐┘└') == 6 ? '─│─│┌┐┘└' : '-|-|++++'
   popup_setoptions(id, {borderchars: split(border, '\zs'),
     borderhighlight: ['Title', 'LineNr', 'LineNr', 'LineNr']})
@@ -150,6 +150,9 @@ export def SetupMenu(id: number, Callback: func, preview: bool = false)
   setwinvar(id, 'VimrcMenuResize', Callback)
   setwinvar(id, 'VimrcMenuTty', has('ttyin') && has('ttyout') && !has('gui_running')
     && !empty(g:VimrcTerminalHost()) && !g:VimrcNativeIde() && empty($TMUX) && empty($STY))
+  if getwinvar(id, 'VimrcMenuTty', false)
+    menu.caret = strchars(menu.query, true)
+  endif
   if preview
     Styles(id, ['LineNr', 'Title', 'CursorLine', 'WarningMsg'])
   endif
@@ -214,13 +217,54 @@ export def MenuFrame(id: number, width: number, height: number, count: number,
   return limit
 enddef
 
-# Fit whole hints, even when the counter gains a digit. If the query is
-# long its tail takes priority over a label or a partial key combination.
+# In direct terminal sessions the popup title is the input field. Keep a
+# character index in the query, with each combining mark part of its base.
+# Widths here and in the title hit map are screen cells, not byte offsets.
+def QueryHeading(menu: dict<any>, label: string, prompt: string, width: number): string
+  var caret = strwidth('▏') == 1 ? '▏' : '|'
+  var lead = width >= strwidth(label .. prompt) + 8 ? label .. '  ' : ''
+  # Even a seven-cell title can show one CJK glyph on each side, the
+  # insertion point and both clipping marks if we drop the prompt.
+  if width >= 8 || strwidth(prompt .. menu.query) + 1 <= width
+    lead ..= prompt
+  endif
+  var room = width - strwidth(lead) - 1
+  var left = strcharpart(menu.query, 0, menu.caret, true)
+  var right = strpart(menu.query, strlen(left))
+  var before = Card.Clip(left, max([room / 2, room - strwidth(right)]), true)
+  var after = Card.Clip(right, room - strwidth(before))
+  # Clicking the two cells of a CJK glyph places the caret on the near
+  # side. The marker itself occupies a cell without consuming a character.
+  var hits: list<number> = []
+  var marker = strchars(before, true)
+  for [i, glyph] in items(split(before, '\zs') + [caret] + split(after, '\zs'))
+    var at = menu.caret + i - marker - (i > marker ? 1 : 0)
+    add(hits, at)
+    if strwidth(glyph) == 2
+      add(hits, at + 1)
+    endif
+  endfor
+  menu.field.start = 1 + strwidth(lead)
+  menu.field.hits = hits
+  return lead .. before .. caret .. after
+enddef
+
+# Fit whole hints even when the counter gains a digit. In a narrow window
+# prioritize the insertion point over the label, then the result count.
 export def MenuTitle(menu: dict<any>, name: string, width: number, counter: string, hints: list<string>,
-    query: string = ''): string
+    prompt: string = ''): string
   menu.buttons = {}
+  menu.field = {}
   var heading = ' ' .. name
-  if !empty(query)
+  if !empty(prompt) && has_key(menu, 'caret')
+    menu.field = {name: name, width: width, counter: counter, hints: hints, prompt: prompt}
+    var room = width - strwidth(counter) - 1
+    if room < 5 || (room < 8 && strwidth(prompt .. menu.query) + 1 > room)
+      return QueryHeading(menu, heading, prompt, width)
+    endif
+    heading = QueryHeading(menu, heading, prompt, room)
+  elseif !empty(prompt)
+    var query = prompt .. menu.query
     var room = width - strwidth(heading .. counter) - 4
     if room >= 6
       heading ..= '  ' .. Card.Clip(query, room, true)
@@ -230,10 +274,11 @@ export def MenuTitle(menu: dict<any>, name: string, width: number, counter: stri
       return Card.Clip(query, width, true)
     endif
   endif
+  var pad = !empty(menu.field) && width < 26 ? 0 : 1
   for hint in hints
     var prefix = heading .. (width < 26 ? ' ' : '  ')
     var left = prefix .. hint
-    if strwidth(left .. counter) + 2 <= width
+    if strwidth(left .. counter) + pad + 1 <= width
       # Only the hints are buttons, never "F1" or "Esc" in a search.
       for [key, label] in [['F1', ' 帮助'], ['Esc', ' 返回']]
         var offset = stridx(hint, key)
@@ -243,13 +288,78 @@ export def MenuTitle(menu: dict<any>, name: string, width: number, counter: stri
           menu.buttons[key] = [start, start + strwidth(text)]
         endif
       endfor
-      return Pad(left, width - strwidth(counter) - 1) .. counter .. ' '
+      return Pad(left, width - strwidth(counter) - pad) .. counter .. repeat(' ', pad)
     endif
   endfor
   if strwidth(heading .. counter) + 1 <= width
     return Pad(heading, width - strwidth(counter)) .. counter
   endif
   return Card.Clip(heading, width, true)
+enddef
+
+# In a line address the separator between fields takes the place of a space.
+def PreviousWord(left: string, line: bool): string
+  return substitute(left, line ? '[^:]*:*$' : '\S*\s*$', '', '')
+enddef
+
+# Moving the caret must not rerank, scroll or reset the selected result.
+def MoveCaret(menu: dict<any>, id: number, key: string, action: string): bool
+  var field = menu.field
+  if empty(field)
+    return false
+  endif
+  var at = menu.caret
+  if stridx(action, 'caret:') == 0
+    at = str2nr(strpart(action, 6))
+  elseif key ==# "\<Left>" || key ==# "\<Right>"
+    at += key ==# "\<Left>" ? -1 : 1
+  elseif key ==# "\<C-A>" || key ==# "\<C-E>"
+    at = key ==# "\<C-A>" ? 0 : strchars(menu.query, true)
+  elseif key ==# "\<C-Left>"
+    at = strchars(PreviousWord(strcharpart(menu.query, 0, at, true), get(menu, 'line', false)), true)
+  elseif key ==# "\<C-Right>"
+    var right = strcharpart(menu.query, at, strchars(menu.query), true)
+    at += strchars(matchstr(right, get(menu, 'line', false) ? '^:*[^:]*' : '^\s*\S*'), true)
+  else
+    return false
+  endif
+  menu.step = 0
+  if has_key(menu, 'hit')
+    menu.hit.step = 0
+  endif
+  menu.caret = max([0, min([at, strchars(menu.query, true)])])
+  popup_setoptions(id, {title: MenuTitle(menu, field.name, field.width, field.counter, field.hints, field.prompt)})
+  return true
+enddef
+
+export def EditQuery(menu: dict<any>, key: string, line: bool = false): bool
+  var editable = has_key(menu, 'caret')
+  var at = get(menu, 'caret', strchars(menu.query, true))
+  var left = strcharpart(menu.query, 0, at, true)
+  var right = strpart(menu.query, strlen(left))
+  if key ==# "\<Del>" && editable
+    right = strcharpart(right, 1, strchars(right), true)
+  elseif key ==# "\<BS>" || key ==# "\<C-H>" || key ==# "\<Del>"
+    left = strcharpart(left, 0, max([0, at - 1]), true)
+  elseif key ==# "\<C-W>" && (editable || !line)
+    left = PreviousWord(left, line)
+  elseif key ==# "\<C-U>"
+    left = ''
+    right = ''
+  elseif line ? key =~# '^[-+:0-9]$' && strlen(menu.query) < 20
+      : key =~# '^[[:print:]]$' && strchars(menu.query) < 80
+    left ..= key
+  else
+    return false
+  endif
+  if editable && left .. right ==# menu.query
+    return false
+  endif
+  if editable
+    menu.caret = strchars(left, true)
+  endif
+  menu.query = left .. right
+  return true
 enddef
 
 def MenuPosition(menu: dict<any>, id: number, at: number)
@@ -353,6 +463,12 @@ def MenuButton(view: dict<any>, id: number): string
     return 'outside'
   endif
   if y == 0 && popup_locate(mouse.screenrow, mouse.screencol) == id
+    if !empty(view.field) && x >= view.field.start
+      var at = get(view.field.hits, x - view.field.start, -1)
+      if at >= 0
+        return 'caret:' .. at
+      endif
+    endif
     for [key, bounds] in items(view.buttons)
       if x >= bounds[0] && x < bounds[1]
         return key
@@ -391,6 +507,9 @@ def MenuGesture(menu: dict<any>, id: number, key: string): string
   return 'held'
 enddef
 
+const EDIT_GUIDE = ['← →    移光标', 'Ctrl-←→ 按词', 'Ctrl-A 开头', 'Ctrl-E 末尾',
+  'Del    向后删', '点查询 定位']
+
 export def GuideKey(menu: dict<any>, id: number, key: string, rows: list<string>): bool
   var action = MenuGesture(menu, id, key)
   if action ==# 'held'
@@ -402,10 +521,11 @@ export def GuideKey(menu: dict<any>, id: number, key: string, rows: list<string>
   var toggle = key ==# "\<F1>" || key ==# "\<C-G>" || action ==# 'F1' || action ==# 'Esc'
   if !has_key(menu, 'guide')
     if !toggle
-      return false
+      return MoveCaret(menu, id, key, action)
     endif
+    var guide = empty(menu.field) ? rows : rows[: 1] + EDIT_GUIDE + rows[2 :]
     menu.guide = {name: '按键', hints: ['↑↓ 查看  Esc 返回', 'Esc 返回', 'Esc'],
-      rows: rows, saved: line('.', id)}
+      rows: guide, saved: line('.', id)}
     return ShowGuide(menu, id, 1)
   endif
   if key ==# "\<C-C>"

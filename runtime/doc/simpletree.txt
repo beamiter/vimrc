@@ -459,14 +459,20 @@ g:simpletree_terminal_ui
 
         With automatic following off, f still reveals the file from the
         most recently used editor. If the tree is the last window in Vim,
-        q or 收起 returns to a recent file buffer, keeping unsaved changes.
-        With no suitable buffer, you get an empty editor.
+        q or 收起 returns to the last ordinary editor's buffer, keeping
+        unsaved changes. When the buffer is unchanged since the window
+        closed, its cursor, scroll position and 'wrap' are restored as well.
+        If that buffer is unavailable, a recent file or an empty editor
+        takes its place.
 
         Double-click a name or press Enter to open it. A file visible in
         another ordinary editor in this tab page keeps its own split and
-        cursor position. Explicit split and tab commands still open new
-        views. With JVide's default SGR mouse handling and |KeyInputPre|,
-        press and release on the same directory arrow to toggle it once.
+        cursor position. When switching back to a hidden file, JVide
+        can also restore that editor's previous view. Explicit split
+        and tab commands still open new views. Set g:jvide_terminal_views
+        to 0 to disable view restoration. With JVide's default SGR mouse
+        handling and |KeyInputPre|, press and release on the same directory
+        arrow to toggle it once.
         The arrow shortcut follows the default double-click mapping.
         |g:simpletree_fit_names| and |g:simpletree_responsive_width| are
         independent settings.

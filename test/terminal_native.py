@@ -15,9 +15,10 @@ Add --terminal-splits to scroll an inactive split and drag past its bottom edge.
 Add --terminal-ime to check preedit, candidate positioning and commit.
 Use --terminal-ui separately with --terminal --wayland --input-fixtures DIR
 to exercise two same-named files, the buffer bar and both navigation menus.
-Use --terminal-explorer instead to click through SimpleTree and the status
-line. Both UI scenarios require Vim with has('statusline_click'). The
-explorer also requires the built JVide daemon for directory scans.
+Use --terminal-explorer instead to browse SimpleTree, close and reopen a
+file, then edit a line preview from the status line. Both UI scenarios
+require Vim with has('statusline_click'). The explorer also requires
+the built JVide daemon for directory scans.
 For --input-fixtures, supply the directory
 built by jterm_core/crates/jterm_gtk_view/tests/build-wayland-fixtures.sh
 and install ImageMagick convert. Aether's picker checks also use pyatspi
@@ -204,6 +205,8 @@ function! TestObserve(timer) abort
     endif
     if !empty($TEST_TERMINAL_EXPLORER)
       let snap.clickable = has('statusline_click')
+      let snap.go_title = go ? get(popup_getoptions(go), 'title', '') : ''
+      let snap.cart_listed = buflisted('src/cart.py')
       let snap.top = win_screenpos(winnr())[0]
       let snap.bottom = &lines - 1
       let snap.footer = footer
@@ -960,7 +963,7 @@ class Window:
             assert (self.project / "tests/cart.py").read_bytes() == UI_TESTS.encode()
             if self.terminal_explorer:
                 assert (self.project / "src/checkout.py").read_bytes() == CHECKOUT.encode()
-            self.capture("08-shell")
+            self.capture("12-shell" if self.terminal_explorer else "08-shell")
             (self.out / "result.json").write_text(json.dumps({
                 "host": self.host, "display": self.env["GDK_BACKEND"], "checks": self.checks,
                 "jvide": {k: v for k, v in initial["terminal"].items() if k != "pid"},
@@ -1281,7 +1284,8 @@ class WaylandWindow(Window):
             clean(row(cells))
             # Vim represents the second cell of a wide character by "".
             col = next(i for i, c in enumerate(cells) if c and "".join(cells[i:]).startswith(label))
-            col += origin + (len(label) // 2 if label.isascii() else 1)
+            # Click the × glyph itself, even if the button also includes padding.
+            col += origin + len(label) // 2
             x, y = round(left + (col - .5) * cell), round(top + (line - 1) * pitch)
             assert 0 < x < width and 0 < y < height
             clicks.append({"label": label, "area": area, "double": double, "column": col, "row": line,
@@ -1327,36 +1331,63 @@ class WaylandWindow(Window):
         self.key("Escape")
         back = self.wait("cancel without moving editor", lambda s:
                          not s.get("go") and s.get("win") == pane["id"] and s["panes"] == opened["panes"])
+
+        def source_view(s):
+            return (s.get("win") == pane["id"] and s["path"] == source and s["cart_listed"]
+                    and (s["line"], s["column"], s["first"]) == (4, 5, editor["first"]))
+
         click(back, "cart.py")
-        restored = self.wait("buffer bar restores original file", lambda s:
-                             s.get("win") == pane["id"] and s["path"] == source and s["line"] == 4
-                             and s["windows"] == 2 and "目录" in row(s["strip"]) and released(back, s))
+        restored = self.wait("buffer bar restores original file and column", lambda s:
+                             source_view(s) and s["windows"] == 2 and "目录" in row(s["strip"])
+                             and released(back, s))
         click(restored, "目录")
-        closed = self.wait("directory shortcut closes only the tree", lambda s:
-                           s.get("windows") == 1 and s["win"] == pane["id"] and s["path"] == source
-                           and not s["tree"] and s["line"] == 4 and f'4:{s["column"]}' in s["status"]
-                           and released(restored, s))
+        expanded = self.wait("directory shortcut closes only the tree", lambda s:
+                             source_view(s) and s["windows"] == 1 and not s["tree"]
+                             and "4:5" in s["status"] and "×" in row(s["strip"]) and released(restored, s))
         # Vim can finish reflowing the editor before the host presents
         # the full-width status line, particularly at double scale.
-        self.capture("explorer-closed")
-        location = f'4:{closed["column"]}'
-        click(closed, location, "footer")
+        self.capture("06-restored")
+        click(expanded, "×")
+        closed = self.wait("close active file without losing its pane", lambda s:
+                           s.get("win") == pane["id"] and s["windows"] == 1 and s["path"] == target
+                           and not s["cart_listed"] and "重开" in row(s["strip"]) and released(expanded, s))
+        assert closed["buf"] == opened["buf"] and "×" not in row(closed["strip"])
+        self.capture("07-closed")
+        click(closed, "重开")
+        reopened = self.wait("reopen file at its saved column", lambda s:
+                             source_view(s) and s["windows"] == 1 and "4:5" in s["status"]
+                             and "×" in row(s["strip"]) and "重开" not in row(s["strip"]) and released(closed, s))
+        assert not reopened["modified"] and reopened["text"] == editor["text"]
+        self.capture("08-reopened")
+        click(reopened, "4:5", "footer")
         self.wait("status position previews current line", lambda s:
-                  s.get("path") == source and any(r.startswith(">") and "class Item:" in r for r in s["go"]))
-        self.type("14:5")
-        preview = self.wait("preview line 14 without jumping", lambda s:
-                            any(r.startswith(">") and "def total(" in r for r in s.get("go", [])))
-        assert (preview["line"], preview["column"]) == (closed["line"], closed["column"])
-        self.capture("06-preview")
+                  source_view(s) and any(r.startswith(">") and "class Item:" in r for r in s["go"]))
+        self.type("13:5")
+        self.wait("preview line 13", lambda s:
+                  source_view(s) and any(r.startswith(">") and r[1:].strip() == "13" for r in s["go"]))
+        for _ in range(3):
+            self.key("Left")
+        editing = self.wait("place query caret before 3", lambda s:
+                            source_view(s) and re.search(r":1[▏|]3:5", s["go_title"]))
+        self.capture("09-editing")
+        self.key("Delete")
+        self.type("4")
+        preview = self.wait("edit line 13 to 14 without jumping", lambda s:
+                            source_view(s) and re.search(r":14[▏|]:5", s["go_title"])
+                            and any(r.startswith(">") and "def total(" in r for r in s["go"]))
+        self.capture("10-preview")
         self.key("Return")
         jumped = self.wait("confirm jump in original editor", lambda s:
                            not s.get("go") and s.get("win") == editor["win"] and s["path"] == source
                            and (s["line"], s["column"]) == (14, 5) and s["windows"] == 1)
-        self.capture("07-jump")
+        self.capture("11-jump")
         return {"paths": [source, target], "output_pixels": [width, height], "clicks": clicks,
                 "tree": [clean(item) for item in names(tree)], "tree_width": sidebar["width"],
                 "tabline": clean(row(opened["strip"])), "status": clean(row(opened["footer"])),
-                "from": location, "to": [jumped["line"], jumped["column"]], "disk_unchanged": True}
+                "history": [clean(row(s["strip"])) for s in (expanded, closed, reopened)],
+                "queries": [clean(s["go_title"].strip()) for s in (editing, preview)],
+                "from": f'{reopened["line"]}:{reopened["column"]}',
+                "to": [jumped["line"], jumped["column"]], "disk_unchanged": True}
 
     def terminal_workspace(self):
         paths = ("src/cart.py", "tests/cart.py")
@@ -2123,7 +2154,7 @@ def main():
     parser.add_argument("--terminal-motion", action="store_true", help="test finger scrolling and held edge drag in terminal Vim")
     parser.add_argument("--terminal-splits", action="store_true", help="test hover scrolling and held edge drag across Vim splits")
     parser.add_argument("--terminal-ui", action="store_true", help="test the ordinary shell's buffer bar and navigation menus")
-    parser.add_argument("--terminal-explorer", action="store_true", help="click the file tree and status line in terminal Vim")
+    parser.add_argument("--terminal-explorer", action="store_true", help="test file tree, reopen and status line navigation in terminal Vim")
     parser.add_argument("--terminal-ime", action="store_true", help="verify the ordinary shell's Wayland IME")
     parser.add_argument("--shell-launcher", action="store_true", help="type jvide in a managed shell")
     args = parser.parse_args()

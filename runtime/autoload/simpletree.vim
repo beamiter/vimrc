@@ -1848,6 +1848,9 @@ def EndFrontendSession()
   if exists('#SimpleTreeMouse#KeyInputPre')
     autocmd! SimpleTreeMouse KeyInputPre
   endif
+  if exists('#SimpleTreeReturn#WinClosed')
+    autocmd! SimpleTreeReturn WinClosed
+  endif
   s_disclosure_press = []
   s_last_disclosure = []
   if s_layout_timer != -1
@@ -3940,6 +3943,13 @@ def EnsureWindowAndBuffer()
 
   call win_execute(s_winid, 'augroup SimpleTreeBuf | autocmd! | autocmd BufWipeout <buffer> ++once call simpletree#OnBufWipe() | autocmd WinClosed <buffer> call simpletree#OnAutoClose() | augroup END')
 
+  if TerminalUI()
+    augroup SimpleTreeReturn
+      autocmd!
+      autocmd WinClosed * call RememberEditor(str2nr(expand('<amatch>')))
+    augroup END
+  endif
+
   # 状态栏显示当前根路径
   call win_execute(s_winid, 'setlocal statusline=%{simpletree#StatusLine()}')
 enddef
@@ -5036,9 +5046,11 @@ def OpenFile(p: string, openmode: string = 'edit')
     t:simpletree_target_winid = win_getid()
   elseif target_win != 0
     call win_gotoid(target_win)
+    var switched = false
     try
       if expand('%:p') !=# p
         execute 'edit ' .. fnameescape(p)
+        switched = true
       endif
     catch
       # 目标窗口里的缓冲区改过还没存，而 'hidden' 关着（Vim 默认）：:edit 抛
@@ -5048,6 +5060,10 @@ def OpenFile(p: string, openmode: string = 'edit')
       Log('cannot reuse target window (' .. v:exception .. '); opening a split', 'WarningMsg')
       OpenInNewSplit(p)
     endtry
+    if switched && TerminalUI() && win_getid() == target_win && expand('%:p') ==# p
+        && exists('*g:VimrcRestoreBufferView')
+      g:VimrcRestoreBufferView()
+    endif
   else
     # 无候选或选择了“新建分屏”时，右侧新建分屏并打开
     OpenInNewSplit(p)
@@ -6551,9 +6567,35 @@ export def AutoRefreshOnIdle()
   DoAutoRefresh()
 enddef
 
+# WinClosed still has the closing split's actual view. Keep it only on
+# the tree left behind in that tab, not on the buffer shared across tabs.
+def RememberEditor(id: number)
+  if !TerminalUI() || !get(g:, 'jvide_terminal_views', true)
+      || winnr('$') != 2 || win_id2win(id) == 0
+    return
+  endif
+  var tree = bufwinid(s_bufnr)
+  if tree <= 0 || tree == id
+    return
+  endif
+  var buf = winbufnr(id)
+  if !buflisted(buf) || !empty(getbufvar(buf, '&buftype')) || IsForeignName(bufname(buf))
+      || !empty(win_gettype(id)) || getwinvar(id, '&previewwindow') || getwinvar(id, '&diff')
+      || getwinvar(id, '&scrollbind') || getwinvar(id, '&cursorbind')
+    return
+  endif
+  # :only from the sidebar closes an inactive editor.
+  win_execute(id, 'call setwinvar(0, "simpletree_exit_view", winsaveview())')
+  setwinvar(tree, 'simpletree_editor', {buf: buf, tick: getbufvar(buf, 'changedtick'),
+    wrap: getwinvar(id, '&wrap'), view: getwinvar(id, 'simpletree_exit_view')})
+enddef
+
 # :close cannot remove Vim's last window. Reuse a real buffer by number
 # (including a hidden, modified one) without rereading it or quitting Vim.
 def RestoreEditor()
+  var tree = win_getid()
+  var saved = get(w:, 'simpletree_editor', {})
+  unlet! w:simpletree_editor
   var active = ActivePath()
   var alternate = bufnr('#')
   var target = 0
@@ -6563,6 +6605,10 @@ def RestoreEditor()
         || (!info.loaded && !filereadable(info.name))
       continue
     endif
+    if info.bufnr == get(saved, 'buf', -1)
+      target = info.bufnr
+      break
+    endif
     if info.lastused > last || (info.lastused == last
         && (empty(active) ? info.bufnr == alternate : info.name ==# active))
       target = info.bufnr
@@ -6571,6 +6617,14 @@ def RestoreEditor()
   endfor
   setlocal nowinfixwidth statusline<
   execute target > 0 ? 'buffer ' .. target : 'enew'
+  if target == get(saved, 'buf', -1) && win_getid() == tree && bufnr() == target
+      && b:changedtick == saved.tick && get(g:, 'jvide_terminal_views', true)
+    # The sidebar started as a split and may retain an older wrap setting.
+    if &wrap != !!saved.wrap
+      &l:wrap = saved.wrap
+    endif
+    winrestview(saved.view)
+  endif
 enddef
 
 # 只关掉当前 tabpage 的那个窗口;别的 tab 还开着时会话继续。从一个没有树的

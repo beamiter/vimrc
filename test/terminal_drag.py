@@ -50,6 +50,12 @@ function! Watch(timer) abort
     let s.links = get(g:, 'links', [])
     let s.name = expand('%:t')
     let s.bar = join(map(range(1, &columns), {_,c -> screenstring(&lines - 1, c)}), '')
+    let s.strip = map(range(1, &columns), {_,c -> screenstring(1, c)})
+    let s.history = len(g:vimrc_closed_buffers)
+    let s.startofline = &startofline
+    let s.held = getmousepos().screencol
+    let s.origin = win_getid()
+    let s.text = getline('.')
   endif
   call writefile([json_encode(s)], 'state.tmp')
   call rename('state.tmp', 'state.json')
@@ -74,6 +80,14 @@ call simpleline#Enable()
 autocmd VimEnter * command! SimpleTree call add(g:links, ['reveal', expand('%:t')])
 autocmd VimEnter * command! SimpleRemoteTreeReveal call add(g:links, ['reveal', expand('%:t')])
 autocmd VimEnter * command! VimrcGoLine call add(g:links, ['goto', expand('%:t')])
+"""
+
+    file_setup = status_setup + r"""
+let g:simpletabline_terminal_ui = 1
+let g:simpletabline_padding = 1
+let g:simpletabline_superscript_index = 0
+set startofline
+call writefile(['peer'], 'other')
 """
 
     @contextmanager
@@ -357,6 +371,114 @@ autocmd VimEnter * command! VimrcGoLine call add(g:links, ['goto', expand('%:t')
             self.mouse("up", 19, resized["bar"].index("text") + 1)
             self.send("5G")
             self.assertFalse(self.wait(lambda s: s["line"] == 5)["links"])
+
+    def test_file_controls_wait_for_release_and_restore_the_view(self):
+        with self.editor("Anvil", self.file_setup) as editor:
+            if not editor["clickable"]:
+                self.skipTest("Vim lacks statusline click handling")
+            self.send(":badd other\r80Gzt08l")
+            before = self.wait(lambda s: s["line"] == 80 and s["col"] == 11 and "×" in s["strip"])
+            self.assertIn("中文", before["text"])
+            col = before["strip"].index("×") + 1
+            self.mouse("down", 1, col)
+            held = self.wait(lambda s: s["held"] == col and s["watching"])
+            self.assertEqual((held["name"], held["history"]), ("text", 0))
+            self.mouse("drag", 1, col + 4)
+            self.mouse("up", 1, col + 4)
+            cancelled = self.wait(lambda s: not s["watching"] and s["held"] == col + 4)
+            self.assertEqual((cancelled["history"], cancelled["name"]), (0, "text"))
+            # A second press within 'mousetime' is a double-click, which
+            # must not close another file under the same pointer.
+            self.pump(.55)
+            self.mouse("down", 1, col)
+            self.mouse("up", 1, col)
+            closed = self.wait(lambda s: s["name"] == "other" and "重" in s["strip"])
+            self.assertEqual((closed["history"], closed["origin"]), (1, before["origin"]))
+            self.assertNotIn("×", closed["strip"])
+            reopen = closed["strip"].index("重") + 1
+            self.mouse("down", 1, reopen)
+            self.mouse("up", 1, reopen)
+            restored = self.wait(lambda s: s["name"] == "text" and s["history"] == 0)
+            for field in ("origin", "col", "top", "line", "row", "text", "strip"):
+                self.assertEqual(restored[field], before[field], field)
+            self.send("A!\x1b")
+            dirty = self.wait(lambda s: s["modified"] and s["mode"] == "n")
+            self.assertNotIn("×", dirty["strip"])
+            self.assertIn("+", dirty["strip"])
+
+    def test_buffer_switch_keeps_chinese_position_and_user_options(self):
+        with self.editor("Frost", self.file_setup) as editor:
+            self.send(":badd other\r90Gzt08l")
+            before = self.wait(lambda s: s["line"] == 90 and s["col"] == 11)
+            self.send(" bn")
+            self.wait(lambda s: s["name"] == "other")
+            self.send(" bk")
+            back = self.wait(lambda s: s["name"] == "text")
+            for field in ("line", "top", "col", "row", "startofline"):
+                self.assertEqual(back[field], before[field], field)
+            self.send(" bl")
+            peer = self.wait(lambda s: s["name"] == "other")
+            if not editor["clickable"]:
+                self.send(" bl")
+            else:
+                col = "".join(peer["strip"]).index("text") + 1
+                self.mouse("down", 1, col)
+                self.mouse("up", 1, col)
+            restored = self.wait(lambda s: s["name"] == "text")
+            self.assertEqual((restored["top"], restored["col"]), (before["top"], before["col"]))
+            self.send("G")
+            self.assertEqual(self.wait(lambda s: s["line"] == 200)["col"], 1)
+            self.send(":let g:simpletabline_file_buttons=0 | redrawtabline\r")
+            self.wait(lambda s: "×" not in s["strip"])
+
+    def test_single_file_cycle_does_not_restore_an_old_position(self):
+        with self.editor("Anvil", self.file_setup):
+            self.send(":badd other\r80Gzt08l bn")
+            self.wait(lambda s: s["name"] == "other")
+            self.send(" bk")
+            self.wait(lambda s: s["name"] == "text" and s["line"] == 80)
+            self.send(":bdelete other\r123Gzz03l")
+            moved = self.wait(lambda s: s["line"] == 123 and s["col"] == 4)
+            for key in ("bn", "bk"):
+                # A register change proves Vim has processed the mapping, even
+                # though no visible part of the editor should have changed.
+                self.send(f" {key}:let @z = '{key}'\r")
+                cycled = self.wait(lambda s: s["yank"] == key)
+                for field in ("origin", "line", "col", "top", "row"):
+                    self.assertEqual(cycled[field], moved[field], (key, field))
+
+    def test_each_split_remembers_its_view_of_the_same_file(self):
+        with self.editor("Forge", self.file_setup) as initial:
+            self.send(":badd other\r80Gzt08l")
+            self.wait(lambda s: s["line"] == 80 and s["col"] == 11)
+            self.send(":vsplit\r123Gzt07l")
+            other = self.wait(lambda s: s["windows"] == 2 and s["line"] == 123 and s["col"] == 8)
+            self.assertNotEqual(initial["origin"], other["origin"])
+            for window, line in ((other["origin"], 123), (initial["origin"], 80)):
+                if window == initial["origin"]:
+                    self.send("\x17w")  # CTRL-W w
+                before = self.wait(lambda s: s["origin"] == window and s["line"] == line)
+                self.send(" bn")
+                self.wait(lambda s: s["name"] == "other")
+                self.send(" bk")
+                back = self.wait(lambda s: s["name"] == "text")
+                for field in ("origin", "line", "col", "top", "row", "peers"):
+                    self.assertEqual(back[field], before[field], field)
+
+    def test_reopen_button_does_not_offer_to_replace_a_plugin_window(self):
+        with self.editor("Ember", self.file_setup) as editor:
+            if not editor["clickable"]:
+                self.skipTest("Vim lacks statusline click handling")
+            self.send(":badd other\r bd")
+            self.wait(lambda s: s["name"] == "other" and "重" in s["strip"])
+            self.send(":new | setlocal buftype=nofile bufhidden=wipe nobuflisted filetype=custom"
+                      " | redrawtabline\r")
+            panel = self.wait(lambda s: s["windows"] == 2 and s["name"] == "")
+            self.assertNotIn("重", panel["strip"])
+            self.assertNotIn("×", panel["strip"])
+            self.send("\x17w")
+            active = self.wait(lambda s: s["name"] == "other" and "重" in s["strip"])
+            self.assertEqual((active["origin"], active["history"]), (editor["origin"], 1))
 
     def test_user_maps_disabled_mouse_and_foreign_sessions(self):
         for host, local, env in [

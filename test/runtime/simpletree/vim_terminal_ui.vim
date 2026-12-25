@@ -24,9 +24,15 @@ for file in [CART, PEER, LONG, ROOT .. '/tests/cart.py']
   writefile(repeat(['test line'], 20), file)
 endfor
 
-# The standalone runtime has no config. Stub only the existing root policy.
+# The standalone runtime has no config. Stub the project and view hooks.
 g:project = ROOT
 g:local = true
+g:restored_views = []
+def g:VimrcRestoreBufferView()
+  g:restored_views->add([win_getid(), expand('%:p')])
+  cursor(9, 2)
+enddef
+
 def g:VimrcLocalProjectSource(): bool
   return g:local
 enddef
@@ -132,6 +138,20 @@ AwaitFile(PEER)
 assert_match('当前 src/checkout.py', simpletree#StatusLine())
 g:simpletree_auto_follow = 1
 
+# Reusing a visible editor keeps its live view. Only an actual file
+# switch in an existing editor asks JVide to restore a previous view.
+assert_equal([], g:restored_views)
+cursor(Find('部署'), 1)
+simpletree#OnEnter()
+assert_equal([[peer, LONG]], g:restored_views)
+assert_equal([peer, 9, 2], [win_getid(), line('.'), col('.')])
+win_gotoid(tree)
+AwaitFile(LONG)
+simpletree#OnOpenSplit()
+assert_equal(4, winnr('$'))
+assert_equal([[peer, LONG]], g:restored_views)
+close
+win_gotoid(tree)
 cursor(Find('部署'), 1)
 assert_equal(LONG, simpletree#ExternalSelectedPath())
 for width in [24, 20, 16, 12]
@@ -191,12 +211,24 @@ g:simpletree_terminal_ui = 1
 win_gotoid(source)
 only
 var dirty = bufnr()
+append('$', repeat(['青瓷杯清单第六百五十四行'], 160))
 for action in ['q', 'toggle']
   setlocal number wrap signcolumn=yes
   var editor = win_getid()
   SimpleTree
   win_gotoid(editor)
-  hide
+  cursor(action ==# 'q' ? 110 : 65, 10)
+  normal! zz
+  var view = winsaveview()
+  assert_true(view.topline > 1)
+  if action ==# 'q'
+    hide
+  else
+    # Closing an inactive editor while focused in the sidebar must read
+    # the other window's cursor, not the tree cursor.
+    win_gotoid(win_getid(1))
+    only
+  endif
   assert_equal([1, 'simpletree'], [winnr('$'), &filetype])
   if action ==# 'q'
     feedkeys('q', 'xt')
@@ -204,9 +236,44 @@ for action in ['q', 'toggle']
     SimpleTree
   endif
   assert_equal([1, dirty, true, 'unsaved'], [winnr('$'), bufnr(), &modified, getline(1)])
+  assert_equal(view, winsaveview(), 'restore the last editor view after ' .. action)
   assert_equal([false, true, true, 'yes'], [&winfixwidth, &number, &wrap, &signcolumn])
   assert_notmatch('simpletree#StatusLine', &statusline)
   assert_false(exists('#SimpleTreeMouse#KeyInputPre'))
+  assert_false(exists('#SimpleTreeReturn#WinClosed'))
+endfor
+
+# The sidebar copied the editor's original 'wrap' when it opened. A later
+# local change in the editor determines how to display wide lines.
+var wide_editor = win_getid()
+SimpleTree
+win_gotoid(wide_editor)
+setlocal nowrap
+setline(65, repeat('青瓷杯', 200))
+cursor(65, 541)
+normal! zz
+redraw!
+var wide = winsaveview()
+assert_true(wide.leftcol > 0)
+hide
+SimpleTreeClose
+assert_false(&wrap)
+assert_equal(wide, winsaveview())
+
+# A stale view or an opt-out must leave a user-supplied position alone.
+for reason in ['changed', 'disabled']
+  g:jvide_terminal_views = reason !=# 'disabled'
+  var editor = win_getid()
+  SimpleTree
+  win_gotoid(editor)
+  cursor(142, 7)
+  autocmd BufWinEnter <buffer> ++once call cursor(32, 4)
+  hide
+  if reason ==# 'changed'
+    setbufline(dirty, 141, 'changed while hidden')
+  endif
+  SimpleTreeClose
+  assert_equal([dirty, 32, 4], [bufnr(), line('.'), col('.')], reason)
 endfor
 
 if !empty(v:errors)

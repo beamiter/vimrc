@@ -282,6 +282,7 @@ g:simpletabline_padding               0 (one space on each side when enabled,
                                       plain labels and picker only)
 g:simpletabline_ellipsis              ' … '
 g:simpletabline_terminal_ui           0 (hidden counts, shortcuts, split reuse)
+g:simpletabline_file_buttons          1 (JVide terminal close and reopen)
 g:simpletabline_git_status            1 (colour buffers by Git state)
 g:simpletabline_git_status_icons      {} ({'M': '●', 'A': '✚', ...})
 g:simpletabline_cyan_gui              TabLineSel foreground, fallback '#00ffff'
@@ -317,6 +318,24 @@ left click on that number visits the nearest hidden file. A custom
 g:simpletabline_ellipsis keeps its text. Pick mode retains normal paging.
 Quick Open and actions appear on the right only if the bindings match the
 commands and the row has room. See |jvide-terminal| for keys and examples.
+
+                                               *g:simpletabline_file_buttons*
+On the five hosts, with at least two files, the plain bar can show × beside
+the active named file. It hides × for unsaved files and pending writes.
+When JVide has a closed file in its history the bar can offer 重开. Both
+buttons use spare space after fitting filenames. They require the terminal
+bar, clickable labels, has('statusline_click') and JVide's default direct
+SGR mouse mappings. They act on a single left release at the original cell
+in Normal mode. Set this option to 0 to hide both buttons.
+
+                                                     *g:jvide_terminal_views*
+In ordinary terminal Vim on these hosts, each editor remembers up to 32
+views for named files. JVide restores the cursor, top line and horizontal
+scroll when you switch back in that window. A changed buffer invalidates
+its saved view. Diff, preview, scroll-bound and cursor-bound windows skip
+this feature. Normal Vim motions and 'startofline' keep their usual meaning.
+Set g:jvide_terminal_views to 0 to disable this and the view restoration
+when leaving the last |g:simpletree_terminal_ui| window.
 
 In SimpleTree the highlighted tab
 tracks the previous file window in this tab page. Left clicks, :BufferPick

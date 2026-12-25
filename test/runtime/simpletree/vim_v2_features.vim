@@ -104,7 +104,11 @@ call assert_true(WaitFor(() => simpletree#TestGetState().loading_count == 0),
 call assert_equal(0, simpletree#TestGetState().metadata_cache_count,
   'default name scan should not request metadata')
 call simpletree#SetSort('size')
-call assert_true(WaitFor(() => MetadataCacheReady()), 'size sort metadata rescan should finish')
+# The daemon updates the cache before the scheduled redraw replaces Loading.
+# Require both rows so a missing large file cannot pass with an index of -1.
+call assert_true(WaitFor(() => MetadataCacheReady()
+  && match(TreeLines(), 'large-sort') >= 0 && match(TreeLines(), 'small-sort') >= 0),
+  'size sort metadata rescan should render both fixture files')
 var sorted_lines = TreeLines()
 call assert_true(match(sorted_lines, 'large-sort') < match(sorted_lines, 'small-sort'),
   'size sort should put the larger file first: ' .. string(sorted_lines))

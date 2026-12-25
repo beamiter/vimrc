@@ -484,6 +484,7 @@ files	simpleline.txt	/*files*
 g:SimpleCCTabExpansionProvider	simplecc.txt	/*g:SimpleCCTabExpansionProvider*
 g:SimpleTerminalSpecProvider	simpleterminal.txt	/*g:SimpleTerminalSpecProvider*
 g:jvide_daemon_path	jvide.txt	/*g:jvide_daemon_path*
+g:jvide_terminal_views	simpleline.txt	/*g:jvide_terminal_views*
 g:simplecc_auto_complete	simplecc.txt	/*g:simplecc_auto_complete*
 g:simplecc_auto_install	simplecc.txt	/*g:simplecc_auto_install*
 g:simplecc_auto_restart	simplecc.txt	/*g:simplecc_auto_restart*
@@ -716,6 +717,7 @@ g:simplestartify_session_savevars	simplestartify.txt	/*g:simplestartify_session_
 g:simplestartify_skiplist	simplestartify.txt	/*g:simplestartify_skiplist*
 g:simplestartify_style	simplestartify.txt	/*g:simplestartify_style*
 g:simplestartify_styles	simplestartify.txt	/*g:simplestartify_styles*
+g:simpletabline_file_buttons	simpleline.txt	/*g:simpletabline_file_buttons*
 g:simpleterminal_border	simpleterminal.txt	/*g:simpleterminal_border*
 g:simpleterminal_height	simpleterminal.txt	/*g:simpleterminal_height*
 g:simpleterminal_prefer_remote	simpleterminal.txt	/*g:simpleterminal_prefer_remote*

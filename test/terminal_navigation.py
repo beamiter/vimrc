@@ -43,6 +43,7 @@ function! Watch(timer) abort
       let snap.pos = popup_getpos(id)
       let snap.at = line('.', id)
       let snap.title = popup_getoptions(id).title
+      let snap.title_width = strwidth(snap.title)
       let snap.border = map(range(1, &columns), {_, c -> screenstring(snap.pos.line, c)})
       let snap.rows = getbufline(winbufnr(id), 1, '$')
       let snap.error = v:errmsg
@@ -113,12 +114,79 @@ class Navigation(unittest.TestCase):
         seq = f"\x1b[<{button};{pos['core_col'] + 3};{y}"
         self.send(seq + "M" + (seq + "m" if button == 0 else ""))
 
-    def click_title(self, menu, label):
+    def click_title(self, menu, label, offset=0):
         # Physical cells include the continuation cell of a wide character.
         cells = menu["border"]
         start = next(i for i in range(len(cells)) if cells[i:i + len(label)] == list(label))
-        seq = f"\x1b[<0;{start + 1};{menu['pos']['line']}"
+        seq = f"\x1b[<0;{start + 1 + offset};{menu['pos']['line']}"
         self.send(seq + "M" + seq + "m")
+
+    def test_edit_line_without_retyping_the_column(self):
+        self.send(" fj:13:4" + "\x1bOD" * 3 + "\x1b[3~4")  # Left three, Delete, 4
+        preview = self.wait(lambda s: ":14▏:4" in s.get("title", ""))
+        self.assertTrue(any(r.startswith(">") and "中文 14" in r for r in preview["rows"]))
+        self.assertEqual(preview["source"], self.origin)
+        self.send("\x07")
+        guide = self.wait(lambda s: "按键" in s.get("title", ""))
+        self.assertIn("Ctrl-A 开头", guide["rows"])
+        self.send("\x1b")
+        self.wait(lambda s: s.get("title") == preview["title"])
+        self.send("\x1b[3~")  # temporarily invalid 144
+        invalid = self.wait(lambda s: ":14▏4" in s.get("title", ""))
+        self.assertIn("行号", invalid["rows"][0])
+        self.send(":\x05\x1b[1;5D")  # Ctrl-E, Ctrl-Left to start of byte column
+        restored = self.wait(lambda s: ":14:▏4" in s.get("title", ""))
+        self.assertEqual(restored["rows"], preview["rows"])
+        self.send("\r")
+        self.assertEqual(self.wait(lambda s: "kind" not in s)["source"], [14, 4, *self.origin[2:]])
+
+    def test_palette_editing_preserves_selection_on_caret_motion(self):
+        self.send(" vAfnder\x01\x1bOCi\x1bOB")  # Ctrl-A, Right, insert i, Down
+        selected = self.wait(lambda s: "> fi▏nder" in s.get("title", "") and s["at"] == 2)
+        self.assertIn("2/2", selected["title"])
+        self.send("\x05\x1b[3~")  # Delete at the end has no character to remove
+        end = self.wait(lambda s: "> finder▏" in s.get("title", ""))
+        self.assertEqual((end["at"], end["rows"]), (selected["at"], selected["rows"]))
+        self.send("\r")
+        self.assertEqual(self.wait(lambda s: s.get("picked") == "lines")["source"], self.origin)
+
+    def test_wide_query_clicks_and_combining_marks(self):
+        self.send(" vA查文错件")
+        menu = self.wait(lambda s: "查文错件▏" in s.get("title", "") and "错" in s["border"])
+        self.click_title(menu, "错")
+        self.wait(lambda s: "查文▏错件" in s.get("title", ""))
+        self.send("\x1b[3~")
+        found = self.wait(lambda s: "查文▏件" in s.get("title", "") and "错" not in s["border"])
+        self.assertIn("SimpleFinderFiles", found["rows"][0])
+        self.click_title(found, "件", 1)  # right cell places the caret after the glyph
+        self.wait(lambda s: "查文件▏" in s.get("title", ""))
+        self.send("\x15find e\u0301文字" + "\x1bOD" * 2 + "\x7f")
+        self.wait(lambda s: "> find ▏文字" in s.get("title", ""))
+        self.send("\x17")  # Ctrl-W deletes only the preceding word
+        self.wait(lambda s: "> ▏文字" in s.get("title", ""))
+        self.send("\x1b[1;5C")
+        self.wait(lambda s: "> 文字▏" in s.get("title", ""))
+        self.send("\x1b")
+        self.assertEqual(self.wait(lambda s: "kind" not in s)["source"], self.origin)
+
+    def test_clipped_query_click_tracks_the_original_character_on_resize(self):
+        query = "abcdefghij" * 4
+        self.send(":set nomore\r vA" + query + "中文")
+        self.wait(lambda s: "中文▏" in s.get("title", ""))
+        self.resize(9, 20)
+        small = self.wait(lambda s: s.get("pos", {}).get("core_width") == 15 and "中" in s["border"])
+        self.assertIn("…", small["title"])
+        self.assertLessEqual(small["title_width"], 15)
+        self.click_title(small, "文")
+        self.wait(lambda s: "中▏文" in s.get("title", ""))
+        self.resize(8, 12)
+        tiny = self.wait(lambda s: s.get("pos", {}).get("core_width") == 7)
+        self.assertIn("中▏文", tiny["title"])
+        self.assertLessEqual(tiny["title_width"], 7)
+        self.resize(35, 110)
+        self.wait(lambda s: query + "中▏文" in s.get("title", ""))
+        self.send("\x1b")
+        self.assertEqual(self.wait(lambda s: "kind" not in s)["source"], self.origin)
 
     def test_line_command_and_menus_leave_the_source_cursor_visible(self):
         self.send("20Gzzl")  # second wide glyph in the middle of a short terminal

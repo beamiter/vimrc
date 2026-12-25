@@ -2114,6 +2114,10 @@ def OpenTabBuffer(target: number)
     execute 'botright vertical sbuffer ' .. target
   elseif editor == win_getid() || win_gotoid(editor)
     execute 'buffer ' .. target
+    if TabConfBool('simpletabline_terminal_ui', false) && win_getid() == editor
+        && bufnr() == target && exists('*g:VimrcRestoreBufferView')
+      g:VimrcRestoreBufferView()
+    endif
   endif
 enddef
 
@@ -2157,10 +2161,17 @@ enddef
 # BufDelete runs before the buffer leaves the list. Coalesce events from
 # :edit, :bdelete and transient plugin windows before counting files.
 export def ScheduleTablineVisibility()
-  if s_tabline_timer == -1 && s_owns_tabline && get(g:, 'jterm_vim9_connected', false)
+  if s_tabline_timer == -1 && s_owns_tabline
+      && (get(g:, 'jterm_vim9_connected', false) || TabConfBool('simpletabline_terminal_ui', false))
     s_tabline_timer = timer_start(0, (_) => {
       s_tabline_timer = -1
-      SyncTablineVisibility()
+      if get(g:, 'jterm_vim9_connected', false)
+        SyncTablineVisibility()
+      elseif s_owns_tabline && &g:tabline ==# '%!simpleline#Tabline()'
+        # :badd and deletion of a hidden file leave the editor unchanged.
+        # Recompute the visible file labels and close controls nonetheless.
+        redrawtabline
+      endif
     })
   endif
 enddef
@@ -2859,6 +2870,29 @@ export def TablineClick(info: dict<any>): number
   return 0
 enddef
 
+# A close button belongs to the selected, saved file. Pass the actual
+# buffer number and the history serial, never a renumbered tab index.
+def FileButtons(editor: number, curbn: number, count: number): list<number>
+  var top = get(get(g:, 'vimrc_closed_buffers', []), 0, {})
+  if (count < 2 && empty(top)) || !ClickSupported()
+      || !exists('*g:VimrcFileButtons') || !g:VimrcFileButtons(editor)
+      || !exists('*g:VimrcCloseBuffer') || !exists('*g:VimrcReopenBuffer')
+    return [0, 0]
+  endif
+  var close = count > 1 && curbn > 0 && !empty(bufname(curbn))
+      && empty(getbufvar(curbn, '&buftype')) && !getbufvar(curbn, '&modified')
+      && get(getbufvar(curbn, 'vimrc_remote_write_state', {}), 'status', '') !=# 'pending'
+  return [close ? curbn : 0, get(top, 'serial', 0)]
+enddef
+
+export def TablineClose(info: dict<any>): number
+  return g:VimrcFilePress(info, TabEditor(), false)
+enddef
+
+export def TablineReopen(info: dict<any>): number
+  return g:VimrcFilePress(info, TabEditor(), true)
+enddef
+
 # ----------- Main tabline -----------
 # Rendered-tabline memo.  Vim re-evaluates 'tabline' on every redraw, so this
 # function runs on every cursor move, but its output only changes when the
@@ -2869,7 +2903,7 @@ enddef
 var s_tabline_cache: string = ''
 var s_tabline_key: string = ''
 
-def TablineMemoKey(all: list<dict<any>>, curbn: number, marks: dict<string>, tools: list<string>, tree: list<any>): string
+def TablineMemoKey(all: list<dict<any>>, curbn: number, marks: dict<string>, tools: list<string>, tree: list<any>, buttons: list<number>): string
   # Everything the rendered string depends on.  Buffer filetype is deliberately
   # absent: it drives the icon but reading it costs a getbufvar() per buffer on
   # every redraw, so a FileType autocommand invalidates instead.  Every other
@@ -2883,6 +2917,7 @@ def TablineMemoKey(all: list<dict<any>>, curbn: number, marks: dict<string>, too
     string(curbn),
     string(tools),
     string(tree),
+    string(buttons),
     s_tab_render_root,
     s_tab_remote_root,
     TabConfString('simpletabline_item_sep', ' | '),
@@ -2944,12 +2979,15 @@ export def Tabline(): string
     return ''
   endif
 
-  var curbn = winbufnr(TabEditor())
+  var editor = TabEditor()
+  var curbn = winbufnr(editor)
   var marks = TablineGitMarks(all)
   var tools: list<string> = []
   var tree: list<any> = []
+  var buttons = [0, 0]
   if TabConfBool('simpletabline_terminal_ui', false)
     tools = mapnew(TAB_TOOLS, (_, tool) => ToolKey(tool))
+    buttons = FileButtons(editor, curbn, len(all))
     if exists(':SimpleRemoteTree') == 2
       var sidebar = TreeWindow()
       var align = sidebar > 0 && getwinvar(sidebar, '&filetype') ==# 'simpletree'
@@ -2957,7 +2995,7 @@ export def Tabline(): string
       tree = [TreeKey(), sidebar > 0, align ? winwidth(sidebar) : 0]
     endif
   endif
-  var memo_key = TablineMemoKey(all, curbn, marks, tools, tree)
+  var memo_key = TablineMemoKey(all, curbn, marks, tools, tree, buttons)
   if memo_key ==# s_tabline_key
     return s_tabline_cache
   endif
@@ -2993,6 +3031,20 @@ export def Tabline(): string
     var tool = TreeTool(tree[0], tree[1], tree[2], spare, clickable)
     s = tool[0]
     spare -= tool[1]
+  endif
+  # Only spend spare cells. Never remove another filename to make a
+  # button fit. Reserve compact navigation and action labels first.
+  var reserve = 2
+  for [i, key] in items(tools)
+    if !empty(key)
+      reserve += strwidth(' ' .. TAB_TOOLS[i][0] .. ' ')
+    endif
+  endfor
+  var close = '× '
+  var reopen = ' 重开 '
+  var show_close = !use_powerline && buttons[0] > 0 && spare >= reserve + strwidth(close)
+  if show_close
+    spare -= strwidth(close)
   endif
   s ..= Overflow(all, layout.start, true, clickable, use_powerline)
 
@@ -3072,6 +3124,9 @@ export def Tabline(): string
 
       var label = PlainTabLabel(b, is_cur, marks, get(buf_keys, k, ''), false)
       s ..= clickable ? ClickRegion(b.bufnr, label) : label
+      if show_close && b.bufnr == buttons[0]
+        s ..= ClickRegion(b.bufnr, '%#SimpleTablineIndexActive#' .. close, 'TablineClose')
+      endif
 
       first = false
       prev_is_cur = is_cur
@@ -3080,6 +3135,10 @@ export def Tabline(): string
   endif
 
   s ..= Overflow(all, len(all) - layout.start - len(visible), false, clickable, use_powerline)
+  if buttons[1] > 0 && spare >= reserve + strwidth(' ' .. reopen)
+    s ..= '%#SimpleTablineFill# ' .. ClickRegion(buttons[1], '%#SimpleTablineAction#' .. reopen, 'TablineReopen')
+    spare -= strwidth(' ' .. reopen)
+  endif
   s ..= '%#SimpleTablineFill#%=' .. TabTools(tools, spare, clickable)
   s_tabline_key = memo_key
   s_tabline_cache = s

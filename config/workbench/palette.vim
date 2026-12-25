@@ -289,7 +289,7 @@ def Render(id: number, menu: dict<any>, current: number = 1, keep: string = '')
   menu.width = width
   menu.name = width < 22 ? '动作' : '动作面板'
   menu.hints = empty(menu.query) ? HINTS : QUERY_HINTS
-  menu.prompt = empty(menu.query) ? '' : '> ' .. menu.query
+  menu.prompt = empty(menu.query) && !has_key(menu, 'caret') ? '' : '> '
   var missing = width < 26 ? '无匹配  ^U 清空'
     : favorites ? '无匹配收藏，按 Ctrl-U 查看全部，Ctrl-F 收藏' : '无匹配动作，按 Ctrl-U 清空搜索'
   var height = max([1, min([16, &lines - 5])])
@@ -347,18 +347,7 @@ def HandleKey(menu: dict<any>, id: number, event: string): bool
         g:VimrcWarn(substitute(v:exception, '^\[vimrc\] ', '', ''))
       endtry
     endif
-  else
-    if key ==# "\<BS>" || key ==# "\<C-H>" || key ==# "\<Del>"
-      menu.query = strcharpart(menu.query, 0, max([0, strchars(menu.query, true) - 1]), true)
-    elseif key ==# "\<C-W>"
-      menu.query = substitute(menu.query, '\S*\s*$', '', '')
-    elseif key ==# "\<C-U>"
-      menu.query = ''
-    elseif key =~# '^[[:print:]]$' && strchars(menu.query) < 80
-      menu.query ..= key
-    else
-      return true
-    endif
+  elseif View.EditQuery(menu, key)
     Render(id, menu)
   endif
   return true
@@ -398,7 +387,7 @@ def g:VimrcOpenActions(query: string)
     filter: function(HandleKey, [menu]), mapping: false, drag: false, wrap: false,
   })
   setwinvar(id, 'vimrc_actions', true)
-  View.SetupMenu(id, function(Render, [id, menu]))
+  View.SetupMenu(id, menu, function(Render, [id, menu]))
   Render(id, menu)
 enddef
 
