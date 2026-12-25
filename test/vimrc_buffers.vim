@@ -24,7 +24,14 @@ g:VimrcReopenBuffer()
 assert_equal(root .. '/first.txt', expand('%:p'))
 assert_equal([2, 4], [line('.'), col('.')])
 assert_equal(layout, winlayout())
+# The terminal tabline must use the same close policy as Space bd. A raw
+# :bdelete would collapse a visible split and bypass the reopen history.
+execute 'set runtimepath^=' .. fnameescape(g:vimrc_root .. '/runtime')
+g:simpletabline_terminal_ui = 1
+var close_click = {button: 'm', minwid: bufnr()}
 b:vimrc_remote_write_state = {status: 'pending'}
+assert_equal(0, simpleline#TablineClick(close_click))
+assert_false(g:VimrcCanReopenBuffer())
 try
   g:VimrcCloseBuffer()
   assert_report('clean pending remote write must not close')
@@ -35,6 +42,8 @@ assert_true(buflisted(bufnr()))
 assert_equal(layout, winlayout())
 unlet b:vimrc_remote_write_state
 setline(1, 'modified')
+assert_equal(0, simpleline#TablineClick(close_click))
+assert_false(g:VimrcCanReopenBuffer())
 try
   g:VimrcCloseBuffer()
   assert_report('modified close must be refused')
@@ -44,6 +53,13 @@ endtry
 assert_equal('modified', getline(1))
 assert_equal(layout, winlayout())
 setlocal nomodified
+assert_equal(1, simpleline#TablineClick(close_click))
+assert_equal(layout, winlayout())
+assert_equal(origin, win_getid())
+assert_true(g:VimrcCanReopenBuffer())
+g:VimrcReopenBuffer()
+assert_equal(root .. '/first.txt', expand('%:p'))
+assert_equal([2, 4], [line('.'), col('.')])
 only
 for info in getbufinfo({buflisted: 1})
   if info.bufnr != bufnr()

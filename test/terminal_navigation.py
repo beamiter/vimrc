@@ -37,7 +37,9 @@ function! Watch(timer) abort
       let snap.kind = kind
       let snap.pos = popup_getpos(id)
       let snap.at = line('.', id)
+      let snap.title = popup_getoptions(id).title
       let snap.rows = getbufline(winbufnr(id), 1, '$')
+      let snap.error = v:errmsg
     endif
   endfor
   call writefile([json_encode(snap)], 'state.tmp')
@@ -111,11 +113,14 @@ class Navigation(unittest.TestCase):
                          and s["pos"]["firstline"] > 1)
         first = last["pos"]["firstline"]
         self.assertGreater(first, 1)
+        self.assertIn(f"{last['at']}/{len(last['rows'])}", last["title"])
         self.mouse(last, first + 1)
         selected = self.wait(lambda s: s.get("at") == first + 1)
         self.assertEqual(selected["source"], self.origin)
+        self.assertIn(f"{first + 1}/{len(last['rows'])}", selected["title"])
         self.mouse(selected, first + 1, 64)
-        self.wait(lambda s: s.get("at") == first)
+        wheel = self.wait(lambda s: s.get("at") == first)
+        self.assertIn(f"{first}/{len(last['rows'])}", wheel["title"])
         self.send("\x1b")
         self.assertEqual(self.wait(lambda s: "kind" not in s)["source"], self.origin)
 
@@ -125,7 +130,7 @@ class Navigation(unittest.TestCase):
         for height, width in [(8, 38), (40, 110)]:
             self.resize(height, width)
             menu = self.wait(lambda s: s.get("kind") == "go" and
-                             s["pos"]["core_width"] == min(width - 5, 52) and
+                             s["pos"]["core_width"] == min(width - 5, 64) and
                              len(s["rows"]) == min(height - 5, 9))
             row = next(i for i, line in enumerate(menu["rows"], 1) if line.startswith(">"))
             self.assertIn("中文 20", menu["rows"][row - 1])
@@ -133,6 +138,54 @@ class Navigation(unittest.TestCase):
             self.assertEqual(menu["source"], self.origin)
         self.send("\r")
         self.assertEqual(self.wait(lambda s: "kind" not in s)["source"][:2], [20, 4])
+
+    def test_compact_preview_help_scrolls_without_moving_the_target(self):
+        self.resize(7, 20)
+        self.send(" fj:20:4")
+        preview = self.wait(lambda s: ":20:4" in s.get("title", ""))
+        self.assertIn("F1", preview["title"])
+        self.send("\x1bOP")  # xterm F1
+        help_menu = self.wait(lambda s: "按键" in s.get("title", ""))
+        self.assertEqual(help_menu["pos"]["core_width"], 15)
+        self.assertIn("Ctrl-V 左右分屏", help_menu["rows"])
+        self.assertFalse(any("…" in line for line in help_menu["rows"]))
+        self.mouse(help_menu, 1, 65)
+        self.wait(lambda s: s.get("at") == 2)
+        self.send("\x1bOF")
+        self.wait(lambda s: s.get("at") == len(help_menu["rows"]) and s["pos"]["firstline"] > 1)
+        self.resize(30, 105)
+        self.wait(lambda s: s.get("pos", {}).get("firstline") == 1 and "按键" in s["title"])
+        self.send("\x1b")
+        restored = self.wait(lambda s: ":20:4" in s.get("title", ""))
+        self.assertEqual(restored["source"], self.origin)
+        self.assertIn("20/40", restored["title"])
+        self.send("\r")
+        self.assertEqual(self.wait(lambda s: "kind" not in s)["source"][:2], [20, 4])
+
+    def test_narrow_resize_keeps_the_wide_target_in_the_preview(self):
+        self.send(":set nomore\r fj:20:4")
+        self.wait(lambda s: any("中文 20" in row for row in s.get("rows", [])))
+        self.resize(7, 12)
+        tiny = self.wait(lambda s: s.get("pos", {}).get("core_width") == 7)
+        self.assertEqual(tiny["error"], "")
+        self.assertTrue(any(row.startswith(">") and "文" in row for row in tiny["rows"]))
+        self.assertEqual(tiny["source"], self.origin)
+        self.send("\r")
+        self.assertEqual(self.wait(lambda s: "kind" not in s)["source"][:2], [20, 4])
+
+    def test_filtered_actions_keep_selection_when_leaving_shortcuts(self):
+        self.send(" vAfinder\x1bOB")
+        actions = self.wait(lambda s: "finder" in s.get("title", "") and s["at"] == 2)
+        self.assertIn("2/2", actions["title"])
+        self.send("\x07")  # Ctrl-G also works where the terminal intercepts F1
+        self.wait(lambda s: "按键" in s.get("title", ""))
+        self.send("\x06\x15x\r")  # no favorites, query changes or dispatch inside the guide
+        restored = self.wait(lambda s: s.get("title") == actions["title"])
+        self.assertEqual(restored["rows"], actions["rows"])
+        self.assertEqual(restored["at"], 2)
+        self.assertEqual(restored["picked"], "")
+        self.send("\r")
+        self.assertEqual(self.wait(lambda s: s.get("picked") == "lines")["source"], self.origin)
 
     def test_preview_opens_the_live_buffer_in_a_new_view(self):
         self.send("5G0i写\x1b0")

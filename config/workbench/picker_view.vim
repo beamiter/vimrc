@@ -17,6 +17,16 @@ export def Width(limit: number = 96): number
   return max([1, min([limit, &columns - 8])])
 enddef
 
+def Styles(id: number, names: list<string>)
+  if has('textprop')
+    for style in names
+      var priority = style ==# 'IncSearch' ? 30 : style ==# 'CursorLine' ? 5 : 10
+      prop_type_add('JVidePicker' .. style, {bufnr: winbufnr(id), highlight: style,
+        priority: priority, combine: false})
+    endfor
+  endif
+enddef
+
 export def Open(name: string, width: number, Handler: func, Closed: func): number
   if &columns < 20 || &lines < 7
     g:VimrcWarn('请先扩大编辑窗口')
@@ -31,13 +41,7 @@ export def Open(name: string, width: number, Handler: func, Closed: func): numbe
   try
     setwinvar(id, name, true)
     win_execute(id, 'noautocmd setlocal nonumber norelativenumber nowrap nolist nospell nofoldenable foldcolumn=0 signcolumn=no conceallevel=0')
-    if has('textprop')
-      for style in STYLES
-        var priority = style ==# 'IncSearch' ? 30 : style ==# 'CursorLine' ? 5 : 10
-        prop_type_add('JVidePicker' .. style, {bufnr: winbufnr(id), highlight: style,
-          priority: priority, combine: false})
-      endfor
-    endif
+    Styles(id, STYLES)
     if get(g:, 'jterm_vim9_popup_keys', false)
       setwinvar(id, 'jterm_native_popup_keys', 1)
       if get(g:, 'vimrc_native_picker', true)
@@ -136,17 +140,24 @@ export def Pointer(panel: dict<any>, key: string, Move: func, Scroll: func = nul
   return ''
 enddef
 
-# Store the callback on its popup. Closing the menu releases both the
-# selection and the callback, including on reload or an external close.
-export def OnResize(id: number, Callback: func)
+# The border title and the scrollbar never consume a selectable buffer
+# row. Use the user's colors and fall back to ASCII on double-width boxes.
+export def SetupMenu(id: number, Callback: func, preview: bool = false)
+  var border = strwidth('─│┌┐┘└') == 6 ? '─│─│┌┐┘└' : '-|-|++++'
+  popup_setoptions(id, {borderchars: split(border, '\zs'),
+    borderhighlight: ['Title', 'LineNr', 'LineNr', 'LineNr']})
+  win_execute(id, 'noautocmd setlocal scrolloff=0')
   setwinvar(id, 'VimrcMenuResize', Callback)
+  if preview
+    Styles(id, ['LineNr', 'Title', 'CursorLine', 'WarningMsg'])
+  endif
 enddef
 
 def ResizeMenus()
   for id in popup_list()
     var Callback = getwinvar(id, 'VimrcMenuResize', null_function)
     if Callback != null_function
-      Callback()
+      Callback(line('.', id))
     endif
   endfor
 enddef
@@ -155,6 +166,58 @@ augroup vimrc_menu_resize
   autocmd!
   autocmd VimResized * call ResizeMenus()
 augroup END
+
+# Fit whole hints, even when the counter gains a digit. If the query is
+# long its tail takes priority over a label or a partial key combination.
+export def MenuTitle(name: string, width: number, counter: string, hints: list<string>,
+    query: string = ''): string
+  var heading = ' ' .. name
+  if !empty(query)
+    var room = width - strwidth(heading .. counter) - 4
+    if room >= 6
+      heading ..= '  ' .. Card.Clip(query, room, true)
+    elseif strwidth(query .. counter) + 1 <= width
+      heading = query
+    else
+      return Card.Clip(query, width, true)
+    endif
+  endif
+  for hint in hints
+    var left = heading .. (width < 26 ? ' ' : '  ') .. hint
+    if strwidth(left .. counter) + 2 <= width
+      return Pad(left, width - strwidth(counter) - 1) .. counter .. ' '
+    endif
+  endfor
+  if strwidth(heading .. counter) + 1 <= width
+    return Pad(heading, width - strwidth(counter)) .. counter
+  endif
+  return Card.Clip(heading, width, true)
+enddef
+
+def MenuPosition(menu: dict<any>, id: number, at: number)
+  var count = len(menu.rows)
+  var counter = count == 0 ? '0' : printf('%d/%d', at, count)
+  var title = MenuTitle(menu.name, menu.width, counter, menu.hints, get(menu, 'prompt', ''))
+  popup_setoptions(id, {title: title})
+enddef
+
+# Exclude the cursor row so PopupSelected remains readable with any
+# colorscheme. Only the currently visible rows incur matching work.
+export def MenuColors(id: number, patterns: list<list<string>>)
+  if getwinvar(id, 'VimrcMenuPatterns', []) ==# patterns
+    return
+  endif
+  for old in getwinvar(id, 'VimrcMenuColors', [])
+    silent! matchdelete(old, id)
+  endfor
+  var matches: list<number> = []
+  for [style, pattern] in patterns
+    var start = style ==# 'WarningMsg' ? '^' : '^\%#\@!'
+    add(matches, matchadd(style, start .. pattern, 10, -1, {window: id}))
+  endfor
+  setwinvar(id, 'VimrcMenuColors', matches)
+  setwinvar(id, 'VimrcMenuPatterns', patterns)
+enddef
 
 # popup_menu() owns scrolling. getmousepos().line is its buffer line, even
 # when several pages of results precede the first visible row.
@@ -178,8 +241,11 @@ export def MenuKey(menu: dict<any>, id: number, event: string): string
     MenuMove(id, count, at + (key ==# "\<PageDown>" ? page : -page), 0)
   elseif key ==# "\<Home>" || key ==# "\<End>"
     MenuMove(id, count, key ==# "\<Home>" ? 0 : count - 1, 0)
-  else
+  elseif !empty(key)
     return key
+  endif
+  if line('.', id) != at + 1
+    MenuPosition(menu, id, line('.', id))
   endif
   return ''
 enddef
@@ -193,10 +259,52 @@ enddef
 
 # A taller terminal can show rows above the old firstline. Restore both
 # cursor and viewport after reflowing the list, even at the very last item.
-export def MenuRows(id: number, rows: list<string>, current: number, height: number)
+export def MenuRows(id: number, rows: list<any>, current: number, height: number)
   popup_settext(id, rows)
   var first = 1 + First(current - 1, len(rows), height, -1)
   win_execute(id, printf("call winrestview({'lnum': %d, 'col': 0, 'topline': %d})", current, first))
+enddef
+
+export def MenuList(menu: dict<any>, id: number, rows: list<string>, current: number, height: number)
+  var pad = &lines >= 22 ? 1 : 0
+  popup_setoptions(id, {minwidth: menu.width, maxwidth: menu.width, padding: [pad, 1, pad, 1],
+    minheight: min([height, len(rows)]), maxheight: height, cursorline: !empty(menu.rows)})
+  MenuRows(id, rows, current, height)
+  MenuPosition(menu, id, current)
+enddef
+
+# A short, scrollable reference in the same popup. No secondary window can
+# outlive the picker. Keep its hit map independent from the suspended list.
+export def ShowGuide(menu: dict<any>, id: number, current: number): bool
+  if !has_key(menu, 'guide')
+    return false
+  endif
+  var guide = menu.guide
+  guide.width = max([1, min([32, &columns - 5])])
+  guide.step = 0
+  MenuColors(id, [['Title', '\s*\zs\S\+']])
+  MenuList(guide, id, mapnew(guide.rows, (_, row) => Card.Clip(row, guide.width)), current,
+    max([1, min([len(guide.rows), &lines - 5])]))
+  return true
+enddef
+
+export def GuideKey(menu: dict<any>, id: number, key: string, rows: list<string>): bool
+  var toggle = key ==# "\<F1>" || key ==# "\<C-G>"
+  if !has_key(menu, 'guide')
+    if !toggle
+      return false
+    endif
+    menu.guide = {name: '按键', hints: ['↑↓ 查看  Esc 返回', 'Esc 返回', 'Esc'],
+      rows: rows, saved: line('.', id)}
+    return ShowGuide(menu, id, 1)
+  endif
+  if key ==# "\<C-C>"
+    popup_close(id)
+  elseif toggle || key ==# "\<Esc>" || index(["\<CR>", "\<kEnter>"], MenuKey(menu.guide, id, key)) >= 0
+    var Restore = getwinvar(id, 'VimrcMenuResize')
+    Restore(remove(menu, 'guide').saved)
+  endif
+  return true
 enddef
 
 # Reuse Tree-sitter's existing source colors on surrounding lines. Never

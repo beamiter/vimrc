@@ -1151,13 +1151,17 @@ enddef
 # the filename and position. Explicit custom_right/search layouts keep their
 # full rendering, and the smallest splits retain only editing essentials.
 def SegCompactStatus(): string
+  return CompactStatus(StatusWidth())
+enddef
+
+def CompactStatus(available: number): string
   var width = StatusWidth()
-  if width < 55
+  if width < 55 || available < 4
     return ''
   endif
-  var budget = min([30, width - 35])
+  var budget = min([30, width - 35, available])
   var search = width >= 70 ? SearchStr() : ''
-  if strdisplaywidth(search) > 10
+  if strdisplaywidth(search) > min([10, budget - 2])
     search = ''
   endif
   var remaining = budget - (empty(search) ? 0 : strdisplaywidth(search) + 2)
@@ -1357,16 +1361,22 @@ enddef
 
 # Right metadata progressively disappears in compact windows.
 def SegMetadata(): string
+  return Metadata(false)
+enddef
+
+def Metadata(literal: bool): string
   var compact = IsCompact()
   var metadata: list<string> = []
   if !compact && ConfBool('simpleline_show_filetype', true)
-    metadata->add('%{&filetype ==# "" ? "-" : &filetype}')
+    metadata->add(literal ? RenderEscape(empty(&filetype) ? '-' : &filetype)
+        : '%{&filetype ==# "" ? "-" : &filetype}')
   endif
   if !compact && ConfBool('simpleline_show_encoding', true)
-    metadata->add('%{&fileencoding !=# "" ? &fileencoding : &encoding}')
+    metadata->add(literal ? RenderEscape(empty(&fileencoding) ? &encoding : &fileencoding)
+        : '%{&fileencoding !=# "" ? &fileencoding : &encoding}')
   endif
   if !compact && ConfBool('simpleline_show_fileformat', true)
-    metadata->add('%{&fileformat}')
+    metadata->add(literal ? RenderEscape(&fileformat) : '%{&fileformat}')
   endif
   if empty(metadata)
     return ''
@@ -1544,9 +1554,131 @@ def RenderSection(entries: list<any>, default_hl: string, compact: bool): string
   return out
 enddef
 
+# Only the two layouts shipped with JVide opt in. A filetype override, an
+# inline provider or an explicit Nerd Font theme keeps the regular builder.
+def TerminalLayout(sections: dict<list<any>>): bool
+  return ConfBool('simpleline_terminal_ui', false) && !ConfBool('simpleline_nerdfont', true)
+      && (sections ==# DEFAULT_SECTIONS || sections ==# {
+        left: ['mode', 'view', 'remote', 'recording', 'selections', 'diagnostics', 'filename'],
+        right: ['compact_status', 'position'],
+      })
+enddef
+
+# charcol() and virtcol() scan up to the endpoint on each redraw. Beyond
+# this byte column, keep the row count even for a one-line minified file.
+const MAX_SELECTION_COLUMN = 20000
+
+def VisualSize(): string
+  var kind = mode()
+  var rows = abs(line('.') - line('v')) + 1
+  var measure = max([col('.'), col('v')]) <= MAX_SELECTION_COLUMN
+  if measure && (kind ==# "\<C-V>" || kind ==# "\<C-S>")
+    # The $ motion selects through each line end, not a fixed-width block.
+    if getcurpos()[4] == v:maxcol
+      return rows .. 'xEOL'
+    endif
+    var a = virtcol('v', true)
+    var b = virtcol('.', true)
+    var cols = max([a[1], b[1]]) - min([a[0], b[0]]) + 1
+    if &selection ==# 'exclusive'
+      # Vim's getvcols() orders endpoints by document position. Only
+      # exclude the later cell if it starts beyond the earlier cell.
+      if line('v') > line('.') || (rows == 1 && a[0] > b[0])
+        [a, b] = [b, a]
+      endif
+      if b[0] > a[1]
+        cols = b[0] - a[0]
+      endif
+    endif
+    return rows .. 'x' .. cols
+  endif
+  if kind ==# 'v' || kind ==# 's'
+    if rows == 1 && measure
+      var count = abs(charcol('.') - charcol('v'))
+      if &selection !=# 'exclusive' || count == 0
+        count += 1
+      endif
+      return count .. (count == 1 ? ' char' : ' chars')
+    endif
+    if rows > 1 && &selection ==# 'exclusive' && col(line('.') > line('v') ? '.' : 'v') == 1
+      rows -= 1
+    endif
+  endif
+  return rows .. (rows == 1 ? ' line' : ' lines')
+enddef
+
+def TerminalStatusline(compact: bool): string
+  var width = StatusWidth()
+  var spec = ModeSpec()
+  var tiny = width < 30
+  var label = tiny ? spec[0][0] : get({'V': 'V-LINE', "\<C-V>": 'V-BLOCK'}, mode(), spec[0])
+  if spec[1] ==# 'SimpleLineVisual' && width >= 44 && ConfBool('simpleline_show_selections', true)
+    label ..= '  ' .. VisualSize()
+  endif
+  var mode = '%#' .. spec[1] .. '# ' .. label .. ' '
+  var position = ''
+  # Reserve the tail of the path and its flags before optional providers.
+  # Vim's %< handles the actual truncation, including wide characters.
+  var room = width - len(label) - 4 - min([16, width / 4])
+  if ConfBool('simpleline_show_position', true)
+    position = '%#SimpleLinePos# %l:%c' .. (width >= 44 ? ' %p%% ' : ' ')
+    room -= len(line('.') .. ':' .. col('.')) + (width >= 44 ? 7 : 2)
+  endif
+  var filename = '%#SimpleLineMid#' .. (tiny ? '' : ' ') .. '%<' .. StatusFilename()
+  if tiny
+    var flags = (&modified ? '+' : '') .. (&readonly || !&modifiable ? 'RO' : '')
+    filename ..= '%#SimpleLineDiagWarn#' .. flags
+    room -= len(flags)
+  else
+    filename ..= '%#SimpleLineDiagWarn#%( %m%r%) '
+    room -= (&modified || !&modifiable ? 4 : 0) + (&readonly ? 5 : 0)
+  endif
+  # These chunks contain only highlight switches and escaped literal text.
+  # Remove %% first: a filename or branch may itself contain a literal %#.
+  def Fit(chunk: string): string
+    if empty(chunk) || room <= 0
+      return ''
+    endif
+    var plain = substitute(substitute(chunk, '%%', '*', 'g'), '%#\w\+#', '', 'g')
+    var cells = strdisplaywidth(plain)
+    if cells > room
+      return ''
+    endif
+    room -= cells
+    return chunk
+  enddef
+
+  var remote = RemoteStr()
+  if !empty(remote) && room >= 5
+    var name = BreadcrumbText([remote], min([room - 2, width / 3]))
+    mode ..= Fit('%#SimpleLineRemote# ' .. RenderEscape(name) .. ' ')
+  endif
+  var rec = Fit(SegRecording())
+  var multi = Fit(SegSelections())
+  var diag = room > 0 ? Fit(SegDiagnostics()) : ''
+  var view = Fit(SegView())
+  var left = mode .. view .. rec .. multi
+  var right = ''
+  var trail = ''
+  if compact
+    right = CompactStatus(room)
+  else
+    var results = Fit(SegResults())
+    var tasks = Fit(SegCustomRight())
+    var search = Fit(SegSearch())
+    left ..= Fit(SegGit()) .. Fit(SegHunks()) .. Fit(SegCustomLeft())
+    trail = Fit(SegBreadcrumb())
+    right = search .. results .. Fit(SegLsp()) .. tasks .. Fit(Metadata(true))
+  endif
+  return left .. diag .. filename .. trail .. '%#SimpleLineMid#%=' .. right .. position
+enddef
+
 export def ActiveStatusline(): string
   var compact = IsCompact()
   var sections = ResolveSections(compact)
+  if TerminalLayout(sections) && get(g:, 'statusline_winid', win_getid()) == win_getid()
+    return TerminalStatusline(compact)
+  endif
   # '%=' is the only thing the walk itself contributes: everything before it is
   # packed to the left, everything after it pushed to the right end.
   return RenderSection(sections.left, 'SimpleLineMid', compact)
@@ -1555,7 +1687,13 @@ export def ActiveStatusline(): string
 enddef
 
 export def InactiveStatusline(): string
-  var value = '%#SimpleLineInactive# %<' .. StatusFilename() .. '%( %m%r%) %='
+  var value = '%#SimpleLineInactive#'
+  if ConfBool('simpleline_terminal_ui', false) && TerminalLayout(ResolveSections())
+    # Keep the tab/window coordinates in the inactive palette, with no
+    # mode badge or active-window colour leaking across the split.
+    value ..= substitute(SegView(), '%#\w\+#', '', 'g')
+  endif
+  value ..= ' %<' .. StatusFilename() .. '%( %m%r%) %='
   if ConfBool('simpleline_show_position', true)
     value ..= ' %l:%c '
   endif
@@ -1935,6 +2073,23 @@ enddef
 
 def OpenTabBuffer(target: number)
   var editor = TabEditor()
+  if TabConfBool('simpletabline_terminal_ui', false)
+    # A file already open beside us has its own cursor and scroll position.
+    # Prefer the current view if the same file occupies several splits.
+    if editor > 0 && winbufnr(editor) == target
+      if editor != win_getid()
+        win_gotoid(editor)
+      endif
+      return
+    endif
+    for id in win_findbuf(target)
+      if win_id2win(id) > 0 && empty(win_gettype(id)) && !getwinvar(id, '&previewwindow')
+          && !getwinvar(id, '&diff')
+        win_gotoid(id)
+        return
+      endif
+    endfor
+  endif
   if editor == 0
     execute 'botright vertical sbuffer ' .. target
   elseif editor == win_getid() || win_gotoid(editor)
@@ -2156,6 +2311,11 @@ def AssignDigitsForVisible(visible: list<number>)
   endwhile
 enddef
 
+def CountHidden(): bool
+  return TabConfBool('simpletabline_terminal_ui', false)
+      && TabConfString('simpletabline_ellipsis', ' … ') ==# ' … '
+enddef
+
 def ComputeVisible(
     all: list<dict<any>>,
     curbn: number,
@@ -2163,14 +2323,24 @@ def ComputeVisible(
     pick_mode: bool = false,
     index_capacity: number = 0,
     marks: dict<string> = {}
-): list<number>
+): dict<any>
   var cols = max([&columns, 1])
   var powerline = SeparatorStyle() !=# 'plain'
         \ && ConfBool('simpleline_nerdfont', true)
+  # Measure the whole tab row, ignoring wrap padding in the active split.
   var sep_w = powerline
-        \ ? max([1, strdisplaywidth(s_sep_l), strdisplaywidth(s_subsep_l)])
-        \ : strdisplaywidth(VisibleText(TabConfString('simpletabline_item_sep', ' | ')))
-  var ellipsis_w = strdisplaywidth(VisibleText(TabConfString('simpletabline_ellipsis', ' … ')))
+        \ ? max([1, strwidth(s_sep_l), strwidth(s_subsep_l)])
+        \ : strwidth(VisibleText(TabConfString('simpletabline_item_sep', ' | ')))
+  # The two counts may have different digit widths. Account for both before
+  # fitting filenames, and spend only leftover space on action shortcuts.
+  var counted = !pick_mode && CountHidden()
+  var ellipsis = strwidth(VisibleText(TabConfString('simpletabline_ellipsis', ' … ')))
+  def HiddenWidth(count: number, left: bool): number
+    if count <= 0
+      return 0
+    endif
+    return counted ? strwidth(left ? '‹ ' : ' ›') + len(string(count)) : ellipsis
+  enddef
 
   if s_tab_name_mode ==# 'unique'
     UniqueTabNames(all)
@@ -2193,9 +2363,9 @@ def ComputeVisible(
   while i < len(all)
     var key = get(buf_keys, string(all[i].bufnr), '')
     var txt = TabLabelText(all[i], key, pick_mode, marks)
-    var w = strdisplaywidth(txt)
+    var w = strwidth(txt)
     widths->add(w)
-    indexed_widths->add(strdisplaywidth(TabLabelText(all[i], '8', false, marks)))
+    indexed_widths->add(strwidth(TabLabelText(all[i], '8', false, marks)))
     i += 1
   endwhile
 
@@ -2203,7 +2373,7 @@ def ComputeVisible(
     if pick_mode && len(indices) > len(s_pick_chars)
       return cols + 1
     endif
-    var used = powerline ? strdisplaywidth(s_sep_l) * 2 : 0
+    var used = powerline ? strwidth(s_sep_l) * 2 : 0
     var k = 0
     while k < len(indices)
       used += index_capacity > k ? indexed_widths[indices[k]] : widths[indices[k]]
@@ -2212,11 +2382,8 @@ def ComputeVisible(
       endif
       k += 1
     endwhile
-    if !empty(indices) && indices[0] > 0
-      used += ellipsis_w
-    endif
-    if !empty(indices) && indices[-1] < len(all) - 1
-      used += ellipsis_w
+    if !empty(indices)
+      used += HiddenWidth(indices[0], true) + HiddenWidth(len(all) - 1 - indices[-1], false)
     endif
     return used
   enddef
@@ -2229,10 +2396,10 @@ def ComputeVisible(
     for idx in all_idx
       var b = all[idx]
       var name = b.tab_label
-      var cells = strdisplaywidth(VisibleText(name))
+      var cells = strwidth(VisibleText(name))
       var reserved = (index_capacity > 0 ? indexed_widths[idx] : widths[idx]) - cells
-        + (idx > 0 ? ellipsis_w : 0) + (idx + 1 < len(all) ? ellipsis_w : 0)
-        + (powerline ? 2 * strdisplaywidth(s_sep_l) : 0)
+        + HiddenWidth(idx, true) + HiddenWidth(len(all) - 1 - idx, false)
+        + (powerline ? 2 * strwidth(s_sep_l) : 0)
       var limit = min([max([24, cols / 2]), max([1, cols - reserved])])
       var label = jvide#display#Elide(name, limit)
       if has_key(seen, label)
@@ -2241,13 +2408,14 @@ def ComputeVisible(
       endif
       seen[label] = true
       b.tab_label = label
-      var saved = cells - strdisplaywidth(label)
+      var saved = cells - strwidth(label)
       widths[idx] -= saved
       indexed_widths[idx] -= saved
     endfor
   endif
-  if DisplayWidth(all_idx) <= cols
-    return mapnew(all_idx, (_, idx) => all[idx].bufnr)
+  var total = DisplayWidth(all_idx)
+  if total <= cols
+    return {ids: mapnew(all_idx, (_, idx) => all[idx].bufnr), width: total, start: 0}
   endif
 
   # Initially expand around the current buffer. After paging, start with
@@ -2283,7 +2451,7 @@ def ComputeVisible(
   for j in range(len(visible_idx))
     visible->add(all[visible_idx[j]].bufnr)
   endfor
-  return visible
+  return {ids: visible, width: DisplayWidth(visible_idx), start: visible_idx[0]}
 enddef
 
 # ----------- Pick mode tabline -----------
@@ -2320,7 +2488,7 @@ def TablinePickMode(): string
     s_pick_anchor = curbn
     s_pick_direction = 0
   endif
-  var visible = ComputeVisible(all, s_pick_anchor, pick_keys, true, 0, marks)
+  var visible = ComputeVisible(all, s_pick_anchor, pick_keys, true, 0, marks).ids
 
   var bynr: dict<dict<any>> = {}
   for binfo in all
@@ -2461,8 +2629,79 @@ def ClickSupported(): bool
   return has('statusline_click') == 1
 enddef
 
-def ClickRegion(bufnr: number, label: string): string
-  return '%' .. bufnr .. '[simpleline#TablineClick]' .. label .. '%[]'
+def ClickRegion(id: number, label: string, handler: string = 'TablineClick'): string
+  return '%' .. id .. '[simpleline#' .. handler .. ']' .. label .. '%[]'
+enddef
+
+const TAB_TOOLS = [['导航', 'fj', 'VimrcGo'], ['动作', 'vA', 'VimrcActions']]
+
+# Check the active buffer's mappings before advertising shortcuts. User
+# overrides, including a different leader, must survive a config reload.
+def ToolKey(tool: list<string>): string
+  var leader = get(g:, 'mapleader', ' ')
+  if type(leader) != v:t_string || empty(leader) || !exists(':' .. tool[2])
+    return ''
+  endif
+  var mapping = maparg(leader .. tool[1], 'n', false, true)
+  if empty(mapping) || mapping.expr || mapping.rhs !=# '<Cmd>' .. tool[2] .. '<CR>'
+    return ''
+  endif
+  return (leader ==# ' ' ? 'Space ' : keytrans(leader)) .. tool[1]
+enddef
+
+def TabTools(keys: list<string>, space: number, clickable: bool): string
+  var room = space - 2
+  var tools = ''
+  for [i, key] in items(keys)
+    if empty(key)
+      continue
+    endif
+    var name = ' ' .. TAB_TOOLS[i][0] .. ' '
+    var width = strwidth(name .. key .. ' ')
+    if room < width
+      break
+    endif
+    var label = '%#SimpleTablineAction#' .. name .. '%#SimpleTablineInactive#' .. RenderEscape(key) .. ' '
+    tools ..= clickable ? ClickRegion(i + 1, label, 'TablineAction') : label
+    room -= width
+  endfor
+  return tools
+enddef
+
+export def TablineAction(info: dict<any>): number
+  var id = get(info, 'minwid', 0)
+  if !TabConfBool('simpletabline_terminal_ui', false) || !TabConfBool('simpletabline_clickable', true)
+      || get(info, 'button', '') !=# 'l' || mode() !=# 'n' || s_pick_mode
+      || type(id) != v:t_number || id < 1 || id > len(TAB_TOOLS) || empty(ToolKey(TAB_TOOLS[id - 1]))
+    return 0
+  endif
+  execute TAB_TOOLS[id - 1][2]
+  return 1
+enddef
+
+def Overflow(all: list<dict<any>>, count: number, left: bool, clickable: bool, powerline: bool): string
+  if count <= 0
+    return ''
+  endif
+  var label = CountHidden() ? (left ? $'‹{count} ' : $' {count}›') : TabConfString('simpletabline_ellipsis', ' … ')
+  if empty(label)
+    return ''
+  endif
+  if TabConfBool('simpletabline_terminal_ui', false)
+    var target = all[left ? count - 1 : len(all) - count].bufnr
+    var text = '%#SimpleTablineAction#' .. RenderEscape(label)
+    return clickable ? ClickRegion(target, text, 'TablineOverflow') : text
+  endif
+  return (powerline ? '%#SimpleTablineFill#' : '%#SimpleTablineInactive#') .. RenderEscape(label)
+enddef
+
+# Count labels navigate to the nearest omitted file. Never delete an unseen
+# buffer on middle click or resolve a stale index against a changed list.
+export def TablineOverflow(info: dict<any>): number
+  if get(info, 'button', '') !=# 'l' || !TabConfBool('simpletabline_terminal_ui', false)
+    return 0
+  endif
+  return TablineClick(info)
 enddef
 
 # Called by Vim with the buffer number as minwid.  Left click switches, middle
@@ -2472,7 +2711,7 @@ export def TablineClick(info: dict<any>): number
   var target: any = get(info, 'minwid', 0)
   var button: any = get(info, 'button', '')
   if type(target) != v:t_number || type(button) != v:t_string
-      || !bufexists(target)
+      || !IsEligibleBuffer(target) || !TabConfBool('simpletabline_clickable', true)
     return 0
   endif
   if button ==# 'm'
@@ -2482,9 +2721,17 @@ export def TablineClick(info: dict<any>): number
       return 0
     endif
     try
-      execute 'bdelete ' .. target
+      if TabConfBool('simpletabline_terminal_ui', false) && exists('*g:VimrcCloseBuffer')
+        call('g:VimrcCloseBuffer', [target])
+      else
+        execute 'bdelete ' .. target
+      endif
     catch
       DebugLog('failed to delete buffer ' .. target .. ': ' .. v:exception)
+      if TabConfBool('simpletabline_terminal_ui', false)
+        echo '[SimpleLine] ' .. v:exception
+      endif
+      return 0
     endtry
     return 1
   elseif button ==# 'l'
@@ -2508,7 +2755,7 @@ enddef
 var s_tabline_cache: string = ''
 var s_tabline_key: string = ''
 
-def TablineMemoKey(all: list<dict<any>>, curbn: number, marks: dict<string>): string
+def TablineMemoKey(all: list<dict<any>>, curbn: number, marks: dict<string>, tools: list<string>): string
   # Everything the rendered string depends on.  Buffer filetype is deliberately
   # absent: it drives the icon but reading it costs a getbufvar() per buffer on
   # every redraw, so a FileType autocommand invalidates instead.  Every other
@@ -2517,7 +2764,10 @@ def TablineMemoKey(all: list<dict<any>>, curbn: number, marks: dict<string>): st
   # happened to simpletabline_path_mode and simpleline_filetype_icons.
   var parts: list<string> = [
     string(&columns),
+    &ambiwidth,
+    exists('*getcellwidths') ? string(getcellwidths()) : '',
     string(curbn),
+    string(tools),
     s_tab_render_root,
     s_tab_remote_root,
     TabConfString('simpletabline_item_sep', ' | '),
@@ -2581,20 +2831,24 @@ export def Tabline(): string
 
   var curbn = winbufnr(TabEditor())
   var marks = TablineGitMarks(all)
-  var memo_key = TablineMemoKey(all, curbn, marks)
+  var tools: list<string> = []
+  if TabConfBool('simpletabline_terminal_ui', false)
+    tools = mapnew(TAB_TOOLS, (_, tool) => ToolKey(tool))
+  endif
+  var memo_key = TablineMemoKey(all, curbn, marks, tools)
   if memo_key ==# s_tabline_key
     return s_tabline_cache
   endif
 
   var sep = RenderEscape(TabConfString('simpletabline_item_sep', ' | '))
-  var ellipsis = RenderEscape(TabConfString('simpletabline_ellipsis', ' … '))
   var show_keys = ConfBool('simpletabline_show_indexes', true)
 
   var empty_keys: dict<string> = {}
   for binfo in all
     empty_keys[string(binfo.bufnr)] = ''
   endfor
-  var visible = ComputeVisible(all, curbn, empty_keys, false, show_keys ? 10 : 0, marks)
+  var layout = ComputeVisible(all, curbn, empty_keys, false, show_keys ? 10 : 0, marks)
+  var visible: list<number> = layout.ids
   AssignDigitsForVisible(visible)
 
   var buf_keys: dict<string> = {}
@@ -2608,20 +2862,13 @@ export def Tabline(): string
     bynr[string(binfo.bufnr)] = binfo
   endfor
 
-  var left_omitted = (len(visible) > 0 && visible[0] != all[0].bufnr)
-  var right_omitted = (len(visible) > 0 && visible[-1] != all[-1].bufnr)
-
-  var s = ''
   var style = SeparatorStyle()
   var use_powerline = (style !=# 'plain') && ConfBool('simpleline_nerdfont', true)
   var clickable = TabConfBool('simpletabline_clickable', true) && ClickSupported()
+  var s = Overflow(all, layout.start, true, clickable, use_powerline)
 
   if use_powerline
     # Powerline-style tabline
-    if left_omitted
-      s ..= '%#SimpleTablineFill#' .. ellipsis
-    endif
-
     var is_first = true
     var prev_group = 'SimpleTablineFill'
 
@@ -2671,16 +2918,9 @@ export def Tabline(): string
       s ..= '%#' .. tail_part[0] .. '#' .. tail_part[1]
     endif
 
-    if right_omitted
-      s ..= '%#SimpleTablineFill#' .. ellipsis
-    endif
   else
     # Plain-style tabline (fallback)
     var pad = PlainTabPadding()
-    if left_omitted
-      s ..= '%#SimpleTablineInactive#' .. ellipsis
-    endif
-
     var first = true
     var prev_is_cur = false
 
@@ -2708,12 +2948,10 @@ export def Tabline(): string
       prev_is_cur = is_cur
     endfor
 
-    if right_omitted
-      s ..= '%#SimpleTablineInactive#' .. ellipsis .. '%#None#'
-    endif
   endif
 
-  s ..= '%#SimpleTablineFill#%='
+  s ..= Overflow(all, len(all) - layout.start - len(visible), false, clickable, use_powerline)
+  s ..= '%#SimpleTablineFill#%=' .. TabTools(tools, &columns - layout.width, clickable)
   s_tabline_key = memo_key
   s_tabline_cache = s
   return s

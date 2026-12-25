@@ -117,6 +117,7 @@ g:simpleline_statusline               1
 g:simpleline_tabline                  1
 g:simpleline_separator                'arrow' ('round', 'plain')
 g:simpleline_nerdfont                 1
+g:simpleline_terminal_ui              0 (adaptive plain terminal status line)
 g:simpleline_compact_width            80 (0 disables compact mode)
 g:simpleline_show_filetype            1
 g:simpleline_show_encoding            1
@@ -280,6 +281,7 @@ g:simpletabline_key_sep               '  '
 g:simpletabline_padding               0 (one space on each side when enabled,
                                       plain labels and picker only)
 g:simpletabline_ellipsis              ' … '
+g:simpletabline_terminal_ui           0 (hidden counts, shortcuts, split reuse)
 g:simpletabline_git_status            1 (colour buffers by Git state)
 g:simpletabline_git_status_icons      {} ({'M': '●', 'A': '✚', ...})
 g:simpletabline_cyan_gui              TabLineSel foreground, fallback '#00ffff'
@@ -289,6 +291,22 @@ JVide's five terminal profiles default to 'unique'. Each filename gains only
 the parent directories needed to distinguish it from other open buffers.
 When the row overflows, a long label is shortened in the middle. The profiles
 also enable padding, ASCII indexes and single-space separators.
+
+In plain Vim on these hosts, JVide enables both terminal_ui options and
+sets g:simpleline_nerdfont to 0. The adaptive status line uses the shipped
+layouts. Custom sections and Nerd Font themes use the standard builder.
+With at least 44 columns, g:simpleline_show_selections also controls the
+Visual selection size. Block width is measured in screen cells. Beyond
+byte column 20000 at either endpoint only the row count is shown, to
+avoid scanning a very long line on every mouse movement.
+
+The terminal buffer bar reuses an editor already showing the chosen file
+in this tab page. A middle click uses JVide's close history when available.
+The default ellipsis becomes the number of hidden files on each side. A
+left click on that number visits the nearest hidden file. A custom
+g:simpletabline_ellipsis keeps its text. Pick mode retains normal paging.
+Quick Open and actions appear on the right only if the bindings match the
+commands and the row has room. See |jvide-terminal| for keys and examples.
 
 In SimpleTree the highlighted tab
 tracks the previous file window in this tab page. Left clicks, :BufferPick

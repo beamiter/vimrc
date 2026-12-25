@@ -7,29 +7,42 @@ import './inspector_card.vim' as Card
 # Providers own subsequent typing, previews, history, cancellation and jobs.
 # Queries are data throughout, including pasted bars, quotes and backslashes.
 const ROUTES = [
-  ['', '文件   文件名或路径:行:列', 'simple_files', 'simplefinder#Files'],
-  ['[', '当前文件诊断、测试、改动与符号', 'simple_file_items', 'JVideFile'],
-  [':', '跳到行列   :42:8 或 :+5', '', 'line'],
-  ['>', '动作面板', '', 'actions'],
-  ['@', '当前文件符号', 'simple_treesitter_pick', 'simpletreesitter#PickSymbol'],
-  ['#', '工作区符号 · LSP', 'simple_workspace_symbols', 'simplecc#WorkspaceSymbolLive'],
-  ['#', '项目符号', 'simple_finder_symbols', 'simplefinder#Symbols'],
-  ['~', '跨标签页搜索窗口', 'simple_finder_windows', 'simplefinder#Windows'],
-  [']', '与分支或标签对比', 'simple_git_pick_diff', 'simplegit#PickDiff'],
-  ['*', '配套测试、实现与头文件', 'simple_finder_related', 'simplefinder#Related'],
-  ['$', '项目提交历史', 'simple_git_pick_log', 'simplegit#PickLog'],
-  [',', '最近编辑位置', 'simple_finder_changes', 'simplefinder#Changes'],
-  ['^', '项目代码待办', 'simple_todos', 'VimrcTodos'],
-  ['+', '搜索 Git 改动文件', 'simple_git_grep_changed', 'simplegit#GrepChanged'],
-  ['=', '项目问题与诊断', 'simple_problems', 'problems'],
-  ['&', '快速修复列表', 'simple_finder_quickfix', 'simplefinder#QuickfixList'],
-  [';', '搜索任务日志', 'simple_task_find', 'VimrcTaskFind'],
-  ['!!', '项目文本预览 · 包含未保存改动', 'simple_peek_text', 'JVidePeek'],
-  ['!', '项目全文搜索', 'simple_grep', 'simplefinder#IGrep'],
-  ['%', '已打开的缓冲区', 'simple_buffers', 'simplefinder#Buffers'],
-  ["'", '最近文件', 'simple_recent', 'simplefinder#RecentFiles'],
-  ['?', '快捷键', 'simple_key_search', 'simplewhichkey#Search'],
+  ['', '文件', 'simple_files', 'simplefinder#Files', '文件名或路径:行:列'],
+  ['[', '当前文件', 'simple_file_items', 'JVideFile', '诊断、测试、改动与符号'],
+  [':', '跳到行列', '', 'line', ':42:8 或 :+5   预览后跳转'],
+  ['>', '动作面板', '', 'actions', '按名称、命令或快捷键搜索'],
+  ['@', '文件符号', 'simple_treesitter_pick', 'simpletreesitter#PickSymbol', '当前文件中的定义'],
+  ['#', '工作区符号', 'simple_workspace_symbols', 'simplecc#WorkspaceSymbolLive', 'LSP 实时查询'],
+  ['#', '项目符号', 'simple_finder_symbols', 'simplefinder#Symbols', '按关键字查找定义'],
+  ['~', '窗口', 'simple_finder_windows', 'simplefinder#Windows', '跨标签页搜索'],
+  [']', '版本对比', 'simple_git_pick_diff', 'simplegit#PickDiff', '选择分支或标签'],
+  ['*', '关联文件', 'simple_finder_related', 'simplefinder#Related', '配套测试、实现与头文件'],
+  ['$', '提交历史', 'simple_git_pick_log', 'simplegit#PickLog', '搜索项目 Git 提交'],
+  [',', '编辑位置', 'simple_finder_changes', 'simplefinder#Changes', '跳回最近改动的位置'],
+  ['^', '代码待办', 'simple_todos', 'VimrcTodos', '查找 TODO、FIXME 等注释'],
+  ['+', '改动文件', 'simple_git_grep_changed', 'simplegit#GrepChanged', '只搜索 Git 改动范围内的文件'],
+  ['=', '项目问题', 'simple_problems', 'problems', '浏览错误、警告与诊断'],
+  ['&', '快速修复列表', 'simple_finder_quickfix', 'simplefinder#QuickfixList', '筛选当前 quickfix 列表'],
+  [';', '任务日志', 'simple_task_find', 'VimrcTaskFind', '搜索项目任务的输出'],
+  ['!!', '项目文本预览', 'simple_peek_text', 'JVidePeek', '包含未保存改动'],
+  ['!', '项目全文搜索', 'simple_grep', 'simplefinder#IGrep', '输入关键字实时搜索'],
+  ['%', '缓冲区', 'simple_buffers', 'simplefinder#Buffers', '切换已打开的文件'],
+  ["'", '最近文件', 'simple_recent', 'simplefinder#RecentFiles', '从打开记录中查找'],
+  ['?', '快捷键', 'simple_key_search', 'simplewhichkey#Search', '搜索键位与插件动作'],
 ]
+
+const HINTS = ['输入搜索  ↑↓ 选择  Enter 打开  F1 帮助  Esc', '↑↓ 选择   Enter 打开   F1 帮助',
+  '↑↓  Enter  F1  Esc', 'F1 帮助', 'F1']
+const LINE_HINTS = ['↑↓ 预览  Enter 跳转  ^V 左右  ^X 上下  ^T 标签  F1',
+  'Enter 跳转  ^V 左右  ^X 上下  ^T 标签  F1', 'Enter  ^V 左右  ^X 上下  ^T 标签  F1',
+  '↑↓  Enter  ^V ^X ^T  F1', 'Enter  F1 帮助', 'F1']
+const GUIDE = ['F1     返回', '↑↓     选择', 'Tab    下一项', 'Enter  打开',
+  '双击   打开', '滚轮   选择', 'PgUp   上一页', 'PgDn   下一页', 'Home   首项',
+  'End    末项', ':42    预览行', ':+5    后五行', ':-5    前五行', 'Ctrl-G 返回', 'Ctrl-C 关闭面板']
+const LINE_GUIDE = ['F1     返回', 'Enter  跳转', '↑↓     预览', 'Ctrl-V 左右分屏', 'Ctrl-X 上下分屏',
+  'Ctrl-T 新标签页', 'Ctrl-U 清空', 'BS     退格', '单击   预览', '双击   跳转', '滚轮   预览',
+  'PgUp   上一页', 'PgDn   下一页', 'Home   首行', 'End    末行', '42:8   字节列 8',
+  'Ctrl-G 返回', 'Ctrl-C 关闭面板']
 
 const PREFIXES = join(mapnew(ROUTES, (_, route) => route[0]), '')
 const ROUTE_IDS = ['simple_quick_open'] + mapnew(ROUTES, (_, route) => route[2])
@@ -138,21 +151,21 @@ enddef
 def ShowChoices(menu: dict<any>, win: number)
   menu.line = false
   menu.step = 0
-  var help = menu.width < 44 ? ' 快速导航  ↑↓  Enter  Esc ' : ' 快速导航   输入搜索   ↑↓ 选择   Esc 取消 '
   var height = max([1, min([len(menu.items), &lines - 5])])
-  popup_setoptions(win, {title: Card.Clip(help, menu.width), cursorline: true, minheight: height})
-  View.MenuRows(win, menu.items, menu.choice, height)
+  View.MenuColors(win, [['Title', '\s*\zs\S\+'], ['Comment', '\s*\S\+\s\+\S\+\s\+\zs.*']])
+  View.MenuList(menu, win, menu.items, menu.choice, height)
 enddef
 
 def Preview(menu: dict<any>, win: number, previous: number = -1)
   var target = Location(menu.query)
-  var lines: list<string> = []
+  var lines: list<dict<any>> = []
   var mark: list<number> = []
   var first = 1
   var at = line('.')
   menu.height = max([1, min([9, &lines - 5])])
   if empty(target) && !empty(menu.query)
-    add(lines, printf('行号 1–%d   :行:字节列   :+5   :-5', line('$')))
+    add(lines, View.Line(Card.Clip(printf('行号 1–%d   :行:字节列   :+5   :-5', line('$')),
+      menu.width), 'WarningMsg'))
   else
     # Inspect a bounded window in the unsaved buffer. Keep a clicked row
     # under the pointer until the selection reaches a viewport boundary.
@@ -161,33 +174,41 @@ def Preview(menu: dict<any>, win: number, previous: number = -1)
     endif
     at = target[0]
     first = 1 + View.First(at - 1, line('$'), menu.height, previous - 1)
-    for i in range(first, min([line('$'), first + menu.height - 1]))
+    var last = min([line('$'), first + menu.height - 1])
+    var digits = strlen(string(last))
+    for i in range(first, last)
       var text = getline(i)
-      var prefix = printf('%s%5d  ', i == at ? '>' : ' ', i)
-      var room = max([2, menu.width - strwidth(prefix)])
-      if i == at && !empty(text)
+      var pointer = i == at ? '>' : ' '
+      var prefix = printf('%s%5d  ', pointer, i)
+      # Leave room for a clipped prefix and one double-width target.
+      if menu.width < max([5, digits]) + 6
+        prefix = menu.width >= digits + 5 ? printf('%s%*d ', pointer, digits, i) : pointer
+      endif
+      var room = menu.width - strwidth(prefix)
+      if i == at
         var focus = Card.Focus(text, target[1], room)
-        mark = [len(lines) + 1, strlen(prefix) + focus.offset + 1, focus.length]
-        add(lines, prefix .. focus.text)
+        if strwidth(focus.text) <= room
+          mark = [len(lines) + 1, strlen(prefix) + focus.offset + 1, focus.length]
+        endif
+        var selected = View.Line(View.Pad(prefix .. focus.text, menu.width), 'CursorLine')
+        View.Mark(selected, 'Title', 1, strlen(prefix))
+        add(lines, selected)
       else
-        add(lines, prefix .. Card.Clip(Card.Display(strcharpart(text, 0, room + 1, true)), room))
+        add(lines, View.SourceLine(i, prefix, text, room))
       endif
     endfor
   endif
-  var title = ' 跳转 :' .. menu.query
-  for hint in ['  Enter  ^V 左右  ^X 上下  ^T 标签  Esc ', '  Enter ^V ^X ^T Esc', '  ↑↓ Enter', '  ↑↓']
-    if strwidth(title .. hint) <= menu.width
-      title ..= hint
-      break
-    endif
-  endfor
-  popup_setoptions(win, {title: Card.Clip(title, menu.width), cursorline: false, minheight: len(lines)})
+  var counter = empty(target) ? '1–' .. line('$') : printf('%d/%d', at, line('$'))
+  var title = View.MenuTitle('跳转', menu.width, counter, LINE_HINTS, ':' .. menu.query)
+  var pad = &lines >= 22 ? 1 : 0
+  popup_setoptions(win, {title: title, cursorline: false, minheight: len(lines), maxheight: menu.height,
+    minwidth: menu.width, maxwidth: menu.width, padding: [pad, 1, pad, 1]})
   View.MenuRows(win, lines, 1, menu.height)
   menu.hit = {first: first, top: 1, count: empty(target) ? 0 : len(lines), at: at, step: 0}
   if !empty(mark) && has('textprop')
     var buf = winbufnr(win)
     if empty(prop_type_get('VimrcGoTarget', {bufnr: buf}))
-      prop_type_add('VimrcGoTarget', {bufnr: buf, highlight: 'IncSearch'})
+      prop_type_add('VimrcGoTarget', {bufnr: buf, highlight: 'IncSearch', priority: 30})
     endif
     prop_add(mark[0], mark[1], {bufnr: buf, type: 'VimrcGoTarget', length: mark[2]})
   endif
@@ -328,13 +349,16 @@ def g:VimrcWorkbenchQueryV3(input: string): bool
 enddef
 
 def Select(menu: dict<any>, win: number, event: string): bool
-  if event ==# "\<Esc>" || event ==# "\<C-C>"
+  if (event ==# "\<Esc>" && !has_key(menu, 'guide')) || event ==# "\<C-C>"
     popup_close(win)
     return true
   endif
   if menu.source !=# Source()
     popup_close(win)
     g:VimrcWarn('源窗口、光标或内容已变化，请重新打开快速导航')
+    return true
+  endif
+  if View.GuideKey(menu, win, event, menu.line ? LINE_GUIDE : GUIDE)
     return true
   endif
   if menu.line
@@ -357,6 +381,7 @@ def Select(menu: dict<any>, win: number, event: string): bool
   if prefix ==# ':'
     menu.line = true
     menu.choice = line('.', win)
+    View.MenuColors(win, [])
     Preview(menu, win)
     return true
   elseif !enter && stridx(PREFIXES, key) < 0
@@ -372,16 +397,28 @@ def Select(menu: dict<any>, win: number, event: string): bool
   return true
 enddef
 
-def Layout(menu: dict<any>, win: number)
-  var width = max([1, min([52, &columns - 5])])
+def ChoiceLine(route: list<string>, width: number): string
+  var key = empty(route[0]) ? 'Enter' : route[0] ==# '!!' ? '^T' : route[0]
+  if width < 22
+    return Card.Clip(printf('%-3S %s', key ==# 'Enter' ? 'CR' : key, route[1]), width)
+  endif
+  var label = printf(' %-6S %s', key, route[1])
+  return width < 34 ? label : Card.Clip(View.Pad(label, 24) .. route[4], width)
+enddef
+
+def Layout(menu: dict<any>, win: number, current: number)
+  if View.ShowGuide(menu, win, current)
+    return
+  endif
+  var width = max([1, min([64, &columns - 5])])
   menu.width = width
-  menu.items = mapnew(menu.rows, (_, route) => Card.Clip(
-    printf('  %-3S %s', empty(route[0]) ? '↵' : route[0] ==# '!!' ? '^T' : route[0], route[1]), width))
-  popup_setoptions(win, {minwidth: width, maxwidth: width, maxheight: max([1, &lines - 5])})
+  menu.name = width < 22 ? '导航' : '快速导航'
+  menu.items = mapnew(menu.rows, (_, route) => ChoiceLine(route, width))
   if menu.line
+    View.MenuColors(win, [])
     Preview(menu, win)
   else
-    menu.choice = max([1, line('.', win)])
+    menu.choice = max([1, current])
     ShowChoices(menu, win)
   endif
 enddef
@@ -406,15 +443,14 @@ def Open(query: string)
     return
   endif
   var rows = Choices()
-  var menu = {rows: rows, source: Source(), query: '', line: false}
+  var menu = {rows: rows, source: Source(), query: '', line: false, hints: HINTS}
   var win = popup_menu([''], {
     filter: function(Select, [menu]), mapping: false, drag: false, wrap: false,
   })
   menu.id = win
   setwinvar(win, 'vimrc_go', true)
-  win_execute(win, 'noautocmd setlocal scrolloff=0')
-  View.OnResize(win, function(Layout, [menu, win]))
-  Layout(menu, win)
+  View.SetupMenu(win, function(Layout, [menu, win]), true)
+  Layout(menu, win, 1)
 enddef
 
 Close()

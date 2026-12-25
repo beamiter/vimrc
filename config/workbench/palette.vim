@@ -4,6 +4,14 @@ import './picker_view.vim' as View
 import './inspector_card.vim' as Card
 
 var recent: list<string> = []
+const HINTS = ['输入搜索  ↑↓ 选择  ^F 收藏  Enter 执行  F1 帮助  Esc', '↑↓ 选择   ^F 收藏   Enter 执行   F1 帮助',
+  '↑↓  ^F 收藏  Enter  F1', '^F 收藏  F1', 'F1']
+const QUERY_HINTS = ['^U 清空  ^F 收藏  Enter 执行  F1 帮助  Esc', '^U 清空   Enter 执行   F1 帮助',
+  '^U 清空  F1', 'F1']
+const GUIDE = ['F1     返回', '↑↓     选择', 'Enter  执行', '双击   执行', '滚轮   选择',
+  'Ctrl-F 切换收藏', '+      查看收藏', '*      最近标记', '@      命令前缀',
+  'Ctrl-W 删除一词', 'Ctrl-U 清空搜索', 'PgUp   上一页', 'PgDn   下一页',
+  'Home   首项', 'End    末项', 'Ctrl-G 返回', 'Ctrl-C 关闭面板']
 # The private catalog is finite. Retain one presentation per ID, never a
 # source window, action availability, current ranking or plugin state.
 var presentations: dict<dict<any>> = {}
@@ -245,7 +253,7 @@ def Row(row: dict<any>, width: number): string
   if room >= 10
     var size = min([30, room])
     var left = View.Pad(label, size) .. '  ' .. command
-    return empty(hint) ? left : View.Pad(left, width - strwidth(hint)) .. hint
+    return empty(hint) ? left : View.Pad(left, max([strwidth(left), min([62, width - strwidth(hint)])])) .. hint
   endif
   # In the smallest panes give the local shortcut priority over the command.
   var tail = strwidth(row.hint)
@@ -255,7 +263,10 @@ def Row(row: dict<any>, width: number): string
   return Card.Clip(label, width)
 enddef
 
-def Render(id: number, menu: dict<any>, current: number = 1)
+def Render(id: number, menu: dict<any>, current: number = 1, keep: string = '')
+  if View.ShowGuide(menu, id, current)
+    return
+  endif
   var raw = trim(menu.query)
   # A leading @ narrows the command prefix before fuzzy scoring. An
   # unmatched prefix must not fall back to actions from other plugins.
@@ -275,19 +286,26 @@ def Render(id: number, menu: dict<any>, current: number = 1)
   menu.rows = rows
   menu.step = 0
   var width = max([1, min([75, &columns - 5])])
-  var help = width < 58 ? '输入搜索  Ctrl-F 收藏' : '输入搜索  Ctrl-F 收藏  Enter 执行  Esc 取消'
-  var heading = empty(menu.query) ? help : '> ' .. menu.query
-  var missing = favorites ? '无匹配收藏，按 Ctrl-U 查看全部，Ctrl-F 收藏' : '无匹配动作，按 Ctrl-U 清空搜索'
-  var prefix = width < 22 ? '' : printf(width < 36 ? ' %d/%d ' : ' Simple  %d/%d  ', len(rows), len(menu.all))
-  var title = prefix .. Card.Clip(heading, width - strwidth(prefix), !empty(menu.query))
+  menu.width = width
+  menu.name = width < 22 ? '动作' : '动作面板'
+  menu.hints = empty(menu.query) ? HINTS : QUERY_HINTS
+  menu.prompt = empty(menu.query) ? '' : '> ' .. menu.query
+  var missing = width < 26 ? '无匹配  ^U 清空'
+    : favorites ? '无匹配收藏，按 Ctrl-U 查看全部，Ctrl-F 收藏' : '无匹配动作，按 Ctrl-U 清空搜索'
   var height = max([1, min([16, &lines - 5])])
-  popup_setoptions(id, {title: title, minwidth: width, maxwidth: width,
-    minheight: min([height, len(rows)]), maxheight: height})
   var lines = mapnew(rows, (_, row) => Row(row, width))
-  View.MenuRows(id, empty(lines) ? [Card.Clip(missing, width)] : lines, current, height)
+  View.MenuColors(id, empty(lines) ? [['WarningMsg', '.*']] : [
+    ['MoreMsg', '[+*]'], ['Comment', '..\S.\{-}  \+\zs\a\w*\%( \l\+\)\?'],
+    ['Title', '..\S.\{-}  \+\S\+\%( \S\+\)\?  \+\zs\S.*']])
+  var pos = empty(keep) ? -1 : indexof(rows, (_, row) => row.id ==# keep)
+  var target = pos >= 0 ? pos + 1 : max([1, min([len(rows), current])])
+  View.MenuList(menu, id, empty(lines) ? [Card.Clip(missing, width)] : lines, target, height)
 enddef
 
 def HandleKey(menu: dict<any>, id: number, event: string): bool
+  if View.GuideKey(menu, id, event, GUIDE)
+    return true
+  endif
   var key = View.MenuKey(menu, id, event)
   if empty(key)
     return true
@@ -310,10 +328,7 @@ def HandleKey(menu: dict<any>, id: number, event: string): bool
       endif
       g:vimrc_action_favorites = ids
       Order(menu)
-      Render(id, menu)
-      var pos = index(mapnew(menu.rows, (_, item) => item.id), row.id)
-      var target = pos >= 0 ? pos + 1 : max([1, min([len(menu.rows), current])])
-      win_execute(id, 'call cursor(' .. target .. ', 1)')
+      Render(id, menu, current, row.id)
     endif
   elseif key ==# "\<CR>" || key ==# "\<kEnter>"
     var selected = line('.', id) - 1
@@ -382,9 +397,8 @@ def g:VimrcOpenActions(query: string)
   var id = popup_menu([''], {
     filter: function(HandleKey, [menu]), mapping: false, drag: false, wrap: false,
   })
-  win_execute(id, 'noautocmd setlocal scrolloff=0')
   setwinvar(id, 'vimrc_actions', true)
-  View.OnResize(id, () => Render(id, menu, line('.', id)))
+  View.SetupMenu(id, function(Render, [id, menu]))
   Render(id, menu)
 enddef
 

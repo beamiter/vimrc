@@ -72,7 +72,8 @@ Default('simpletree_width', 40)
 Default('simpletree_auto_refresh_interval', 5000)
 # Hosts choose their own font. Private-use icons would show up as missing
 # glyphs in a stock terminal font. Explicit plugin preferences still win.
-var icons = g:VimrcNativeIde() ? 0 : 1
+var terminal_ui = !g:VimrcNativeIde() && !has('gui_running') && !empty(g:VimrcTerminalHost())
+var icons = g:VimrcNativeIde() || terminal_ui ? 0 : 1
 Default('simpletree_use_nerdfont', icons)
 
 # SimpleLine：Git 仅由事件驱动刷新，避免常驻轮询。
@@ -81,6 +82,10 @@ Default('simpleline_separator', 'arrow')
 Default('simpleline_nerdfont', icons)
 Default('simpleline_git_interval', 0)
 Default('simpleline_compact_width', 88)
+if terminal_ui
+  Default('simpleline_terminal_ui', 1)
+  Default('simpletabline_terminal_ui', 1)
+endif
 # Keep remote identity and editing indicators in narrow IDE splits. Don't
 # mask a user's custom global layout with our compact defaults.
 if g:VimrcNativeIde() || !empty(g:VimrcTerminalHost())

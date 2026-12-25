@@ -13,6 +13,9 @@ Combine --terminal with --wayland --input-fixtures DIR for mouse selection.
 Add --terminal-motion to exercise a finger flick, a reversal and held edge selection.
 Add --terminal-splits to scroll an inactive split and drag past its bottom edge.
 Add --terminal-ime to check preedit, candidate positioning and commit.
+Use --terminal-ui separately with --terminal --wayland --input-fixtures DIR
+to exercise two same-named files, the buffer bar and both navigation menus.
+This scenario clicks the tabline and requires Vim with has('statusline_click').
 For --input-fixtures, supply the directory
 built by jterm_core/crates/jterm_gtk_view/tests/build-wayland-fixtures.sh
 and install ImageMagick convert. Aether's picker checks also use pyatspi
@@ -30,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +57,59 @@ DEBUG_SOURCE = SOURCE.replace("    return total - discount\n\n",
                               "    total -= discount\n    return total\n").replace(
     "    assert price(20, 5)", '    total, discount = 20, 5\n    cart = {"sku": "tea", "count": 3}\n'
     '    assert price(total, discount)')
+UI_SOURCE = '''from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Item:
+    """一行购物清单，单价按分计算。"""
+    name: str
+    price: int
+    qty: int = 1
+
+    def subtotal(self):
+        return self.price * self.qty
+
+
+def total(items, discount=0):
+    """优惠抵扣后，应付不低于零。"""
+    amount = sum(
+        item.subtotal() for item in items
+    )
+    return max(0, amount - discount)
+
+
+def receipt(items, discount=0):
+    for item in items:
+        yield f"{item.name} × {item.qty}"
+    due = total(items, discount)
+    yield f"应付 {due / 100:.2f} 元"
+'''
+UI_TESTS = '''from src.cart import Item, total
+
+
+def test_empty_cart():
+    assert total([]) == 0
+
+
+def test_quantity():
+    tea = Item("乌龙茶", 2800, 2)
+    assert tea.subtotal() == 5600
+    assert total([tea]) == 5600
+
+
+def test_coupon():
+    """优惠券在合计后扣除。"""
+    goods = [
+        Item("龙井茶", 3200),
+        Item("茶杯", 2500, 2),
+    ]
+    assert total(goods, 200) == 8000
+
+
+def test_coupon_limit():
+    cup = Item("茶杯", 2500)
+    assert total([cup], 3000) == 0
+'''
 # Record state via the loaded user configuration, never by evaluating editor
 # commands from the host. Narrow immutable samples are published by rename.
 RECORDER = r"""
@@ -100,10 +157,10 @@ function! TestObserve(timer) abort
           \ 'bridge': VimrcNativeIde(), 'project': getcwd() ==# $TEST_ROOT}
     let snap.anchor = mode() ==# 'v' ? line('v') : 0
     let snap.text = getline('.')
-    if !empty($TEST_TERMINAL_SPLITS)
+    if !empty($TEST_TERMINAL_SPLITS) || !empty($TEST_TERMINAL_UI)
       let snap.left_releases = get(g:, 'test_left_releases', -1)
     endif
-    if !empty($TEST_TERMINAL_SPLITS) && snap.windows == 2
+    if (!empty($TEST_TERMINAL_SPLITS) || !empty($TEST_TERMINAL_UI)) && snap.windows == 2
       let snap.enters = get(g:, 'test_entries', 0)
       let snap.panes = []
       for nr in [1, 2]
@@ -113,6 +170,18 @@ function! TestObserve(timer) abort
               \ 'width':info.width, 'height':info.height, 'gutter':info.textoff,
               \ 'first':info.topline, 'last':info.botline, 'line':pos[1], 'column':pos[2]})
       endfor
+    endif
+    if !empty($TEST_TERMINAL_UI)
+      let snap.path = expand('%:.')
+      let snap.pointer = getmousepos()
+      let snap.strip = map(range(1, &columns), {_,c -> screenstring(1, c)})
+      let snap.status = join(map(range(1, &columns), {_,c -> screenstring(&lines - 1, c)}), '')
+      let snap.changed = getbufvar('src/cart.py', '&modified')
+      let snap.edited = getbufline('src/cart.py', 8)
+      let actions = get(filter(popup_list(), {_,id -> getwinvar(id, 'vimrc_actions', 0)}), 0, 0)
+      let snap.palette = actions ? getbufline(winbufnr(actions), 1, 16) : []
+      let snap.query = actions ? get(popup_getoptions(actions), 'title', '') : ''
+      let snap.anchor = mode() ==# 'V' ? line('v') : 0
     endif
   endif
   if !empty($TEST_PEEK)
@@ -159,6 +228,10 @@ if !empty($TEST_TERMINAL_SPLITS)
     let g:test_left_releases = 0
     autocmd KeyInputPre v let g:test_left_releases += v:char ==# "\<LeftRelease>"
   endif
+endif
+if !empty($TEST_TERMINAL_UI) && exists('##KeyInputPre')
+  let g:test_left_releases = 0
+  autocmd KeyInputPre n let g:test_left_releases += v:char ==# "\<LeftRelease>"
 endif
 autocmd VimEnter * call timer_start(80, function('g:TestObserve'), {'repeat':-1})
 autocmd VimLeavePre * call writefile([], $TEST_STATE . '.exit')
@@ -213,6 +286,7 @@ class Window:
         self.terminal = args.terminal
         self.terminal_motion = args.terminal_motion
         self.terminal_splits = args.terminal_splits
+        self.terminal_ui = args.terminal_ui
         self.terminal_metrics = {}
         self.embedded = args.embedded
         self.shell_launcher = args.shell_launcher
@@ -250,6 +324,13 @@ class Window:
         self.choices = None
         self.project = out / "project"
         self.file = self.project / "test_cart.py"
+        if self.terminal_ui:
+            env["TEST_TERMINAL_UI"] = "1"
+            self.source = UI_SOURCE
+            self.file = self.project / "src/cart.py"
+            self.file.parent.mkdir()
+            (self.project / "tests").mkdir()
+            (self.project / "tests/cart.py").write_text(UI_TESTS)
         self.state = out / "vim.json"
         self.file.write_text(self.source)
         if self.peek:
@@ -825,6 +906,19 @@ class Window:
             assert result.read_text().split() == [str(code), shell], result.read_text()
             self.checks.append(f"{status} exit status {code}")
 
+        if self.terminal_ui:
+            initial = open_editor("jvide --vsplit src/cart.py:4:5 tests/cart.py:8:5", "jvide-status")
+            ui = self.terminal_workspace()
+            quit_editor(":qa!", "jvide-status", 0)
+            assert self.file.read_bytes() == UI_SOURCE.encode()
+            assert (self.project / "tests/cart.py").read_bytes() == UI_TESTS.encode()
+            self.capture("08-shell")
+            (self.out / "result.json").write_text(json.dumps({
+                "host": self.host, "display": self.env["GDK_BACKEND"], "checks": self.checks,
+                "jvide": {k: v for k, v in initial["terminal"].items() if k != "pid"}, "ui": ui,
+            }, indent=2, ensure_ascii=False))
+            return
+
         initial = open_editor("vim test_cart.py", "vim-status")
         assert initial["line"] == 1 and not initial["modified"], initial
         self.capture("01-terminal")
@@ -1088,6 +1182,117 @@ class WaylandWindow(Window):
         self.pointer.stdin.flush()
         if not select.select([self.pointer.stdout], [], [], 4)[0] or self.pointer.stdout.readline() != "done\n":
             raise RuntimeError(f"Wayland pointer failed at {event}")
+
+    def terminal_workspace(self):
+        paths = ("src/cart.py", "tests/cart.py")
+
+        def strip(state):
+            return "".join(state.get("strip", []))
+
+        def screen(state):
+            tabline, status = strip(state).strip(), state["status"].strip()
+            assert all(c != "\ufffd" and unicodedata.category(c) != "Co"
+                       for c in tabline + status), (tabline, status)
+            return {"tabline": tabline, "status": status}
+
+        first = self.wait("same-name files in two panes", lambda s:
+                          s.get("path") == paths[0] and s.get("panes") and s["mode"] == "n"
+                          and all(name in strip(s) for name in (*paths, "导航 Space fj", "动作 Space vA")))
+        left, right = first["panes"]
+        assert left["buf"] != right["buf"] and left["id"] == first["win"]
+        assert [(p["line"], p["column"]) for p in (left, right)] == [(4, 5), (8, 5)]
+        self.capture("01-split")
+        width, height = self.screenshot_size("01-split")
+        self.type(":wincmd w")
+        self.key("Return")
+        peer = self.wait("keyboard focus on tests", lambda s:
+                         s.get("win") == right["id"] and s["path"] == paths[1] and s["panes"] == first["panes"])
+        self.capture("ui-grid")
+        # Measure the two active-line bands in output pixels. No assumed
+        # sidebar, decoration, cell dimensions or device scale enter a click.
+        x1, y1, _ = self.paint_band("01-split", "343e4c", 160)
+        x2, y2, _ = self.paint_band("ui-grid", "343e4c", 160)
+        cell = (x2 - x1) / (right["x"] - left["x"])
+        pitch = (y2 - y1) / (peer["row"] - first["row"])
+        y = round(y1 - (left["y"] + first["row"] - 2) * pitch)
+        assert .30 * pitch < cell < .85 * pitch and 0 < y < y1, (cell, pitch, y)
+        clicks = []
+
+        def click(state, label):
+            # A wide character occupies two Vim cells, the second of which
+            # screenstring() reports as empty. Keep these when locating text.
+            cells = state["strip"]
+            start = next(i for i in range(len(cells)) if "".join(cells[i:]).startswith(label) and cells[i])
+            column = start + (len(label) // 2 if label.isascii() else 1)
+            x = round(x1 + (column + .5) * cell)
+            assert 0 < x < width
+            clicks.append({"label": label, "column": column + 1, "x": x, "y": y})
+            for action, delay in [("move", .2), ("down", .12), ("up", 0)]:
+                self.send_pointer(f"{action} {x} {y} {width} {height}")
+                time.sleep(delay)
+
+        # A tab switches on button-down. Wait for Vim to receive button-up
+        # before the next gesture, even when the compositor is under load.
+        def released(state):
+            return state["left_releases"] < 0 or state["left_releases"] == len(clicks)
+
+        click(peer, paths[0])
+        self.wait("buffer click reuses source pane", lambda s:
+                  s.get("win") == left["id"] and s["path"] == paths[0] and s["panes"] == first["panes"]
+                  and released(s))
+        self.type("8GA  # 默认数量")
+        changed = self.source.splitlines()[7] + "  # 默认数量"
+        inserted = self.wait("unsaved Chinese change in buffer bar", lambda s:
+                             s.get("mode") == "i" and s["changed"] and s["edited"] == [changed]
+                             and "src/cart.py +" in strip(s))
+        self.capture("02-modified")
+        self.key("Escape")
+        dirty = self.wait("normal mode with unsaved change", lambda s:
+                          s.get("mode") == "n" and s["modified"] and s["text"] == changed)
+        click(dirty, paths[1])
+        switched = self.wait("switch without saving or duplicating", lambda s:
+                             s.get("win") == right["id"] and s["path"] == paths[1]
+                             and not s["modified"] and s["changed"] and s["panes"] == dirty["panes"]
+                             and "src/cart.py +" in strip(s) and released(s))
+        self.capture("03-switch")
+        click(switched, paths[0])
+        restored = self.wait("return to original edit and cursor", lambda s:
+                             s.get("win") == left["id"] and s["panes"] == dirty["panes"]
+                             and s["modified"] and s["text"] == changed and s["tick"] == dirty["tick"]
+                             and released(s))
+        assert self.file.read_bytes() == self.source.encode()
+        click(restored, "导航")
+        self.wait("click navigation on buffer bar", lambda s: s.get("go"))
+        self.capture("04-quick-open")
+        self.type(":14:5")
+        preview = self.wait("preview total without moving", lambda s:
+                            any("def total(" in row for row in s.get("go", [])))
+        assert preview["panes"] == dirty["panes"]
+        self.capture("05-preview")
+        self.key("Return")
+        target = self.wait("confirm line 14 column 5", lambda s:
+                           not s.get("go") and (s.get("line"), s.get("column")) == (14, 5))
+        self.type(" vA")
+        self.wait("Space vA opens actions", lambda s: s.get("palette"))
+        self.type("find")
+        actions = self.wait("filter file actions", lambda s:
+                            "find" in s.get("query", "") and any("SimpleFinderFiles" in row for row in s["palette"]))
+        self.capture("06-actions")
+        self.key("Escape")
+        self.wait("dismiss actions without executing", lambda s: not s.get("palette") and s.get("panes") == target["panes"])
+        self.type("V5j")
+        visual = self.wait("select total by line", lambda s:
+                           s.get("mode") == "V" and s["anchor"] == 14 and s["line"] == 19
+                           and "V-LINE" in s["status"] and "6 lines" in s["status"])
+        assert visual["panes"][1] == right and visual["changed"] and visual["edited"] == [changed]
+        self.capture("07-selection")
+        self.key("Escape")
+        self.wait("leave line selection", lambda s: s.get("mode") == "n" and s["modified"])
+        return {"paths": paths, "output_pixels": [width, height], "clicks": clicks,
+                "initial": screen(first), "insert": screen(inserted), "switched": screen(switched),
+                "visual": screen(visual), "edit_cursor": [dirty["line"], dirty["column"]],
+                "preview_target": [target["line"], target["column"]], "actions": actions["palette"][:5],
+                "selection": [visual["anchor"], visual["line"]], "disk_unchanged": True}
 
     def terminal_drag(self):
         # Measure both endpoints in the real viewport. A fallback Han font
@@ -1742,6 +1947,7 @@ def main():
     parser.add_argument("--terminal", action="store_true", help="open a plain shell and exercise terminal Vim and jvide")
     parser.add_argument("--terminal-motion", action="store_true", help="test finger scrolling and held edge drag in terminal Vim")
     parser.add_argument("--terminal-splits", action="store_true", help="test hover scrolling and held edge drag across Vim splits")
+    parser.add_argument("--terminal-ui", action="store_true", help="test the ordinary shell's buffer bar and navigation menus")
     parser.add_argument("--terminal-ime", action="store_true", help="verify the ordinary shell's Wayland IME")
     parser.add_argument("--shell-launcher", action="store_true", help="type jvide in a managed shell")
     args = parser.parse_args()
@@ -1751,6 +1957,11 @@ def main():
         parser.error("--terminal-motion requires --terminal --wayland --input-fixtures")
     if args.terminal_splits and not (args.terminal and args.wayland and args.input_fixtures):
         parser.error("--terminal-splits requires --terminal --wayland --input-fixtures DIR")
+    if args.terminal_ui:
+        if not (args.terminal and args.wayland and args.input_fixtures):
+            parser.error("--terminal-ui requires --terminal --wayland --input-fixtures DIR")
+        if args.terminal_motion or args.terminal_splits or args.terminal_ime:
+            parser.error("--terminal-ui uses its own two-file project")
     if args.terminal and any((args.launcher, args.embedded, args.shell_launcher, args.calls, args.motion,
                               args.debug, args.peek, args.setup, args.direct_actions)):
         parser.error("--terminal exercises a standalone shell without the IDE")

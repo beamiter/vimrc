@@ -47,6 +47,26 @@ Available screen space and 'tabpagemax' determine how many views fit.
 If some do not fit, check :args and use :next to visit the remaining
 files. Only views opened at startup receive the requested positions.
 
+In a plain shell on the five hosts the buffer bar uses short paths to
+distinguish files with the same name. Space 2, Space bp and a left click
+reuse a visible editor for the selected file in this tab page. If several
+views show the current file, the cursor stays in its current view. A plus
+marks unsaved changes. Middle-click a saved file to close it while keeping
+the split layout. Space bR reopens the most recently closed file.
+
+The numbers next to ‹ and › count hidden files. Click one to visit the
+nearest hidden file on that side. With space to spare the bar also offers
+Quick Open (Space fj) and actions (Space vA). Clicks on the bar require
+has('statusline_click'). Use Space bp and Tab to page through files with
+the keyboard.
+
+The status line adapts to the width of each split. At 44 columns or more,
+Visual mode reports the number of characters on a single line, the number
+of lines across a range or the dimensions of a block. To restore either
+previous layout, set the corresponding option in ~/.vimrc.before. >
+    let g:simpletabline_terminal_ui = 0
+    let g:simpleline_terminal_ui = 0
+<
 Direct terminal sessions with compatible settings use a block in Normal
 and Visual modes, a bar in Insert and an underline in Replace. To keep
 your terminal cursor, set g:jvide_mode_cursor to 0 in ~/.vimrc.before.
@@ -83,6 +103,10 @@ arrow keys, PageUp, PageDown, Home, End or the wheel. Click to select,
 double-click or press Enter to jump, then use CTRL-O to go back. Press
 Esc to cancel, or CTRL-U then Backspace to return to the menu. The same
 mouse gestures also work in the actions menu (Space vA).
+
+In either menu or the line preview, F1 or CTRL-G shows a scrollable
+list of keys. Press Esc to return with the query and selection intact.
+CTRL-C closes the entire menu even when viewing the key list.
 
 In the line preview, CTRL-V opens the target to the right, CTRL-X below
 and CTRL-T in a new tab. The new view shares unsaved text with the

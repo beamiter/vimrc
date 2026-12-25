@@ -162,6 +162,7 @@ def g:SimpleTablineApplyHL()
   if tl_fg_ctm ==# '' || tl_fg_ctm =~# '^\D' | tl_fg_ctm = 'NONE' | endif
 
   execute 'highlight SimpleTablineSep guifg=' .. tl_fg_gui .. ' guibg=' .. tl_bg_gui .. ' ctermfg=' .. tl_fg_ctm .. ' ctermbg=' .. tl_bg_ctm
+  execute 'highlight SimpleTablineAction guifg=' .. cyan_gui .. ' guibg=' .. tl_bg_gui .. ' ctermfg=' .. cyan_cterm .. ' ctermbg=' .. tl_bg_ctm .. ' gui=bold cterm=bold'
 
   # TabLineFill (background)
   var id_fill    = synIDtrans(hlID('TabLineFill'))

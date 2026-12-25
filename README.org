@@ -626,6 +626,49 @@ let g:vimrc_focus_cursorline = 0
 128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
 将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
 
+*** v33 普通终端里的文件栏、状态栏和导航
+
+在 Anvil、Forge、Ember、Frost 或 Aether 的 shell 中运行
+=jvide --vsplit src/cart.py tests/cart.py=。文件栏用最短的必要路径区分重名文件。
+普通终端默认使用通用字符，文件树、文件栏和状态栏无需额外安装图标字体。
+
+- 在文件栏单击文件，或用 =Space 2=、=Space bp= 选择文件。如果文件已经在同一
+  标签页的其他普通分屏中打开，直接切到那里，保留各自的光标和滚动位置。
+  同一个文件有多个视图时优先留在当前视图。中键关闭已保存的文件会保留分屏，
+  可用 =Space bR= 重新打开。有未保存修改或等待远程写入确认时不会关闭。
+- =‹3= 和 =4›= 表示左侧还有 3 个文件、右侧还有 4 个。单击数字切到最近的
+  隐藏文件。空间够用时，右上角显示「导航」和「动作」及其快捷键。
+  文件栏点击需要 Vim 支持 =has('statusline_click')=，键盘入口始终可用。
+- 按 =Space fj= 打开导航，输入 =:14:5= 预览第 14 行第 5 字节所在的字符。
+  按 =Space vA= 打开动作面板，输入关键字筛选。标题显示当前项和总数。
+  两个面板和行号预览中都可按 =F1= 或 =Ctrl-G= 查看按键说明，
+  按 =Esc= 返回原来的查询和选中项。
+- 状态栏按每个分屏的宽度调整。窄窗用 =N=、=I=、=V= 等短标识保留文件名和行列。
+  分屏至少 44 列时，选区显示字符数、行数或块选的行数和宽度。单行选中文时，
+  一个汉字计作一个字符。为避免拖选超长行时卡顿，任一端点超过第 20000 字节时只统计行数。
+
+以下设置可按需放在 =~/.vimrc.before=，每项单独生效。
+
+#+begin_src vim
+" 恢复原有文件栏或状态栏布局
+let g:simpletabline_terminal_ui = 0
+let g:simpleline_terminal_ui = 0
+" 已为终端设置 Nerd Font 时，可启用图标
+let g:simpleline_nerdfont = 1
+let g:simpletree_use_nerdfont = 1
+#+end_src
+
+本轮沿用 [[file:test/snapshots/vim9-hosts-v32.json][v32 的五端版本]]。要单独复测普通终端界面，
+先按下文准备 Wayland 输入测试程序，再执行以下命令。测试在临时项目中打开
+两个同名文件，检查点击切窗、未保存的中文编辑、预览、动作筛选、选区和退出状态。
+
+#+begin_src sh
+VIM9_TEST_VIM="$(command -v vim)" \
+python3 -B test/terminal_native.py forge --terminal --terminal-ui \
+  --wayland --scale 1.5 --input-fixtures "$fixtures" \
+  --binary "$(command -v forge)" --output "$(mktemp -d)/forge"
+#+end_src
+
 *** v32 在普通终端里分屏阅读和编辑
 
 例如，打开实现和测试，或同时查看同一个文件的定义和调用处。
