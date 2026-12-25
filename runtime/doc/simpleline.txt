@@ -293,13 +293,23 @@ When the row overflows, a long label is shortened in the middle. The profiles
 also enable padding, ASCII indexes and single-space separators.
 
 In plain Vim on these hosts, JVide enables both terminal_ui options and
-sets g:simpleline_nerdfont to 0. The adaptive status line uses the shipped
+sets g:simpleline_nerdfont to 0 and g:simpleline_filename_mode to 'rel'.
+The adaptive status line uses the shipped
 layouts. Custom sections and Nerd Font themes use the standard builder.
 With at least 44 columns, g:simpleline_show_selections also controls the
 Visual selection size. Block width is measured in screen cells. Beyond
 byte column 20000 at either endpoint only the row count is shown, to
 avoid scanning a very long line on every mouse movement.
 
+                                                     *g:simpleline_clickable*
+With JVide's default direct SGR mouse mappings and has('statusline_click'),
+click the path to reveal the file in the tree, or the position to preview
+a line in that split. The action runs on release. A drag cancels it. Set
+g:simpleline_clickable to 0 to disable these status line actions. The
+buffer bar uses its own g:simpletabline_clickable switch.
+
+The 目录 button toggles the tree. With a local tree on the left the bar
+can also show 定位 and 刷新 above it. Files take priority in narrow windows.
 The terminal buffer bar reuses an editor already showing the chosen file
 in this tab page. A middle click uses JVide's close history when available.
 The default ellipsis becomes the number of hidden files on each side. A

@@ -60,6 +60,20 @@ Quick Open (Space fj) and actions (Space vA). Clicks on the bar require
 has('statusline_click'). Use Space bp and Tab to page through files with
 the keyboard.
 
+Use Space e or click 目录 to toggle the file tree. In a local project
+the tree expands the path to the current file. Click a directory arrow
+to expand or collapse it. Click a filename to select it, then press
+Enter or double-click to open it. In this tab page a visible editor
+for that file keeps its own cursor position. When space permits, click
+定位 to reveal the current file or 刷新 to refresh the tree. See
+|g:simpletree_terminal_ui| for root selection and mouse requirements.
+
+In Normal mode, click a path in a split's status line to focus that
+file in the tree. Click the line and column to open |:VimrcGoLine| in
+that split. Dragging the status line still resizes the split. These
+actions use the default direct SGR mouse mappings and require
+has('statusline_click'). See |g:simpleline_clickable|.
+
 The status line adapts to the width of each split. At 44 columns or more,
 Visual mode reports the number of characters on a single line, the number
 of lines across a range or the dimensions of a block. To restore either
@@ -98,6 +112,10 @@ Quick Open                                               *:VimrcGo*
                         Try :VimrcGo :42:8 or :VimrcGo :+5. Line and UTF-8
                         byte column numbers start at 1.
 
+                                                         *:VimrcGoLine*
+:VimrcGoLine            Open the line preview at the cursor. Type 42:8
+                        to preview line 42, byte column 8.
+
 Press Space fj then type :42:8 to preview unsaved text. Move with the
 arrow keys, PageUp, PageDown, Home, End or the wheel. Click to select,
 double-click or press Enter to jump, then use CTRL-O to go back. Press
@@ -107,6 +125,10 @@ mouse gestures also work in the actions menu (Space vA).
 In either menu or the line preview, F1 or CTRL-G shows a scrollable
 list of keys. Press Esc to return with the query and selection intact.
 CTRL-C closes the entire menu even when viewing the key list.
+
+In a direct terminal session on the five hosts, these menus avoid the
+source cursor when space permits. Click F1 or Esc in the title to use
+the displayed key. Click outside to cancel without moving the cursor.
 
 In the line preview, CTRL-V opens the target to the right, CTRL-X below
 and CTRL-T in a new tab. The new view shares unsaved text with the

@@ -27,6 +27,11 @@ command! SimpleFinderLines let g:picked = 'lines'
 function! Watch(timer) abort
   let snap = {'source': [line('.'), col('.'), b:changedtick, &modified], 'picked': g:picked}
   let snap.id = win_getid()
+  let snap.cursor = screenpos(win_getid(), line('.'), col('.'))
+  let snap.caps = [&t_ve, &t_vi, &t_SI, &t_EI]
+  let snap.screen = [&lines, &columns]
+  let mouse = getmousepos()
+  let snap.mouse = [mouse.screencol, mouse.screenrow]
   let snap.layout = winlayout()[0]
   let snap.tabs = tabpagenr('$')
   let snap.views = map(getwininfo(), {_, w -> [w.winid, w.bufnr, getcurpos(w.winid)[1:2]]})
@@ -38,6 +43,7 @@ function! Watch(timer) abort
       let snap.pos = popup_getpos(id)
       let snap.at = line('.', id)
       let snap.title = popup_getoptions(id).title
+      let snap.border = map(range(1, &columns), {_, c -> screenstring(snap.pos.line, c)})
       let snap.rows = getbufline(winbufnr(id), 1, '$')
       let snap.error = v:errmsg
     endif
@@ -106,6 +112,78 @@ class Navigation(unittest.TestCase):
         self.assertTrue(pos["core_line"] <= y < pos["core_line"] + pos["core_height"], pos)
         seq = f"\x1b[<{button};{pos['core_col'] + 3};{y}"
         self.send(seq + "M" + (seq + "m" if button == 0 else ""))
+
+    def click_title(self, menu, label):
+        # Physical cells include the continuation cell of a wide character.
+        cells = menu["border"]
+        start = next(i for i in range(len(cells)) if cells[i:i + len(label)] == list(label))
+        seq = f"\x1b[<0;{start + 1};{menu['pos']['line']}"
+        self.send(seq + "M" + seq + "m")
+
+    def test_line_command_and_menus_leave_the_source_cursor_visible(self):
+        self.send("20Gzzl")  # second wide glyph in the middle of a short terminal
+        origin = self.wait(lambda s: s["source"][:2] == [20, 4])
+        self.assertGreater(origin["cursor"]["endcol"], origin["cursor"]["col"])
+
+        def check(menu):
+            cur, pos = menu["cursor"], menu["pos"]
+            self.assertFalse(pos["line"] <= cur["row"] < pos["line"] + pos["height"] and
+                             pos["col"] <= cur["endcol"] and
+                             cur["col"] < pos["col"] + pos["width"] + pos["scrollbar"], menu)
+            self.assertEqual(menu["source"], origin["source"])
+            self.assertEqual(menu["caps"], origin["caps"])
+
+        for key, title in ((" fj", "快速导航"), (" vA", "动作面板"), (":VimrcGoLine\r", "20/40")):
+            with self.subTest(title=title):
+                self.send(key)
+                menu = self.wait(lambda s: title in s.get("title", ""))
+                check(menu)
+                self.send("\x07")
+                check(self.wait(lambda s: "按键" in s.get("title", "")))
+                self.send("\x07")
+                check(self.wait(lambda s: s.get("title") == menu["title"]))
+                self.send("\x1b")
+                closed = self.wait(lambda s: "kind" not in s)
+                self.assertEqual(closed["source"], origin["source"])
+                self.assertEqual(closed["caps"], origin["caps"])
+        self.send(":VimrcGoLine\r+9:4")
+        check(self.wait(lambda s: "29/40" in s.get("title", "")))
+        self.send("\r")
+        self.assertEqual(self.wait(lambda s: "kind" not in s)["source"][:2], [29, 4])
+
+    def test_click_title_returns_to_selected_row_and_never_invokes_query_text(self):
+        self.resize(30, 110)
+        self.wait(lambda s: s["screen"] == [30, 110])
+        self.send(" fj\x1bOB")
+        menu = self.wait(lambda s: s.get("kind") == "go" and s["at"] == 2 and "帮" in s["border"])
+        self.click_title(menu, "帮")
+        guide = self.wait(lambda s: "按键" in s.get("title", "") and "返" in s["border"])
+        self.click_title(guide, "返")
+        restored = self.wait(lambda s: s.get("title") == menu["title"] and "帮" in s["border"])
+        self.assertEqual(restored["at"], 2)
+        self.click_title(restored, "Esc")
+        self.assertEqual(self.wait(lambda s: "kind" not in s)["source"], self.origin)
+        self.send(":VimrcActions F1\r")
+        actions = self.wait(lambda s: "> F1" in s.get("title", "") and ">" in s["border"])
+        self.click_title(actions, "F1")  # the search text, before the real button
+        self.send("\x15finder")
+        self.wait(lambda s: "finder" in s.get("title", ""))
+        self.send("\x1b")
+        self.assertEqual(self.wait(lambda s: "kind" not in s)["source"], self.origin)
+
+    def test_outside_click_waits_for_release_and_swallows_the_whole_gesture(self):
+        self.send("20Gzzl vAfinder\x1bOB")
+        menu = self.wait(lambda s: s.get("kind") == "actions" and s["at"] == 2)
+        self.send("\x1b[<0;2;3M")
+        self.assertEqual(self.wait(lambda s: s["mouse"] == [2, 3]).get("title"), menu["title"])
+        self.send("\x1b[<32;12;4M\x1b[<0;12;4m\x1bOA")  # drag outside, then Up
+        self.wait(lambda s: s.get("kind") == "actions" and s["at"] == 1)
+        self.send("\x1b[<0;16;5M")
+        self.assertEqual(self.wait(lambda s: s["mouse"] == [16, 5]).get("kind"), "actions")
+        self.send("\x1b[<0;16;5m")
+        closed = self.wait(lambda s: "kind" not in s)
+        self.assertEqual(closed["source"], menu["source"])
+        self.assertEqual(closed["picked"], "")
 
     def test_scrolled_menu_uses_visible_row_and_cancel_keeps_source(self):
         self.send(":VimrcActions\r\x1bOF")  # End on an xterm application keypad

@@ -5,17 +5,71 @@ vim9script
 # a dwell at the edge, extend that same Visual selection by display row.
 var timer = -1
 var drag_command = false
+var status_press: list<number> = []
 const SID = str2nr(matchstr(expand('<SID>'), '\d\+'))
 
 def Stop()
+  if (timer != -1 || !empty(status_press)) && exists('##KeyInputPre')
+    autocmd! jvide_terminal_drag KeyInputPre
+  endif
   if timer != -1
     timer_stop(timer)
     timer = -1
-    if exists('##KeyInputPre')
-      autocmd! jvide_terminal_drag KeyInputPre
-    endif
   endif
+  status_press = []
   drag_command = false
+enddef
+
+# Vim reports a status line button-down before it knows whether the user
+# intends to resize a split. Only act after the matching button-up. Reuse
+# the existing mouse maps so an editor with its own gestures keeps them.
+def g:VimrcStatusPress(info: dict<any>): number
+  Stop()
+  if info.button !=# 'l' || info.nclicks != 1 || !empty(info.mods) || mode(1) !=# 'n'
+      || !Enabled() || !get(g:, 'simpleline_clickable', true)
+      || !empty(maparg('<LeftMouse>', 'n'))
+      || get(maparg('<LeftDrag>', 'n', false, true), 'sid', 0) != SID
+      || get(maparg('<LeftRelease>', 'n', false, true), 'sid', 0) != SID
+      || !empty(popup_list()) || win_id2win(info.winid) <= 0
+    return 0
+  endif
+  var point = getmousepos()
+  status_press = [info.winid, winbufnr(info.winid), info.minwid, point.screenrow, point.screencol]
+  if exists('##KeyInputPre')
+    autocmd jvide_terminal_drag KeyInputPre n call Keyboard()
+  endif
+  return 0
+enddef
+
+def StatusAction(win: number, buf: number, part: number)
+  if !Enabled() || mode(1) !=# 'n' || win_id2win(win) <= 0 || winbufnr(win) != buf
+      || !empty(win_gettype(win)) || getwinvar(win, '&previewwindow') || getwinvar(win, '&diff')
+      || !empty(popup_list()) || !get(g:, 'simpleline_clickable', true)
+      || !get(g:, 'simpleline_terminal_ui', false)
+    return
+  endif
+  if win_getid() != win && (!win_gotoid(win) || win_getid() != win || bufnr() != buf)
+    return
+  endif
+  if part == 1 && exists(':SimpleRemoteTreeReveal') == 2
+    var local = bufname() !~# '^remote://'
+    var sidebar = local ? 'simpletree' : 'simpleremotetree'
+    var nr = index(mapnew(tabpagebuflist(), (_, id) => getbufvar(id, '&filetype')), sidebar) + 1
+    if local && nr == 0 && exists(':SimpleTree') == 2
+      # Opening a local tree already reveals its source file.
+      execute 'SimpleTree'
+    else
+      var tree = nr > 0 ? win_getid(nr) : 0
+      execute 'SimpleRemoteTreeReveal'
+      # Reveal moves the tree cursor via win_execute(), leaving focus in
+      # the file. A click on its path should let us continue in the tree.
+      if tree > 0 && win_getid() == win && win_id2win(tree) > 0
+        win_gotoid(tree)
+      endif
+    endif
+  elseif part == 2 && exists(':VimrcGoLine') == 2
+    execute 'VimrcGoLine'
+  endif
 enddef
 
 def Keyboard()
@@ -108,6 +162,9 @@ def Step(id: number, win: number, row: number, col: number, edge: number)
 enddef
 
 def Drag(): string
+  if !empty(status_press)
+    Stop()
+  endif
   var point = getmousepos()
   var edge = Edge(point)
   if edge != 0 && Eligible()
@@ -127,7 +184,18 @@ def Drag(): string
 enddef
 
 def Release(): string
+  var press = status_press
   Stop()
+  if !empty(press)
+    var point = getmousepos()
+    if press[3] == point.screenrow && press[4] == point.screencol
+      return "\<LeftRelease>\<Cmd>call " .. expand('<SID>') .. 'StatusAction('
+        .. join(press[0 : 2], ', ') .. ")\<CR>"
+    endif
+  elseif &filetype ==# 'simpletree' && mode(1) ==# 'n'
+      && get(g:, 'simpletree_terminal_ui', false) && exists('*simpletree#OnDisclosure')
+    return "\<LeftRelease>\<Cmd>call simpletree#OnDisclosure()\<CR>"
+  endif
   return "\<LeftRelease>"
 enddef
 

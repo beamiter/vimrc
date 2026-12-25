@@ -1607,6 +1607,21 @@ def VisualSize(): string
   return rows .. (rows == 1 ? ' line' : ' lines')
 enddef
 
+# Only JVide's direct SGR sessions install the release handler. Keep the
+# middle of the status line free for resizing and make no global mouse maps.
+def StatusLink(id: number, text: string): string
+  if !has('statusline_click') || !exists('*g:VimrcStatusPress') || !ConfBool('simpleline_clickable', true)
+    return text
+  endif
+  var buf = TargetBufnr()
+  if (id == 1 && (empty(bufname(buf)) || !exists(':SimpleRemoteTreeReveal')))
+      || (id == 2 && !exists(':VimrcGoLine'))
+      || (!empty(getbufvar(buf, '&buftype')) && bufname(buf) !~# '^remote://')
+    return text
+  endif
+  return '%' .. id .. '[VimrcStatusPress]' .. text .. '%[]'
+enddef
+
 def TerminalStatusline(compact: bool): string
   var width = StatusWidth()
   var spec = ModeSpec()
@@ -1621,10 +1636,10 @@ def TerminalStatusline(compact: bool): string
   # Vim's %< handles the actual truncation, including wide characters.
   var room = width - len(label) - 4 - min([16, width / 4])
   if ConfBool('simpleline_show_position', true)
-    position = '%#SimpleLinePos# %l:%c' .. (width >= 44 ? ' %p%% ' : ' ')
+    position = '%#SimpleLinePos#' .. StatusLink(2, ' %l:%c' .. (width >= 44 ? ' %p%% ' : ' '))
     room -= len(line('.') .. ':' .. col('.')) + (width >= 44 ? 7 : 2)
   endif
-  var filename = '%#SimpleLineMid#' .. (tiny ? '' : ' ') .. '%<' .. StatusFilename()
+  var filename = '%#SimpleLineMid#' .. (tiny ? '' : ' ') .. StatusLink(1, '%<' .. StatusFilename())
   if tiny
     var flags = (&modified ? '+' : '') .. (&readonly || !&modifiable ? 'RO' : '')
     filename ..= '%#SimpleLineDiagWarn#' .. flags
@@ -1676,8 +1691,11 @@ enddef
 export def ActiveStatusline(): string
   var compact = IsCompact()
   var sections = ResolveSections(compact)
-  if TerminalLayout(sections) && get(g:, 'statusline_winid', win_getid()) == win_getid()
-    return TerminalStatusline(compact)
+  if TerminalLayout(sections)
+    # :noautocmd sidebar changes can bypass WinLeave. Trust the window
+    # Vim is actually drawing so that only one split shows a mode badge.
+    return get(g:, 'statusline_winid', win_getid()) == win_getid()
+        ? TerminalStatusline(compact) : InactiveStatusline()
   endif
   # '%=' is the only thing the walk itself contributes: everything before it is
   # packed to the left, everything after it pushed to the right end.
@@ -1688,14 +1706,16 @@ enddef
 
 export def InactiveStatusline(): string
   var value = '%#SimpleLineInactive#'
-  if ConfBool('simpleline_terminal_ui', false) && TerminalLayout(ResolveSections())
+  var terminal = ConfBool('simpleline_terminal_ui', false) && TerminalLayout(ResolveSections())
+  if terminal
     # Keep the tab/window coordinates in the inactive palette, with no
     # mode badge or active-window colour leaking across the split.
     value ..= substitute(SegView(), '%#\w\+#', '', 'g')
   endif
-  value ..= ' %<' .. StatusFilename() .. '%( %m%r%) %='
+  var name = '%<' .. StatusFilename()
+  value ..= ' ' .. (terminal ? StatusLink(1, name) : name) .. '%( %m%r%) %='
   if ConfBool('simpleline_show_position', true)
-    value ..= ' %l:%c '
+    value ..= terminal ? StatusLink(2, ' %l:%c ') : ' %l:%c '
   endif
   return value
 enddef
@@ -2635,6 +2655,88 @@ enddef
 
 const TAB_TOOLS = [['导航', 'fj', 'VimrcGo'], ['动作', 'vA', 'VimrcActions']]
 
+def TreeWindow(): number
+  for [i, buf] in items(tabpagebuflist())
+    if index(['simpletree', 'simpleremotetree'], getbufvar(buf, '&filetype')) >= 0
+      return win_getid(i + 1)
+    endif
+  endfor
+  return 0
+enddef
+
+def TreeKey(): string
+  var leader = get(g:, 'mapleader', ' ')
+  if type(leader) != v:t_string || empty(leader)
+    return ''
+  endif
+  var mapping = maparg(leader .. 'e', 'n', false, true)
+  if empty(mapping) || mapping.expr || mapping.rhs !=# '<Plug>(simpleremote-tree-toggle)'
+      || maparg('<Plug>(simpleremote-tree-toggle)', 'n') !=# '<Cmd>SimpleRemoteTree<CR>'
+    return ''
+  endif
+  return (leader ==# ' ' ? 'Space ' : keytrans(leader)) .. 'e'
+enddef
+
+export def TreeAction(info: dict<any>): number
+  if !TabConfBool('simpletabline_terminal_ui', false) || !TabConfBool('simpletabline_clickable', true)
+      || get(info, 'button', '') !=# 'l' || get(info, 'nclicks', 1) != 1
+      || !empty(get(info, 'mods', '')) || mode(1) !=# 'n' || s_pick_mode
+      || !exists(':SimpleRemoteTree')
+    return 0
+  endif
+  var action = get(info, 'minwid', 0)
+  if action == 2 || action == 3
+    var tree = TreeWindow()
+    if tree == 0 || getwinvar(tree, '&filetype') !=# 'simpletree'
+        || !exists(':SimpleTreeReveal') || !exists(':SimpleTreeRefresh') || !win_gotoid(tree)
+      return 0
+    endif
+    execute action == 2 ? 'SimpleTreeReveal' : 'SimpleTreeRefresh'
+    return 1
+  elseif action != 1
+    return 0
+  endif
+  var editor = TabEditor()
+  var from_tree = editor > 0 && editor != win_getid()
+  execute 'SimpleRemoteTree'
+  if from_tree && win_id2win(editor) > 0 && TreeWindow() == 0
+    win_gotoid(editor)
+  endif
+  return 1
+enddef
+
+# The folder switch lives next to the left sidebar. Never evict a visible
+# file for it. In narrow terminals the text alone remains a click target.
+def TreeTool(key: string, opened: bool, sidebar: number, space: number, clickable: bool): list<any>
+  var label = ' 目录 '
+  var hint = opened && clickable ? '收起' : key
+  var width = strwidth(label) + 1
+  if !empty(hint) && width + strwidth(hint) + 1 <= space
+    width += strwidth(hint) + 1
+    label ..= (opened ? '' : '%#SimpleTablineInactive#') .. RenderEscape(hint) .. ' '
+  elseif !clickable || width > space
+    return ['', 0]
+  endif
+  var value = (opened ? '%#SimpleTablineActive#' : '%#SimpleTablineAction#') .. label
+  value = clickable ? ClickRegion(1, value, 'TreeAction') : value
+  # Keep the first file over the editor when the left sidebar fits. Reserve
+  # enough room on the right for both menu buttons and the alignment gap.
+  var extra = sidebar + 1 - width
+  if clickable && extra >= 0 && sidebar + 1 + strwidth('  导航  动作  ') <= space
+    var actions = ''
+    for [id, name] in [[2, ' 定位 '], [3, ' 刷新 ']]
+      if extra < strwidth(name) + 1
+        break
+      endif
+      actions ..= ClickRegion(id, '%#SimpleTablineAction#' .. name, 'TreeAction')
+      extra -= strwidth(name)
+    endfor
+    value ..= '%#SimpleTablineInactive#' .. repeat(' ', extra) .. actions
+    width = sidebar + 1
+  endif
+  return [value .. '%#SimpleTablineFill# ', width]
+enddef
+
 # Check the active buffer's mappings before advertising shortcuts. User
 # overrides, including a different leader, must survive a config reload.
 def ToolKey(tool: list<string>): string
@@ -2658,10 +2760,16 @@ def TabTools(keys: list<string>, space: number, clickable: bool): string
     endif
     var name = ' ' .. TAB_TOOLS[i][0] .. ' '
     var width = strwidth(name .. key .. ' ')
-    if room < width
+    var label = '%#SimpleTablineAction#' .. name
+    # A narrow row can still fit both buttons without their key hints.
+    var reserve = clickable && i == 0 && !empty(keys[1]) ? strwidth(' ' .. TAB_TOOLS[1][0] .. ' ') : 0
+    if room >= width + reserve
+      label ..= '%#SimpleTablineInactive#' .. RenderEscape(key) .. ' '
+    elseif clickable && room >= strwidth(name)
+      width = strwidth(name)
+    else
       break
     endif
-    var label = '%#SimpleTablineAction#' .. name .. '%#SimpleTablineInactive#' .. RenderEscape(key) .. ' '
     tools ..= clickable ? ClickRegion(i + 1, label, 'TablineAction') : label
     room -= width
   endfor
@@ -2671,8 +2779,14 @@ enddef
 export def TablineAction(info: dict<any>): number
   var id = get(info, 'minwid', 0)
   if !TabConfBool('simpletabline_terminal_ui', false) || !TabConfBool('simpletabline_clickable', true)
-      || get(info, 'button', '') !=# 'l' || mode() !=# 'n' || s_pick_mode
+      || get(info, 'button', '') !=# 'l' || get(info, 'nclicks', 1) != 1
+      || !empty(get(info, 'mods', '')) || mode(1) !=# 'n' || s_pick_mode
       || type(id) != v:t_number || id < 1 || id > len(TAB_TOOLS) || empty(ToolKey(TAB_TOOLS[id - 1]))
+    return 0
+  endif
+  # Quick Open must read the file, never the tree's generated rows.
+  var editor = TabEditor()
+  if editor == 0 || (editor != win_getid() && !win_gotoid(editor))
     return 0
   endif
   execute TAB_TOOLS[id - 1][2]
@@ -2755,7 +2869,7 @@ enddef
 var s_tabline_cache: string = ''
 var s_tabline_key: string = ''
 
-def TablineMemoKey(all: list<dict<any>>, curbn: number, marks: dict<string>, tools: list<string>): string
+def TablineMemoKey(all: list<dict<any>>, curbn: number, marks: dict<string>, tools: list<string>, tree: list<any>): string
   # Everything the rendered string depends on.  Buffer filetype is deliberately
   # absent: it drives the icon but reading it costs a getbufvar() per buffer on
   # every redraw, so a FileType autocommand invalidates instead.  Every other
@@ -2768,6 +2882,7 @@ def TablineMemoKey(all: list<dict<any>>, curbn: number, marks: dict<string>, too
     exists('*getcellwidths') ? string(getcellwidths()) : '',
     string(curbn),
     string(tools),
+    string(tree),
     s_tab_render_root,
     s_tab_remote_root,
     TabConfString('simpletabline_item_sep', ' | '),
@@ -2832,10 +2947,17 @@ export def Tabline(): string
   var curbn = winbufnr(TabEditor())
   var marks = TablineGitMarks(all)
   var tools: list<string> = []
+  var tree: list<any> = []
   if TabConfBool('simpletabline_terminal_ui', false)
     tools = mapnew(TAB_TOOLS, (_, tool) => ToolKey(tool))
+    if exists(':SimpleRemoteTree') == 2
+      var sidebar = TreeWindow()
+      var align = sidebar > 0 && getwinvar(sidebar, '&filetype') ==# 'simpletree'
+        && win_screenpos(sidebar)[1] == 1 && exists(':SimpleTreeReveal') == 2 && exists(':SimpleTreeRefresh') == 2
+      tree = [TreeKey(), sidebar > 0, align ? winwidth(sidebar) : 0]
+    endif
   endif
-  var memo_key = TablineMemoKey(all, curbn, marks, tools)
+  var memo_key = TablineMemoKey(all, curbn, marks, tools, tree)
   if memo_key ==# s_tabline_key
     return s_tabline_cache
   endif
@@ -2865,7 +2987,14 @@ export def Tabline(): string
   var style = SeparatorStyle()
   var use_powerline = (style !=# 'plain') && ConfBool('simpleline_nerdfont', true)
   var clickable = TabConfBool('simpletabline_clickable', true) && ClickSupported()
-  var s = Overflow(all, layout.start, true, clickable, use_powerline)
+  var spare = &columns - layout.width
+  var s = ''
+  if !empty(tree)
+    var tool = TreeTool(tree[0], tree[1], tree[2], spare, clickable)
+    s = tool[0]
+    spare -= tool[1]
+  endif
+  s ..= Overflow(all, layout.start, true, clickable, use_powerline)
 
   if use_powerline
     # Powerline-style tabline
@@ -2951,7 +3080,7 @@ export def Tabline(): string
   endif
 
   s ..= Overflow(all, len(all) - layout.start - len(visible), false, clickable, use_powerline)
-  s ..= '%#SimpleTablineFill#%=' .. TabTools(tools, &columns - layout.width, clickable)
+  s ..= '%#SimpleTablineFill#%=' .. TabTools(tools, spare, clickable)
   s_tabline_key = memo_key
   s_tabline_cache = s
   return s

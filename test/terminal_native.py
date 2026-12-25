@@ -15,7 +15,9 @@ Add --terminal-splits to scroll an inactive split and drag past its bottom edge.
 Add --terminal-ime to check preedit, candidate positioning and commit.
 Use --terminal-ui separately with --terminal --wayland --input-fixtures DIR
 to exercise two same-named files, the buffer bar and both navigation menus.
-This scenario clicks the tabline and requires Vim with has('statusline_click').
+Use --terminal-explorer instead to click through SimpleTree and the status
+line. Both UI scenarios require Vim with has('statusline_click'). The
+explorer also requires the built JVide daemon for directory scans.
 For --input-fixtures, supply the directory
 built by jterm_core/crates/jterm_gtk_view/tests/build-wayland-fixtures.sh
 and install ImageMagick convert. Aether's picker checks also use pyatspi
@@ -110,6 +112,22 @@ def test_coupon_limit():
     cup = Item("茶杯", 2500)
     assert total([cup], 3000) == 0
 '''
+CHECKOUT = '''from src.cart import Item, receipt
+
+
+def checkout():
+    """打印本次订单的小票。"""
+    basket = [
+        Item("乌龙茶", 2800, 2),
+        Item("青瓷杯", 3500),
+    ]
+    for line in receipt(basket, discount=500):
+        print(line)
+
+
+if __name__ == "__main__":
+    checkout()
+'''
 # Record state via the loaded user configuration, never by evaluating editor
 # commands from the host. Narrow immutable samples are published by rename.
 RECORDER = r"""
@@ -175,13 +193,29 @@ function! TestObserve(timer) abort
       let snap.path = expand('%:.')
       let snap.pointer = getmousepos()
       let snap.strip = map(range(1, &columns), {_,c -> screenstring(1, c)})
-      let snap.status = join(map(range(1, &columns), {_,c -> screenstring(&lines - 1, c)}), '')
+      let footer = map(range(1, &columns), {_,c -> screenstring(&lines - 1, c)})
+      let snap.status = join(footer, '')
       let snap.changed = getbufvar('src/cart.py', '&modified')
       let snap.edited = getbufline('src/cart.py', 8)
       let actions = get(filter(popup_list(), {_,id -> getwinvar(id, 'vimrc_actions', 0)}), 0, 0)
       let snap.palette = actions ? getbufline(winbufnr(actions), 1, 16) : []
       let snap.query = actions ? get(popup_getoptions(actions), 'title', '') : ''
       let snap.anchor = mode() ==# 'V' ? line('v') : 0
+    endif
+    if !empty($TEST_TERMINAL_EXPLORER)
+      let snap.clickable = has('statusline_click')
+      let snap.top = win_screenpos(winnr())[0]
+      let snap.bottom = &lines - 1
+      let snap.footer = footer
+      let snap.tree = []
+      for pane in get(snap, 'panes', [])
+        if getbufvar(pane.buf, '&filetype') ==# 'simpletree'
+          for row in range(pane.y, pane.y + pane.last - pane.first)
+            let cells = map(range(pane.x, pane.x + pane.width - 1), {_,c -> screenstring(row, c)})
+            call add(snap.tree, {'row': row, 'cells': cells})
+          endfor
+        endif
+      endfor
     endif
   endif
   if !empty($TEST_PEEK)
@@ -287,6 +321,7 @@ class Window:
         self.terminal_motion = args.terminal_motion
         self.terminal_splits = args.terminal_splits
         self.terminal_ui = args.terminal_ui
+        self.terminal_explorer = args.terminal_explorer
         self.terminal_metrics = {}
         self.embedded = args.embedded
         self.shell_launcher = args.shell_launcher
@@ -324,13 +359,19 @@ class Window:
         self.choices = None
         self.project = out / "project"
         self.file = self.project / "test_cart.py"
-        if self.terminal_ui:
+        if self.terminal_ui or self.terminal_explorer:
             env["TEST_TERMINAL_UI"] = "1"
             self.source = UI_SOURCE
             self.file = self.project / "src/cart.py"
             self.file.parent.mkdir()
             (self.project / "tests").mkdir()
             (self.project / "tests/cart.py").write_text(UI_TESTS)
+        if self.terminal_explorer:
+            env["TEST_TERMINAL_EXPLORER"] = "1"
+            (self.project / "src/checkout.py").write_text(CHECKOUT)
+            (self.project / "docs").mkdir()
+            (self.project / "docs/结算规则.md").write_text("# 结算规则\n\n所有单价均按分计算。\n")
+            (self.project / "README.md").write_text("# 茶铺订单\n\n运行 `python -m src.checkout` 查看小票。\n")
         self.state = out / "vim.json"
         self.file.write_text(self.source)
         if self.peek:
@@ -560,7 +601,7 @@ class Window:
             image.seek(16)
             return int.from_bytes(image.read(4), "big"), int.from_bytes(image.read(4), "big")
 
-    def paint_band(self, name, rgb, minimum):
+    def paint_band(self, name, rgb, minimum, *, span=False):
         # Sample the actual window. Font metrics, title bars and pane origins
         # differ between the five hosts. The fixture uses JVide's dark palette.
         image = self.out / f"{name}.png"
@@ -574,6 +615,9 @@ class Window:
         assert rows and rows == list(range(rows[0], rows[-1] + 1)), (name, rgb, rows)
         y = (rows[0] + rows[-1]) // 2
         x = raw.index(color * 5, y * stride, (y + 1) * stride) // 3 % width
+        if span:
+            end = raw.rindex(color * 5, y * stride, (y + 1) * stride) // 3 % width + 5
+            return x, y, end - x
         return x, y, len(rows)
 
     def drag_selection(self, x, centered_first):
@@ -906,16 +950,21 @@ class Window:
             assert result.read_text().split() == [str(code), shell], result.read_text()
             self.checks.append(f"{status} exit status {code}")
 
-        if self.terminal_ui:
-            initial = open_editor("jvide --vsplit src/cart.py:4:5 tests/cart.py:8:5", "jvide-status")
-            ui = self.terminal_workspace()
+        if self.terminal_ui or self.terminal_explorer:
+            command = ("jvide src/cart.py:4:5" if self.terminal_explorer else
+                       "jvide --vsplit src/cart.py:4:5 tests/cart.py:8:5")
+            initial = open_editor(command, "jvide-status")
+            ui = self.explore_project() if self.terminal_explorer else self.terminal_workspace()
             quit_editor(":qa!", "jvide-status", 0)
             assert self.file.read_bytes() == UI_SOURCE.encode()
             assert (self.project / "tests/cart.py").read_bytes() == UI_TESTS.encode()
+            if self.terminal_explorer:
+                assert (self.project / "src/checkout.py").read_bytes() == CHECKOUT.encode()
             self.capture("08-shell")
             (self.out / "result.json").write_text(json.dumps({
                 "host": self.host, "display": self.env["GDK_BACKEND"], "checks": self.checks,
-                "jvide": {k: v for k, v in initial["terminal"].items() if k != "pid"}, "ui": ui,
+                "jvide": {k: v for k, v in initial["terminal"].items() if k != "pid"},
+                "explorer" if self.terminal_explorer else "ui": ui,
             }, indent=2, ensure_ascii=False))
             return
 
@@ -1182,6 +1231,132 @@ class WaylandWindow(Window):
         self.pointer.stdin.flush()
         if not select.select([self.pointer.stdout], [], [], 4)[0] or self.pointer.stdout.readline() != "done\n":
             raise RuntimeError(f"Wayland pointer failed at {event}")
+
+    def explore_project(self):
+        source, target = "src/cart.py", "src/checkout.py"
+        clicks = []
+
+        def row(cells):
+            return "".join(cells).strip()
+
+        def names(s):
+            return [row(item["cells"]) for item in s["tree"]]
+
+        def clean(text):
+            assert all(c != "\ufffd" and unicodedata.category(c) != "Co" for c in text), text
+            return text
+
+        def released(before, after):
+            # Some hosts switch buffers on press and process button-up in
+            # the next frame. Finish the gesture before sending another.
+            return before["left_releases"] < 0 or after["left_releases"] == before["left_releases"] + 1
+
+        first = self.wait("source and directory shortcut", lambda s:
+                          s.get("path") == source and s["windows"] == 1 and s["mode"] == "n"
+                          and "目录" in row(s["strip"]) and (s["line"], s["column"]) == (4, 5))
+        assert first["clickable"], "Vim lacks statusline_click"
+        self.capture("01-editor")
+        width, height = self.screenshot_size("01-editor")
+        # CursorLine spans the single editing window. Sample it again at
+        # another line to measure the host's actual pitch, including zoom.
+        left, start, span = self.paint_band("01-editor", "343e4c", 240, span=True)
+        self.type("20G")
+        lower = self.wait("measure editor grid", lambda s: s.get("line") == 20 and s.get("mode") == "n")
+        self.capture("explorer-grid")
+        _, end, _ = self.paint_band("explorer-grid", "343e4c", 240)
+        cell = span / len(first["strip"])
+        pitch = (end - start) / (lower["row"] - first["row"])
+        top = start - (first["top"] + first["row"] - 2) * pitch
+        assert 0 < top < start and .3 * pitch < cell < .85 * pitch, (cell, pitch, top)
+        self.type("4G5|")
+        editor = self.wait("restore editor cursor", lambda s:
+                           s.get("path") == source and (s["line"], s["column"]) == (4, 5))
+
+        def click(s, label, area="strip", double=False):
+            if area == "tree":
+                entry = next(item for item in s["tree"] if label in row(item["cells"]))
+                cells, line, origin = entry["cells"], entry["row"], s["panes"][0]["x"]
+            else:
+                cells, line, origin = s[area], s["bottom"] if area == "footer" else 1, 1
+            clean(row(cells))
+            # Vim represents the second cell of a wide character by "".
+            col = next(i for i, c in enumerate(cells) if c and "".join(cells[i:]).startswith(label))
+            col += origin + (len(label) // 2 if label.isascii() else 1)
+            x, y = round(left + (col - .5) * cell), round(top + (line - 1) * pitch)
+            assert 0 < x < width and 0 < y < height
+            clicks.append({"label": label, "area": area, "double": double, "column": col, "row": line,
+                           "x": x, "y": y})
+            self.send_pointer(f"move {x} {y} {width} {height}")
+            time.sleep(.2)
+            for _ in range(2 if double else 1):
+                self.send_pointer(f"down {x} {y} {width} {height}")
+                time.sleep(.08)
+                self.send_pointer(f"up {x} {y} {width} {height}")
+                time.sleep(.1)
+
+        click(editor, "目录")
+        tree = self.wait("reveal source in project tree", lambda s:
+                         s.get("path") == "SimpleTree" and "cart.py" in s["text"]
+                         and all(any(name in item for item in names(s))
+                                 for name in ("checkout.py", "src/", "tests/", "README.md")))
+        sidebar, pane = tree["panes"]
+        assert sidebar["id"] == tree["win"] and sidebar["x"] < pane["x"]
+        assert pane["id"] == editor["win"] and pane["buf"] == editor["buf"]
+        assert (pane["line"], pane["column"]) == (4, 5)
+        self.capture("02-explorer")
+        click(tree, "checkout.py", "tree")
+        selected = self.wait("single click selects without opening", lambda s:
+                             s.get("win") == sidebar["id"] and "checkout.py" in s["text"]
+                             and s["panes"][1] == pane and "checkout.py" not in row(s["strip"]))
+        self.capture("02-selected")
+        click(selected, "checkout.py", "tree", double=True)
+        opened = self.wait("double click opens file in same pane", lambda s:
+                           s.get("win") == pane["id"] and s["path"] == target and s["windows"] == 2
+                           and "checkout.py" in s["status"] and "cart.py" in row(s["strip"]))
+        assert opened["panes"][0]["id"] == sidebar["id"] and opened["buf"] != editor["buf"]
+        self.capture("03-open")
+        click(opened, "checkout.py", "footer")
+        revealed = self.wait("status filename focuses matching tree row", lambda s:
+                             s.get("win") == sidebar["id"] and "checkout.py" in s["text"]
+                             and s["panes"][1] == opened["panes"][1] and "导航" in row(s["strip"]))
+        self.capture("04-reveal")
+        click(revealed, "导航")
+        self.wait("tree navigation targets editor", lambda s:
+                  s.get("win") == pane["id"] and s["path"] == target and any("跳到行列" in r for r in s["go"]))
+        self.capture("05-navigation")
+        self.key("Escape")
+        back = self.wait("cancel without moving editor", lambda s:
+                         not s.get("go") and s.get("win") == pane["id"] and s["panes"] == opened["panes"])
+        click(back, "cart.py")
+        restored = self.wait("buffer bar restores original file", lambda s:
+                             s.get("win") == pane["id"] and s["path"] == source and s["line"] == 4
+                             and s["windows"] == 2 and "目录" in row(s["strip"]) and released(back, s))
+        click(restored, "目录")
+        closed = self.wait("directory shortcut closes only the tree", lambda s:
+                           s.get("windows") == 1 and s["win"] == pane["id"] and s["path"] == source
+                           and not s["tree"] and s["line"] == 4 and f'4:{s["column"]}' in s["status"]
+                           and released(restored, s))
+        # Vim can finish reflowing the editor before the host presents
+        # the full-width status line, particularly at double scale.
+        self.capture("explorer-closed")
+        location = f'4:{closed["column"]}'
+        click(closed, location, "footer")
+        self.wait("status position previews current line", lambda s:
+                  s.get("path") == source and any(r.startswith(">") and "class Item:" in r for r in s["go"]))
+        self.type("14:5")
+        preview = self.wait("preview line 14 without jumping", lambda s:
+                            any(r.startswith(">") and "def total(" in r for r in s.get("go", [])))
+        assert (preview["line"], preview["column"]) == (closed["line"], closed["column"])
+        self.capture("06-preview")
+        self.key("Return")
+        jumped = self.wait("confirm jump in original editor", lambda s:
+                           not s.get("go") and s.get("win") == editor["win"] and s["path"] == source
+                           and (s["line"], s["column"]) == (14, 5) and s["windows"] == 1)
+        self.capture("07-jump")
+        return {"paths": [source, target], "output_pixels": [width, height], "clicks": clicks,
+                "tree": [clean(item) for item in names(tree)], "tree_width": sidebar["width"],
+                "tabline": clean(row(opened["strip"])), "status": clean(row(opened["footer"])),
+                "from": location, "to": [jumped["line"], jumped["column"]], "disk_unchanged": True}
 
     def terminal_workspace(self):
         paths = ("src/cart.py", "tests/cart.py")
@@ -1948,6 +2123,7 @@ def main():
     parser.add_argument("--terminal-motion", action="store_true", help="test finger scrolling and held edge drag in terminal Vim")
     parser.add_argument("--terminal-splits", action="store_true", help="test hover scrolling and held edge drag across Vim splits")
     parser.add_argument("--terminal-ui", action="store_true", help="test the ordinary shell's buffer bar and navigation menus")
+    parser.add_argument("--terminal-explorer", action="store_true", help="click the file tree and status line in terminal Vim")
     parser.add_argument("--terminal-ime", action="store_true", help="verify the ordinary shell's Wayland IME")
     parser.add_argument("--shell-launcher", action="store_true", help="type jvide in a managed shell")
     args = parser.parse_args()
@@ -1962,6 +2138,11 @@ def main():
             parser.error("--terminal-ui requires --terminal --wayland --input-fixtures DIR")
         if args.terminal_motion or args.terminal_splits or args.terminal_ime:
             parser.error("--terminal-ui uses its own two-file project")
+    if args.terminal_explorer:
+        if not (args.terminal and args.wayland and args.input_fixtures):
+            parser.error("--terminal-explorer requires --terminal --wayland --input-fixtures DIR")
+        if args.terminal_ui or args.terminal_motion or args.terminal_splits or args.terminal_ime:
+            parser.error("--terminal-explorer uses its own project")
     if args.terminal and any((args.launcher, args.embedded, args.shell_launcher, args.calls, args.motion,
                               args.debug, args.peek, args.setup, args.direct_actions)):
         parser.error("--terminal exercises a standalone shell without the IDE")

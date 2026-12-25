@@ -57,7 +57,8 @@ and rebuild all services together.
                                                      *:SimpleTree*
 :SimpleTree [directory]
         Open or close the tree in the current tab page.  An optional directory
-        becomes the root.  See |simpletree-tabpages|.
+        becomes the root.  For project discovery in terminal Vim see
+        |g:simpletree_terminal_ui|.  See also |simpletree-tabpages|.
 
                                                      *:SimpleTreeRefresh*
 :SimpleTreeRefresh
@@ -263,6 +264,12 @@ SimpleTree defines:                               *<Plug>(simpletree-toggle)*
 By default <Leader>e maps to this target only when the key is unused and
 |g:simpletree_set_default_mapping| is enabled.
 
+JVide maps Space e to :SimpleRemoteTree. This opens SimpleTree for local
+files and uses the workspace provider for remote files. In terminal Vim
+the 目录 button on the buffer bar also toggles the tree. When space allows,
+定位 reveals the active file (f) and 刷新 refreshes the listing (R). The
+buttons require Vim's statusline_click feature. See |jvide-terminal|.
+
 TREE-BUFFER MAPPINGS ~
 
 <CR>, o, double-click
@@ -429,9 +436,44 @@ Set options before plugin/simpletree.vim is loaded.  Boolean options use 0 or
 
 TREE, ROOT, AND REFRESH ~
 
+                                         *g:simpletree_terminal_ui*
+g:simpletree_terminal_ui
+        Boolean, default 0. JVide enables it in ordinary terminal Vim on
+        Anvil, Forge, Ember, Frost and Aether. Set this in ~/.vimrc.before
+        to keep SimpleTree's standard behavior on those hosts: >
+          let g:simpletree_terminal_ui = 0
+<
+        Opening the tree from src/cart.py in a local project shows the
+        project root and expands src/ to reveal cart.py. JVide uses its
+        usual root markers, such as .git and pyproject.toml. An explicit
+        directory, a shared or locked root, and |g:simpletree_restore_last_root|
+        take priority. Without a suitable project the tree starts at the
+        file's parent. Discovery never widens that scope to the home
+        directory, a volume root or a path outside the project.
+
+        Click a name to select it. The status line shows its relative path
+        and distinguishes the active file (当前) from a selection (选中).
+        Press K for the full name and parent. When focus leaves the tree,
+        its status line shows the project name. With plain icons a thin
+        guide connects nested entries to their parent where it fits.
+
+        With automatic following off, f still reveals the file from the
+        most recently used editor. If the tree is the last window in Vim,
+        q or 收起 returns to a recent file buffer, keeping unsaved changes.
+        With no suitable buffer, you get an empty editor.
+
+        Double-click a name or press Enter to open it. A file visible in
+        another ordinary editor in this tab page keeps its own split and
+        cursor position. Explicit split and tab commands still open new
+        views. With JVide's default SGR mouse handling and |KeyInputPre|,
+        press and release on the same directory arrow to toggle it once.
+        The arrow shortcut follows the default double-click mapping.
+        |g:simpletree_fit_names| and |g:simpletree_responsive_width| are
+        independent settings.
+
                                              *g:simpletree_width*
 g:simpletree_width
-        Number, default 45.  Requested tree width, clamped to 10..500.
+        Number, default 45 (40 in JVide). Requested width, clamped to 10..500.
 
                                       *g:simpletree_responsive_width*
 g:simpletree_responsive_width
@@ -607,11 +649,12 @@ g:simpletree_state_max_dirs                          *g:simpletree_state_max_dir
 
 g:simpletree_restore_last_root                    *g:simpletree_restore_last_root*
   Make `:SimpleTree` with no argument reopen the root of the last session
-  instead of the directory of the current file.  Default 0.
+  before deriving a root from the current file. Default 0.
 
                                              *g:simpletree_use_nerdfont*
 g:simpletree_use_nerdfont
-        Boolean, default 1.  Use Nerd Font glyphs.
+        Boolean, default 1. Use Nerd Font glyphs. JVide defaults to 0 on
+        its five terminal hosts and in the native IDE.
 
                                              *g:simpletree_show_file_icons*
 g:simpletree_show_file_icons

@@ -84,7 +84,9 @@ Default('simpleline_git_interval', 0)
 Default('simpleline_compact_width', 88)
 if terminal_ui
   Default('simpleline_terminal_ui', 1)
+  Default('simpleline_filename_mode', 'rel')
   Default('simpletabline_terminal_ui', 1)
+  Default('simpletree_terminal_ui', 1)
 endif
 # Keep remote identity and editing indicators in narrow IDE splits. Don't
 # mask a user's custom global layout with our compact defaults.

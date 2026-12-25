@@ -54,7 +54,10 @@ if exists('*getcellwidths')
     &columns = strwidth(Labels()) + 2
     assert_match('动作', Labels())
     setcellwidths(cells)
-    assert_notmatch('动作', Labels())
+    assert_notmatch('动作 Space vA', Labels())
+    if has('statusline_click')
+      assert_match('动作', Labels())
+    endif
     assert_true(strwidth(Labels()) <= &columns)
   finally
     setcellwidths(cells)
@@ -79,6 +82,40 @@ simpleline#BufferJump(1)
 assert_equal(duplicate, win_getid())
 close
 assert_true(win_gotoid(original))
+
+# A left sidebar reserves its own columns only while there is room.
+command! SimpleRemoteTree echo 'toggle'
+command! SimpleTreeReveal echo 'reveal'
+command! SimpleTreeRefresh echo 'refresh'
+nnoremap <Plug>(simpleremote-tree-toggle) <Cmd>SimpleRemoteTree<CR>
+nmap <leader>e <Plug>(simpleremote-tree-toggle)
+set columns=130
+assert_match('目录 Space e', Labels())
+nnoremap <buffer> <leader>e <Nop>
+assert_notmatch('目录 Space e', Labels())
+nunmap <buffer> <leader>e
+noautocmd topleft vnew
+vertical resize 32
+setlocal buftype=nofile nobuflisted filetype=simpletree
+var sidebar = win_getid()
+if has('statusline_click')
+  assert_match('目录 收起 .*定位 .*刷新', Labels())
+  assert_equal(33, strwidth(matchstr(Labels(), '^.\{-}\ze 1 src/cart.py')))
+  assert_equal(0, simpleline#TreeAction({button: 'm', minwid: 3}))
+  assert_equal(0, simpleline#TablineAction({button: 'l', minwid: 1, mods: 's'}))
+  assert_equal(0, simpleline#TablineAction({button: 'l', minwid: 2, nclicks: 2}))
+  assert_equal(sidebar, win_getid())
+  assert_equal(0, simpleline#TreeAction({button: 'l', minwid: 2, mods: 's'}))
+  assert_equal(0, simpleline#TreeAction({button: 'l', minwid: 5}))
+  vertical resize 25
+  assert_equal(26, strwidth(matchstr(Labels(), '^.\{-}\ze 1 src/cart.py')))
+endif
+assert_true(win_gotoid(original))
+assert_match('src/cart.py', Labels())
+assert_true(win_gotoid(sidebar))
+close
+assert_true(win_gotoid(original))
+assert_notmatch('定位\|刷新', Labels())
 
 for i in range(1, 16)
   execute 'badd 文件' .. i .. '.txt'

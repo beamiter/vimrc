@@ -54,7 +54,7 @@ run_suite() (
     case "$suite/${test##*/}" in
       simpleedit/visual_yank.vim|simpleedit/order.vim|simpleedit/sort_field.vim|simpleedit/lines.vim|simpleedit/align.vim)
         mode=--not-a-term ;;
-      simplemarkdown/vim_sections.vim|simplemulti/selections.vim|simplepairs/surround.vim|simplegit/vim_selected_lines_preview.vim)
+      simpletree/vim_terminal_ui.vim|simplemarkdown/vim_sections.vim|simplemulti/selections.vim|simplepairs/surround.vim|simplegit/vim_selected_lines_preview.vim)
         mode=--not-a-term ;;
     esac
     if [[ $test == tests/vim_smoke.vim && $suite == simpleplug ]]; then

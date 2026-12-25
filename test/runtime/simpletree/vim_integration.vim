@@ -1,10 +1,6 @@
 set nocompatible
 set nomore
 
-" Every `sleep` after an OnPaste() below is waiting for the daemon: copy and move
-" are fs_op requests now, so OnPaste() returns before a single byte has moved.
-" tests/vim_fsops.vim asserts that gap directly.
-
 let s:repo = fnamemodify(expand('<sfile>:p'), ':h:h')
 let s:daemon = g:jvide_daemon_path
 let s:root = tempname()
@@ -75,6 +71,23 @@ function! s:Sid() abort
   return getscriptinfo({'name': 'autoload/simpletree.vim'})[0].sid
 endfunction
 
+" Rename and refresh temporarily clear the tree. Paste can return before
+" the daemon has moved a byte. Wait through the final render in both cases.
+function! s:WaitForTree() abort
+  let sid = s:Sid()
+  for attempt in range(150)
+    let state = getscriptinfo({'sid': sid})[0].variables
+    if empty(state.s_fsop_cbs) && empty(state.s_pending) && !state.s_render_timer
+      return
+    endif
+    sleep 20m
+  endfor
+  call assert_report('tree did not settle: scans=' .. string(keys(state.s_pending))
+        \ .. ' fs_ops=' .. string(keys(state.s_fsop_cbs)) .. ' render=' .. state.s_render_timer)
+  call writefile(v:errors, s:repo .. '/tests/integration-errors.log')
+  cquit
+endfunction
+
 function! s:SelectPath(path) abort
   let winid = s:TreeWin()
   call assert_true(winid > 0, 'tree window is missing')
@@ -123,7 +136,7 @@ if s:has_symlink_fixture
   call bufload(s:outside_buf)
 endif
 execute 'SimpleTree ' .. fnameescape(s:root)
-sleep 400m
+call s:WaitForTree()
 
 " Traversal-like rename input must be rejected without touching either path.
 call s:Select('alpha.txt')
@@ -135,7 +148,7 @@ call assert_true(filereadable(s:root .. '/alpha.txt'))
 " A valid rename keeps the loaded, unmodified buffer attached to the new path.
 call feedkeys("\<C-U>beta.txt\<CR>", 't')
 call simpletree#OnRename()
-sleep 200m
+call s:WaitForTree()
 call assert_false(filereadable(s:root .. '/alpha.txt'))
 call assert_true(filereadable(s:root .. '/beta.txt'))
 call assert_true(bufnr(s:root .. '/beta.txt') > 0)
@@ -161,7 +174,7 @@ call setbufvar(s:morph_buf, '&modified', 0)
 execute 'silent! bwipeout! ' .. s:morph_buf
 call delete(s:root .. '/morph.txt', 'rf')
 SimpleTreeRefresh
-sleep 200m
+call s:WaitForTree()
 
 if s:has_symlink_fixture
   " Nested creation cannot traverse an intermediate link outside the workspace.
@@ -178,7 +191,7 @@ if s:has_symlink_fixture
   call simpletree#OnNewFile()
   call assert_false(filereadable(s:outside .. '/should-not-exist'))
   call simpletree#OnEnter()
-  sleep 200m
+  call s:WaitForTree()
   call s:Select('outside.txt')
   call simpletree#OnDelete()
   call assert_true(filereadable(s:outside .. '/outside.txt'))
@@ -187,7 +200,7 @@ if s:has_symlink_fixture
   call simpletree#OnCopy()
   call s:SelectLeaf('alias-into-folder/')
   call simpletree#OnPaste()
-  sleep 400m
+  call s:WaitForTree()
   call assert_equal([], glob(s:root .. '/folder/.simpletree-*', 0, 1))
 
   " Copying the link node preserves the link rather than traversing its target.
@@ -195,7 +208,7 @@ if s:has_symlink_fixture
   call simpletree#OnCopy()
   call s:Select('dest/')
   call simpletree#OnPaste()
-  sleep 400m
+  call s:WaitForTree()
   call assert_equal('link', getftype(s:root .. '/dest/escape'))
   call assert_true(bufexists(s:outside_buf), 'copying a link closed its target buffer')
   call assert_equal(fnamemodify(s:outside .. '/outside.txt', ':p'),
@@ -206,7 +219,7 @@ endif
 call s:SelectLeaf('folder/')
 call feedkeys("\<C-U>renamed\<CR>", 't')
 call simpletree#OnRename()
-sleep 200m
+call s:WaitForTree()
 call assert_false(isdirectory(s:root .. '/folder'))
 call assert_true(filereadable(s:root .. '/renamed/child.txt'))
 call assert_equal(s:child_buf, bufnr(s:root .. '/renamed/child.txt'))
@@ -240,7 +253,7 @@ call s:SelectPath(s:root .. '/beta.txt')
 call simpletree#OnCopy()
 call s:Select('dest/')
 call simpletree#OnPaste()
-sleep 400m
+call s:WaitForTree()
 call assert_equal(['source-v2'], readfile(s:root .. '/dest/beta.txt'))
 call writefile(['source-v3'], s:root .. '/beta.txt')
 call s:SelectPath(s:root .. '/beta.txt')
@@ -248,7 +261,7 @@ call simpletree#OnCopy()
 call s:Select('dest/')
 call feedkeys("o\<CR>", 't')
 call simpletree#OnPaste()
-sleep 400m
+call s:WaitForTree()
 call assert_equal(['source-v3'], readfile(s:root .. '/dest/beta.txt'))
 
 " A cut only clears its source after the complete destination is installed.
@@ -256,7 +269,7 @@ call s:SelectPath(s:root .. '/gamma.txt')
 call simpletree#OnCut()
 call s:Select('dest/')
 call simpletree#OnPaste()
-sleep 400m
+call s:WaitForTree()
 call assert_false(filereadable(s:root .. '/gamma.txt'))
 call assert_equal(['gamma'], readfile(s:root .. '/dest/gamma.txt'))
 
@@ -264,7 +277,7 @@ call assert_equal(['gamma'], readfile(s:root .. '/dest/gamma.txt'))
 call delete(s:root, 'rf')
 call delete(s:outside, 'rf')
 SimpleTreeRefresh
-sleep 300m
+call s:WaitForTree()
 call assert_true(s:TreeLine('failed to inspect directory') > 0)
 
 " Pending callbacks must not resurrect a tree that was just closed.
@@ -288,6 +301,7 @@ if s:outside_buf > 0
 endif
 call delete(s:root, 'rf')
 if len(v:errors) > 0
+  call writefile(v:errors, s:repo .. '/tests/integration-errors.log')
   for error in v:errors
     echom error
   endfor

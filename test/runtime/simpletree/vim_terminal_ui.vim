@@ -1,0 +1,216 @@
+vim9script
+
+set nocompatible nomore hidden mouse=a
+const RUNTIME = expand('<sfile>:p:h:h')
+execute 'set runtimepath^=' .. fnameescape(RUNTIME)
+g:simpletree_daemon_path = g:jvide_daemon_path
+g:simpletree_persist_width = 0
+g:simpletree_state_file = tempname() .. '/state.json'
+g:simpletree_terminal_ui = 1
+g:simpletree_use_nerdfont = 0
+g:simpletree_root_locked = 0
+g:simpletree_fit_names = 1
+g:simpletree_width = 32
+runtime plugin/simpletree.vim
+
+const ROOT = tempname() .. '/项目'
+const SRC = ROOT .. '/src'
+const CART = SRC .. '/cart.py'
+const PEER = SRC .. '/checkout.py'
+const LONG = SRC .. '/部署_100%_transformer_attention_test.py'
+mkdir(SRC, 'p')
+mkdir(ROOT .. '/tests', 'p')
+for file in [CART, PEER, LONG, ROOT .. '/tests/cart.py']
+  writefile(repeat(['test line'], 20), file)
+endfor
+
+# The standalone runtime has no config. Stub only the existing root policy.
+g:project = ROOT
+g:local = true
+def g:VimrcLocalProjectSource(): bool
+  return g:local
+enddef
+def g:VimrcProjectRoot(file: string, local_only: bool): string
+  assert_true(local_only)
+  assert_equal(expand('%:p'), file)
+  return g:project
+enddef
+
+def AwaitFile(file: string)
+  for i in range(200)
+    if simpletree#ExternalSelectedPath() ==# file
+      return
+    endif
+    sleep 20m
+  endfor
+  assert_equal(file, simpletree#ExternalSelectedPath())
+enddef
+
+def Find(text: string): number
+  var row = search('\V' .. text, 'nw')
+  assert_true(row > 0, 'missing ' .. text .. ' in ' .. string(getline(1, '$')))
+  return row
+enddef
+
+execute 'edit ' .. fnameescape(PEER)
+var peer = win_getid()
+cursor(12, 3)
+execute 'vsplit ' .. fnameescape(CART)
+var source = win_getid()
+setline(1, 'unsaved')
+cursor(4, 5)
+SimpleTree
+var tree = win_getid()
+AwaitFile(CART)
+assert_equal(ROOT, simpletree#GetRoot())
+assert_match('│.*cart.py', getline('.'))
+assert_match('当前 src/cart.py', simpletree#StatusLine())
+assert_equal('', maparg('<LeftMouse>', 'n'))
+assert_equal('simpletree#DoubleClick()', maparg('<2-LeftMouse>', 'n'))
+var tests = Find('tests/')
+var checkout = Find('checkout.py')
+cursor(checkout, 1)
+assert_match('选中 src/checkout.py', simpletree#StatusLine())
+
+if exists('*test_setmouse')
+  # Real JVide hands off to this handler after Vim's native release.
+  nnoremap <silent> <LeftRelease> <LeftRelease><Cmd>call simpletree#OnDisclosure()<CR>
+  var start = win_screenpos(0)
+  var arrow = start[1] + match(getline(tests), '▸')
+  if exists('##KeyInputPre')
+    win_gotoid(source)
+    test_setmouse(start[0] + tests - 1, arrow)
+    feedkeys("\<LeftMouse>\<LeftRelease>", 'xt')
+    assert_equal(tree, win_getid())
+    assert_match('▾ tests/', getline(tests), 'first click from editor toggles directory')
+    feedkeys("\<2-LeftMouse>", 'xt')
+    assert_match('▾ tests/', getline(tests), 'double click toggles only once')
+    test_setmouse(start[0] + tests - 1, arrow + 2)
+    feedkeys("\<LeftMouse>", 'xt')
+    test_setmouse(start[0] + tests - 1, arrow)
+    feedkeys("\<LeftRelease>", 'xt')
+    assert_match('▾ tests/', getline(tests), 'release alone does not toggle')
+    # The native drag between these cells may start a Visual selection.
+    if mode(1) ==# 'v'
+      feedkeys("\<Esc>", 'xt')
+    endif
+  endif
+  cursor(checkout, 1)
+  test_setmouse(start[0] + checkout - 1, start[1] + winwidth(0) - 2)
+  feedkeys("\<2-LeftMouse>", 'xt')
+  assert_equal(tree, win_getid(), 'no action on blank area after name')
+  cursor(1, 1)
+  test_setmouse(start[0] + checkout - 1, start[1] + 8)
+  feedkeys("\<2-LeftMouse>", 'xt')
+else
+  simpletree#OnEnter()
+endif
+assert_equal(peer, win_getid(), 'open the clicked file in its visible split')
+assert_equal([12, 3], getcurpos()[1 : 2])
+assert_equal('unsaved', getbufline(winbufnr(source), 1)[0])
+assert_equal([4, 5], getcurpos(source)[1 : 2])
+assert_equal(3, winnr('$'))
+win_gotoid(tree)
+AwaitFile(PEER)
+assert_match('当前 src/checkout.py', simpletree#StatusLine())
+
+# With follow off, switching splits leaves selection alone. An explicit
+# reveal from either the status line or the sidebar uses the latest editor.
+g:simpletree_auto_follow = 0
+win_gotoid(source)
+assert_equal(PEER, simpletree#ExternalSelectedPath())
+SimpleTreeReveal
+assert_equal(source, win_getid())
+win_gotoid(tree)
+AwaitFile(CART)
+assert_match('当前 src/cart.py', simpletree#StatusLine())
+win_gotoid(peer)
+win_gotoid(tree)
+assert_equal(CART, simpletree#ExternalSelectedPath())
+SimpleTreeReveal
+AwaitFile(PEER)
+assert_match('当前 src/checkout.py', simpletree#StatusLine())
+g:simpletree_auto_follow = 1
+
+cursor(Find('部署'), 1)
+assert_equal(LONG, simpletree#ExternalSelectedPath())
+for width in [24, 20, 16, 12]
+  execute 'vertical resize ' .. width
+  var bar = simpletree#StatusLine()
+  assert_true(strdisplaywidth(bar) <= width, bar)
+  assert_match('.*\.py.* K', bar)
+endfor
+nnoremap <buffer> K <Nop>
+assert_notmatch(' K', simpletree#StatusLine())
+SimpleTreeClose
+assert_false(exists('#SimpleTreeMouse#KeyInputPre'))
+
+# A supplied root, cross-tab tree, remote projection or unrelated project
+# must never be re-rooted by the terminal's default discovery.
+win_gotoid(source)
+execute 'SimpleTree ' .. fnameescape(SRC)
+assert_equal(SRC, simpletree#GetRoot())
+execute 'tabnew ' .. fnameescape(ROOT .. '/tests/cart.py')
+SimpleTree
+assert_equal(SRC, simpletree#GetRoot())
+SimpleTreeClose
+tabclose
+SimpleTreeClose
+win_gotoid(source)
+g:simpletree_restore_last_root = 1
+SimpleTree
+assert_equal(SRC, simpletree#GetRoot())
+SimpleTreeClose
+g:simpletree_restore_last_root = 0
+g:local = false
+SimpleTree
+assert_equal(SRC, simpletree#GetRoot())
+SimpleTreeClose
+g:local = true
+g:project = ROOT .. '/tests'
+SimpleTree
+assert_equal(SRC, simpletree#GetRoot())
+SimpleTreeClose
+g:project = ROOT
+g:simpletree_mappings = {'<2-LeftMouse>': 'mark_toggle'}
+SimpleTree
+assert_match('OnMarkToggle', maparg('<2-LeftMouse>', 'n'))
+assert_false(exists('#SimpleTreeMouse#KeyInputPre'))
+SimpleTreeClose
+g:simpletree_mappings = {}
+g:simpletree_terminal_ui = 0
+SimpleTree
+assert_equal(SRC, simpletree#GetRoot())
+assert_match('OnEnter', maparg('<2-LeftMouse>', 'n'))
+assert_false(exists('#SimpleTreeMouse#KeyInputPre'))
+SimpleTreeClose
+
+# After the last editor is hidden, both q and the folder toggle must
+# return the same dirty buffer without inheriting the sidebar's options.
+g:simpletree_terminal_ui = 1
+win_gotoid(source)
+only
+var dirty = bufnr()
+for action in ['q', 'toggle']
+  setlocal number wrap signcolumn=yes
+  var editor = win_getid()
+  SimpleTree
+  win_gotoid(editor)
+  hide
+  assert_equal([1, 'simpletree'], [winnr('$'), &filetype])
+  if action ==# 'q'
+    feedkeys('q', 'xt')
+  else
+    SimpleTree
+  endif
+  assert_equal([1, dirty, true, 'unsaved'], [winnr('$'), bufnr(), &modified, getline(1)])
+  assert_equal([false, true, true, 'yes'], [&winfixwidth, &number, &wrap, &signcolumn])
+  assert_notmatch('simpletree#StatusLine', &statusline)
+  assert_false(exists('#SimpleTreeMouse#KeyInputPre'))
+endfor
+
+if !empty(v:errors)
+  writefile(v:errors, RUNTIME .. '/tests/terminal-ui-errors.log')
+  cquit 1
+endif
+qa!

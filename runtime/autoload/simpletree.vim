@@ -26,6 +26,14 @@ def NFEnabled(): bool
   return ConfFlag('simpletree_use_nerdfont', false)
 enddef
 
+def TerminalUI(): bool
+  return ConfFlag('simpletree_terminal_ui', false)
+enddef
+
+def PlainTerminal(): bool
+  return TerminalUI() && !NFEnabled() && empty(get(g:, 'simpletree_icons', {}))
+enddef
+
 def PageSize(): number
   var page = get(g:, 'simpletree_page', 200)
   if type(page) != v:t_number
@@ -131,6 +139,8 @@ var s_loading_has_metadata: dict<bool> = {} # path -> inflight list requested me
 var s_scan_errors: dict<string> = {}      # path -> last error; explicit refresh retries
 var s_pending: dict<number> = {}          # path -> request id
 var s_line_index: list<dict<any>> = []    # 渲染行对应的节点
+var s_disclosure_press: list<any> = []
+var s_last_disclosure: list<any> = []
 var s_path_popup = 0
 var s_path_shown = ''
 # 换根方（simpletree#ExternalSetRoot 的 opts）为当前根关掉的能力：sshfs 这类
@@ -508,10 +518,31 @@ def ChooseTargetWindowId(cands: list<dict<any>>): number
 enddef
 
 # VS Code 式复用最近活动的编辑器组。只有第一次无法判断目标时才询问。
-def ResolveTargetWindow(): number
+def ResolveTargetWindow(file: string = ''): number
   var cands = CandidateWindows()
+  var preferred = TargetWindow()
+  if !empty(file) && TerminalUI()
+    # Like the terminal tabline, keep an already visible file in its own
+    # editor, including that view's scroll position and unsaved changes.
+    var visible = 0
+    for w in cands
+      if !empty(win_gettype(w.winid)) || getwinvar(w.winid, '&previewwindow')
+          || getwinvar(w.winid, '&diff') || getbufvar(w.bufnr, '&buftype') !=# ''
+        continue
+      endif
+      if get(getbufinfo(w.bufnr), 0, {})->get('name', '') ==# file
+        visible = w.winid
+        if visible == preferred
+          break
+        endif
+      endif
+    endfor
+    if visible != 0
+      return visible
+    endif
+  endif
   for w in cands
-    if w.winid == TargetWindow()
+    if w.winid == preferred
       return w.winid
     endif
   endfor
@@ -1814,6 +1845,11 @@ enddef
 
 def EndFrontendSession()
   ClosePath()
+  if exists('#SimpleTreeMouse#KeyInputPre')
+    autocmd! SimpleTreeMouse KeyInputPre
+  endif
+  s_disclosure_press = []
+  s_last_disclosure = []
   if s_layout_timer != -1
     timer_stop(s_layout_timer)
     s_layout_timer = -1
@@ -3433,7 +3469,7 @@ def EnsureSyntaxTree(): void
   if !WinValid()
     return
   endif
-  var sig = ComputeSyntaxSig()
+  var sig = ComputeSyntaxSig() .. (PlainTerminal() ? '|plain-terminal' : '')
   if s_syntax_sig !=# sig
     s_syntax_sig = sig
     SetupSyntaxTree()
@@ -3498,6 +3534,13 @@ def SetupSyntaxTree(): void
         var pat = '^\s*\zs\V' .. escape(ico, '\') .. '\m\ze\s'
         cmds->add('syntax match ' .. grp .. ' "' .. pat .. '"')
       endfor
+    elseif PlainTerminal()
+      # The plain file icon is blank. Matching the first word as an
+      # icon would instead steal the directory arrow and its nextgroup.
+      cmds->add('syntax match SimpleTreeGuide "^ *│" nextgroup=SimpleTreeIconDir,SimpleTreeHidden skipwhite')
+      cmds->add('syntax match SimpleTreeIconDir "' .. dir_pat .. '\ze\s" contained nextgroup=SimpleTreeDirName,SimpleTreeDirSlash skipwhite')
+      cmds->add('syntax match SimpleTreeHidden "\.\S\+" contained')
+      cmds->add('highlight default link SimpleTreeGuide NonText')
     else
       cmds->add('syntax match SimpleTreeIconFileDefault "^\s*\zs\S\+\ze\s"')
     endif
@@ -3728,9 +3771,87 @@ export def EffectiveKeymap(): dict<string>
   return mapped
 enddef
 
+# Keep Vim's native selection and drag. The press can arrive while a
+# different split still has focus, before any tree-local mapping applies.
+def DisclosureAt(point: dict<number>): list<any>
+  if point.line <= 0 || point.line > len(s_line_index) || point.winid != TreeWin()
+    return []
+  endif
+  var node = s_line_index[point.line - 1]
+  if point.column <= 0 || point.column != get(node, 'disclosure_col', 0)
+    return []
+  endif
+  return [point.winid, point.screenrow, point.screencol, point.line, point.column, node.path]
+enddef
+
+def MouseKey()
+  if v:char ==# "\<LeftDrag>"
+    s_disclosure_press = []
+    return
+  endif
+  if !get(v:event, 'typed', false)
+    return
+  endif
+  if v:char ==# "\<LeftMouse>"
+    s_last_disclosure = []
+    s_disclosure_press = getcharmod() == 0 ? DisclosureAt(getmousepos()) : []
+  elseif !empty(s_disclosure_press) && v:char !=# "\<LeftRelease>"
+    s_disclosure_press = []
+  endif
+enddef
+
+# Called after JVide has delivered a native, unmodified LeftRelease.
+export def OnDisclosure()
+  var pressed = s_disclosure_press
+  s_disclosure_press = []
+  if empty(pressed) || !TerminalUI() || mode(1) !=# 'n'
+      || !empty(maparg('<LeftMouse>', 'n'))
+      || maparg('<2-LeftMouse>', 'n') !=# 'simpletree#DoubleClick()'
+    return
+  endif
+  var point = getmousepos()
+  if point.winid == win_getid() && point.line == line('.') && point.column == col('.')
+      && pressed ==# DisclosureAt(point)
+    s_last_disclosure = pressed
+    OnEnter()
+  endif
+enddef
+
+export def DoubleClick(): string
+  var point = getmousepos()
+  if point.winid != win_getid() || point.winid != TreeWin() || point.line <= 0
+    return "\<2-LeftMouse>"
+  endif
+  # The first click already toggled this arrow. Ignore padding and rows
+  # below the last node, which Vim can clamp to the last buffer line.
+  if point.line > len(s_line_index) || point.column <= 0
+      || point.column > strlen(getline(point.line))
+      || get(screenpos(point.winid, point.line, point.column), 'row', 0) != point.screenrow
+      || (!empty(s_last_disclosure) && s_last_disclosure ==# DisclosureAt(point))
+    return ''
+  endif
+  return "\<Cmd>call cursor(" .. point.line .. ", " .. point.column .. ")\<CR>"
+    .. "\<Cmd>call simpletree#OnEnter()\<CR>"
+enddef
+
 def InstallKeymaps()
   var cmds: list<string> = []
+  var overrides = get(g:, 'simpletree_mappings', {})
   for [key, action] in items(EffectiveKeymap())
+    if key ==# '<2-LeftMouse>' && action ==# 'open' && TerminalUI()
+        && !(type(overrides) == v:t_dict && has_key(overrides, key))
+      if !empty(maparg(key, 'n')) && maparg(key, 'n') !=# 'simpletree#DoubleClick()'
+        continue
+      endif
+      cmds->add('nnoremap <nowait> <silent> <buffer> <expr> <2-LeftMouse> simpletree#DoubleClick()')
+      if exists('##KeyInputPre')
+        augroup SimpleTreeMouse
+          autocmd!
+          autocmd KeyInputPre n call MouseKey()
+        augroup END
+      endif
+      continue
+    endif
     var Custom = CustomActionFunc(action)
     if Custom !=# ''
       cmds->add('nnoremap <nowait> <silent> <buffer> ' .. key .. ' <Cmd>call ' .. Custom .. '()<CR>')
@@ -3915,6 +4036,8 @@ def RenderConfigSig(): string
     !!get(g:, 'simpletree_show_modified', 1),
     get(g:, 'simpletree_modified_symbol', '●'),
     !!get(g:, 'simpletree_use_nerdfont', 0),
+    PlainTerminal(),
+    &ambiwidth,
     !!get(g:, 'simpletree_show_bookmarks', 1),
     get(g:, 'simpletree_bookmark_symbol', '★'),
     MarkSymbol(),
@@ -4030,7 +4153,13 @@ def BuildSubtree(path: string, depth: number): dict<any>
   var column_time_format = ColumnTimeFormat()
   var column_sep = ColumnSep()
   var fit_names = !!get(g:, 'simpletree_fit_names', 0)
-  var indent = repeat(fit_names && s_render_width < 32 ? ' ' : '  ', depth)
+  var step = fit_names && s_render_width < 32 ? ' ' : '  '
+  var indent = repeat(step, depth)
+  if depth > (get(g:, 'simpletree_show_root', 1) ? 1 : 0)
+      && PlainTerminal() && strdisplaywidth('│') == 1
+    # Show the parent connection without consuming another display cell.
+    indent = repeat(step, depth - 1) .. '│' .. strpart(step, 1)
+  endif
   if show_bookmarks
     LoadBookmarks()
   endif
@@ -4099,6 +4228,9 @@ def BuildSubtree(path: string, depth: number): dict<any>
     var entry = {path: e.path, is_dir: e.is_dir, name: e.name, depth: depth,
       modified: modified, git: git_code, bookmarked: bookmarked, marked: marked,
       clipped: label !=# e.name}
+    if e.is_dir && !empty(icon)
+      entry.disclosure_col = strlen(prefix) - strlen(icon)
+    endif
     if empty(column_text)
       lines->add(body .. decoration)
     else
@@ -4409,7 +4541,8 @@ def Render()
       root_name = jvide#display#Elide(root_name, s_render_width - strdisplaywidth(root_icon .. ' ' .. root_suffix))
     endif
     lines->add(root_icon .. ' ' .. root_name .. root_suffix)
-    idx->add({path: s_root, is_dir: true, name: RootLabel(), depth: 0, is_root: true})
+    idx->add({path: s_root, is_dir: true, name: RootLabel(), depth: 0, is_root: true,
+      clipped: root_name !=# RootLabel(), disclosure_col: empty(root_icon) ? 0 : 1})
     BuildLines(s_root, 1, lines, idx)
   else
     var stroot = GetNodeState(s_root)
@@ -4890,7 +5023,7 @@ def OpenFile(p: string, openmode: string = 'edit')
   # keep_in_file = 1 表示打开后保持在文件窗口
   var keep_in_file = !!get(g:, 'simpletree_keep_focus', 1)
 
-  var target_win = openmode ==# 'tabedit' ? 0 : ResolveTargetWindow()
+  var target_win = openmode ==# 'tabedit' ? 0 : ResolveTargetWindow(openmode ==# 'edit' ? p : '')
   if target_win < 0
     return
   endif
@@ -5999,8 +6132,8 @@ def HasHiddenRelativeComponent(root: string, path: string): bool
   return false
 enddef
 
-def RevealPathIsContained(path: string): bool
-  var root_path = NormPath(s_root)
+def RevealPathIsContained(path: string, root: string = s_root): bool
+  var root_path = NormPath(root)
   var candidate = NormPath(path)
   if !IsSubPath(root_path, candidate)
     return false
@@ -6143,6 +6276,24 @@ enddef
 # =============================================================
 # 导出 API（供命令调用）
 # =============================================================
+# A project marker lets the first tree show siblings of src/ too. Only
+# widen a local source's root within its own path, never to an entire
+# home directory or volume, or through an escaping symlink.
+def InitialFileRoot(file: string): string
+  var parent = fnamemodify(file, ':h')
+  if !TerminalUI() || !exists('*g:VimrcProjectRoot')
+      || !exists('*g:VimrcLocalProjectSource') || !g:VimrcLocalProjectSource()
+    return parent
+  endif
+  var root = g:VimrcProjectRoot(file, true)
+  if empty(root) || root ==# parent || !isdirectory(root)
+      || PathEq(root, fnamemodify(root, ':h')) || PathEq(root, expand('~'))
+      || !RevealPathIsContained(file, root)
+    return parent
+  endif
+  return root
+enddef
+
 export def Toggle(root: string = '')
   if WinValid()
     Close()
@@ -6173,7 +6324,7 @@ export def Toggle(root: string = '')
       elseif curf_abs ==# ''
         rootArg = getcwd()
       else
-        rootArg = fnamemodify(curf_abs, ':h')
+        rootArg = InitialFileRoot(curf_abs)
       endif
     endif
   endif
@@ -6400,11 +6551,37 @@ export def AutoRefreshOnIdle()
   DoAutoRefresh()
 enddef
 
+# :close cannot remove Vim's last window. Reuse a real buffer by number
+# (including a hidden, modified one) without rereading it or quitting Vim.
+def RestoreEditor()
+  var active = ActivePath()
+  var alternate = bufnr('#')
+  var target = 0
+  var last = -1
+  for info in getbufinfo({buflisted: 1})
+    if !empty(getbufvar(info.bufnr, '&buftype')) || IsForeignName(info.name)
+        || (!info.loaded && !filereadable(info.name))
+      continue
+    endif
+    if info.lastused > last || (info.lastused == last
+        && (empty(active) ? info.bufnr == alternate : info.name ==# active))
+      target = info.bufnr
+      last = info.lastused
+    endif
+  endfor
+  setlocal nowinfixwidth statusline<
+  execute target > 0 ? 'buffer ' .. target : 'enew'
+enddef
+
 # 只关掉当前 tabpage 的那个窗口;别的 tab 还开着时会话继续。从一个没有树的
 # tab 调用 :SimpleTreeClose 仍然是"全部关掉",保持命令原来的语义。
 # 最后一个窗口关闭时 bufhidden=wipe 会触发 OnBufWipe(),会话在那里结束。
 export def Close()
   var here = TreeWin()
+  if TerminalUI() && here == win_getid() && winnr('$') == 1 && tabpagenr('$') == 1
+    RestoreEditor()
+    return
+  endif
   for winid in (here != 0 ? [here] : TreeWindows())
     try
       call win_execute(winid, 'close')
@@ -6928,7 +7105,7 @@ def EmitRevealForeign(name: string, bnr: number, winid: number)
   endtry
 enddef
 
-def RevealLocalTarget(target: string, explicit: bool)
+def RevealLocalTarget(target: string, explicit: bool, from_editor: bool = false)
   if target ==# '' || !PathExists(target)
     if explicit
       echo '[SimpleTree] reveal target does not exist: ' .. target
@@ -6949,6 +7126,9 @@ def RevealLocalTarget(target: string, explicit: bool)
       echo '[SimpleTree] active file is outside the workspace root'
     endif
     return
+  endif
+  if from_editor
+    t:simpletree_active_path = target
   endif
   RevealPath(target)
 enddef
@@ -6987,6 +7167,12 @@ export def OnRevealActive(path: string = '')
         echo '[SimpleTree] no local file to reveal for ' .. subject.name
         return
       endif
+    elseif TerminalUI() && !empty(subject) && empty(getbufvar(subject.bufnr, '&buftype'))
+        && filereadable(subject.name)
+      # Explicit reveal follows the chosen editor even when auto-follow
+      # has left the tree on a different file. Keep the root guard above.
+      RevealLocalTarget(NormPath(subject.name), false, true)
+      return
     elseif target ==# '' && !empty(subject) && subject.name !=# ''
       target = NormPath(subject.name)
     endif
@@ -7758,6 +7944,48 @@ export def ExternalSetRoot(path: string, source: string = 'external',
   return true
 enddef
 
+# The side panel shares its buffer across tabs, but the selection and
+# active editor belong to this view. Use only the index in the redraw path.
+def TerminalStatus(width: number, flags: list<string>): string
+  var focused = (get(g:, 'actual_curwin', win_getid()) .. '') ==# string(win_getid())
+  var node = focused ? get(s_line_index, line('.') - 1, {}) : {}
+  var title = '项目'
+  var path = RootLabel()
+  var current = false
+  if IsActionableNode(node) && !get(node, 'is_root', false)
+    current = node.path ==# ActivePath()
+    title = node.is_dir ? '目录' : (current ? '当前' : '选中')
+    path = substitute(strpart(node.path, strlen(s_root)), '^[\\/]', '', '')
+      .. (node.is_dir ? '/' : '')
+  endif
+  var prefix = ' ' .. title .. ' '
+  var hint = ''
+  if get(node, 'clipped', false)
+      && maparg('K', 'n') ==# '<Cmd>call simpletree#OnShowPath()<CR>'
+    hint = s_path_popup > 0 ? '  K 收起' : '  K 路径'
+    if strdisplaywidth(prefix .. hint) + 8 > width
+      hint = ' K'
+    endif
+  endif
+  # Prefer a readable relative path over repeating the default lock state.
+  # Explicit filters, marks and sorting remain visible even in a split.
+  var suffix = empty(flags) ? '' : '  [' .. join(flags, ',') .. ']'
+  if s_root_locked && strdisplaywidth(prefix .. path .. hint .. suffix .. '  [锁定]') <= width
+    suffix ..= '  [锁定]'
+  endif
+  if strdisplaywidth(prefix .. hint .. suffix) + min([strdisplaywidth(path), 12]) > width
+    prefix = current ? '= ' : (focused ? '> ' : ' ')
+  endif
+  var room = width - strdisplaywidth(prefix .. hint)
+  if room < 4
+    return jvide#display#Elide(path, width)
+  endif
+  if strdisplaywidth(suffix) > room - 5
+    suffix = jvide#display#Elide(suffix, room - 5)
+  endif
+  return prefix .. jvide#display#Elide(path, room - strdisplaywidth(suffix)) .. hint .. suffix
+enddef
+
 # 状态栏
 export def StatusLine(): string
   if s_root ==# ''
@@ -7769,7 +7997,8 @@ export def StatusLine(): string
     display = '~' .. display[len(home) :]
   endif
   var flags: list<string> = []
-  if s_root_locked
+  var terminal = &filetype ==# 'simpletree' && TerminalUI()
+  if s_root_locked && !terminal
     flags->add('locked')
   endif
   if !s_git_ignore
@@ -7802,6 +8031,9 @@ export def StatusLine(): string
     var descending_by_default = sort_mode ==# 'mtime' || sort_mode ==# 'size'
     var direction = (descending_by_default != reversed) ? '↓' : '↑'
     flags->add('sort:' .. sort_mode .. direction)
+  endif
+  if terminal
+    return TerminalStatus(winwidth(0), flags)
   endif
   var suffix = empty(flags) ? '' : '  [' .. join(flags, ',') .. ']'
   var full = ' EXPLORER  ' .. display .. suffix

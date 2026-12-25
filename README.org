@@ -66,7 +66,7 @@ anvil、ember、frost 或 aether，直接传文件会打开独立编辑窗口。
 
 启动器先找本地构建的宿主，再查找 PATH。=--doctor= 列出实际路径和启动方式。
 旧宿主只提供其已支持的功能。要在原生列表中直接操作选中项，请使用
-[[file:test/snapshots/vim9-hosts-v32.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
+[[file:test/snapshots/vim9-hosts-v34.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
 Aether 若要在新建的 shell 内接管 =vim=，请在设置里开启
 =Open interactive vim in Vim9 Workbench=。直接使用 =jvide --host aether 文件名=
 无需更改此设置。
@@ -561,7 +561,7 @@ SimpleCC 和语言服务已就绪时，在函数名后输入左括号，稍停�
 调试面板中的列表也支持单击、滚轮和双击。双击等同于 =Enter=，沿用原有的
 确认与状态检查。标题、留白和预览正文不会激活条目。
 
-要使用上述滚动、拖选、输入法和补全交互，请同时更新 JVide 和宿主。下文 v32 清单列出了配套版本。
+要使用上述滚动、拖选、输入法和补全交互，请同时更新 JVide 和宿主。下文 v34 清单列出了配套版本。
 [[file:test/snapshots/vim9-hosts-v24.json][v24 宿主]] 仍支持平滑移动和键盘翻页补全。
 支持鼠标的普通 Vim 也能操作上述列表。
 
@@ -625,6 +625,42 @@ let g:vimrc_focus_cursorline = 0
 选择器。若文件、光标或目标已变，请重新搜索。各来源轮流提供数据，合计最多
 128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
 将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
+
+*** v34 在普通终端里浏览项目和跳转
+
+在 Anvil、Forge、Ember、Frost 或 Aether 的普通 shell 里用 =jvide src/cart.py=
+打开项目中的文件。无需切换到 IDE 模式，按 =Space e= 或单击左上角「目录」
+即可浏览项目。打开本地文件树时会展开当前文件所在的目录。已指定或锁定的根目录优先。
+
+- 单击文件名选中它，侧栏底部显示相对路径。用「当前」和「选中」区分正在编辑
+  的文件和待打开的文件。单击目录箭头折叠或展开，双击文件名或按回车打开。
+  文件已在当前标签页的其他普通分屏中打开时，直接切到该分屏并保留阅读位置。
+- 文件树上方有空间时显示「定位」和「刷新」，对应树内的 =f= 和 =R=。
+  关闭自动跟随后，手动定位仍会找到刚才使用的分屏。只剩文件树时，按 =q=
+  或点「收起」可返回最近的普通文件，保留未保存的编辑。窄屏优先显示文件名。
+- 在普通模式下，单击编辑窗底部的文件路径，在目录树里定位该文件。
+  单击行列或进度，直接打开行号预览，也可输入 =:VimrcGoLine=。
+  输入 =14:5= 预览第 14 行第 5 字节，回车确认，=Esc= 取消。
+  状态栏按下后拖动仍可调整分屏，松开时不会触发跳转。
+- 导航、动作和行号预览会尽量避开正文光标，包括占两格的汉字。
+  可单击标题里的 =F1= 查看帮助，单击 =Esc= 返回。单击弹窗外部取消，
+  原来的光标位置保持不变。
+
+文件栏和状态栏点击需要 Vim 支持 =has('statusline_click')=。状态栏操作和目录箭头
+使用 JVide 默认的直连 SGR 鼠标处理，箭头还需要 =KeyInputPre=。
+在 =~/.vimrc.before= 中可用 =let g:simpleline_clickable = 0= 单独停用状态栏点击，
+用 =let g:simpletree_terminal_ui = 0= 恢复原来的文件树行为。
+
+[[file:test/snapshots/vim9-hosts-v34.json][v34 五端清单]] 中的 Ember 会把同帧、同位置且无修饰键的连续左键点击
+按顺序发给 Vim。其他四端沿用 v32 的宿主版本。按下文准备 Wayland 输入测试程序后，
+可在临时项目里复测打开文件树、选中、双击、定位、跳转及返回原 shell 的流程。
+
+#+begin_src sh
+VIM9_TEST_VIM="$(command -v vim)" \
+python3 -B test/terminal_native.py ember --terminal --terminal-explorer \
+  --wayland --scale 1.5 --input-fixtures "$fixtures" \
+  --binary "$(command -v ember)" --output "$(mktemp -d)/ember"
+#+end_src
 
 *** v33 普通终端里的文件栏、状态栏和导航
 
@@ -929,7 +965,7 @@ jvide --host forge tests/test_cart.py
 
 *** 构建配套的五端宿主
 
-[[file:test/snapshots/vim9-hosts-v32.json][v32 五端清单]] 记录了各宿主提交与共享核心版本。
+[[file:test/snapshots/vim9-hosts-v34.json][v34 五端清单]] 记录了各宿主提交与共享核心版本。
 Anvil 和 Forge 使用修正了备用屏中文双宽字符间距的 GTK 视图。Frost 可在
 本地 Vim 重绘光标行和选区时继续接收拖动和松键事件。各端锁定的核心提交
 以各自的 =Cargo.lock= 为准，清单中有差异的版本另列为 =core_commit=。

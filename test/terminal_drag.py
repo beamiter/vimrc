@@ -45,6 +45,12 @@ function! Watch(timer) abort
     let s.peers = map(filter(getwininfo(), {_, p -> p.winid != s.win}),
           \ {_, p -> [p.winid, p.winrow, p.wincol, p.width, p.height, p.topline, p.botline, getcurpos(p.winid)[1:2]]})
   endif
+  if exists('g:watch_status_links')
+    let s.clickable = has('statusline_click')
+    let s.links = get(g:, 'links', [])
+    let s.name = expand('%:t')
+    let s.bar = join(map(range(1, &columns), {_,c -> screenstring(&lines - 1, c)}), '')
+  endif
   call writefile([json_encode(s)], 'state.tmp')
   call rename('state.tmp', 'state.json')
 endfunction
@@ -53,6 +59,23 @@ autocmd VimEnter * call timer_start(25, function('Watch'), {'repeat': -1})
 
 
 class Drag(unittest.TestCase):
+    # Load the real renderer, but observe command dispatch in isolation from
+    # the tree daemon and the popup, exercised by --terminal-explorer.
+    status_setup = r"""
+execute 'set runtimepath^=' .. fnameescape(g:vimrc_root .. '/runtime')
+let g:simpleline_auto_enable = 0
+let g:simpleline_terminal_ui = 1
+let g:simpleline_nerdfont = 0
+let g:simpleline_git_enabled = 0
+let g:watch_status_links = 1
+let g:links = []
+runtime plugin/simpleline.vim
+call simpleline#Enable()
+autocmd VimEnter * command! SimpleTree call add(g:links, ['reveal', expand('%:t')])
+autocmd VimEnter * command! SimpleRemoteTreeReveal call add(g:links, ['reveal', expand('%:t')])
+autocmd VimEnter * command! VimrcGoLine call add(g:links, ['goto', expand('%:t')])
+"""
+
     @contextmanager
     def editor(self, host, local="", lines=None, **options):
         with tempfile.TemporaryDirectory(prefix="jvide-drag-") as directory:
@@ -295,6 +318,45 @@ class Drag(unittest.TestCase):
             self.assertEqual((end["release"], end["line"]), ("<Nop>", pane["last"]))
             self.assertFalse(end["watching"])
             self.mouse("up", pane["last_row"], self.x)
+
+    def test_status_click_waits_for_release_and_uses_the_clicked_window(self):
+        with self.editor("Forge", self.status_setup) as editor:
+            if not editor["clickable"]:
+                self.skipTest("Vim lacks statusline click handling")
+            self.send(":rightbelow vnew peer | call setline(1, 'second')\r")
+            panel = self.wait(lambda s: s["windows"] == 2 and "text" in s["bar"] and "peer" in s["bar"])
+            x = panel["bar"].index("text") + 2
+            self.mouse("down", 19, x)
+            held = self.wait(lambda s: s.get("mouse", {}).get("screencol") == x)
+            self.assertFalse(held["links"])
+            self.mouse("up", 19, x)
+            opened = self.wait(lambda s: s["links"] and s["name"] == "text")
+            self.assertEqual(opened["links"], [["reveal", "text"]])
+            x = opened["bar"].rindex("1:1") + 2
+            self.mouse("down", 19, x)
+            self.mouse("up", 19, x)
+            target = self.wait(lambda s: len(s["links"]) == 2)
+            self.assertEqual(target["links"][-1], ["goto", "peer"])
+            self.assertEqual(target["windows"], 2)
+
+    def test_status_drag_resizes_without_dispatch_and_opt_out_is_respected(self):
+        with self.editor("Aether-kitty", self.status_setup) as editor:
+            if not editor["clickable"]:
+                self.skipTest("Vim lacks statusline click handling")
+            self.send(":aboveleft split\r")
+            top = self.wait(lambda s: s["windows"] == 2 and "text" in s["bar"])
+            boundary = top["last_row"] + 1
+            self.mouse("down", boundary, top["bar"].index("text") + 1)
+            self.mouse("drag", boundary + 2, top["bar"].index("text") + 1)
+            self.mouse("up", boundary + 2, top["bar"].index("text") + 1)
+            resized = self.wait(lambda s: s["last_row"] == top["last_row"] + 2)
+            self.assertFalse(resized["links"])
+            self.send(":let g:simpleline_clickable=0 | redrawstatus!\r")
+            self.pump(.12)
+            self.mouse("down", 19, resized["bar"].index("text") + 1)
+            self.mouse("up", 19, resized["bar"].index("text") + 1)
+            self.send("5G")
+            self.assertFalse(self.wait(lambda s: s["line"] == 5)["links"])
 
     def test_user_maps_disabled_mouse_and_foreign_sessions(self):
         for host, local, env in [

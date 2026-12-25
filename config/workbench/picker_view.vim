@@ -148,6 +148,8 @@ export def SetupMenu(id: number, Callback: func, preview: bool = false)
     borderhighlight: ['Title', 'LineNr', 'LineNr', 'LineNr']})
   win_execute(id, 'noautocmd setlocal scrolloff=0')
   setwinvar(id, 'VimrcMenuResize', Callback)
+  setwinvar(id, 'VimrcMenuTty', has('ttyin') && has('ttyout') && !has('gui_running')
+    && !empty(g:VimrcTerminalHost()) && !g:VimrcNativeIde() && empty($TMUX) && empty($STY))
   if preview
     Styles(id, ['LineNr', 'Title', 'CursorLine', 'WarningMsg'])
   endif
@@ -167,10 +169,56 @@ augroup vimrc_menu_resize
   autocmd VimResized * call ResizeMenus()
 augroup END
 
+# The physical TUI cursor is still in the source window. Avoid its whole
+# character, including a wide glyph. Never override t_ve: popup_clear()
+# and some exit paths bypass popup callbacks and cannot restore it.
+export def MenuFrame(id: number, width: number, height: number, count: number,
+    cursorline: bool, preview: bool = false): number
+  var pad = &lines >= 22 ? 1 : 0
+  var limit = height
+  var options: dict<any> = {minwidth: width, maxwidth: width, cursorline: cursorline}
+  if getwinvar(id, 'VimrcMenuTty', false)
+    var cur = screenpos(win_getid(), line('.'), col('.'))
+    var wide = width + 4 + (!preview && count > height ? 1 : 0)
+    var tall = min([count, height]) + 2 + pad * 2
+    var top = (&lines - tall) / 2 + 1
+    var left = (&columns - wide) / 2 + 1
+    # Zero keeps the corresponding axis centered, also after reflow.
+    options.pos = 'topleft'
+    options.line = 0
+    options.col = 0
+    if cur.row >= top && cur.row < top + tall && cur.endcol >= left && cur.col < left + wide
+      var above = cur.row - 1
+      var below = &lines - cur.row - &cmdheight
+      var room = max([above, below])
+      if cur.endcol + wide <= &columns
+        options.col = cur.endcol + 1
+      elseif cur.col > wide
+        options.col = cur.col - wide
+      elseif room >= 3
+        # Retain all rows if possible, spending padding before reducing
+        # the viewport. A preview must slice the buffer to this same size.
+        if tall > room
+          pad = 0
+          limit = min([limit, room - 2])
+          tall = min([count, limit]) + 2
+        endif
+        options.line = above > below ? cur.row - tall : cur.row + 1
+      endif
+    endif
+  endif
+  options.padding = [pad, 1, pad, 1]
+  options.minheight = min([count, limit])
+  options.maxheight = limit
+  popup_setoptions(id, options)
+  return limit
+enddef
+
 # Fit whole hints, even when the counter gains a digit. If the query is
 # long its tail takes priority over a label or a partial key combination.
-export def MenuTitle(name: string, width: number, counter: string, hints: list<string>,
+export def MenuTitle(menu: dict<any>, name: string, width: number, counter: string, hints: list<string>,
     query: string = ''): string
+  menu.buttons = {}
   var heading = ' ' .. name
   if !empty(query)
     var room = width - strwidth(heading .. counter) - 4
@@ -183,8 +231,18 @@ export def MenuTitle(name: string, width: number, counter: string, hints: list<s
     endif
   endif
   for hint in hints
-    var left = heading .. (width < 26 ? ' ' : '  ') .. hint
+    var prefix = heading .. (width < 26 ? ' ' : '  ')
+    var left = prefix .. hint
     if strwidth(left .. counter) + 2 <= width
+      # Only the hints are buttons, never "F1" or "Esc" in a search.
+      for [key, label] in [['F1', ' 帮助'], ['Esc', ' 返回']]
+        var offset = stridx(hint, key)
+        if offset >= 0
+          var start = 1 + strwidth(prefix .. strpart(hint, 0, offset))
+          var text = stridx(hint, key .. label) == offset ? key .. label : key
+          menu.buttons[key] = [start, start + strwidth(text)]
+        endif
+      endfor
       return Pad(left, width - strwidth(counter) - 1) .. counter .. ' '
     endif
   endfor
@@ -197,7 +255,7 @@ enddef
 def MenuPosition(menu: dict<any>, id: number, at: number)
   var count = len(menu.rows)
   var counter = count == 0 ? '0' : printf('%d/%d', at, count)
-  var title = MenuTitle(menu.name, menu.width, counter, menu.hints, get(menu, 'prompt', ''))
+  var title = MenuTitle(menu, menu.name, menu.width, counter, menu.hints, get(menu, 'prompt', ''))
   popup_setoptions(id, {title: title})
 enddef
 
@@ -266,10 +324,8 @@ export def MenuRows(id: number, rows: list<any>, current: number, height: number
 enddef
 
 export def MenuList(menu: dict<any>, id: number, rows: list<string>, current: number, height: number)
-  var pad = &lines >= 22 ? 1 : 0
-  popup_setoptions(id, {minwidth: menu.width, maxwidth: menu.width, padding: [pad, 1, pad, 1],
-    minheight: min([height, len(rows)]), maxheight: height, cursorline: !empty(menu.rows)})
-  MenuRows(id, rows, current, height)
+  var size = MenuFrame(id, menu.width, height, len(rows), !empty(menu.rows))
+  MenuRows(id, rows, current, size)
   MenuPosition(menu, id, current)
 enddef
 
@@ -288,8 +344,62 @@ export def ShowGuide(menu: dict<any>, id: number, current: number): bool
   return true
 enddef
 
+def MenuButton(view: dict<any>, id: number): string
+  var mouse = getmousepos()
+  var pos = popup_getpos(id)
+  var x = mouse.screencol - pos.col
+  var y = mouse.screenrow - pos.line
+  if x < 0 || x >= pos.width + pos.scrollbar || y < 0 || y >= pos.height
+    return 'outside'
+  endif
+  if y == 0 && popup_locate(mouse.screenrow, mouse.screencol) == id
+    for [key, bounds] in items(view.buttons)
+      if x >= bounds[0] && x < bounds[1]
+        return key
+      endif
+    endfor
+  endif
+  return ''
+enddef
+
+# Keep the popup alive through release so a click cannot also move the
+# source cursor. A drag, intervening key or crossing the frame cancels it.
+def MenuGesture(menu: dict<any>, id: number, key: string): string
+  if index(["\<Ignore>", "\<CursorHold>", "\<MouseMove>"], key) >= 0
+    return ''
+  endif
+  var pressed = get(menu, 'pressed', '')
+  menu.pressed = ''
+  var step = index(CLICK, key)
+  if step < 0 || !getwinvar(id, 'VimrcMenuTty', false)
+    return ''
+  endif
+  var view = get(menu, 'guide', menu)
+  var target = MenuButton(view, id)
+  if empty(pressed) && empty(target)
+    return ''
+  endif
+  view.step = 0
+  if has_key(view, 'hit')
+    view.hit.step = 0
+  endif
+  if step % 2 == 0
+    menu.pressed = target
+  elseif !empty(target) && pressed ==# target
+    return target
+  endif
+  return 'held'
+enddef
+
 export def GuideKey(menu: dict<any>, id: number, key: string, rows: list<string>): bool
-  var toggle = key ==# "\<F1>" || key ==# "\<C-G>"
+  var action = MenuGesture(menu, id, key)
+  if action ==# 'held'
+    return true
+  elseif action ==# 'outside' || (action ==# 'Esc' && !has_key(menu, 'guide'))
+    popup_close(id)
+    return true
+  endif
+  var toggle = key ==# "\<F1>" || key ==# "\<C-G>" || action ==# 'F1' || action ==# 'Esc'
   if !has_key(menu, 'guide')
     if !toggle
       return false

@@ -52,6 +52,23 @@ cursor(4, 2)
 redraw
 view = winsaveview()
 assert_equal('<Cmd>VimrcGo<CR>', maparg(g:mapleader .. 'fj', 'n'))
+VimrcGoLine
+assert_match('4/5', popup_getoptions(Panel()).title)
+assert_match('>\s*4  four', Lines())
+feedkeys("2:4\<F1>\<Esc>", 'xt')
+assert_match(':2:4', popup_getoptions(Panel()).title)
+feedkeys("\<Esc>", 'xt')
+assert_equal(view, winsaveview())
+VimrcGoLine
+feedkeys("\<BS>", 'xt')
+assert_match('快速导航', popup_getoptions(Panel()).title)
+feedkeys("\<Esc>", 'xt')
+VimrcGoLine
+feedkeys("\<CR>", 'xt')
+assert_equal([], popup_list())
+assert_equal([4, 2], getcurpos()[1 : 2])
+redraw
+view = winsaveview()
 feedkeys(g:mapleader .. 'fj:2:2', 'xt')
 assert_match('>\s*2  中文 two', Lines())
 var marks = prop_list(2, {bufnr: winbufnr(Panel()), types: ['VimrcGoTarget']})

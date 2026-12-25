@@ -388,6 +388,7 @@ $SIMPLECC_DEBUG	simplecc.txt	/*$SIMPLECC_DEBUG*
 :TsHlSymbols	simpletreesitter.txt	/*:TsHlSymbols*
 :TsHlToggle	simpletreesitter.txt	/*:TsHlToggle*
 :VimrcGo	jvide.txt	/*:VimrcGo*
+:VimrcGoLine	jvide.txt	/*:VimrcGoLine*
 :VimrcTestSetup	jvide.txt	/*:VimrcTestSetup*
 <Plug>(SimpleCopyClear)	simpleclipboard.txt	/*<Plug>(SimpleCopyClear)*
 <Plug>(SimpleCopyFormat)	simpleclipboard.txt	/*<Plug>(SimpleCopyFormat)*
@@ -595,6 +596,7 @@ g:simplegit_status_refresh_delay	simplegit.txt	/*g:simplegit_status_refresh_dela
 g:simplegit_watch	simplegit.txt	/*g:simplegit_watch*
 g:simplegit_watch_interval	simplegit.txt	/*g:simplegit_watch_interval*
 g:simpleline_breadcrumb_width	simpleline.txt	/*g:simpleline_breadcrumb_width*
+g:simpleline_clickable	simpleline.txt	/*g:simpleline_clickable*
 g:simpleline_filename_mode	simpleline.txt	/*g:simpleline_filename_mode*
 g:simpleline_preserve_filetypes	simpleline.txt	/*g:simpleline_preserve_filetypes*
 g:simpleline_sections	simpleline.txt	/*g:simpleline_sections*
@@ -771,6 +773,7 @@ g:simpletree_state_file	simpletree.txt	/*g:simpletree_state_file*
 g:simpletree_state_max_dirs	simpletree.txt	/*g:simpletree_state_max_dirs*
 g:simpletree_state_max_roots	simpletree.txt	/*g:simpletree_state_max_roots*
 g:simpletree_target_buftypes	simpletree.txt	/*g:simpletree_target_buftypes*
+g:simpletree_terminal_ui	simpletree.txt	/*g:simpletree_terminal_ui*
 g:simpletree_use_nerdfont	simpletree.txt	/*g:simpletree_use_nerdfont*
 g:simpletree_use_system_clipboard	simpletree.txt	/*g:simpletree_use_system_clipboard*
 g:simpletree_use_system_copy	simpletree.txt	/*g:simpletree_use_system_copy*

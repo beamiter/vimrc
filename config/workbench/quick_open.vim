@@ -162,8 +162,10 @@ def Preview(menu: dict<any>, win: number, previous: number = -1)
   var mark: list<number> = []
   var first = 1
   var at = line('.')
-  menu.height = max([1, min([9, &lines - 5])])
-  if empty(target) && !empty(menu.query)
+  var invalid = empty(target) && !empty(menu.query)
+  menu.height = View.MenuFrame(win, menu.width, max([1, min([9, &lines - 5])]),
+    invalid ? 1 : line('$'), false, true)
+  if invalid
     add(lines, View.Line(Card.Clip(printf('行号 1–%d   :行:字节列   :+5   :-5', line('$')),
       menu.width), 'WarningMsg'))
   else
@@ -199,10 +201,8 @@ def Preview(menu: dict<any>, win: number, previous: number = -1)
     endfor
   endif
   var counter = empty(target) ? '1–' .. line('$') : printf('%d/%d', at, line('$'))
-  var title = View.MenuTitle('跳转', menu.width, counter, LINE_HINTS, ':' .. menu.query)
-  var pad = &lines >= 22 ? 1 : 0
-  popup_setoptions(win, {title: title, cursorline: false, minheight: len(lines), maxheight: menu.height,
-    minwidth: menu.width, maxwidth: menu.width, padding: [pad, 1, pad, 1]})
+  var title = View.MenuTitle(menu, '跳转', menu.width, counter, LINE_HINTS, ':' .. menu.query)
+  popup_setoptions(win, {title: title})
   View.MenuRows(win, lines, 1, menu.height)
   menu.hit = {first: first, top: 1, count: empty(target) ? 0 : len(lines), at: at, step: 0}
   if !empty(mark) && has('textprop')
@@ -223,10 +223,7 @@ enddef
 def LineKey(menu: dict<any>, win: number, event: string)
   var key = View.Pointer(menu, event, function(MoveLine, [menu, win]))
   if index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>", "\<C-T>"], key) >= 0
-    if empty(menu.query) && event ==# "\<2-LeftRelease>"
-      menu.query = printf('%d:%d', line('.'), col('.'))
-    endif
-    var target = Location(menu.query)
+    var target = empty(menu.query) ? [line('.'), col('.')] : Location(menu.query)
     if !empty(target)
       popup_close(win)
       Jump(target, key)
@@ -423,7 +420,7 @@ def Layout(menu: dict<any>, win: number, current: number)
   endif
 enddef
 
-def Open(query: string)
+def Open(query: string, start_line: bool = false)
   Close()
   if query =~# '[[:cntrl:]]' || strlen(query) > 4096
     g:VimrcWarn('快速导航只接受单行短查询')
@@ -443,7 +440,7 @@ def Open(query: string)
     return
   endif
   var rows = Choices()
-  var menu = {rows: rows, source: Source(), query: '', line: false, hints: HINTS}
+  var menu = {rows: rows, source: Source(), query: '', line: start_line, choice: 1, hints: HINTS}
   var win = popup_menu([''], {
     filter: function(Select, [menu]), mapping: false, drag: false, wrap: false,
   })
@@ -455,3 +452,4 @@ enddef
 
 Close()
 command! -nargs=* VimrcGo call Open(<q-args>)
+command! VimrcGoLine call Open('', true)
