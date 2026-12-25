@@ -57,7 +57,7 @@ anvil、ember、frost 或 aether，直接传文件会打开独立编辑窗口。
 
 启动器先找本地构建的宿主，再查找 PATH。=--doctor= 列出实际路径和启动方式。
 旧宿主只提供其已支持的功能。要在原生列表中直接操作选中项，请使用
-[[file:test/snapshots/vim9-hosts-v30.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
+[[file:test/snapshots/vim9-hosts-v31.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
 Aether 若要在新建的 shell 内接管 =vim=，请在设置里开启
 =Open interactive vim in Vim9 Workbench=。直接使用 =jvide --host aether 文件名=
 无需更改此设置。
@@ -552,7 +552,7 @@ SimpleCC 和语言服务已就绪时，在函数名后输入左括号，稍停�
 调试面板中的列表也支持单击、滚轮和双击。双击等同于 =Enter=，沿用原有的
 确认与状态检查。标题、留白和预览正文不会激活条目。
 
-要使用上述滚动、拖选、输入法和补全交互，请同时更新 JVide 和宿主。下文 v30 清单列出了配套版本。
+要使用上述滚动、拖选、输入法和补全交互，请同时更新 JVide 和宿主。下文 v31 清单列出了配套版本。
 [[file:test/snapshots/vim9-hosts-v24.json][v24 宿主]] 仍支持平滑移动和键盘翻页补全。
 支持鼠标的普通 Vim 也能操作上述列表。
 
@@ -616,6 +616,48 @@ let g:vimrc_focus_cursorline = 0
 选择器。若文件、光标或目标已变，请重新搜索。各来源轮流提供数据，合计最多
 128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
 将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
+
+*** v31 在普通终端中滚动、拖选和输入中文
+
+在五端的普通 shell 中用 =vim= 或 =jvide --tui= 打开长文件。在已启用
+SGR 鼠标报告的直接会话里，可以这样操作。
+
+- 普通模式下，在当前窗口正文上轻滑触摸板。每个纵向滚动报告移动一行，
+  密集的同向报告分几帧消化。反向滑动、按键或离开窗口会中止剩余滚动。
+  宿主负责把触摸板位移换成行，SGR 不区分滚轮与触摸板，也不传递抬手事件。
+  JVide 只平滑已收到的行数，光标继续遵循 ='scrolloff'= 和 Vim 的折行规则。
+  如果 Vim 忙到上一次滚动输入已过去 220 毫秒以上，未执行的滚动会过期，
+  避免恢复后视口突然跳动。
+  Aether 在 Wayland 下会先将 WebKitGTK 放大的手指位移还原为逻辑像素，
+  反向滑动或开始输入时会撤掉还未送出的手指滚动事件。
+- 单窗口内按住左键拖到正文首行或末行，停留约 300 毫秒后，字符选区会逐屏幕行
+  继续伸展。松开或拖回正文即停止。起点保持不变，可以跨空行和中文继续选取。
+  Frost 在 Vim 滚屏后仍能把连续滚动和同一次拖动的松键事件送到原编辑窗口。
+  分屏拖选、弹窗、已有鼠标映射和 tmux、screen 会话沿用原有行为。
+- 在中文末尾按 =A= 输入拼音。Anvil 和 Forge 根据预编辑内部的光标位置
+  放置插入线与候选窗锚点，长文本靠近窗边时让光标留在视野内。Aether 将
+  WebKit 输入位置同步到备用屏光标。预编辑期间 Vim 缓冲区保持不变，选字后才写入。
+
+在 =~/.vimrc.before= 中按需加入下列设置，重启 Vim 生效。
+把 =g:jvide_terminal_mouse= 设为 0 可同时关闭两项增强和 SGR 自动设置。
+Vim 9.1.0563 起支持 =KeyInputPre=，输入 =g=、=f= 等命令前缀即可立即接管。
+
+#+begin_src vim
+let g:jvide_terminal_scroll = 0
+let g:jvide_terminal_drag = 0
+#+end_src
+
+=./utils/check.sh --full= 包含伪终端滚动和拖选回归。要在私有 Wayland 会话中
+检查 150% 缩放的实际画面、光标行、选区、预编辑和候选位置，安装下节所列工具
+与 ImageMagick，再用 =jterm_core/crates/jterm_gtk_view/tests/build-wayland-fixtures.sh=
+构建指针与输入法测试程序。将 =fixtures= 设为两个程序所在的目录。
+
+#+begin_src sh
+VIM9_TEST_VIM="$(command -v vim)" \
+python3 -B test/terminal_native.py forge --terminal --terminal-motion --terminal-ime \
+  --wayland --scale 1.5 --input-fixtures "$fixtures" \
+  --binary "$(command -v forge)" --output "$(mktemp -d)/forge"
+#+end_src
 
 *** v30 在普通终端里编辑
 
@@ -812,7 +854,7 @@ jvide --host forge tests/test_cart.py
 
 *** 构建配套的五端宿主
 
-[[file:test/snapshots/vim9-hosts-v30.json][v30 五端清单]] 记录了各宿主提交与共享核心版本。
+[[file:test/snapshots/vim9-hosts-v31.json][v31 五端清单]] 记录了各宿主提交与共享核心版本。
 Anvil 和 Forge 使用修正了备用屏中文双宽字符间距的 GTK 视图。Frost 可在
 本地 Vim 重绘光标行和选区时继续接收拖动和松键事件。各端锁定的核心提交
 以各自的 =Cargo.lock= 为准，清单中有差异的版本另列为 =core_commit=。

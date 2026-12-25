@@ -11,6 +11,14 @@ if plain_tty && &term ==# 'jterm-256color' && has('mouse_sgr') && empty(&ttymous
   set ttymouse=sgr
 endif
 
+if plain_tty && has('timers') && has('mouse_sgr')
+    && (&term ==# 'jterm-256color' || &term =~# '^xterm\%(-.*\)\?$')
+  if has('reltime') && has('float')
+    execute 'source ' .. fnameescape(g:jvide_root .. '/config/core/terminal_scroll.vim')
+  endif
+  execute 'source ' .. fnameescape(g:jvide_root .. '/config/core/terminal_drag.vim')
+endif
+
 # Keep personal cursor settings, including an intentionally empty value.
 if exists('+guicursor') && get(g:, 'jvide_mode_cursor', true)
     && (&guicursor ==# 'n-v-c:block,o:hor50,i-ci:hor15,r-cr:hor30,sm:block'

@@ -38,9 +38,24 @@ to see which launch mode will be used.
 Direct terminal sessions with compatible settings use a block in Normal
 and Visual modes, a bar in Insert and an underline in Replace. To keep
 your terminal cursor, set g:jvide_mode_cursor to 0 in ~/.vimrc.before.
-Set g:jvide_terminal_mouse to 0 there to skip the SGR mouse fallback for
-jterm-256color. Custom cursor shapes and non-empty 'ttymouse' settings
-take precedence.
+Custom cursor shapes and non-empty 'ttymouse' settings take precedence.
+
+In a direct SGR session, scroll over the current editing window in Normal
+mode to move one row per vertical report. Bursts are spread over a few
+frames. Reversing direction or typing cancels pending motion. Vim still
+applies 'scrolloff'. SGR reports contain no device or finger-up metadata,
+so the motion uses only the rows reported by the host.
+
+In a single editing window, drag a characterwise selection to the first
+or last text row. Hold for 300 ms to extend it by display rows. Release
+or drag back into the text to stop. Existing mouse mappings take priority.
+These features skip tmux and screen. To disable either, use the matching
+line in ~/.vimrc.before and restart Vim. >
+    let g:jvide_terminal_scroll = 0
+    let g:jvide_terminal_drag = 0
+<
+Set g:jvide_terminal_mouse to 0 to disable both enhancements and skip
+the SGR mouse fallback for jterm-256color.
 
 Quick Open                                               *:VimrcGo*
 

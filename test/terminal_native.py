@@ -10,6 +10,8 @@ checks both vim and jvide without needing the IDE, Pyright or pytest. The
 Aether shell check uses ps. Add --input-fixtures with native-pointer and
 install ImageMagick to check terminal mouse selection on Wayland.
 Combine --terminal with --wayland --input-fixtures DIR for mouse selection.
+Add --terminal-motion to exercise a finger flick, a reversal and held edge selection.
+Add --terminal-ime to check preedit, candidate positioning and commit.
 For --input-fixtures, supply the directory
 built by jterm_core/crates/jterm_gtk_view/tests/build-wayland-fixtures.sh
 and install ImageMagick convert. Aether's picker checks also use pyatspi
@@ -19,6 +21,7 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -78,8 +81,16 @@ function! TestObserve(timer) abort
         \ 'preview':filter(copy(body), {_,txt -> stridx(txt,'│') >= 0}),
         \ 'actions':get(body,-1,''), 'error':v:errmsg}
   if !empty($TEST_TERMINAL)
+    let g:test_sample = get(g:, 'test_sample', 0) + 1
+    let snap.sample = g:test_sample
+    let snap.first = line('w0')
+    let snap.last = line('w$')
+    let snap.row = winline()
+    let snap.height = winheight(0)
+    let snap.margin = &scrolloff
     let go = get(filter(popup_list(), {_,id -> getwinvar(id, 'vimrc_go', 0)}), 0, 0)
     let snap.go = go ? getbufline(winbufnr(go), 1, '$') : []
+    let snap.screen_column = wincol()
     let snap.terminal = {'program': $TERM_PROGRAM, 'host': VimrcTerminalHost(),
           \ 'auto_gui': $JTERM_VIM9_AUTO_GUI, 'ttymouse': &ttymouse, 'pid': getpid(),
           \ 'term': &term, 'env_term': $TERM, 'mouse': &mouse, 'alternate': stridx(&t_ti, "\e[?1049h") >= 0,
@@ -122,6 +133,10 @@ function! TestObserve(timer) abort
   call writefile([json_encode(snap)], $TEST_STATE . '.tmp')
   call rename($TEST_STATE . '.tmp', $TEST_STATE)
 endfunction
+if !empty($TEST_TERMINAL_MOTION)
+  autocmd WinScrolled * call writefile([json_encode([reltimefloat(reltime()), line('w0'), line('.')])],
+        \ $TEST_ROOT . '/scroll.jsonl', 'a')
+endif
 autocmd VimEnter * call timer_start(80, function('g:TestObserve'), {'repeat':-1})
 autocmd VimLeavePre * call writefile([], $TEST_STATE . '.exit')
 """
@@ -171,7 +186,10 @@ def stop_lease_owner(lock, workspace, binary):
 class Window:
     def __init__(self, args, out, env):
         self.host = args.host
+        self.check_terminal_ime = args.terminal_ime
         self.terminal = args.terminal
+        self.terminal_motion = args.terminal_motion
+        self.terminal_metrics = {}
         self.embedded = args.embedded
         self.shell_launcher = args.shell_launcher
         self.launcher = args.launcher
@@ -185,6 +203,12 @@ class Window:
         self.source = DEBUG_SOURCE if self.debug else SOURCE
         if self.terminal:
             self.source = self.source.replace('Discounts are calculated from the original price.', '折扣按商品原价计算。')
+        if self.terminal_motion:
+            env["TEST_TERMINAL_MOTION"] = "1"
+            # A run of single-height rows provides a stable physical pitch
+            # independently of each terminal's fallback CJK font metrics.
+            self.source += "".join(f"# {i:04}  travel across the viewport 0123456789\n"
+                                   for i in range(14, 334))
         if self.calls:
             self.source = (ROOT / "test/fixtures/terminal_calls.py").read_text()
         if self.motion:
@@ -808,13 +832,18 @@ class Window:
         self.capture("05-jvide")
         if self.input_fixtures:
             self.terminal_drag()
+        if self.terminal_motion:
+            self.terminal_flick_and_drag()
         self.type("5G")
         self.wait("saved Chinese text", lambda s: s.get("text") == changed)
+        if self.check_terminal_ime:
+            self.terminal_ime()
         quit_editor(":cq 7", "jvide-status", 7)
         self.capture("06-shell")
         (self.out / "result.json").write_text(json.dumps({
             "host": self.host, "display": self.env["GDK_BACKEND"], "checks": self.checks,
-            "vim": initial["terminal"], "jvide": final["terminal"]}, indent=2, ensure_ascii=False))
+            "vim": initial["terminal"], "jvide": final["terminal"],
+            **self.terminal_metrics}, indent=2, ensure_ascii=False))
 
     def exercise(self):
         self.wait("mapped window", self.mapped, 30)
@@ -1043,6 +1072,12 @@ class WaylandWindow(Window):
         assert abs(pitch - band) <= max(3, band / 5), (pitch, band)
         self.type("4G5|")
         self.wait("return to drag origin", lambda s: (s.get("line"), s.get("column")) == (4, 5))
+        if self.host == "aether":
+            # Vim can acknowledge 4G before WebKit publishes the matching
+            # mouse frame. Confirm the return is visible before pressing.
+            self.capture("drag-origin")
+            _, current, _ = self.paint_band("drag-origin", "343e4c", 240)
+            assert abs(current - y) <= 2, (current, y)
         width, height = self.screenshot_size("05-jvide")
         x = left + round(8 * pitch)
 
@@ -1067,6 +1102,233 @@ class WaylandWindow(Window):
         assert (state["mode"], state["anchor"], state["line"], state["modified"]) == ("v", 4, 8, 0), state
         self.key("Escape")
         self.wait("leave visual", lambda s: s.get("mode") == "n")
+
+    def terminal_flick_and_drag(self):
+        self.type("160Gzz0")
+        start = self.wait("center terminal Vim", lambda s:
+                          s.get("line") == 160 and abs(s["row"] - s["height"] // 2) <= 2)
+        self.capture("07-center")
+        width, height = self.screenshot_size("07-center")
+        left, y, band = self.paint_band("07-center", "343e4c", 240)
+        self.type("168G0")
+        self.wait("calibrate grid", lambda s: s.get("line") == 168 and s["first"] == start["first"])
+        self.capture("grid")
+        _, end, _ = self.paint_band("grid", "343e4c", 240)
+        pitch = (end - y) / 8
+        assert abs(pitch - band) <= max(3, band / 5), (pitch, band)
+        x = left + round(10 * pitch)
+
+        def pointer(action, target):
+            self.send_pointer(f"{action} {x} {round(target)} {width} {height}")
+
+        def flick(delta):
+            for _ in range(6):
+                self.send_pointer(f"finger {delta}")
+                time.sleep(.012)
+            self.send_pointer("finger 0")
+
+        fields = ("line", "column", "anchor", "first", "tick", "mode", "modified")
+
+        def stable(label, mode):
+            # Under software rendering the PTY may still be draining events
+            # when the first movement arrives. Require live Vim samples with
+            # unchanged positions and verify the result again after paint.
+            last = None
+            since = time.monotonic()
+            stamp = 0
+            # WebKit's application mouse reports cross IPC one at a time.
+            quiet = 1.5 if self.host == "aether" else .85
+
+            def settled(state):
+                nonlocal last, since, stamp
+                if state.get("sample", 0) <= stamp:
+                    return False
+                stamp = state["sample"]
+                sample = tuple(state[k] for k in fields)
+                if sample != last:
+                    last, since = sample, time.monotonic()
+                return state["mode"] == mode and time.monotonic() - since >= quiet
+
+            return self.wait(label, settled, 10)
+
+        def capture_still(name, before):
+            self.capture(name)
+            after = self.wait(f"{name} Vim heartbeat", lambda s: s.get("sample", 0) > before["sample"])
+            assert all(before[k] == after[k] for k in fields), (before, after)
+
+        pointer("move", end)
+        time.sleep(.15)
+        trace = self.project / "scroll.jsonl"
+        trace.write_text("")
+        flick(20)
+        # One software-rendered frame may arrive long before the rest of
+        # the burst. Wait for the expected travel before checking stability.
+        rows = 120 * width / WAYLAND_SIZE[0] / pitch
+        self.wait("finger moved terminal view", lambda s: s.get("first", 0) - start["first"] >= rows - 2)
+        rest = stable("finger motion settled", "n")
+        capture_still("08-settled", rest)
+        assert not rest["modified"]
+        steps = [json.loads(line) for line in trace.read_text().splitlines()]
+        assert len({step[1] for step in steps}) >= 2, steps
+        # Reject duplicate acceleration by the host or Vim. Allow for the
+        # grid's rounding of partial rows on either end of the gesture.
+        assert abs(rest["first"] - start["first"] - rows) <= 2, (steps, rows)
+        assert rest["first"] + rest["margin"] <= rest["line"] <= rest["last"] - rest["margin"]
+        _, rest_y, _ = self.paint_band("08-settled", "343e4c", 240)
+        travel = start["first"] - rest["first"] + rest["line"] - start["line"]
+        assert abs(rest_y - y - travel * pitch) <= 3, (rest_y, y, travel, pitch)
+        flick(-20)
+        self.wait("reverse finger motion", lambda s: s.get("first", 9999) < rest["first"])
+        self.type("160Gzz0")
+        origin = self.wait("keyboard takes over", lambda s:
+                           s.get("line") == 160 and s["first"] == start["first"])
+        self.capture("recentered")
+        assert self.observe()["first"] == origin["first"]
+        _, back_y, _ = self.paint_band("recentered", "343e4c", 240)
+        assert abs(back_y - y) <= 2
+        bottom = y + pitch * (origin["height"] - origin["row"])
+        pointer("move", y)
+        time.sleep(.12)
+        pointer("down", y)
+        try:
+            self.wait("press after scroll", lambda s: s.get("line") == 160 and s["column"] > 1)
+            pointer("move", y + pitch * 3)
+            self.wait("drag starts on source", lambda s: s.get("mode") == "v" and s["anchor"] == 160)
+            pointer("move", bottom)
+            self.wait("held edge extends selection", lambda s:
+                      s.get("mode") == "v" and s["anchor"] == 160 and s["line"] >= origin["last"] + 3)
+        finally:
+            pointer("up", bottom)
+        still = stable("edge selection stopped on release", "v")
+        capture_still("09-edge", still)
+        assert still["mode"] == "v" and still["anchor"] == 160 and not still["modified"]
+        assert still["first"] <= still["line"] <= still["last"] and still["line"] > origin["last"]
+        self.key("Escape")
+        self.wait("edge drag released", lambda s: s.get("mode") == "n")
+        self.terminal_metrics["motion"] = {
+            "logical_pixels": 120, "row_pixels": pitch, "top_before": start["first"],
+            "top_after": rest["first"], "scroll_events": len(steps),
+            "cursor_line": rest["line"], "original_bottom": origin["last"],
+            "edge_selection": [still["anchor"], still["line"]], "top_on_release": still["first"],
+        }
+
+    def terminal_ime(self):
+        control = self.out / "ime"
+
+        def cursor(boundary=None):
+            log = self.out / "display.log"
+            if boundary and self.host in ("aether", "anvil", "forge"):
+                # GTK publishes the latest IM area on its next input event.
+                # Use Insert CTRL-G u (undo break) to send a printable key
+                # via IM without changing the caret or the buffer.
+                offset = log.stat().st_size
+                self.key("ctrl+g")
+                self.type("u")
+                committed = re.compile(
+                    rb"zwp_text_input_v3([@#]\d+)\.set_cursor_rectangle\(.*?zwp_text_input_v3\1\.commit\(",
+                    re.DOTALL)
+                self.wait(f"GTK IM area on {boundary}",
+                          lambda _: committed.search(log.read_bytes()[offset:]))
+            # The compositor sees what the toolkit actually submitted. A
+            # request only changes the candidate anchor on text_input.commit.
+            trace = log.read_text(errors="replace")
+            pending = {}
+            last = None
+            for obj, op, args in re.findall(
+                    r"zwp_text_input_v3([@#]\d+)\.(set_cursor_rectangle|commit|disable|leave)\(([^)]*)\)",
+                    trace):
+                if op == "set_cursor_rectangle":
+                    pending[obj] = tuple(map(int, args.split(",")))
+                elif op == "commit":
+                    if obj in pending:
+                        last = obj, pending.pop(obj)
+                else:
+                    pending.pop(obj, None)
+                    if last and last[0] == obj:
+                        last = None
+            assert last, "no active Wayland text-input cursor rectangle"
+            # text-input uses surface coordinates. A tiled window can have
+            # client-side shadows outside the visible output, even with no
+            # Sway border. Ignore unrelated popups and use its fitted size.
+            geometry = re.findall(
+                rf"xdg_surface[@#]\d+\.set_window_geometry\((-?\d+), (-?\d+), "
+                rf"{WAYLAND_SIZE[0]}, {WAYLAND_SIZE[1]}\)", trace)
+            left, top = map(int, geometry[-1]) if geometry else (0, 0)
+            owner, (x, y, width, height) = last
+            return owner, (x - left, y - top, width, height)
+
+        self.type("gg0i")
+        origin = self.wait("IME at first line", lambda s:
+                           s.get("mode") == "i" and (s["line"], s["column"]) == (1, 1))
+        self.capture("ime-origin")
+        owner, first = cursor("first line")
+        left, top, _ = self.paint_band("ime-origin", "343e4c", 240)
+        self.key("Escape")
+        self.wait("IME leave first line", lambda s: s.get("mode") == "n")
+        self.type("5GA")
+        insert = self.wait("IME after wide characters", lambda s:
+                           s.get("mode") == "i" and s["line"] == 5 and s["text"].endswith("中文")
+                           and s["column"] == len(s["text"].encode()) + 1)
+        self.capture("ime-insert")
+        field, start = cursor("Chinese suffix")
+        _, y, _ = self.paint_band("ime-insert", "343e4c", 240)
+        scale = self.screenshot_size("ime-insert")[0] / WAYLAND_SIZE[0]
+        pitch = (y - top) / 4
+        columns = insert["screen_column"] - origin["screen_column"]
+        assert columns == len(insert["text"]) + 2, (columns, insert["text"])
+        cell = (start[0] - first[0]) * scale / columns
+        assert owner == field and pitch > 0 and .30 * pitch < cell < .85 * pitch, (first, start, pitch)
+        assert abs(first[0] * scale - left - (origin["screen_column"] - 1) * cell) < cell, (first, left)
+        for rect, row in [(first, top), (start, y)]:
+            assert abs((rect[1] + rect[3] / 2) * scale - row) < pitch / 3, (rect, row, scale)
+        self.checks.append("Wayland candidate anchor follows the terminal caret")
+
+        (control / "start").touch()
+        self.wait("Wayland terminal preedit", lambda _: (control / "preedit").exists())
+        self.capture("ime-preedit")
+        preedit = self.observe()
+        assert all(preedit[k] == insert[k] for k in ("text", "tick", "column", "line", "mode", "modified"))
+        field, active = cursor()
+        # Ember draws a decorated composition box one row below the caret.
+        # Inline hosts anchor at the PTY caret or at the end of 'ni'.
+        floating = self.host == "ember"
+        offset = (active[0] - start[0]) * scale / cell
+        if self.host in ("anvil", "forge"):
+            assert 1.5 <= offset <= 2.5, (start, active, offset)
+        elif floating:
+            assert 2 <= offset <= 5, (start, active, offset)
+        else:
+            assert -.25 <= offset <= 2.5, (start, active, offset)
+        assert field == owner, (owner, field)
+        middle = (active[1] + active[3] / 2) * scale
+        assert abs(middle - y - (pitch if floating else 0)) < .4 * pitch, (start, active)
+
+        # The input method can publish 'preedit' even if the host drops it.
+        # Check actual paint by the candidate anchor, excluding the blinking caret.
+        x = round(start[0] * scale + .6 * cell)
+        region = f"{round(cell * (3 if floating else 1.4))}x{round(pitch)}+{x}+{round(middle - pitch / 2)}"
+
+        def pixels(name):
+            return subprocess.check_output(["convert", str(self.out / f"{name}.png"), "-crop", region,
+                                            "-depth", "8", "gray:-"], env=self.env, timeout=8)
+
+        before, during = pixels("ime-insert"), pixels("ime-preedit")
+        changed = sum(abs(a - b) > 48 for a, b in zip(before, during))
+        assert len(before) == len(during) and changed > max(6, .025 * len(before)), (region, changed)
+        self.checks.append("visible preedit without editing the buffer")
+        (control / "commit").touch()
+        committed = self.wait("single terminal Chinese IME commit", lambda s:
+                              (control / "committed").exists() and s.get("mode") == "i" and s["line"] == 5
+                              and s["text"] == insert["text"] + "你" and s["column"] == insert["column"] + 3)
+        self.capture("ime-commit")
+        self.key("Escape")
+        normal = self.wait("leave terminal IME", lambda s: s.get("mode") == "n")
+        assert normal["text"] == committed["text"] and normal["line"] == 5
+        self.key("u")
+        self.wait("undo one terminal IME commit", lambda s:
+                  s.get("text") == insert["text"] and s["line"] == 5 and not s["modified"])
+        self.terminal_metrics["ime"] = dict(first=first, insert=start, preedit=active,
+                                            preedit_offset_cells=round(offset, 2), changed_pixels=changed)
 
     def wait_for_cursorline(self, name, ready):
         # A Vim acknowledgement can arrive before the compositor presents
@@ -1296,16 +1558,18 @@ def run_wayland(args, out, env, binary):
         width, height = (round(size * args.scale) for size in WAYLAND_SIZE)
         config.write_text(f"xwayland disable\noutput * resolution {width}x{height} scale {args.scale}\n"
                           "seat seat0 fallback true\ndefault_border none\n")
+        sway_env = dict(env, WLR_BACKENDS="headless", WLR_RENDERER="pixman", WLR_LIBINPUT_NO_DEVICES="1")
+        if args.terminal_ime:
+            sway_env["WAYLAND_DEBUG"] = "server"
         compositor = stack.enter_context(child(
             ["sway", "--unsupported-gpu", "-c", str(config)],
-            dict(env, WLR_BACKENDS="headless", WLR_RENDERER="pixman", WLR_LIBINPUT_NO_DEVICES="1"),
-            out, out / "display.log"))
+            sway_env, out, out / "display.log"))
         env.update(WAYLAND_DISPLAY=wait_socket(runtime, "wayland-*", compositor).name,
                    SWAYSOCK=str(wait_socket(runtime, "sway-ipc.*.sock", compositor)))
         # Retain a keyboard on the seat while each short-lived wtype call exits.
         stack.enter_context(child(["wtype", "-s", "600000", "-k", "F24"], env, out, out / "seat.log"))
         window = WaylandWindow(args, out, env)
-        if args.input_fixtures and not args.terminal:
+        if args.input_fixtures and (not args.terminal or args.terminal_ime):
             control = out / "ime"
             control.mkdir(mode=0o700)
             stack.enter_context(child([args.input_fixtures / "native-ime-client", control],
@@ -1317,7 +1581,7 @@ def run_wayland(args, out, env, binary):
             pipe = window.pointer.stdout
             if not select.select([pipe], [], [], 5)[0] or pipe.readline() != "ready\n":
                 raise RuntimeError("Private Wayland pointer did not start")
-        if args.input_fixtures and not args.terminal:
+        if args.input_fixtures and (not args.terminal or args.terminal_ime):
             for _ in range(100):
                 if (control / "connected").exists():
                     break
@@ -1341,13 +1605,19 @@ def main():
     parser.add_argument("--direct-actions", action="store_true", help="exercise test, log, failure or debug, and Git actions on native results")
     parser.add_argument("--wayland", action="store_true", help="use a private Wayland compositor instead of Xvfb")
     parser.add_argument("--input-fixtures", type=Path,
-                        help="Wayland input clients directory (only native-pointer for --terminal)")
+                        help="Wayland clients directory (native-pointer only for --terminal without --terminal-ime)")
     parser.add_argument("--scale", type=float, default=1, help="Wayland output scale (1 to 3)")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--embedded", action="store_true", help="type vim in a managed shell")
     parser.add_argument("--terminal", action="store_true", help="open a plain shell and exercise terminal Vim and jvide")
+    parser.add_argument("--terminal-motion", action="store_true", help="test finger scrolling and held edge drag in terminal Vim")
+    parser.add_argument("--terminal-ime", action="store_true", help="verify the ordinary shell's Wayland IME")
     parser.add_argument("--shell-launcher", action="store_true", help="type jvide in a managed shell")
     args = parser.parse_args()
+    if args.terminal_ime and not (args.terminal and args.input_fixtures and args.wayland):
+        parser.error("--terminal-ime requires --terminal --wayland --input-fixtures DIR")
+    if args.terminal_motion and not (args.terminal and args.wayland and args.input_fixtures):
+        parser.error("--terminal-motion requires --terminal --wayland --input-fixtures")
     if args.terminal and any((args.launcher, args.embedded, args.shell_launcher, args.calls, args.motion,
                               args.debug, args.peek, args.setup, args.direct_actions)):
         parser.error("--terminal exercises a standalone shell without the IDE")
@@ -1368,7 +1638,8 @@ def main():
         if not args.wayland or args.motion or args.debug or args.direct_actions or args.setup:
             parser.error("--input-fixtures uses its own --wayland project")
         args.input_fixtures = args.input_fixtures.resolve(strict=True)
-        for tool in (("native-pointer",) if args.terminal else ("native-ime-client", "native-pointer")):
+        tools = ("native-pointer",) if args.terminal and not args.terminal_ime else ("native-ime-client", "native-pointer")
+        for tool in tools:
             if not os.access(args.input_fixtures / tool, os.X_OK):
                 parser.error(f"Missing executable {tool} in --input-fixtures")
         if not shutil.which("convert"):
