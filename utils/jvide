@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Open the JVide checkout in a terminal workbench or the current Vim shell.
+"""Open JVide in Vim, a dedicated workbench or a plain terminal window.
 
     jvide src/app.py:42:8
+    jvide --tui src/app.py:42:8
+    jvide --host anvil --terminal .
     jvide --host frost .
     jvide --host forge --workspace .
     jvide --here README.org
@@ -10,6 +12,8 @@
 
 Positions use one-based lines and Vim UTF-8 byte columns. An existing
 literal filename wins, including one ending in a colon and digits.
+In an interactive shell started with --terminal, jvide stays in the
+current terminal by default. Use --host or JVIDE_HOST to pick a window.
 """
 import argparse
 import json
@@ -23,6 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HOSTS = ("forge", "anvil", "ember", "frost", "aether")
 VIMRC = ROOT / ".vimrc"
+PROFILE_INIT = "execute 'source ' . fnameescape($JTERM_VIM9_VIMRC)"
 DEBUG_ENV = ROOT / "target/debugpy"
 DEBUG_PYTHON = DEBUG_ENV / "bin/python"
 DEBUG_PACKAGE = "debugpy==1.8.23"
@@ -48,6 +53,8 @@ def position(value):
 
 def location(value, literal):
     path = Path(value)
+    if not value:
+        raise ValueError("Expected a non-empty path")
     if any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in value):
         raise ValueError("A path must fit on one line")
     if literal or path.exists() or path.is_symlink():
@@ -62,16 +69,37 @@ def location(value, literal):
     return path, None
 
 
-def managed_shell(env):
-    return (sys.stdin.isatty() and sys.stdout.isatty()
-            and env.get("JTERM_VIM9_HOST_SOCKET") and env.get("JTERM_VIM9_HOST_TOKEN")
-            and env.get("JTERM_VIM9_FRONTEND") and env.get("JTERM_VIM9_SHIM_DIR"))
+def launch_mode(args, env, hinted):
+    if args.mode:
+        return args.mode
+    if args.host or env.get("JVIDE_HOST"):
+        return "ide"
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        # The five hosts explicitly opt out in --terminal windows. A name
+        # alone (possibly inherited by another shell) cannot select this route.
+        if hinted in HOSTS and env.get("JTERM_VIM9_AUTO_GUI") in ("0", "false", "off"):
+            return "tui"
+        if all(env.get("JTERM_VIM9_" + key) for key in
+               ("HOST_SOCKET", "HOST_TOKEN", "FRONTEND", "SHIM_DIR")):
+            return "here"
+    return "ide" if env.get("DISPLAY") or env.get("WAYLAND_DISPLAY") else "here"
+
+
+def terminal_environment(env):
+    # Never carry a native editor or its parent shell connection into a
+    # plain terminal. Keep the user's own VIMINIT and shell configuration.
+    if env.get("VIMINIT") == PROFILE_INIT:
+        env.pop("VIMINIT")
+    for key in ("VIMRC", "ADDR", "TOKEN", "ROOT", "FRONTEND", "SHIM_DIR", "HOST_SOCKET", "HOST_TOKEN", "CONFIG"):
+        env.pop("JTERM_VIM9_" + key, None)
+    env["JTERM_VIM9_AUTO_GUI"] = "0"
 
 
 def in_place(path, at, env):
     vim = shutil.which("vim")
     if not vim:
         raise ValueError("Install Vim 9.1 or newer")
+    vim = os.path.abspath(vim)  # PATH may contain a relative entry before chdir.
     args = [vim, "-N", "-u", str(VIMRC)]
     if at:
         # These are validated decimal integers. No path or query is interpolated.
@@ -118,11 +146,18 @@ def setup_debug():
     print(f"Installed debugpy {version} at {DEBUG_PYTHON}")
 
 
-def doctor(host):
+def doctor(host, mode):
     print("JVide", ROOT)
+    print("Launch", {
+        "tui": "--tui · Vim in this terminal, automatic GUI off",
+        "here": "--here · Vim on PATH, following shell routing",
+        "terminal": f"--terminal · {host} shell window",
+        "workspace": f"--workspace · {host} workspace",
+        "ide": f"--host {host} · dedicated editor window",
+    }[mode])
     print("Vim", shutil.which("vim") or "missing")
-    daemon = next((p for mode in ("release", "debug")
-                   if executable(p := ROOT / "target" / mode / "jvide-daemon")), None)
+    daemon = next((p for profile in ("release", "debug")
+                   if executable(p := ROOT / "target" / profile / "jvide-daemon")), None)
     print("Backend", daemon or shutil.which("jvide-daemon") or "not built")
     adapter = DEBUG_PYTHON if executable(DEBUG_PYTHON) else shutil.which("python3")
     version = adapter_version(adapter)
@@ -135,57 +170,67 @@ def doctor(host):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("-H", "--host", choices=HOSTS, help="select a host for a new window")
     target = parser.add_mutually_exclusive_group()
-    target.add_argument("-H", "--host", choices=HOSTS, help="open a dedicated host window")
-    target.add_argument("--here", action="store_true", help="use vim on PATH including managed shell routing")
-    parser.add_argument("--workspace", action="store_true", help="open a terminal workspace in a directory")
+    target.add_argument("--here", dest="mode", action="store_const", const="here",
+                        help="use Vim on PATH including managed shell routing")
+    target.add_argument("--tui", dest="mode", action="store_const", const="tui",
+                        help="force terminal Vim here, disabling automatic GUI entry")
+    target.add_argument("--terminal", dest="mode", action="store_const", const="terminal",
+                        help="open a fresh plain shell window in a directory")
+    target.add_argument("--workspace", dest="mode", action="store_const", const="workspace",
+                        help="open a terminal workspace in a directory")
     parser.add_argument("--literal", action="store_true", help="treat a location suffix as part of the filename")
     utilities = parser.add_mutually_exclusive_group()
-    utilities.add_argument("--doctor", action="store_true", help="show local host and runtime paths")
+    utilities.add_argument("--doctor", action="store_true", help="show launch mode, host and runtime paths")
     utilities.add_argument("--setup-debug", action="store_true", help="install debugpy in JVide's target directory")
     parser.add_argument("path", nargs="?", default=".")
     args = parser.parse_args()
+    if args.host and args.mode in ("here", "tui"):
+        parser.error(f"--host cannot be combined with --{args.mode}")
     env = os.environ.copy()
     hinted = env.get("TERM_PROGRAM", "").lower().removesuffix("-kitty")
-    host = args.host or env.get("JVIDE_HOST") or (hinted if hinted in HOSTS else "forge")
+    mode = launch_mode(args, env, hinted)
+    preferred = env.get("JVIDE_HOST") if mode not in ("here", "tui") else None
+    host = args.host or preferred or (hinted if hinted in HOSTS else "forge")
     if host not in HOSTS:
         parser.error("JVIDE_HOST must be one of " + ", ".join(HOSTS))
     if args.doctor:
-        doctor(host)
+        doctor(host, mode)
         return
     if args.setup_debug:
-        if args.host or args.workspace or args.here or args.path != ".":
+        if args.host or args.mode or args.path != ".":
             parser.error("Run --setup-debug separately from an editor launch")
         try:
             setup_debug()
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             parser.error(str(error))
         return
-    if not VIMRC.is_file():
+    if mode != "terminal" and not VIMRC.is_file():
         parser.error(f"JVide checkout missing at {ROOT}")
-    if args.here and args.workspace:
-        parser.error("--here and --workspace are different launch modes")
     try:
         path, at = location(args.path, args.literal)
-        if args.workspace and not path.is_dir():
-            raise ValueError("--workspace needs an existing directory")
+        if mode in ("terminal", "workspace") and not path.is_dir():
+            raise ValueError(f"--{mode} needs an existing directory")
         if path.exists() and not (path.is_dir() or path.is_file()):
             raise ValueError("Choose a regular file or a project directory")
         env.pop("JVIDE_OPEN_AT", None)
-        graphical = env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")
-        if args.here or (not args.workspace and not args.host and not env.get("JVIDE_HOST")
-                         and (managed_shell(env) or not graphical)):
+        if mode in ("tui", "terminal"):
+            terminal_environment(env)
+        if mode in ("here", "tui"):
             in_place(path, at, env)
         program, source = binary(host)
         if not program:
             raise ValueError(f"Could not find {host}. Run {ROOT}/utils/terminal-dev.py {host} bundle")
+        if mode == "terminal":
+            os.execve(program, [program, "--terminal", "--", str(path.absolute())], env)
         env["JTERM_VIM9_VIMRC"] = str(VIMRC)
         if source == "PATH":
             # Existing installed builds may predate the child-local profile.
-            env["VIMINIT"] = "execute 'source ' . fnameescape($JTERM_VIM9_VIMRC)"
+            env["VIMINIT"] = PROFILE_INIT
         if at:
             env["JVIDE_OPEN_AT"] = json.dumps([str(path.resolve(strict=True)), *at], ensure_ascii=False)
-        argv = [program, str(path.absolute())] if args.workspace else [program, "--ide", "--", str(path.absolute())]
+        argv = [program, str(path.absolute())] if mode == "workspace" else [program, "--ide", "--", str(path.absolute())]
         os.execve(program, argv, env)
     except (OSError, ValueError) as error:
         parser.error(str(error))

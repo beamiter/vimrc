@@ -1,5 +1,8 @@
 vim9script
 
+import './picker_view.vim' as View
+import './inspector_card.vim' as Card
+
 # One first-keystroke router for the native workbenches and ordinary Vim.
 # Providers own subsequent typing, previews, history, cancellation and jobs.
 # Queries are data throughout, including pasted bars, quotes and backslashes.
@@ -100,33 +103,49 @@ def Jump(query: string): bool
   return true
 enddef
 
-def Preview(win: number, query: string)
-  var target = Location(query)
+def ShowChoices(menu: dict<any>, win: number)
+  menu.line = false
+  menu.step = 0
+  var help = menu.width < 44 ? ' 快速导航  ↑↓  Enter  Esc ' : ' 快速导航   输入搜索   ↑↓ 选择   Esc 取消 '
+  var height = max([1, min([len(menu.items), &lines - 5])])
+  popup_setoptions(win, {title: Card.Clip(help, menu.width), cursorline: true, minheight: height})
+  View.MenuRows(win, menu.items, menu.choice, height)
+enddef
+
+def Preview(menu: dict<any>, win: number, previous: number = -1)
+  var target = Location(menu.query)
   var lines: list<string> = []
   var mark: list<number> = []
-  if empty(target)
+  var first = 1
+  var at = line('.')
+  menu.height = max([1, min([9, &lines - 5])])
+  if empty(target) && !empty(menu.query)
     add(lines, printf('行号 1–%d   :行:字节列   :+5   :-5', line('$')))
   else
-    # Read at most five lines of the live buffer. Keep the target character
-    # in view even when its byte column is far beyond the popup width.
-    for i in range(max([1, target[0] - 2]), min([line('$'), target[0] + 2]))
+    # Inspect a bounded window in the unsaved buffer. Keep a clicked row
+    # under the pointer until the selection reaches a viewport boundary.
+    if empty(target)
+      target = [at, col('.')]
+    endif
+    at = target[0]
+    first = 1 + View.First(at - 1, line('$'), menu.height, previous - 1)
+    for i in range(first, min([line('$'), first + menu.height - 1]))
       var text = getline(i)
-      var prefix = printf('%s%5d  ', i == target[0] ? '>' : ' ', i)
-      if i == target[0] && !empty(text)
-        var offset = charidx(text, min([target[1] - 1, strlen(text) - 1]))
-        var room = max([0, (winwidth(win) - strdisplaywidth(prefix) - 4) / 4])
-        var start = max([0, offset - room])
-        var before = (start > 0 ? '…' : '') .. strcharpart(text, start, offset - start, 1)
-        var cell = strcharpart(text, offset, 1, 1)
-        mark = [len(lines) + 1, strlen(prefix .. before) + 1, strlen(cell)]
-        add(lines, prefix .. before .. cell .. strcharpart(text, offset + 1, 64, 1))
+      var prefix = printf('%s%5d  ', i == at ? '>' : ' ', i)
+      var room = max([2, menu.width - strwidth(prefix)])
+      if i == at && !empty(text)
+        var focus = Card.Focus(text, target[1], room)
+        mark = [len(lines) + 1, strlen(prefix) + focus.offset + 1, focus.length]
+        add(lines, prefix .. focus.text)
       else
-        add(lines, prefix .. strcharpart(text, 0, 64, 1))
+        add(lines, prefix .. Card.Clip(Card.Display(strcharpart(text, 0, room + 1, true)), room))
       endif
     endfor
   endif
-  popup_setoptions(win, {title: ' 跳转 :' .. query .. '   Enter 确认   Esc 取消 ', cursorline: false})
-  popup_settext(win, lines)
+  var title = ' 跳转 :' .. menu.query .. '   ↑↓ 预览   Enter 确认   Esc 取消 '
+  popup_setoptions(win, {title: Card.Clip(title, menu.width), cursorline: false, minheight: len(lines)})
+  View.MenuRows(win, lines, 1, menu.height)
+  menu.hit = {first: first, top: 1, count: empty(target) ? 0 : len(lines), at: at, step: 0}
   if !empty(mark) && has('textprop')
     var buf = winbufnr(win)
     if empty(prop_type_get('VimrcGoTarget', {bufnr: buf}))
@@ -134,6 +153,47 @@ def Preview(win: number, query: string)
     endif
     prop_add(mark[0], mark[1], {bufnr: buf, type: 'VimrcGoTarget', length: mark[2]})
   endif
+enddef
+
+def MoveLine(menu: dict<any>, win: number, row: number, previous: number)
+  var column = get(Location(menu.query), 1, 1)
+  menu.query = string(max([1, min([line('$'), row])])) .. (column > 1 ? ':' .. column : '')
+  Preview(menu, win, previous)
+enddef
+
+def LineKey(menu: dict<any>, win: number, event: string)
+  var key = View.Pointer(menu, event, function(MoveLine, [menu, win]))
+  if key ==# "\<CR>" || key ==# "\<kEnter>"
+    if empty(menu.query) && event ==# "\<2-LeftRelease>"
+      menu.query = printf('%d:%d', line('.'), col('.'))
+    endif
+    if !empty(Location(menu.query))
+      popup_close(win)
+      Jump(menu.query)
+    endif
+    return
+  elseif key ==# "\<BS>" || key ==# "\<C-H>" || key ==# "\<Del>"
+    if empty(menu.query)
+      ShowChoices(menu, win)
+      return
+    endif
+    menu.query = strpart(menu.query, 0, strlen(menu.query) - 1)
+  elseif key ==# "\<C-U>"
+    menu.query = ''
+  elseif key =~# '^[-+:0-9]$' && strlen(menu.query) < 20
+    menu.query ..= key
+  elseif index(["\<Down>", "\<C-N>", "\<Up>", "\<C-P>", "\<PageDown>", "\<PageUp>"], key) >= 0
+    var step = key ==# "\<PageDown>" || key ==# "\<PageUp>" ? max([1, menu.height - 1]) : 1
+    var forward = index(["\<Down>", "\<C-N>", "\<PageDown>"], key) >= 0
+    MoveLine(menu, win, menu.hit.at + (forward ? step : -step), -1)
+    return
+  elseif key ==# "\<Home>" || key ==# "\<End>"
+    MoveLine(menu, win, key ==# "\<Home>" ? 1 : line('$'), -1)
+    return
+  else
+    return
+  endif
+  Preview(menu, win)
 enddef
 
 def Dispatch(prefix: string, query: string, native: bool = false): bool
@@ -228,8 +288,8 @@ def g:VimrcWorkbenchQueryV3(input: string): bool
   return WorkbenchQuery(input, QUERY_PREFIXES_V2 .. '[')
 enddef
 
-def Select(menu: dict<any>, win: number, key: string): bool
-  if key ==# "\<Esc>" || key ==# "\<C-C>"
+def Select(menu: dict<any>, win: number, event: string): bool
+  if event ==# "\<Esc>" || event ==# "\<C-C>"
     popup_close(win)
     return true
   endif
@@ -238,36 +298,18 @@ def Select(menu: dict<any>, win: number, key: string): bool
     g:VimrcWarn('源窗口、光标或内容已变化，请重新打开快速导航')
     return true
   endif
-  var enter = key ==# "\<CR>" || key ==# "\<kEnter>"
   if menu.line
-    if enter
-      if !empty(Location(menu.query))
-        popup_close(win)
-        Jump(menu.query)
-      endif
-      return true
-    elseif key ==# "\<BS>" || key ==# "\<C-H>" || key ==# "\<Del>"
-      menu.query = strpart(menu.query, 0, max([0, strlen(menu.query) - 1]))
-    elseif key ==# "\<C-U>"
-      menu.query = ''
-    elseif key =~# '^[-+:0-9]$' && strlen(menu.query) < 20
-      menu.query ..= key
-    else
-      return true
-    endif
-    Preview(win, menu.query)
+    LineKey(menu, win, event)
     return true
   endif
+  var key = View.MenuKey(menu, win, event)
+  var enter = key ==# "\<CR>" || key ==# "\<kEnter>"
   # The interactive menu must dispatch ! immediately to live grep. Use
   # Ctrl-T for the text preview route that takes !! in a complete query.
   if key ==# "\<C-T>" && indexof(menu.rows, (_, row) => row[0] ==# '!!') >= 0
     popup_close(win)
     Dispatch('!!', '')
     return true
-  elseif index(["\<Up>", "\<C-P>", "\<S-Tab>"], key) >= 0
-    return popup_filter_menu(win, "\<Up>")
-  elseif index(["\<Down>", "\<C-N>", "\<Tab>"], key) >= 0
-    return popup_filter_menu(win, "\<Down>")
   elseif !enter && key !~# '^[[:print:]]$'
     return true
   endif
@@ -275,7 +317,8 @@ def Select(menu: dict<any>, win: number, key: string): bool
   var query = ''
   if prefix ==# ':'
     menu.line = true
-    Preview(win, '')
+    menu.choice = line('.', win)
+    Preview(menu, win)
     return true
   elseif !enter && stridx(PREFIXES, key) < 0
     prefix = ''
@@ -288,6 +331,20 @@ def Select(menu: dict<any>, win: number, key: string): bool
     g:VimrcWarn(v:exception)
   endtry
   return true
+enddef
+
+def Layout(menu: dict<any>, win: number)
+  var width = max([1, min([52, &columns - 5])])
+  menu.width = width
+  menu.items = mapnew(menu.rows, (_, route) => Card.Clip(
+    printf('  %-3S %s', empty(route[0]) ? '↵' : route[0] ==# '!!' ? '^T' : route[0], route[1]), width))
+  popup_setoptions(win, {minwidth: width, maxwidth: width, maxheight: max([1, &lines - 5])})
+  if menu.line
+    Preview(menu, win)
+  else
+    menu.choice = max([1, line('.', win)])
+    ShowChoices(menu, win)
+  endif
 enddef
 
 def Open(query: string)
@@ -311,14 +368,14 @@ def Open(query: string)
   endif
   var rows = Choices()
   var menu = {rows: rows, source: Source(), query: '', line: false}
-  var items = mapnew(rows, (_, route) => printf('  %-3s %s', empty(route[0]) ? '↵' : route[0] ==# '!!' ? '^T' : route[0], route[1]))
-  var width = max([1, min([52, &columns - 5])])
-  var win = popup_menu(items, {
-    title: ' 快速导航   输入搜索   ↑↓ 选择   Esc 取消 ',
-    minwidth: width, maxwidth: width, maxheight: max([1, &lines - 5]),
+  var win = popup_menu([''], {
     filter: function(Select, [menu]), mapping: false, drag: false, wrap: false,
   })
+  menu.id = win
   setwinvar(win, 'vimrc_go', true)
+  win_execute(win, 'noautocmd setlocal scrolloff=0')
+  View.OnResize(win, function(Layout, [menu, win]))
+  Layout(menu, win)
 enddef
 
 Close()

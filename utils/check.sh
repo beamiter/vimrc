@@ -68,6 +68,10 @@ fi
 "$repo_root/test/install_smoke.sh"
 if command -v python3 >/dev/null 2>&1; then
   VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/launcher.py"
+  if ((run_full)); then
+    VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_cursor.py"
+    VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_navigation.py"
+  fi
 fi
 "$repo_root/test/simpleremote_agent.sh"
 

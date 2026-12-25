@@ -38,21 +38,26 @@ vim
 #+begin_src sh
 ./utils/install.sh --profile launcher
 jvide --doctor
+jvide --host anvil --terminal .
+jvide --tui src/app.py:42:8
 jvide --host forge --workspace .
 jvide --host ember src/app.py:42:8
 jvide --here README.org
 #+end_src
 
-=--workspace= 打开目录对应的终端工作区。用 =--host= 指定 forge、anvil、
-ember、frost 或 aether，直接传文件会打开独立编辑窗口。行号、UTF-8 字节列
-从 1 开始，已有同名文件优先。=--literal --= 后的参数始终作为路径。
-不指定宿主时，在托管的交互式 shell 和无图形显示环境中沿用当前 Vim 入口，
-其他情况下优先识别终端，默认 Forge。也可用 =JVIDE_HOST= 指定宿主。
-=--here= 明确调用 PATH 中的 vim，沿用所在终端的交互式 Vim 路由设置。
+=--terminal [目录]= 打开普通终端窗口，默认目录为当前目录。五端以这种方式
+启动的交互式 shell 中，直接执行 =jvide 文件名= 会留在当前终端。要在其他
+环境中也强制用终端 Vim，使用 =--tui=。=--here= 则沿用 PATH 中 vim 的路由设置。
 
-启动器先找本地构建的宿主，再查找 PATH。=--doctor= 列出实际路径。
+=--workspace= 打开目录对应的工作区。用 =--host= 或 =JVIDE_HOST= 指定 forge、
+anvil、ember、frost 或 aether，直接传文件会打开独立编辑窗口。行号和 UTF-8
+字节列从 1 开始，已有同名文件优先。=--literal --= 后的参数始终作为路径。
+未指定宿主时，托管的交互式 shell 和无图形显示环境沿用当前 Vim 入口，
+其他情况下优先识别终端，默认 Forge。
+
+启动器先找本地构建的宿主，再查找 PATH。=--doctor= 列出实际路径和启动方式。
 旧宿主只提供其已支持的功能。要在原生列表中直接操作选中项，请使用
-[[file:test/snapshots/vim9-hosts-v29.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
+[[file:test/snapshots/vim9-hosts-v30.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
 Aether 若要在新建的 shell 内接管 =vim=，请在设置里开启
 =Open interactive vim in Vim9 Workbench=。直接使用 =jvide --host aether 文件名=
 无需更改此设置。
@@ -547,9 +552,9 @@ SimpleCC 和语言服务已就绪时，在函数名后输入左括号，稍停�
 调试面板中的列表也支持单击、滚轮和双击。双击等同于 =Enter=，沿用原有的
 确认与状态检查。标题、留白和预览正文不会激活条目。
 
-要使用上述滚动、拖选、输入法和补全交互，请同时更新 JVide 和宿主。下文 v29 清单列出了配套版本。
+要使用上述滚动、拖选、输入法和补全交互，请同时更新 JVide 和宿主。下文 v30 清单列出了配套版本。
 [[file:test/snapshots/vim9-hosts-v24.json][v24 宿主]] 仍支持平滑移动和键盘翻页补全。
-普通 Vim 保留原来的光标，支持鼠标的 Vim 也能操作上述列表。
+支持鼠标的普通 Vim 也能操作上述列表。
 
 ** 五终端快速导航
 
@@ -611,6 +616,39 @@ let g:vimrc_focus_cursorline = 0
 选择器。若文件、光标或目标已变，请重新搜索。各来源轮流提供数据，合计最多
 128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
 将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
+
+*** v30 在普通终端里编辑
+
+在 JVide 检出目录执行 =jvide --host forge --terminal .=，在新窗口输入
+=jvide README.org:42:8=。若已将 =~/.vimrc= 链接到 JVide，直接输入
+=vim README.org= 也能用以下操作。
+
+- 按 =Space fj=，输入 =:42:8= 或 =:+5=，预览当前缓冲区的内容，包括尚未保存的修改。
+  用方向键、翻页键或滚轮换行，=Home= 和 =End= 到首尾。在预览中单击选行，
+  双击或 =Enter= 跳转，跳转后用 =Ctrl-O= 返回。按 =Esc= 取消，或用
+  =Ctrl-U= 清空位置后按退格键回到入口列表。
+- 按 =Space vA= 搜索动作。窄分屏会优先显示描述和当前快捷键。
+  两个菜单都支持滚轮、单击选择和双击确认，搜索结果滚动后也可以直接点选。
+- 直接运行在五端中的 Vim 可按模式切换光标形状。普通和可视模式用方块，
+  插入模式用竖线，替换模式用下划线。保留个人光标设置，跳过 tmux 和 screen。
+  使用 =jterm-256color=、已开启鼠标且 Vim 尚未选择鼠标协议时，自动启用 SGR 鼠标报告。
+  若想保持原来的设置，可按需在 =~/.vimrc.before= 中加入以下选项。
+
+#+begin_src vim
+let g:jvide_mode_cursor = 0
+let g:jvide_terminal_mouse = 0
+#+end_src
+
+用 =./utils/check.sh --full= 在伪终端中回归光标和菜单交互。要在已安装的
+宿主中检查普通 shell、中文编辑和退出状态，可运行以下测试。需要 Sway、
+wtype、grim 和 D-Bus。Aether 的测试还会使用 =ps=。安装 ImageMagick 并构建
+=native-pointer= 后，加上 =--input-fixtures 目录= 还可跨空行拖选。
+
+#+begin_src sh
+VIM9_TEST_VIM="$(command -v vim)" \
+python3 -B test/terminal_native.py forge --terminal --wayland --scale 1.5 \
+  --binary "$(command -v forge)" --output "$(mktemp -d)/forge"
+#+end_src
 
 *** v29 沿调用链逐层看源码
 
@@ -774,9 +812,12 @@ jvide --host forge tests/test_cart.py
 
 *** 构建配套的五端宿主
 
-[[file:test/snapshots/vim9-hosts-v29.json][v29 五端清单]] 记录了各宿主提交和桥接测试使用的共享核心。
-五端的 Cargo 锁文件均使用同一个已发布的核心提交。按各宿主的常规构建步骤即可
-使用调用链导航、项目预览、触摸板滚动、光标过渡和多页补全，无需另行修改依赖或替换桥接脚本。
+[[file:test/snapshots/vim9-hosts-v30.json][v30 五端清单]] 记录了各宿主提交与共享核心版本。
+Anvil 和 Forge 使用修正了备用屏中文双宽字符间距的 GTK 视图。Frost 可在
+本地 Vim 重绘光标行和选区时继续接收拖动和松键事件。各端锁定的核心提交
+以各自的 =Cargo.lock= 为准，清单中有差异的版本另列为 =core_commit=。
+按各宿主的常规构建步骤即可使用调用链导航、项目预览、触摸板滚动、
+光标过渡和多页补全，无需另行修改依赖或替换桥接脚本。
 开发时，也可把 JVide、jterm_core 和各终端仓库放在同一父目录下，在对应终端的
 构建环境里执行以下命令。把 forge 换成 anvil、ember、frost 或 aether 即可切换宿主。
 

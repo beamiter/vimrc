@@ -136,11 +136,67 @@ export def Pointer(panel: dict<any>, key: string, Move: func, Scroll: func = nul
   return ''
 enddef
 
+# Store the callback on its popup. Closing the menu releases both the
+# selection and the callback, including on reload or an external close.
+export def OnResize(id: number, Callback: func)
+  setwinvar(id, 'VimrcMenuResize', Callback)
+enddef
+
+def ResizeMenus()
+  for id in popup_list()
+    var Callback = getwinvar(id, 'VimrcMenuResize', null_function)
+    if Callback != null_function
+      Callback()
+    endif
+  endfor
+enddef
+
+augroup vimrc_menu_resize
+  autocmd!
+  autocmd VimResized * call ResizeMenus()
+augroup END
+
+# popup_menu() owns scrolling. getmousepos().line is its buffer line, even
+# when several pages of results precede the first visible row.
+def MenuMove(id: number, count: number, at: number, _: number)
+  var target = max([1, min([count, at + 1])])
+  win_execute(id, 'call cursor(' .. target .. ', 1)')
+enddef
+
+export def MenuKey(menu: dict<any>, id: number, event: string): string
+  var count = len(menu.rows)
+  var at = line('.', id) - 1
+  var hit = {first: 0, top: 1, count: count, at: at, step: get(menu, 'step', 0)}
+  var key = Pointer({id: id, hit: hit}, event, function(MenuMove, [id, count]))
+  menu.step = hit.step
+  if index(["\<Down>", "\<C-N>", "\<Tab>"], key) >= 0
+    popup_filter_menu(id, "\<Down>")
+  elseif index(["\<Up>", "\<C-P>", "\<S-Tab>"], key) >= 0
+    popup_filter_menu(id, "\<Up>")
+  elseif key ==# "\<PageDown>" || key ==# "\<PageUp>"
+    var page = max([1, winheight(id) - 1])
+    MenuMove(id, count, at + (key ==# "\<PageDown>" ? page : -page), 0)
+  elseif key ==# "\<Home>" || key ==# "\<End>"
+    MenuMove(id, count, key ==# "\<Home>" ? 0 : count - 1, 0)
+  else
+    return key
+  endif
+  return ''
+enddef
+
 # Keyboard navigation recenters. Pointer navigation keeps rows under the
 # pointer and scrolls only when the selection crosses a viewport edge.
 export def First(at: number, count: number, size: number, previous: number): number
   var start = previous < 0 ? at - size / 2 : max([at - size + 1, min([previous, at])])
   return max([0, min([start, count - size])])
+enddef
+
+# A taller terminal can show rows above the old firstline. Restore both
+# cursor and viewport after reflowing the list, even at the very last item.
+export def MenuRows(id: number, rows: list<string>, current: number, height: number)
+  popup_settext(id, rows)
+  var first = 1 + First(current - 1, len(rows), height, -1)
+  win_execute(id, printf("call winrestview({'lnum': %d, 'col': 0, 'topline': %d})", current, first))
 enddef
 
 # Reuse Tree-sitter's existing source colors on surrounding lines. Never

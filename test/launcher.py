@@ -2,6 +2,7 @@
 """Exercise the real launcher with isolated argv probes and Vim."""
 import json
 import os
+import pty
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOSTS = ("forge", "anvil", "ember", "frost", "aether")
+PROFILE_INIT = "execute 'source ' . fnameescape($JTERM_VIM9_VIMRC)"
 
 
 class Launcher(unittest.TestCase):
@@ -41,8 +43,9 @@ class Launcher(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("""#!/usr/bin/env python3
 import os, sys, json
-print(json.dumps([sys.argv, os.getcwd(), {k:os.getenv(k) for k in
-      ('JTERM_VIM9_VIMRC','VIMINIT','JVIDE_OPEN_AT')}]))
+env = {k:os.getenv(k) for k in ('JTERM_VIM9_VIMRC','VIMINIT','JVIDE_OPEN_AT')}
+env.update((k,v) for k,v in os.environ.items() if k.startswith('JTERM_VIM9_'))
+print(json.dumps([sys.argv, os.getcwd(), env]))
 """)
         path.chmod(0o700)
 
@@ -53,6 +56,124 @@ print(json.dumps([sys.argv, os.getcwd(), {k:os.getenv(k) for k in
         self.assertEqual(proc.returncode == 0, ok, proc.stderr)
         if ok:
             return json.loads(proc.stdout)
+
+    def tty(self, *args, stdin=True, stdout=True):
+        # Exercise isatty() on both descriptors. Each probe writes a single
+        # short line, small enough to fit in the PTY until the child exits.
+        master, slave = pty.openpty()
+        try:
+            proc = subprocess.run([self.link, *args], env=self.env, cwd=self.cwd,
+                                  stdin=slave if stdin else subprocess.DEVNULL,
+                                  stdout=slave if stdout else subprocess.PIPE,
+                                  stderr=subprocess.PIPE, timeout=12, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertFalse((self.cwd / "BAD").exists())
+            os.set_blocking(master, False)
+            return os.read(master, 4096) if stdout else proc.stdout
+        finally:
+            os.close(slave)
+            os.close(master)
+
+    def test_plain_shell_keeps_vim_here_with_a_display_on_all_five_hosts(self):
+        self.env.update(JTERM_VIM9_AUTO_GUI="0", WAYLAND_DISPLAY="wayland-fixture")
+        for host in HOSTS:
+            for suffix in ("", "-kitty"):
+                with self.subTest(host=host, suffix=suffix):
+                    self.env["TERM_PROGRAM"] = host.upper() + suffix
+                    argv, cwd, env = json.loads(self.tty(self.source.name + ":2:4"))
+                    self.assertEqual(argv, [str(self.bin / "vim"), "-N", "-u", str(self.profile),
+                                            "+call cursor(2, 4)", "+normal! zvzz", "--", str(self.source)])
+                    self.assertEqual(cwd, str(self.cwd))
+                    self.assertEqual(env["JTERM_VIM9_AUTO_GUI"], "0")
+                    self.assertIsNone(env["JVIDE_OPEN_AT"])
+        for streams in ({"stdin": False}, {"stdout": False}):
+            self.assertEqual(json.loads(self.tty(".", **streams))[0][1], "--ide")
+        self.assertEqual(json.loads(self.tty("--host", "anvil"))[0][1], "--ide")
+        self.assertEqual(json.loads(self.tty("--workspace"))[0], [str(self.bin / "aether"), str(self.cwd)])
+        self.env["JVIDE_HOST"] = "frost"
+        self.assertEqual(json.loads(self.tty("."))[0][:2], [str(self.bin / "frost"), "--ide"])
+
+    def test_plain_shell_needs_an_explicit_terminal_signal_or_tui(self):
+        self.env.update(TERM_PROGRAM="anvil", JTERM_VIM9_AUTO_GUI="1")
+        self.assertEqual(json.loads(self.tty("."))[0][1], "--ide")
+        self.env.pop("JTERM_VIM9_AUTO_GUI")
+        self.assertEqual(json.loads(self.tty("."))[0][1], "--ide")
+        for flag in ("false", "off"):
+            self.env["JTERM_VIM9_AUTO_GUI"] = flag
+            self.assertEqual(json.loads(self.tty("."))[0][0], str(self.bin / "vim"))
+        self.env["TERM_PROGRAM"] = "other"
+        self.assertEqual(json.loads(self.tty("."))[0][1], "--ide")
+        self.env.update(JTERM_VIM9_HOST_SOCKET="fixture", JTERM_VIM9_HOST_TOKEN="private-test",
+                        JTERM_VIM9_SHIM_DIR="shim", JTERM_VIM9_FRONTEND="host", JTERM_VIM9_AUTO_GUI="1")
+        for args in ((), ("--here",)):
+            argv, _, env = json.loads(self.tty(*args))
+            self.assertEqual(argv[0], str(self.bin / "vim"))
+            self.assertEqual(env["JTERM_VIM9_FRONTEND"], "host")
+            self.assertEqual(env["JTERM_VIM9_AUTO_GUI"], "1")
+        self.env["JVIDE_HOST"] = "frost"
+        argv, _, env = json.loads(self.tty("--tui", "--literal", "--", "--terminal"))
+        self.assertEqual(argv[-2:], ["--", str(self.cwd / "--terminal")])
+        self.assertEqual(env["JTERM_VIM9_AUTO_GUI"], "0")
+        self.assertNotIn("JTERM_VIM9_HOST_TOKEN", env)
+
+    def test_terminal_window_uses_a_literal_directory_and_drops_native_bootstrap(self):
+        directory = self.cwd / "-项目 | # :2"
+        directory.mkdir()
+        self.env.update(JTERM_VIM9_VIMRC="old", VIMINIT=PROFILE_INIT, JVIDE_OPEN_AT="stale",
+                        JTERM_VIM9_ROOT="old", JTERM_VIM9_ADDR="old", JTERM_VIM9_TOKEN="private-test",
+                        JTERM_VIM9_HOST_SOCKET="old", JTERM_VIM9_HOST_TOKEN="private-test",
+                        JTERM_VIM9_CONFIG="old", JTERM_VIM9_FRONTEND="old", JTERM_VIM9_SHIM_DIR="old")
+        for host in HOSTS:
+            argv, cwd, env = self.invoke("--host", host, "--terminal", "--", directory.name)
+            self.assertEqual(argv, [str(self.bin / host), "--terminal", "--", str(directory)])
+            self.assertEqual(cwd, str(self.cwd))
+            self.assertEqual(env, {"JTERM_VIM9_VIMRC": None, "VIMINIT": None, "JVIDE_OPEN_AT": None,
+                                   "JTERM_VIM9_AUTO_GUI": "0"})
+        self.env["VIMINIT"] = "personal setting"
+        self.env["JVIDE_HOST"] = "ember"
+        local = self.checkout / "target/terminals/ember/current/ember"
+        self.probe(local)
+        argv, _, env = self.invoke("--terminal")
+        self.assertEqual(argv, [str(local), "--terminal", "--", str(self.cwd)])
+        self.assertEqual(env["VIMINIT"], "personal setting")
+        self.assertIsNone(env["JTERM_VIM9_VIMRC"])
+        for path in ("", self.source.name, self.source.name + ":2", "no-such-directory"):
+            self.invoke("--terminal", path, ok=False)
+        for modes in (("--terminal", "--workspace"), ("--terminal", "--here"), ("--terminal", "--tui"),
+                      ("--tui", "--workspace"), ("--tui", "--here"), ("--tui", "--host", "forge"),
+                      ("--here", "--host", "frost"), ("--tui", "--setup-debug"), ("--terminal", "--setup-debug")):
+            self.invoke(*modes, ok=False)
+
+    def test_tui_resolves_a_relative_vim_before_entering_the_project(self):
+        self.env["PATH"] = os.path.relpath(self.bin, self.cwd) + ":" + self.env["PATH"]
+        project = self.cwd / "项目:15"
+        project.mkdir()
+        argv, cwd, _ = self.invoke("--tui", project.name)
+        self.assertEqual(argv, [str(self.bin / "vim"), "-N", "-u", str(self.profile)])
+        self.assertEqual(cwd, str(project))
+
+    def test_doctor_reports_the_selected_route_without_starting_it(self):
+        self.env.update(TERM_PROGRAM="ember-kitty", JTERM_VIM9_AUTO_GUI="0", JTERM_VIM9_TOKEN="private-test")
+        self.assertIn(b"Launch --tui", self.tty("--doctor"))
+        report = self.tty("--doctor", "--host", "frost", "--terminal")
+        self.assertIn("Launch --terminal · frost", report.decode())
+        self.assertNotIn(b"private-test", report)
+
+    def test_tui_opens_a_real_vim_on_the_requested_cjk_byte(self):
+        target = shutil.which(os.getenv("VIM9_TEST_VIM") or "vim")
+        self.assertIsNotNone(target)
+        (self.bin / "vim").unlink()
+        (self.bin / "vim").symlink_to(target)
+        result = self.cwd / "startup.json"
+        self.env.update(TERM="xterm-256color", TERM_PROGRAM="anvil-kitty", JVIDE_HOST="frost",
+                        JTERM_VIM9_ADDR="old", JTERM_VIM9_TOKEN="private-test", RESULT=str(result))
+        self.profile.write_text(r"""
+set noloadplugins noswapfile viminfo=
+autocmd VimEnter * call writefile([json_encode([expand('%:p'), line('.'), col('.'),
+      \ $JTERM_VIM9_AUTO_GUI, exists('$JTERM_VIM9_ADDR'), exists('$JTERM_VIM9_TOKEN')])], $RESULT) | qall!
+""")
+        self.tty("--tui", self.source.name + ":2:4")
+        self.assertEqual(json.loads(result.read_text()), [str(self.source), 2, 4, "0", 0, 0])
 
     def test_host_uses_exact_path_and_one_based_position(self):
         for host in HOSTS:

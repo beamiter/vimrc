@@ -1,13 +1,37 @@
 vim9script
 
-# Let the bridge sample Vim's own mode and highlights. Keep personal cursor
-# settings, including an intentionally empty value, across reloads.
-if g:VimrcNativeIde() && exists('+guicursor') && get(g:, 'jvide_mode_cursor', true)
-  if &guicursor ==# 'n-v-c:block,o:hor50,i-ci:hor15,r-cr:hor30,sm:block'
-      || &guicursor ==# 'n-v-c:block-Cursor/lCursor,ve:ver35-Cursor,o:hor50-Cursor,i-ci:ver25-Cursor/lCursor,r-cr:hor20-Cursor/lCursor,sm:block-Cursor-blinkwait175-blinkoff150-blinkon175'
+const plain_tty = !v:vim_did_enter && !g:VimrcNativeIde() && !empty(g:VimrcTerminalHost())
+    && has('ttyin') && has('ttyout') && !has('gui_running') && !has('gui_starting')
+    && empty($TMUX) && empty($STY)
+
+# Vim does not infer xterm mouse reporting from the shared jterm entry.
+# Retain its terminfo and key protocol, including bracketed paste.
+if plain_tty && &term ==# 'jterm-256color' && has('mouse_sgr') && empty(&ttymouse)
+    && !empty(&mouse) && get(g:, 'jvide_terminal_mouse', true)
+  set ttymouse=sgr
+endif
+
+# Keep personal cursor settings, including an intentionally empty value.
+if exists('+guicursor') && get(g:, 'jvide_mode_cursor', true)
+    && (&guicursor ==# 'n-v-c:block,o:hor50,i-ci:hor15,r-cr:hor30,sm:block'
+    || &guicursor ==# 'n-v-c:block-Cursor/lCursor,ve:ver35-Cursor,o:hor50-Cursor,i-ci:ver25-Cursor/lCursor,r-cr:hor20-Cursor/lCursor,sm:block-Cursor-blinkwait175-blinkoff150-blinkon175')
+  if g:VimrcNativeIde()
+    # The bridge samples Vim's own mode and highlights.
     &guicursor = 'n-c:block-JVideNormalCursor-blinkon0,v:block-JVideVisualCursor-blinkon0,'
       .. 'o:hor50-JVideNormalCursor,i-ci:ver22-JVideInsertCursor-blinkwait700-blinkon550-blinkoff350,'
       .. 'r-cr:hor22-JVideReplaceCursor,sm:block-JVideNormalCursor'
+  elseif plain_tty && (&term ==# 'jterm-256color' || &term =~# '^xterm\%(-.*\)\?$')
+      && has('cursorshape') && empty(&t_SI) && empty(&t_SR) && empty(&t_EI)
+      && stridx(&t_ti, "\e[?1049h") >= 0 && stridx(&t_te, "\e[?1049l") >= 0
+      && (&t_ti .. &t_te .. &t_TI .. &t_TE) !~# '\e\[\d* q'
+    # The five hosts save the primary cursor when entering the alternate
+    # screen. Set the block *after* that switch, also on return from :!.
+    # Leave t_te and keyboard protocol codes alone so the restored shell
+    # cursor is never overwritten. No terminal queries or ModeChanged hooks.
+    &t_EI = "\e[2 q"
+    &t_SI = "\e[5 q"
+    &t_SR = "\e[4 q"
+    &t_ti ..= &t_EI
   endif
 endif
 

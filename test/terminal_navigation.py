@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Drive the ordinary Vim menus with real terminal mouse events and no bridge."""
+import fcntl
+import json
+import os
+import pty
+import select
+import shutil
+import signal
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+VIM = os.getenv("VIM9_TEST_VIM") or shutil.which("vim")
+# Inspect the actual scrolled popup in this PTY. The source window must never
+# be used as a proxy for popup geometry or receive a click during filtering.
+WATCH = r"""
+set mouse=a ttymouse=sgr mousetime=900
+let g:picked = ''
+command! SimpleFinderFiles let g:picked = 'files'
+command! SimpleFinderLines let g:picked = 'lines'
+function! Watch(timer) abort
+  let snap = {'source': [line('.'), col('.'), b:changedtick, &modified], 'picked': g:picked}
+  for id in popup_list()
+    let kind = getwinvar(id, 'vimrc_go', 0) ? 'go' : getwinvar(id, 'vimrc_actions', 0) ? 'actions' : ''
+    if !empty(kind)
+      let snap.kind = kind
+      let snap.pos = popup_getpos(id)
+      let snap.at = line('.', id)
+      let snap.rows = getbufline(winbufnr(id), 1, '$')
+    endif
+  endfor
+  call writefile([json_encode(snap)], 'state.tmp')
+  call rename('state.tmp', 'state.json')
+endfunction
+autocmd VimEnter * call timer_start(30, function('Watch'), {'repeat': -1})
+"""
+
+
+class Navigation(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="jvide-navigation-")
+        self.addCleanup(temp.cleanup)
+        home = Path(temp.name)
+        (home / ".vimrc.local").write_text(WATCH)
+        (home / "text").write_text("".join(f"中文 {i}\n" for i in range(1, 41)))
+        self.state = home / "state.json"
+        env = dict(HOME=temp.name, TERM="xterm-256color", TERM_PROGRAM="forge-kitty",
+                   LANG="C.UTF-8", PATH=os.environ["PATH"], VIMRC_SKIP_UPDATE_CHECK="1",
+                   VIMRC_SKIP_PLUGINS="1")
+        master, slave = pty.openpty()
+        self.fd = master
+        self.addCleanup(os.close, master)
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 15, 54, 0, 0))
+        try:
+            self.vim = subprocess.Popen([VIM, "-Nu", ROOT / ".vimrc", "-n", "-i", "NONE", "text"],
+                                        env=env, cwd=home, stdin=slave, stdout=slave, stderr=slave)
+        finally:
+            os.close(slave)
+        self.addCleanup(self.stop)
+        self.output = b""
+        self.origin = self.wait(lambda s: s.get("source"))["source"]
+
+    def stop(self):
+        if self.vim.poll() is None:
+            self.vim.kill()
+        self.vim.wait(timeout=5)
+
+    def wait(self, predicate):
+        deadline = time.monotonic() + 10
+        data = {}
+        while time.monotonic() < deadline:
+            try:
+                data = json.loads(self.state.read_text())
+            except FileNotFoundError:
+                pass
+            else:
+                if predicate(data):
+                    return data
+            if select.select([self.fd], [], [], 0.02)[0]:
+                self.output = (self.output + os.read(self.fd, 65536))[-480:]
+        self.fail(f"last observation {data}, PTY ending {self.output!r}")
+
+    def send(self, text):
+        os.write(self.fd, text.encode())
+
+    def resize(self, height, width):
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
+        os.kill(self.vim.pid, signal.SIGWINCH)
+
+    def mouse(self, menu, row, button=0):
+        pos = menu["pos"]
+        y = pos["core_line"] + row - pos["firstline"]
+        self.assertTrue(pos["core_line"] <= y < pos["core_line"] + pos["core_height"], pos)
+        seq = f"\x1b[<{button};{pos['core_col'] + 3};{y}"
+        self.send(seq + "M" + (seq + "m" if button == 0 else ""))
+
+    def test_scrolled_menu_uses_visible_row_and_cancel_keeps_source(self):
+        self.send(":VimrcActions\r\x1bOF")  # End on an xterm application keypad
+        last = self.wait(lambda s: s.get("kind") == "actions" and s["at"] == len(s["rows"])
+                         and s["pos"]["firstline"] > 1)
+        first = last["pos"]["firstline"]
+        self.assertGreater(first, 1)
+        self.mouse(last, first + 1)
+        selected = self.wait(lambda s: s.get("at") == first + 1)
+        self.assertEqual(selected["source"], self.origin)
+        self.mouse(selected, first + 1, 64)
+        self.wait(lambda s: s.get("at") == first)
+        self.send("\x1b")
+        self.assertEqual(self.wait(lambda s: "kind" not in s)["source"], self.origin)
+
+    def test_resize_keeps_preview_target_visible(self):
+        self.send(" fj:20:4")
+        self.wait(lambda s: any("中文 20" in row for row in s.get("rows", [])))
+        for height, width in [(8, 38), (40, 110)]:
+            self.resize(height, width)
+            menu = self.wait(lambda s: s.get("kind") == "go" and
+                             s["pos"]["core_width"] == min(width - 5, 52) and
+                             len(s["rows"]) == min(height - 5, 9))
+            row = next(i for i, line in enumerate(menu["rows"], 1) if line.startswith(">"))
+            self.assertIn("中文 20", menu["rows"][row - 1])
+            self.assertTrue(menu["pos"]["firstline"] <= row <= menu["pos"]["lastline"])
+            self.assertEqual(menu["source"], self.origin)
+        self.send("\r")
+        self.assertEqual(self.wait(lambda s: "kind" not in s)["source"][:2], [20, 4])
+
+    def test_mouse_on_navigation_preview_and_actions(self):
+        self.send(" fj")
+        menu = self.wait(lambda s: s.get("kind") == "go")
+        index = next(i for i, row in enumerate(menu["rows"], 1) if "跳到行列" in row)
+        self.mouse(menu, index)
+        self.wait(lambda s: s.get("at") == index)
+        self.mouse(menu, index)
+        self.wait(lambda s: "中文 1" in "".join(s.get("rows", [])))
+        self.send("15:4")
+        preview = self.wait(lambda s: any("15  中文 15" in row for row in s.get("rows", [])))
+        self.mouse(preview, 2, 65)
+        current = self.wait(lambda s: any(row.startswith(">") and "中文 16" in row
+                                          for row in s.get("rows", [])))
+        self.assertEqual(current["source"], self.origin)
+        row = next(i for i, line in enumerate(current["rows"], 1) if "中文 14" in line)
+        self.mouse(current, row)
+        self.mouse(current, row)
+        jumped = self.wait(lambda s: "kind" not in s)
+        self.assertEqual(jumped["source"], [14, 4, *self.origin[2:]])
+        self.send("\x0f:VimrcActions finder\r")
+        actions = self.wait(lambda s: s.get("kind") == "actions")
+        self.assertEqual(actions["source"], self.origin)
+        self.mouse(actions, 1, 65)
+        second = self.wait(lambda s: s.get("at") == 2)
+        self.assertIn("查找", "".join(second["rows"]))
+        self.assertEqual(second["picked"], "")
+        self.mouse(second, 2)
+        self.mouse(second, 2)
+        done = self.wait(lambda s: s.get("picked") == "lines")
+        self.assertEqual(done["source"], self.origin)
+
+
+if __name__ == "__main__":
+    unittest.main()

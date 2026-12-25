@@ -318,6 +318,48 @@ if exists('*getcellwidths') && exists('*setcellwidths')
   endtry
 endif
 
+# A fixed-width format alone can crop the binding after a wide Chinese
+# label. Reflow the same filtered menu in place without losing the cursor.
+var dimensions = [&lines, &columns]
+try
+  set lines=28 columns=110
+  VimrcActions
+  assert_match('JVideFile\s\+Space vf', join(Lines()))
+  assert_true(max(mapnew(Lines(), (_, row) => strwidth(row))) <= 75)
+  feedkeys("\<End>", 'xt')
+  var chosen = line('.', Panel())
+  assert_true(chosen > 4)
+  for size in [[9, 49], [12, 20], [28, 110]]
+    [&lines, &columns] = size
+    doautocmd VimResized
+    redraw
+    var options = popup_getoptions(Panel())
+    var pos = popup_getpos(Panel())
+    var width = min([75, &columns - 5])
+    assert_equal(width, options.maxwidth)
+    assert_equal(min([16, &lines - 5]), options.maxheight)
+    assert_equal(min([options.maxheight, chosen]), pos.core_height)
+    assert_equal(chosen - pos.core_height + 1, pos.firstline)
+    assert_true(max(mapnew(Lines(), (_, row) => strwidth(row))) <= width)
+    assert_equal(chosen, line('.', Panel()))
+    assert_match('Space vf', join(Lines()))
+    if width >= 44
+      assert_match('JVideFile\s\+Space vf', join(Lines()))
+    endif
+  endfor
+  set columns=20
+  doautocmd VimResized
+  feedkeys('abcdef0123456789中文', 'xt')
+  var title = popup_getoptions(Panel()).title
+  assert_match('中文$', title)
+  assert_true(strwidth(title) <= 15)
+  assert_match('无匹配', Lines()[0])
+  assert_true(strwidth(Lines()[0]) <= 15)
+  feedkeys("\<Esc>", 'xt')
+finally
+  [&lines, &columns] = dimensions
+endtry
+
 # A command can appear after the map listing has already been indexed.
 # Local overrides and command availability are still resolved on every open.
 nnoremap <leader>fq <Cmd>SimpleFinderQuickfix<CR>

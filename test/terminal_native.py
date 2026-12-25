@@ -5,7 +5,12 @@ Run e.g. python3 -B test/terminal_native.py forge --output /tmp/jvide-forge-chec
 Requires a matching local host, Vim 9.1+ and, for test runner checks, pytest. Direct actions also
 use Git and a built JVide daemon. --calls uses the daemon and Pyright. X11 uses Xvfb,
 dbus-run-session, xdotool and ImageMagick import. Wayland uses headless
-Sway, dbus-daemon, wtype and grim. For --input-fixtures, supply the directory
+Sway, dbus-daemon, wtype and grim. --terminal opens an ordinary shell and
+checks both vim and jvide without needing the IDE, Pyright or pytest. The
+Aether shell check uses ps. Add --input-fixtures with native-pointer and
+install ImageMagick to check terminal mouse selection on Wayland.
+Combine --terminal with --wayland --input-fixtures DIR for mouse selection.
+For --input-fixtures, supply the directory
 built by jterm_core/crates/jterm_gtk_view/tests/build-wayland-fixtures.sh
 and install ImageMagick convert. Aether's picker checks also use pyatspi
 and, on X11, xprop. Uses neither the current display nor user state.
@@ -72,6 +77,18 @@ function! TestObserve(timer) abort
         \ 'selection':menu ? get(getbufline(winbufnr(menu), line('.', menu)),0,'') : '',
         \ 'preview':filter(copy(body), {_,txt -> stridx(txt,'│') >= 0}),
         \ 'actions':get(body,-1,''), 'error':v:errmsg}
+  if !empty($TEST_TERMINAL)
+    let go = get(filter(popup_list(), {_,id -> getwinvar(id, 'vimrc_go', 0)}), 0, 0)
+    let snap.go = go ? getbufline(winbufnr(go), 1, '$') : []
+    let snap.terminal = {'program': $TERM_PROGRAM, 'host': VimrcTerminalHost(),
+          \ 'auto_gui': $JTERM_VIM9_AUTO_GUI, 'ttymouse': &ttymouse, 'pid': getpid(),
+          \ 'term': &term, 'env_term': $TERM, 'mouse': &mouse, 'alternate': stridx(&t_ti, "\e[?1049h") >= 0,
+          \ 'si': strtrans(&t_SI), 'ei': strtrans(&t_EI), 'sr': strtrans(&t_SR),
+          \ 'tui': has('ttyin') && has('ttyout') && !has('gui_running'),
+          \ 'bridge': VimrcNativeIde(), 'project': getcwd() ==# $TEST_ROOT}
+    let snap.anchor = mode() ==# 'v' ? line('v') : 0
+    let snap.text = getline('.')
+  endif
   if !empty($TEST_PEEK)
     let lookup = get(filter(popup_list(), {_,id -> getwinvar(id, 'vimrc_peek', 0)}), 0, 0)
     let snap.lookup = lookup ? getbufline(winbufnr(lookup), 1, '$') : []
@@ -154,6 +171,7 @@ def stop_lease_owner(lock, workspace, binary):
 class Window:
     def __init__(self, args, out, env):
         self.host = args.host
+        self.terminal = args.terminal
         self.embedded = args.embedded
         self.shell_launcher = args.shell_launcher
         self.launcher = args.launcher
@@ -165,11 +183,13 @@ class Window:
         self.motion = args.motion
         self.input_fixtures = args.input_fixtures
         self.source = DEBUG_SOURCE if self.debug else SOURCE
+        if self.terminal:
+            self.source = self.source.replace('Discounts are calculated from the original price.', '折扣按商品原价计算。')
         if self.calls:
             self.source = (ROOT / "test/fixtures/terminal_calls.py").read_text()
         if self.motion:
             self.source = (ROOT / "test/fixtures/terminal_cart.py").read_text()
-        if self.input_fixtures:
+        if self.input_fixtures and not self.terminal:
             self.source = "".join("\n" if n == 61 else f"# {n:03} 行 " + "中文 mixed " * 3 + "\n"
                                   for n in range(1, 161))
         self.assertion = 15 if self.debug else 13
@@ -195,7 +215,7 @@ class Window:
         (self.project / "pyproject.toml").touch()
         (out / "home/.vimrc.before").write_text(
             "let g:simplecc_auto_start = 0\nlet g:simplegit_auto_enable = 0\n")
-        if self.motion or self.input_fixtures:
+        if self.motion or (self.input_fixtures and not self.terminal):
             self.env["TEST_MOTION"] = "1"
         if self.calls:
             self.env["TEST_CALLS"] = "1"
@@ -208,14 +228,15 @@ class Window:
                              "let g:simplecc_auto_install = 0\nlet g:simpletreesitter_auto_install = 0\n")
         # Allow room for a long filename and optional daemon notice before
         # Vim enters Normal mode in the private high-DPI fixture.
-        options = "set cmdheight=3\n" if self.input_fixtures or self.peek or self.calls else ""
+        options = "set cmdheight=3\n" if not self.terminal and (self.input_fixtures or self.peek or self.calls) else ""
         (out / "home/.vimrc.local").write_text(options + RECORDER)
         if self.host == "aether":
             # This private display has no shared companion coordinator.
-            # Only the embedded fixture opts into interactive Vim routing.
+            # In a plain shell, --terminal must override the saved preference
+            # for automatic routing without needing the user to turn it off.
             settings = out / "config/aether/workbench.json"
             settings.parent.mkdir(mode=0o700)
-            settings.write_text(json.dumps({"vim_workbench": self.embedded, "shared_eva": False}))
+            settings.write_text(json.dumps({"vim_workbench": self.embedded or self.terminal, "shared_eva": False}))
             settings.chmod(0o600)
         if self.host == "ember":
             # Private displays have no desktop companion coordinator to acknowledge
@@ -250,7 +271,7 @@ class Window:
         self.xdo("type", "--clearmodifiers", "--delay", 35, text)
 
     def capture(self, name):
-        time.sleep(0.75 if self.peek or self.calls or self.host == "aether" else 0.25)
+        time.sleep(0.75 if self.peek or self.calls or self.terminal or self.host == "aether" else 0.25)
         subprocess.run(["import", "-window", self.window or "root", str(self.out / f"{name}.png")],
                        env=self.env, check=True, timeout=6)
 
@@ -698,9 +719,108 @@ class Window:
         assert final["location"] == restored["location"] and final["qf"] == origin["qf"]
         self.finish(final)
 
+    def ordinary_shell(self):
+        # A mapped window can still be loading its shell. In particular, an
+        # early Return cancels startup typing in Aether and clears focus.
+        if self.host == "aether":
+            # The plain /bin/sh ignores startup files (ENV=/dev/null).
+            # Only inspect children of this fixture's own WebView host.
+            host = str(self.window_pid())
+
+            def shell_started(_):
+                children = subprocess.run(["ps", "--ppid", host, "-o", "pid="],
+                                          text=True, capture_output=True, timeout=4)
+                for pid in children.stdout.split():
+                    with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+                        proc = Path("/proc", pid)
+                        if ((proc / "cwd").resolve() == self.project
+                                and b"-i" in (proc / "cmdline").read_bytes().split(b"\0")):
+                            return True
+                return False
+
+            self.wait("interactive shell started", shell_started, 40)
+            time.sleep(1)
+        # Type into the actual shell to check both keyboard focus and cwd.
+        ready = self.project / ".shell"
+        for _ in range(10):
+            if ready.exists() and ready.read_text().strip().isdigit():
+                break
+            self.type("echo $$ >.shell")
+            self.key("Return")
+            time.sleep(1.5)
+        self.wait("interactive shell in project", lambda _:
+                  ready.exists() and ready.read_text().strip().isdigit())
+        shell = ready.read_text().strip()
+
+        def open_editor(command, status, previous=None):
+            self.type(f"{command}; echo $? $$ >.{status}")
+            self.key("Return")
+            result = self.project / f".{status}"
+            editor = self.wait(command, lambda s: result.exists() or (
+                s.get("mode") == "n" and s.get("file") == self.file.name and s["terminal"]["pid"] != previous), 40)
+            assert not result.exists(), f"{command} exited before Vim was ready: {result.read_text()}"
+            tty = editor["terminal"]
+            assert tty["tui"] and tty["project"] and tty["auto_gui"] == "0", tty
+            assert not tty["bridge"] and not editor["connected"], editor
+            assert tty["host"].lower() == self.host and tty["mouse"] and tty["ttymouse"] == "sgr", tty
+            self.checks.append("terminal Vim without native bridge")
+            return editor
+
+        def quit_editor(ex, status, code):
+            self.type(ex)
+            self.key("Return")
+            result = self.project / f".{status}"
+            self.wait(f"same shell and cwd after {ex}", lambda _: result.exists() and result.read_text().strip(), 20)
+            assert result.read_text().split() == [str(code), shell], result.read_text()
+            self.checks.append(f"{status} exit status {code}")
+
+        initial = open_editor("vim test_cart.py", "vim-status")
+        assert initial["line"] == 1 and not initial["modified"], initial
+        self.capture("01-terminal")
+        if self.input_fixtures:
+            # Vim's timer can run before the first software-rendered frame.
+            try:
+                self.paint_band("01-terminal", "343e4c", 240)
+            except AssertionError:
+                self.capture("01-terminal")
+                self.paint_band("01-terminal", "343e4c", 240)
+        self.type(" fj")
+        self.wait("Space fj quick navigation", lambda s: s.get("go"))
+        self.capture("02-quick-open")
+        self.type(":4:5")
+        preview = self.wait("preview line 4", lambda s:
+                            any(line.startswith(">") and "def price" in line for line in s.get("go", [])))
+        assert (preview["line"], preview["column"]) == (initial["line"], initial["column"])
+        self.capture("03-preview")
+        self.key("Return")
+        self.wait("jump to 4:5", lambda s: not s.get("go") and (s.get("line"), s.get("column")) == (4, 5))
+        self.type("jA  # 中文")
+        changed = self.source.splitlines()[4] + "  # 中文"
+        self.wait("Chinese edit", lambda s: s.get("mode") == "i" and s["modified"] and s["text"] == changed)
+        self.capture("04-edit")
+        self.key("Escape")
+        self.wait("return to normal", lambda s: s.get("mode") == "n" and s["text"] == changed)
+        quit_editor(":wq", "vim-status", 0)
+        assert self.file.read_text() == self.source.replace(self.source.splitlines()[4], changed)
+        final = open_editor("jvide test_cart.py:4:5", "jvide-status", initial["terminal"]["pid"])
+        assert (final["line"], final["column"]) == (4, 5) and not final["modified"], final
+        self.checks.append("jvide reopened at 4:5")
+        self.capture("05-jvide")
+        if self.input_fixtures:
+            self.terminal_drag()
+        self.type("5G")
+        self.wait("saved Chinese text", lambda s: s.get("text") == changed)
+        quit_editor(":cq 7", "jvide-status", 7)
+        self.capture("06-shell")
+        (self.out / "result.json").write_text(json.dumps({
+            "host": self.host, "display": self.env["GDK_BACKEND"], "checks": self.checks,
+            "vim": initial["terminal"], "jvide": final["terminal"]}, indent=2, ensure_ascii=False))
+
     def exercise(self):
         self.wait("mapped window", self.mapped, 30)
         self.focus()
+        if self.terminal:
+            return self.ordinary_shell()
         if self.embedded:
             # A mapped WebKit window can precede PTY attachment. Require a
             # positive acknowledgement before sending the editor command.
@@ -870,7 +990,9 @@ class Window:
             "final": final}, indent=2, ensure_ascii=False))
 
     def run(self, binary):
-        if self.launcher:
+        if self.terminal:
+            command = [str(binary), "--terminal", "--", str(self.project)]
+        elif self.launcher:
             args = ["--workspace", str(self.project)] if self.embedded else [str(self.file) + ":4:5"]
             command = [str(ROOT / "utils/jvide"), "--host", self.host, *args]
         else:
@@ -903,6 +1025,49 @@ class Window:
 
 
 class WaylandWindow(Window):
+    def send_pointer(self, event):
+        self.pointer.stdin.write(event + "\n")
+        self.pointer.stdin.flush()
+        if not select.select([self.pointer.stdout], [], [], 4)[0] or self.pointer.stdout.readline() != "done\n":
+            raise RuntimeError(f"Wayland pointer failed at {event}")
+
+    def terminal_drag(self):
+        # Measure both endpoints in the real viewport. A fallback Han font
+        # on line 5 can make that row taller than the Latin-only line 4.
+        left, y, band = self.paint_band("05-jvide", "343e4c", 240)
+        self.type("8G")
+        self.wait("locate drag endpoint", lambda s: s.get("line") == 8 and s["mode"] == "n")
+        self.capture("drag-endpoint")
+        _, end, _ = self.paint_band("drag-endpoint", "343e4c", 240)
+        pitch = (end - y) / 4
+        assert abs(pitch - band) <= max(3, band / 5), (pitch, band)
+        self.type("4G5|")
+        self.wait("return to drag origin", lambda s: (s.get("line"), s.get("column")) == (4, 5))
+        width, height = self.screenshot_size("05-jvide")
+        x = left + round(8 * pitch)
+
+        def move(action, row):
+            self.send_pointer(f"{action} {x} {round(y + row * pitch)} {width} {height}")
+
+        move("move", 0)
+        time.sleep(.3)
+        move("down", 0)
+        try:
+            self.wait("terminal press landed on line 4", lambda s:
+                      s.get("mode") == "n" and s["line"] == 4 and s["column"] > 5)
+            for row in range(1, 5):
+                time.sleep(.1)
+                move("move", row)
+            self.wait("terminal drag across blank rows", lambda s:
+                      s.get("mode") == "v" and s["anchor"] == 4 and s["line"] == 8)
+        finally:
+            move("up", 4)
+        self.capture("05-selection")
+        state = self.observe()
+        assert (state["mode"], state["anchor"], state["line"], state["modified"]) == ("v", 4, 8, 0), state
+        self.key("Escape")
+        self.wait("leave visual", lambda s: s.get("mode") == "n")
+
     def wait_for_cursorline(self, name, ready):
         # A Vim acknowledgement can arrive before the compositor presents
         # the corresponding frame, especially on a software-rendered output.
@@ -930,13 +1095,7 @@ class WaylandWindow(Window):
         width, height = self.screenshot_size("center")
         # Start inside the source even when a sidebar precedes the gutter.
         x = left + 7 * center_pitch
-        pointer = self.pointer
-
-        def send(event):
-            pointer.stdin.write(event + "\n")
-            pointer.stdin.flush()
-            if not select.select([pointer.stdout], [], [], 4)[0] or pointer.stdout.readline() != "done\n":
-                raise RuntimeError(f"Wayland pointer failed at {event}")
+        send = self.send_pointer
 
         def move(action, y):
             send(f"{action} {x} {y} {width} {height}")
@@ -1059,7 +1218,9 @@ class WaylandWindow(Window):
         # Vim can acknowledge the new selection several composited frames
         # before the software renderer finishes painting a scaled canvas.
         delay = 0.75 if self.input_fixtures or self.peek or self.calls or self.host == "aether" else 0.28
-        if (self.peek or self.calls) and self.host == "aether":
+        if self.terminal:
+            delay = 4
+        elif (self.peek or self.calls) and self.host == "aether":
             delay = 4
         elif self.calls and self.host in ("ember", "forge"):
             delay = 7
@@ -1114,7 +1275,7 @@ def run_wayland(args, out, env, binary):
                                          "--address=" + env["DBUS_SESSION_BUS_ADDRESS"]],
                                         bus_env, out, out / "bus.log"))
         wait_socket(runtime, "bus", dbus)
-        if args.host == "aether" and not args.input_fixtures:
+        if args.host == "aether" and not args.input_fixtures and not args.terminal:
             # Start the registry before WebKit creates its document. Never
             # route accessibility reads to the user's existing session.
             for key in ("DISPLAY", "WAYLAND_DISPLAY", "AT_SPI_BUS_ADDRESS"):
@@ -1144,17 +1305,19 @@ def run_wayland(args, out, env, binary):
         # Retain a keyboard on the seat while each short-lived wtype call exits.
         stack.enter_context(child(["wtype", "-s", "600000", "-k", "F24"], env, out, out / "seat.log"))
         window = WaylandWindow(args, out, env)
-        if args.input_fixtures:
+        if args.input_fixtures and not args.terminal:
             control = out / "ime"
             control.mkdir(mode=0o700)
             stack.enter_context(child([args.input_fixtures / "native-ime-client", control],
                                       env, out, out / "ime.log"))
+        if args.input_fixtures:
             window.pointer = stack.enter_context(subprocess.Popen(
                 [args.input_fixtures / "native-pointer"], env=env, cwd=out,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
             pipe = window.pointer.stdout
             if not select.select([pipe], [], [], 5)[0] or pipe.readline() != "ready\n":
                 raise RuntimeError("Private Wayland pointer did not start")
+        if args.input_fixtures and not args.terminal:
             for _ in range(100):
                 if (control / "connected").exists():
                     break
@@ -1177,12 +1340,17 @@ def main():
     parser.add_argument("--motion", action="store_true", help="test X11 navigation, dragging and Pyright menu input")
     parser.add_argument("--direct-actions", action="store_true", help="exercise test, log, failure or debug, and Git actions on native results")
     parser.add_argument("--wayland", action="store_true", help="use a private Wayland compositor instead of Xvfb")
-    parser.add_argument("--input-fixtures", type=Path, help="run the private Wayland finger, drag and IME clients from this directory")
+    parser.add_argument("--input-fixtures", type=Path,
+                        help="Wayland input clients directory (only native-pointer for --terminal)")
     parser.add_argument("--scale", type=float, default=1, help="Wayland output scale (1 to 3)")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--embedded", action="store_true", help="type vim in a managed shell")
+    parser.add_argument("--terminal", action="store_true", help="open a plain shell and exercise terminal Vim and jvide")
     parser.add_argument("--shell-launcher", action="store_true", help="type jvide in a managed shell")
     args = parser.parse_args()
+    if args.terminal and any((args.launcher, args.embedded, args.shell_launcher, args.calls, args.motion,
+                              args.debug, args.peek, args.setup, args.direct_actions)):
+        parser.error("--terminal exercises a standalone shell without the IDE")
     if not 1 <= args.scale <= 3 or (not args.wayland and args.scale != 1):
         parser.error("--scale requires --wayland and a value from 1 to 3")
     if args.calls:
@@ -1200,7 +1368,7 @@ def main():
         if not args.wayland or args.motion or args.debug or args.direct_actions or args.setup:
             parser.error("--input-fixtures uses its own --wayland project")
         args.input_fixtures = args.input_fixtures.resolve(strict=True)
-        for tool in ("native-ime-client", "native-pointer"):
+        for tool in (("native-pointer",) if args.terminal else ("native-ime-client", "native-pointer")):
             if not os.access(args.input_fixtures / tool, os.X_OK):
                 parser.error(f"Missing executable {tool} in --input-fixtures")
         if not shutil.which("convert"):
@@ -1244,11 +1412,24 @@ def main():
         # The npm entry point uses /usr/bin/env node, which may live
         # outside the standard system directories in the private session.
         env["PATH"] += os.pathsep + str(Path(node).parent)
-    if not args.launcher:
+    if args.terminal:
+        (out / "home/.vimrc").symlink_to(ROOT / ".vimrc")
+        # An explicit Vim may be named vim.nox, or be installed alongside
+        # another default Vim. Both interactive commands must use that file.
+        selected = Path(vim).resolve(strict=True)
+        (out / "bin").mkdir(mode=0o700)
+        (out / "bin/vim").symlink_to(selected)
+        # Login shells can replace the inherited PATH. Install the fixture
+        # launcher for both login and interactive Bash in this private home.
+        (out / "home/.bash_profile").write_text('export PATH="$TEST_PATH"\n')
+        (out / "home/.bashrc").symlink_to(".bash_profile")
+        env["PATH"] = f"{ROOT}/utils:{out}/bin:" + env["PATH"]
+        env.update(TEST_TERMINAL="1", TEST_PATH=env["PATH"])
+    elif not args.launcher:
         env.update(VIMINIT="execute 'source ' . fnameescape($JTERM_VIM9_VIMRC)", JTERM_VIM9_VIMRC=str(ROOT / ".vimrc"))
     if args.shell_launcher:
         env["PATH"] = f"{ROOT}/utils:" + env["PATH"]
-    if not args.input_fixtures and not args.peek and not args.calls:
+    if not args.input_fixtures and not args.peek and not args.calls and not args.terminal:
         subprocess.run([sys.executable, "-m", "pytest", "--version"], env=env, cwd=out, check=True)
     if args.wayland:
         run_wayland(args, out, env, binary)

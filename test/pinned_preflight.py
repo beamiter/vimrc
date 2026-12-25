@@ -33,6 +33,7 @@ class PublishedSnapshot(unittest.TestCase):
         self.assertIn(directory / "vim9-hosts-v27.json", snapshots)
         self.assertIn(directory / "vim9-hosts-v28.json", snapshots)
         self.assertIn(directory / "vim9-hosts-v29.json", snapshots)
+        self.assertIn(directory / "vim9-hosts-v30.json", snapshots)
         for path in snapshots:
             with self.subTest(snapshot=path.name):
                 snapshot = json.loads(path.read_text(encoding="utf-8"))
@@ -48,6 +49,9 @@ class PublishedSnapshot(unittest.TestCase):
                     with self.subTest(repository=name):
                         self.assertEqual(source["url"], f"https://github.com/beamiter/{name}.git")
                         self.assertRegex(source["commit"], r"^[0-9a-f]{40}$")
+                        if "core_commit" in source:
+                            self.assertIn(name, snapshot["hosts"])
+                            self.assertRegex(source["core_commit"], r"^[0-9a-f]{40}$")
 
     def test_local_snapshot_matches_the_declared_plugin_set(self):
         # This checks the published lock's syntax and coverage, not that CI

@@ -91,6 +91,28 @@ marks = prop_list(1, {bufnr: winbufnr(Panel()), types: ['VimrcGoTarget']})
 assert_equal(1, len(marks))
 assert_equal(3, marks[0].length, 'combining mark stays with its base')
 feedkeys("\<Esc>", 'xt')
+
+# The : preview owns pointer and keyboard navigation until Enter. Keep a
+# byte column even on short intervening lines and do not move the source.
+var origin = winsaveview()
+var history = getjumplist()
+VimrcGo
+feedkeys(":-2:4\<Down>", 'xt')
+assert_match('>\s*2  中文 two', Lines())
+assert_match(':2:4', popup_getoptions(Panel()).title)
+feedkeys("\<PageDown>\<End>", 'xt')
+assert_match('>\s*5  last', Lines())
+feedkeys("\<PageUp>\<Home>", 'xt')
+assert_match(':1:4', popup_getoptions(Panel()).title)
+feedkeys("\<C-U>\<BS>", 'xt')
+assert_match('快速导航', popup_getoptions(Panel()).title)
+assert_match('跳到行列', Lines())
+feedkeys("\<End>\<Home>\<Esc>", 'xt')
+assert_equal(origin, winsaveview())
+assert_equal(history, getjumplist())
+assert_equal('keep', getreg('"'))
+assert_equal('untouched', @/)
+
 VimrcGo
 feedkeys(':2', 'xt')
 setline(1, 'changed')

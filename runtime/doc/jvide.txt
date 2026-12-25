@@ -26,6 +26,34 @@ symlinks, reads ~/.vimrc.before, loads the modules in config/, then reads
                                                         *:JVideBuildStop*
 :JVideBuildStop         Cancel the build.
 
+Terminal Vim                                             *jvide-terminal*
+
+Use "jvide --host forge --terminal ." to open a shell in the current
+directory. Inside a plain shell from one of the five hosts, "jvide file"
+stays in the terminal unless you specify a host with --host or JVIDE_HOST.
+Use "jvide --tui file:42:8" to request terminal Vim explicitly. The --here
+option follows the terminal's usual Vim routing. Check "jvide --doctor"
+to see which launch mode will be used.
+
+Direct terminal sessions with compatible settings use a block in Normal
+and Visual modes, a bar in Insert and an underline in Replace. To keep
+your terminal cursor, set g:jvide_mode_cursor to 0 in ~/.vimrc.before.
+Set g:jvide_terminal_mouse to 0 there to skip the SGR mouse fallback for
+jterm-256color. Custom cursor shapes and non-empty 'ttymouse' settings
+take precedence.
+
+Quick Open                                               *:VimrcGo*
+
+:VimrcGo [query]        Open Quick Open (Space fj) or run a query directly.
+                        Try :VimrcGo :42:8 or :VimrcGo :+5. Line and UTF-8
+                        byte column numbers start at 1.
+
+Press Space fj then type :42:8 to preview unsaved text. Move with the
+arrow keys, PageUp, PageDown, Home, End or the wheel. Click to select,
+double-click or press Enter to jump, then use CTRL-O to go back. Press
+Esc to cancel, or CTRL-U then Backspace to return to the menu. The same
+mouse gestures also work in the actions menu (Space vA).
+
 Current file                                             *:JVideFile*
 
 :JVideFile [filter]     Browse tests, diagnostics, Git hunks and symbols in
