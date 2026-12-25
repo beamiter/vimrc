@@ -40,6 +40,9 @@ vim
 jvide --doctor
 jvide --host anvil --terminal .
 jvide --tui src/app.py:42:8
+jvide --vsplit src/app.py:42:8 tests/test_app.py:15
+jvide --split src/app.py:10 src/app.py:120
+jvide --tabs README.org src/app.py
 jvide --host forge --workspace .
 jvide --host ember src/app.py:42:8
 jvide --here README.org
@@ -49,6 +52,12 @@ jvide --here README.org
 启动的交互式 shell 中，直接执行 =jvide 文件名= 会留在当前终端。要在其他
 环境中也强制用终端 Vim，使用 =--tui=。=--here= 则沿用 PATH 中 vim 的路由设置。
 
+=--vsplit= 左右并排，=--split= 上下排列，=--tabs= 分别打开标签页。三者都在
+当前终端运行，可以同时传入两个或更多文件，每个文件可各自指定行号和字节列。
+同一文件可重复指定，两个视图共享编辑内容。终端空间或 ='tabpagemax'= 限制
+视图数量时，JVide 会提示实际打开数。用 =:args= 查看完整列表，=:next= 打开下一个
+文件。只有启动时显示的视图会定位到指定行列。
+
 =--workspace= 打开目录对应的工作区。用 =--host= 或 =JVIDE_HOST= 指定 forge、
 anvil、ember、frost 或 aether，直接传文件会打开独立编辑窗口。行号和 UTF-8
 字节列从 1 开始，已有同名文件优先。=--literal --= 后的参数始终作为路径。
@@ -57,7 +66,7 @@ anvil、ember、frost 或 aether，直接传文件会打开独立编辑窗口。
 
 启动器先找本地构建的宿主，再查找 PATH。=--doctor= 列出实际路径和启动方式。
 旧宿主只提供其已支持的功能。要在原生列表中直接操作选中项，请使用
-[[file:test/snapshots/vim9-hosts-v31.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
+[[file:test/snapshots/vim9-hosts-v32.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
 Aether 若要在新建的 shell 内接管 =vim=，请在设置里开启
 =Open interactive vim in Vim9 Workbench=。直接使用 =jvide --host aether 文件名=
 无需更改此设置。
@@ -552,7 +561,7 @@ SimpleCC 和语言服务已就绪时，在函数名后输入左括号，稍停�
 调试面板中的列表也支持单击、滚轮和双击。双击等同于 =Enter=，沿用原有的
 确认与状态检查。标题、留白和预览正文不会激活条目。
 
-要使用上述滚动、拖选、输入法和补全交互，请同时更新 JVide 和宿主。下文 v31 清单列出了配套版本。
+要使用上述滚动、拖选、输入法和补全交互，请同时更新 JVide 和宿主。下文 v32 清单列出了配套版本。
 [[file:test/snapshots/vim9-hosts-v24.json][v24 宿主]] 仍支持平滑移动和键盘翻页补全。
 支持鼠标的普通 Vim 也能操作上述列表。
 
@@ -617,6 +626,29 @@ let g:vimrc_focus_cursorline = 0
 128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
 将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
 
+*** v32 在普通终端里分屏阅读和编辑
+
+例如，打开实现和测试，或同时查看同一个文件的定义和调用处。
+
+#+begin_src sh
+jvide --vsplit src/cart.py:42 tests/test_cart.py:15
+jvide --vsplit src/cart.py:42 src/cart.py:160:5
+#+end_src
+
+正在编辑时，按 =Space fj=，输入 =:160:5= 或 =:+20= 预览目标。
+在行号预览中，=Ctrl-V= 在右侧打开，=Ctrl-X= 在下方打开，=Ctrl-T= 在新标签页打开。
+新视图共享未保存的文字，原窗口的光标留在原处。按 =Enter= 在当前窗口跳转，
+按 =Esc= 取消。可用 =Ctrl-W w= 切换窗口，或用 =:close= 关闭当前分屏。
+
+- 普通模式下，把指针移到另一个编辑分屏的正文上滚动。只有指针所在的窗口滚动，
+  键盘焦点留在原处，单击才切换。切换窗口或输入命令会中止待执行的滚动。
+- 在当前分屏拖选，按住左键停在正文第一行或最后一行约 300 毫秒，选区会继续向外
+  延伸。松开、回到正文内部或拖过分隔线即停止自动延伸。行号栏和邻窗不会触发续选。
+- 两项鼠标增强沿用下节的设置。比较窗口、绑定滚动或光标的窗口，以及已有相应
+  鼠标映射的缓冲区保留原有行为。
+- Aether 请更新到 v32 清单中的版本。拖选时即使 Vim 连续重绘，松键仍与按下配对，
+  下一次点击可以直接切换分屏。
+
 *** v31 在普通终端中滚动、拖选和输入中文
 
 在五端的普通 shell 中用 =vim= 或 =jvide --tui= 打开长文件。在已启用
@@ -633,7 +665,7 @@ SGR 鼠标报告的直接会话里，可以这样操作。
 - 单窗口内按住左键拖到正文首行或末行，停留约 300 毫秒后，字符选区会逐屏幕行
   继续伸展。松开或拖回正文即停止。起点保持不变，可以跨空行和中文继续选取。
   Frost 在 Vim 滚屏后仍能把连续滚动和同一次拖动的松键事件送到原编辑窗口。
-  分屏拖选、弹窗、已有鼠标映射和 tmux、screen 会话沿用原有行为。
+  弹窗、已有鼠标映射和 tmux、screen 会话沿用原有行为。
 - 在中文末尾按 =A= 输入拼音。Anvil 和 Forge 根据预编辑内部的光标位置
   放置插入线与候选窗锚点，长文本靠近窗边时让光标留在视野内。Aether 将
   WebKit 输入位置同步到备用屏光标。预编辑期间 Vim 缓冲区保持不变，选字后才写入。
@@ -654,7 +686,7 @@ let g:jvide_terminal_drag = 0
 
 #+begin_src sh
 VIM9_TEST_VIM="$(command -v vim)" \
-python3 -B test/terminal_native.py forge --terminal --terminal-motion --terminal-ime \
+python3 -B test/terminal_native.py forge --terminal --terminal-motion --terminal-splits --terminal-ime \
   --wayland --scale 1.5 --input-fixtures "$fixtures" \
   --binary "$(command -v forge)" --output "$(mktemp -d)/forge"
 #+end_src
@@ -854,7 +886,7 @@ jvide --host forge tests/test_cart.py
 
 *** 构建配套的五端宿主
 
-[[file:test/snapshots/vim9-hosts-v31.json][v31 五端清单]] 记录了各宿主提交与共享核心版本。
+[[file:test/snapshots/vim9-hosts-v32.json][v32 五端清单]] 记录了各宿主提交与共享核心版本。
 Anvil 和 Forge 使用修正了备用屏中文双宽字符间距的 GTK 视图。Frost 可在
 本地 Vim 重绘光标行和选区时继续接收拖动和松键事件。各端锁定的核心提交
 以各自的 =Cargo.lock= 为准，清单中有差异的版本另列为 =core_commit=。

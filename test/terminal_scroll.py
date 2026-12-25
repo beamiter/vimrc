@@ -18,9 +18,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 VIM = os.getenv("VIM9_TEST_VIM") or shutil.which("vim")
 DOWN, UP = "\x1b[<65;12;8M", "\x1b[<64;12;8M"
+RIGHT_DOWN, RIGHT_UP = "\x1b[<65;72;8M", "\x1b[<64;72;8M"
 WATCH = r"""
 let g:start = reltime()
 let g:frames = []
+let g:other_frames = []
+let g:switches = 0
+autocmd WinEnter,WinLeave,BufEnter,BufLeave * let g:switches += 1
 function! Watch(timer) abort
   let ms = float2nr(reltimefloat(reltime(g:start)) * 1000.0)
   let view = [line('w0'), winsaveview().skipcol]
@@ -32,9 +36,21 @@ function! Watch(timer) abort
         \ 'watching': exists('#jvide_terminal_scroll#KeyInputPre'),
         \ 'key_input': exists('##KeyInputPre'), 'held': get(g:, 'held', []),
         \ 'mode': mode(1), 'error': v:errmsg, 'turn': get(g:, 'turn', 0), 'margin': &scrolloff,
-        \ 'other': winnr('$') == 1 ? 0 : getwininfo(win_getid(2))[0].topline,
+        \ 'other': 0, 'win': win_getid(), 'switches': g:switches,
         \ 'maps': [maparg('<ScrollWheelDown>', 'n'), maparg('<ScrollWheelUp>', 'n'),
         \          maparg('<ScrollWheelDown>', 'x'), maparg('<ScrollWheelDown>', 'i')]}
+  if winnr('$') > 1
+    let id = win_getid(2)
+    let snap.other = line('w0', id)
+    let snap.other_cursor = line('.', id)
+    let snap.other_modified = getbufvar(winbufnr(id), '&modified')
+    if empty(g:other_frames) || g:other_frames[-1][1] != snap.other
+      call add(g:other_frames, [ms, snap.other])
+    endif
+    let snap.other_frames = g:other_frames
+    let snap.context = [win_getid(), winnr('#'), bufnr(), bufnr('#'), g:switches,
+          \ getjumplist(), getjumplist(2), getreg('"'), getreg('z'), getreg('/'), getreg(':')]
+  endif
   call writefile([json_encode(snap)], 'state.tmp', 'S')
   call rename('state.tmp', 'state.json')
 endfunction
@@ -51,6 +67,7 @@ class TerminalScroll(unittest.TestCase):
             (home / ".vimrc.before").write_text(before + "\n")
             (home / ".vimrc.local").write_text(local + "\n" + WATCH)
             (home / "text").write_text("".join(f"行 {i}\n" for i in range(1, 181)))
+            (home / "second").write_text("".join(f"second {i}\n" for i in range(1, 181)))
             env = dict(PATH=os.environ["PATH"], HOME=directory, LANG="C.UTF-8",
                        TERM="xterm-256color", TERM_PROGRAM="forge-kitty",
                        VIMRC_SKIP_PLUGINS="1", VIMRC_SKIP_UPDATE_CHECK="1")
@@ -180,18 +197,102 @@ endif
             mapped = self.wait(lambda s: s["cursor"] == 1)
             self.assertEqual(self.settle(mapped)["top"], 1)
 
-    def test_other_split_and_shift_wheel_keep_native_scrolling(self):
+    def test_hovered_buffer_scrolls_without_taking_keyboard_focus(self):
+        with self.session(local='set scrolloff=7\nlet @z="保留"\nlet @"="untouched"\nlet @/="needle"'):
+            self.send(":set nosplitright | vsplit second\r90Gzz")
+            split = self.wait(lambda s: s["other"] and s["cursor"] == 90)
+            self.send(RIGHT_DOWN * 5)
+            moved = self.wait(lambda s: s["other"] > split["other"])
+            end = self.settle(moved)
+            frames = end["other_frames"][len(split["other_frames"]):]
+            self.assertEqual(end["other"], split["other"] + 5, frames)
+            self.assertGreaterEqual(len(frames), 2, frames)
+            self.assertEqual([row for _, row in frames], sorted({row for _, row in frames}))
+            self.assertEqual(end["other_cursor"], max(split["other_cursor"], end["other"] + 7))
+            for key in ("context", "top", "cursor", "column", "mode", "modified"):
+                self.assertEqual(end[key], split[key], key)
+            self.send(RIGHT_UP * 5 + "i汉字")
+            typed = self.wait(lambda s: s["mode"] == "i" and s["text"].startswith("汉字second 90"))
+            stopped = self.settle(typed)
+            self.assertEqual(stopped["other"], typed["other"])
+            self.assertLess(stopped["other"], end["other"])
+            self.assertFalse(stopped["other_modified"])
+            self.assertEqual(stopped["win"], split["win"])
+            self.assertEqual(stopped["switches"], split["switches"])
+
+    def test_shared_buffer_switches_target_and_shift_keeps_native_page_scroll(self):
         with self.session() as start:
             self.send(":set nosplitright | vsplit\r")
             split = self.wait(lambda s: s["other"] > 0)
-            self.send("\x1b[<65;72;8M")
+            self.send(RIGHT_DOWN)
             other = self.wait(lambda s: s["other"] != split["other"])
-            self.assertEqual(other["other"], split["other"] + 3)
+            self.assertEqual(other["other"], split["other"] + 1)
             self.assertEqual(other["top"], split["top"])
             self.assertEqual(other["cursor"], start["cursor"])
+            self.send(RIGHT_DOWN * 5 + DOWN)
+            changed = self.wait(lambda s: s["top"] > split["top"])
+            settled = self.settle(changed)
+            self.assertEqual(settled["top"], split["top"] + 1)
+            self.assertEqual(settled["other"], changed["other"])
+            self.assertEqual(settled["context"], split["context"])
             self.send("\x1b[<69;12;8M")
-            shifted = self.wait(lambda s: s["top"] != split["top"])
+            shifted = self.wait(lambda s: s["top"] != settled["top"])
             self.assertGreater(shifted["top"], split["top"] + 3)
+
+    def test_horizontal_split_and_closed_target(self):
+        with self.session():
+            self.send(":set nosplitbelow | split\r")
+            split = self.wait(lambda s: s["other"] > 0)
+            self.send("\x1b[<65;12;18M")
+            moved = self.wait(lambda s: s["other"] != split["other"])
+            self.assertEqual(moved["other"], split["other"] + 1)
+            self.assertEqual(moved["top"], split["top"])
+            self.assertEqual(moved["context"], split["context"])
+            self.send("\x1b[<65;12;18M" * 5 + ":only\r")
+            closed = self.wait(lambda s: not s["other"] and s["mode"] == "n")
+            after = self.settle(closed)
+            self.assertEqual(after["win"], split["win"])
+            self.assertEqual(after["top"], closed["top"])
+            self.assertFalse(after["watching"])
+
+    def test_hovered_gutter_and_status_line_keep_native_behavior(self):
+        with self.session():
+            self.send(":set nosplitright | vsplit\r")
+            split = self.wait(lambda s: s["other"] > 0)
+            for x, y in ((44, 8), (72, 23)):
+                self.send(f"\x1b[<65;{x};{y}M")
+                moved = self.wait(lambda s: s["other"] != split["other"])
+                self.assertEqual(moved["other"], split["other"] + 3)
+                self.assertEqual(moved["win"], split["win"])
+                split = moved
+
+    def test_target_changes_in_place_cancel_queued_scroll(self):
+        local = """
+function! ModifyOther() abort
+  if !exists('g:turn') && winnr('$') == 2 && getmousepos().screencol == 72
+    let g:turn = line('w0', win_getid(2))
+    call setbufline(winbufnr(2), 1, 'changed')
+  endif
+endfunction
+autocmd SafeState * call ModifyOther()
+"""
+        with self.session(local=local):
+            self.send(":set nosplitright | vsplit second\r")
+            split = self.wait(lambda s: s["other"] > 0)
+            self.send(RIGHT_DOWN * 5)
+            changed = self.wait(lambda s: s["turn"] and s["other_modified"])
+            self.assertGreater(changed["turn"], split["other"])
+            self.assertEqual(self.settle(changed)["other"], changed["turn"])
+
+    def test_special_or_locally_mapped_target_keeps_vim_scrolling(self):
+        for setting in ("setlocal buftype=nofile", "nnoremap <buffer> <ScrollWheelUp> gg"):
+            with self.subTest(setting=setting), self.session():
+                self.send(f":{setting}\r:set nosplitright | vsplit second\r")
+                split = self.wait(lambda s: s["other"] > 0)
+                self.send(RIGHT_DOWN)
+                moved = self.wait(lambda s: s["other"] != split["other"])
+                self.assertEqual(moved["other"], split["other"] + 3)
+                self.assertEqual(moved["win"], split["win"])
 
     def test_top_bottom_and_wrapped_last_line(self):
         with self.session():

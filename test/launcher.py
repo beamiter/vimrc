@@ -152,6 +152,66 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         self.assertEqual(argv, [str(self.bin / "vim"), "-N", "-u", str(self.profile)])
         self.assertEqual(cwd, str(project))
 
+    def test_layout_flags_force_tui_and_keep_each_path_literal(self):
+        self.env.update(JVIDE_HOST="frost", JTERM_VIM9_HOST_TOKEN="private-test",
+                        JTERM_VIM9_FRONTEND="host", JTERM_VIM9_AUTO_GUI="1", JVIDE_OPEN_AT="old")
+        for flag, option in (("--vsplit", "-O"), ("--split", "-o"), ("--tabs", "-p")):
+            argv, _, env = self.invoke(flag, "--", self.source.name + ":2:4", "-n", "+quit")
+            self.assertEqual(argv, [str(self.bin / "vim"), "-N", "-u", str(self.profile), option,
+                                    "+call JVideOpenLayout([[2, 4], [0, 0], [0, 0]])", "--",
+                                    str(self.source), str(self.cwd / "-n"), str(self.cwd / "+quit")])
+            self.assertEqual(env["JTERM_VIM9_AUTO_GUI"], "0")
+            self.assertIsNone(env["JVIDE_OPEN_AT"])
+            self.assertNotIn("JTERM_VIM9_HOST_TOKEN", env)
+        literal = self.source.name + ":2:4"
+        args = ("--tui", "--split", "--literal", "--", literal, "--host")
+        expected = ["-o", "+call JVideOpenLayout([[0, 0], [0, 0]])", "--",
+                    str(self.cwd / literal), str(self.cwd / "--host")]
+        self.assertEqual(self.invoke(*args)[0][4:], expected)
+        (self.cwd / literal).touch()
+        self.assertEqual(self.invoke(*[a for a in args if a != "--literal"])[0][4:], expected)
+        for bad in (("--split",), ("--tabs", "a"), ("a", "b"), ("--vsplit", "a", "."),
+                    ("--split", "a", self.source.name + ":0"), ("--split", "--tabs", "a", "b"),
+                    ("--host", "forge", "--vsplit", "a", "b")):
+            self.invoke(*bad, ok=False)
+        for flag in ("--terminal", "--here", "--workspace", "--setup-debug"):
+            self.invoke(flag, "--split", "a", "b", ok=False)
+
+    def test_layout_positions_real_vim_views_including_the_same_buffer(self):
+        target = shutil.which(os.getenv("VIM9_TEST_VIM") or "vim")
+        (self.bin / "vim").unlink()
+        (self.bin / "vim").symlink_to(target)
+        self.profile.unlink()
+        self.profile.symlink_to(ROOT / ".vimrc")
+        result = self.cwd / "layout.json"
+        self.env.update(TERM="xterm-256color", TERM_PROGRAM="forge-kitty", RESULT=str(result),
+                        VIMRC_SKIP_PLUGINS="1", VIMRC_SKIP_UPDATE_CHECK="1")
+        other = self.cwd / "第二个 file:10"
+        other.write_text("".join(f"中文 {i}\n" for i in range(1, 200)))
+        (self.home / ".vimrc.local").write_text(r"""
+set noswapfile viminfo=
+function! Record() abort
+  let views = map(getwininfo(), {_, w -> [fnamemodify(bufname(w.bufnr), ':p'), getcurpos(w.winid)[1:2]]})
+  call writefile([json_encode([winlayout()[0], tabpagenr('$'), argidx(), views, argc(), execute('messages')])], $RESULT)
+  qall!
+endfunction
+autocmd VimEnter * call Record()
+""")
+        for flag, layout, tabs in (("--vsplit", "row", 1), ("--split", "col", 1), ("--tabs", "leaf", 3)):
+            with self.subTest(layout=flag):
+                self.tty(flag, other.name + ":20:4", self.source.name + ":2:4", other.name + ":150")
+                state = json.loads(result.read_text())
+                self.assertEqual(state[:-1], [layout, tabs, 0, [
+                    [str(other), [20, 4]], [str(self.source), [2, 4]], [str(other), [150, 1]]], 3])
+                self.assertNotIn("已显示", state[-1])
+                result.unlink()
+        with (self.home / ".vimrc.local").open("a") as profile:
+            profile.write("set tabpagemax=2\n")
+        self.tty("--tabs", other.name + ":20", self.source.name, other.name + ":150")
+        state = json.loads(result.read_text())
+        self.assertEqual((state[1], state[4]), (2, 3))
+        self.assertIn("已显示 2/3", state[-1])
+
     def test_doctor_reports_the_selected_route_without_starting_it(self):
         self.env.update(TERM_PROGRAM="ember-kitty", JTERM_VIM9_AUTO_GUI="0", JTERM_VIM9_TOKEN="private-test")
         self.assertIn(b"Launch --tui", self.tty("--doctor"))

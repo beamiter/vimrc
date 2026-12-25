@@ -18,6 +18,33 @@ if !empty($JTERM_VIM9_VIMRC) && resolve($JTERM_VIM9_VIMRC) ==# resolve(expand('<
   unlet $JTERM_VIM9_VIMRC
 endif
 
+# The launcher's +command runs after Vim has opened its -O/-o/-p windows.
+# A single buffer can appear at several different argument positions. Match
+# the window's argument index, never a filename pattern or just the buffer.
+def g:JVideOpenLayout(positions: list<list<number>>)
+  var visible: dict<bool> = {}
+  for win in getwininfo()
+    if arglistid(win.winnr, win.tabnr) != 0 || !empty(getbufvar(win.bufnr, '&buftype'))
+      continue
+    endif
+    var index = str2nr(trim(win_execute(win.winid, 'echo argidx()')))
+    if index < 0 || index >= len(positions) || index >= argc()
+        || fnamemodify(bufname(win.bufnr), ':p') !=# fnamemodify(argv(index), ':p')
+      continue
+    endif
+    visible[string(index)] = true
+    var [row, column] = positions[index]
+    if row > 0 && column > 0
+      win_execute(win.winid, [$'call cursor({row}, {column})', 'normal! zvzz'])
+    endif
+  endfor
+  # Vim silently limits -p to 'tabpagemax' and -o/-O to the screen size.
+  # Leave these limits in place and keep the full list available to :next.
+  if len(visible) < len(positions)
+    g:VimrcWarn($'已显示 {len(visible)}/{len(positions)} 个视图，完整文件列表见 :args')
+  endif
+enddef
+
 # Apply a structured startup position after restoring the normal Vim marks.
 # Ignore inherited or malformed data and never evaluate the supplied filename.
 if !empty($JVIDE_OPEN_AT)

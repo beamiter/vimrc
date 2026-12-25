@@ -91,11 +91,43 @@ def Location(query: string): list<number>
   return row > 0 && row <= line('$') && column > 0 ? [row, column] : []
 enddef
 
-def Jump(query: string): bool
-  var target = Location(query)
+def Jump(target: list<number>, key: string = ''): bool
   if empty(target)
     g:VimrcWarn('请输入有效的行号和字节列，例如 :42:8 或 :+5')
     return false
+  endif
+  # Resolve relative locations in the original view. A split shares the
+  # live buffer, including edits that haven't been written to disk.
+  if index(["\<C-V>", "\<C-X>", "\<C-T>"], key) >= 0
+    if &buftype != '' || &diff || &scrollbind || &cursorbind || &previewwindow
+      g:VimrcWarn('请在未绑定的普通编辑窗口中打开分屏')
+      return false
+    endif
+    var origin = win_getid()
+    var buf = bufnr()
+    var tick = b:changedtick
+    try
+      if key ==# "\<C-V>"
+        rightbelow vsplit
+      elseif key ==# "\<C-X>"
+        rightbelow split
+      else
+        tab split
+      endif
+    catch /^Vim\%((\a\+)\)\=:E36:/
+      # The E36 message itself gets truncated on a narrow screen.
+      echohl WarningMsg
+      echomsg key ==# "\<C-V>" ? '窗口太窄' : '窗口太矮'
+      echohl None
+      return false
+    catch
+      g:VimrcWarn('无法打开新视图：' .. v:exception)
+      return false
+    endtry
+    if win_getid() == origin || bufnr() != buf || b:changedtick != tick
+      g:VimrcWarn('窗口或内容已变化，已取消跳转')
+      return false
+    endif
   endif
   normal! m'
   cursor(target[0], target[1])
@@ -142,7 +174,13 @@ def Preview(menu: dict<any>, win: number, previous: number = -1)
       endif
     endfor
   endif
-  var title = ' 跳转 :' .. menu.query .. '   ↑↓ 预览   Enter 确认   Esc 取消 '
+  var title = ' 跳转 :' .. menu.query
+  for hint in ['  Enter  ^V 左右  ^X 上下  ^T 标签  Esc ', '  Enter ^V ^X ^T Esc', '  ↑↓ Enter', '  ↑↓']
+    if strwidth(title .. hint) <= menu.width
+      title ..= hint
+      break
+    endif
+  endfor
   popup_setoptions(win, {title: Card.Clip(title, menu.width), cursorline: false, minheight: len(lines)})
   View.MenuRows(win, lines, 1, menu.height)
   menu.hit = {first: first, top: 1, count: empty(target) ? 0 : len(lines), at: at, step: 0}
@@ -163,13 +201,14 @@ enddef
 
 def LineKey(menu: dict<any>, win: number, event: string)
   var key = View.Pointer(menu, event, function(MoveLine, [menu, win]))
-  if key ==# "\<CR>" || key ==# "\<kEnter>"
+  if index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>", "\<C-T>"], key) >= 0
     if empty(menu.query) && event ==# "\<2-LeftRelease>"
       menu.query = printf('%d:%d', line('.'), col('.'))
     endif
-    if !empty(Location(menu.query))
+    var target = Location(menu.query)
+    if !empty(target)
       popup_close(win)
-      Jump(menu.query)
+      Jump(target, key)
     endif
     return
   elseif key ==# "\<BS>" || key ==# "\<C-H>" || key ==# "\<Del>"
@@ -198,7 +237,7 @@ enddef
 
 def Dispatch(prefix: string, query: string, native: bool = false): bool
   if prefix ==# ':'
-    return Jump(query)
+    return Jump(Location(query))
   endif
   # Resolve again at selection time. The server or a per-action opt-out
   # may have changed while the launcher was visible.

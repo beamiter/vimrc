@@ -34,7 +34,7 @@ def Enabled(): bool
 enddef
 
 def Eligible(): bool
-  if !Enabled() || winnr('$') != 1 || winheight(0) < 3 || !empty(&buftype)
+  if !Enabled() || winheight(0) < 3 || !empty(&buftype)
       || &previewwindow || &diff || &scrollbind || &cursorbind
       || !empty(reg_recording()) || !empty(reg_executing())
       || pumvisible() || (has('popupwin') && !empty(popup_list()))
@@ -51,7 +51,28 @@ def Eligible(): bool
   return true
 enddef
 
-def Step(id: number, win: number, row: number, col: number, down: bool)
+# In a split Vim keeps the selection in the source window even when the
+# pointer has crossed a separator. Only repeat on that window's text rows.
+def Edge(point: dict<number>): number
+  var top = win_screenpos(0)[0]
+  var bottom = top + winheight(0) - 1
+  if point.screenrow > top && point.screenrow < bottom
+    return 0
+  endif
+  if winnr('$') > 1
+    if point.winid != win_getid() || point.line == 0
+        || point.screenrow < top || point.screenrow > bottom
+      return 0
+    endif
+    var pane = getwininfo(point.winid)[0]
+    if pane.winbar || &rightleft || point.wincol <= pane.textoff || point.wincol > pane.width
+      return 0
+    endif
+  endif
+  return point.screenrow <= top ? -1 : 1
+enddef
+
+def Step(id: number, win: number, row: number, col: number, edge: number)
   if timer != id
     return
   endif
@@ -60,14 +81,14 @@ def Step(id: number, win: number, row: number, col: number, down: bool)
     return
   endif
   var point = getmousepos()
-  if point.screenrow != row || point.screencol != col
+  if point.screenrow != row || point.screencol != col || Edge(point) != edge
     Stop()
     return
   endif
   var before = getpos('.')
   # Vim keeps curswant over tabs, wide characters and short/empty lines.
   # Never change scrolloff, move the anchor or feed keys to a future mode.
-  if down
+  if edge > 0
     silent keepjumps normal! gj
     # A partially visible wrapped line can keep its old topline until
     # the next real key. Bring a clipped continuation back into view.
@@ -80,7 +101,7 @@ def Step(id: number, win: number, row: number, col: number, down: bool)
   if timer != id
     return
   elseif before != getpos('.')
-    timer = timer_start(75, (next) => Step(next, win, row, col, down))
+    timer = timer_start(75, (next) => Step(next, win, row, col, edge))
   else
     Stop()
   endif
@@ -88,9 +109,8 @@ enddef
 
 def Drag(): string
   var point = getmousepos()
-  var top = win_screenpos(0)[0]
-  var down = point.screenrow >= top + winheight(0) - 1
-  if (down || point.screenrow <= top) && Eligible()
+  var edge = Edge(point)
+  if edge != 0 && Eligible()
     var win = win_getid()
     if timer != -1
       timer_stop(timer)
@@ -98,7 +118,7 @@ def Drag(): string
       # Observe keys only for the lifetime of an edge drag.
       autocmd jvide_terminal_drag KeyInputPre v call Keyboard()
     endif
-    timer = timer_start(300, (id) => Step(id, win, point.screenrow, point.screencol, down))
+    timer = timer_start(300, (id) => Step(id, win, point.screenrow, point.screencol, edge))
     drag_command = true
   else
     Stop()
@@ -136,7 +156,7 @@ def Install()
   xnoremap <silent> <expr> <LeftRelease> <SID>Release()
   augroup jvide_terminal_drag
     autocmd SafeState * call Idle()
-    autocmd FocusLost,WinLeave,BufLeave,VimResized,VimSuspend,CmdlineEnter * call Stop()
+    autocmd FocusLost,WinLeave,BufLeave,WinResized,VimResized,VimSuspend,CmdlineEnter * call Stop()
     autocmd ModeChanged v:* call Stop()
   augroup END
 enddef

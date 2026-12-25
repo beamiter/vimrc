@@ -3,6 +3,9 @@
 
     jvide src/app.py:42:8
     jvide --tui src/app.py:42:8
+    jvide --vsplit src/app.py:42:8 tests/test_app.py:15
+    jvide --split src/app.py:10 src/app.py:120
+    jvide --tabs README.org src/app.py
     jvide --host anvil --terminal .
     jvide --host frost .
     jvide --host forge --workspace .
@@ -95,19 +98,23 @@ def terminal_environment(env):
     env["JTERM_VIM9_AUTO_GUI"] = "0"
 
 
-def in_place(path, at, env):
+def in_place(files, layout, env):
     vim = shutil.which("vim")
     if not vim:
         raise ValueError("Install Vim 9.1 or newer")
     vim = os.path.abspath(vim)  # PATH may contain a relative entry before chdir.
     args = [vim, "-N", "-u", str(VIMRC)]
-    if at:
-        # These are validated decimal integers. No path or query is interpolated.
+    # Only validated integers enter Ex commands. Paths stay after --.
+    path, at = files[0]
+    if layout:
+        positions = [point or (0, 0) for _, point in files]
+        args.extend([layout, f"+call JVideOpenLayout({json.dumps(positions)})"])
+    elif at:
         args.extend([f"+call cursor({at[0]}, {at[1]})", "+normal! zvzz"])
     if path.is_dir():
         os.chdir(path)
     else:
-        args.extend(["--", str(path.absolute())])
+        args.extend(["--", *(str(item.absolute()) for item, _ in files)])
     os.execve(vim, args, env)
 
 
@@ -180,12 +187,25 @@ def main():
                         help="open a fresh plain shell window in a directory")
     target.add_argument("--workspace", dest="mode", action="store_const", const="workspace",
                         help="open a terminal workspace in a directory")
+    layout = parser.add_mutually_exclusive_group()
+    for name, flag, where in (("vsplit", "-O", "side by side"), ("split", "-o", "one above another"),
+                              ("tabs", "-p", "in separate tabs")):
+        layout.add_argument("--" + name, dest="layout", action="store_const", const=flag,
+                            help=f"open two or more files {where} in this terminal (implies --tui)")
     parser.add_argument("--literal", action="store_true", help="treat a location suffix as part of the filename")
     utilities = parser.add_mutually_exclusive_group()
     utilities.add_argument("--doctor", action="store_true", help="show launch mode, host and runtime paths")
     utilities.add_argument("--setup-debug", action="store_true", help="install debugpy in JVide's target directory")
-    parser.add_argument("path", nargs="?", default=".")
+    parser.add_argument("paths", nargs="*", default=["."], metavar="path")
     args = parser.parse_args()
+    if args.layout:
+        if args.mode not in (None, "tui") or args.host:
+            parser.error("File layouts open in this terminal and can only be combined with --tui")
+        if len(args.paths) < 2:
+            parser.error("A file layout needs at least two paths")
+        args.mode = "tui"
+    elif len(args.paths) > 1:
+        parser.error("Use --vsplit, --split or --tabs to open multiple files")
     if args.host and args.mode in ("here", "tui"):
         parser.error(f"--host cannot be combined with --{args.mode}")
     env = os.environ.copy()
@@ -199,7 +219,7 @@ def main():
         doctor(host, mode)
         return
     if args.setup_debug:
-        if args.host or args.mode or args.path != ".":
+        if args.host or args.mode or args.paths != ["."]:
             parser.error("Run --setup-debug separately from an editor launch")
         try:
             setup_debug()
@@ -209,16 +229,20 @@ def main():
     if mode != "terminal" and not VIMRC.is_file():
         parser.error(f"JVide checkout missing at {ROOT}")
     try:
-        path, at = location(args.path, args.literal)
+        files = [location(value, args.literal) for value in args.paths]
+        for path, _ in files:
+            if args.layout and path.is_dir():
+                raise ValueError("File layouts do not accept directories")
+            if path.exists() and not (path.is_dir() or path.is_file()):
+                raise ValueError("Choose a regular file or a project directory")
+        path, at = files[0]
         if mode in ("terminal", "workspace") and not path.is_dir():
             raise ValueError(f"--{mode} needs an existing directory")
-        if path.exists() and not (path.is_dir() or path.is_file()):
-            raise ValueError("Choose a regular file or a project directory")
         env.pop("JVIDE_OPEN_AT", None)
         if mode in ("tui", "terminal"):
             terminal_environment(env)
         if mode in ("here", "tui"):
-            in_place(path, at, env)
+            in_place(files, args.layout, env)
         program, source = binary(host)
         if not program:
             raise ValueError(f"Could not find {host}. Run {ROOT}/utils/terminal-dev.py {host} bundle")

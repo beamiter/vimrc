@@ -33,6 +33,18 @@ function! Watch(timer) abort
         \ 'drag':maparg('<LeftDrag>', 'n'), 'release':maparg('<LeftRelease>', 'x'),
         \ 'watching':exists('#jvide_terminal_drag#KeyInputPre'),
         \ 'wrapped':g:wrapped, 'yank':getreg('z'), 'windows':winnr('$'), 'popups':len(popup_list())}
+  if s.windows > 1
+    let s.win = win_getid()
+    let s.mouse = getmousepos()
+    let s.last = line('w$')
+    let w = getwininfo(s.win)[0]
+    let s.first_row = w.winrow
+    let s.last_row = w.winrow + w.height - 1
+    let s.separator = w.wincol + w.width
+    let s.textoff = w.textoff
+    let s.peers = map(filter(getwininfo(), {_, p -> p.winid != s.win}),
+          \ {_, p -> [p.winid, p.winrow, p.wincol, p.width, p.height, p.topline, p.botline, getcurpos(p.winid)[1:2]]})
+  endif
   call writefile([json_encode(s)], 'state.tmp')
   call rename('state.tmp', 'state.json')
 endfunction
@@ -106,6 +118,19 @@ class Drag(unittest.TestCase):
         self.x = state["left"] + 11
         self.mouse("down", 10, self.x)
         self.wait(lambda s: s["mode"] == "n" and s["line"] == 70 and s["col"] == 14)
+
+    def split_press(self, command):
+        self.send(f":{command}\r70Gzz0")
+        pane = self.wait(lambda s: s["windows"] == 2 and s["line"] == 70 and s["row"] > 0)
+        self.x = pane["left"] + pane["textoff"] + 11
+        self.mouse("down", pane["row"], self.x)
+        return self.wait(lambda s: s["mode"] == "n" and s["line"] == 70 and s["col"] == 14)
+
+    def check_split(self, before, after):
+        for key in ("win", "peers", "first_row", "last_row", "left", "separator", "off"):
+            self.assertEqual(after[key], before[key], key)
+        self.assertEqual((after["mode"], after["anchor"], after["modified"]), ("v", [70, 14], 0))
+        self.assertTrue(before["first_row"] <= after["row"] <= before["last_row"], after)
 
     def steady(self):
         # Observe live Vim samples on both sides of the dwell threshold.
@@ -183,7 +208,7 @@ class Drag(unittest.TestCase):
             self.assertTrue(all(2 <= row <= 18 for row in end["wrapped"].values()), end)
             self.mouse("up", 18)
 
-    def test_popup_split_and_short_drag_keep_native_behavior(self):
+    def test_popup_and_short_drag_keep_native_behavior(self):
         with self.editor("FROST"):
             self.begin()
             self.send("\x1b[<32;12;18M\x1b[<0;12;18m")
@@ -194,12 +219,82 @@ class Drag(unittest.TestCase):
             self.mouse("drag", 18)
             self.assertEqual(self.steady()["line"], 78)
             self.mouse("up", 18)
-            self.send("\x1b:call popup_clear() | vsplit\r")
-            self.wait(lambda s: s["windows"] == 2)
-            self.begin()
-            self.mouse("drag", 18, self.x)
-            self.assertEqual(self.steady()["line"], 78)
-            self.mouse("up", 18, self.x)
+
+    def test_upper_split_stops_at_status_line_and_other_window(self):
+        with self.editor("FROST"):
+            pane = self.split_press("aboveleft split")
+            edge = pane["last_row"]
+            self.mouse("drag", edge, self.x)
+            held = self.wait(lambda s: s["mode"] == "v" and s["line"] >= pane["last"] + 3)
+            self.check_split(pane, held)
+            self.assertEqual((held["row"], held["col"]), (edge, 14))
+            for row in (edge + 1, edge + 2):
+                self.mouse("drag", row, self.x)
+                hit = self.wait(lambda s: s["mouse"]["screenrow"] == row)["mouse"]
+                if row == edge + 1:
+                    self.assertEqual(hit["line"], 0)
+                else:
+                    self.assertNotEqual(hit["winid"], pane["win"])
+                stopped = self.steady()
+                self.assertFalse(stopped["watching"])
+                self.check_split(pane, stopped)
+            self.mouse("up", edge + 2, self.x)
+
+    def test_lower_split_extends_up_and_stops_for_keyboard(self):
+        with self.editor("Anvil-kitty"):
+            pane = self.split_press("belowright split")
+            edge = pane["first_row"]
+            self.mouse("drag", edge, self.x)
+            held = self.wait(lambda s: s["mode"] == "v" and s["line"] <= pane["top"] - 3)
+            self.check_split(pane, held)
+            self.assertEqual((held["row"], held["col"]), (edge, 14))
+            self.send("3")
+            paused = self.steady()
+            self.assertFalse(paused["watching"])
+            self.send("j")
+            self.check_split(pane, self.wait(lambda s: s["line"] == paused["line"] + 3))
+            self.mouse("up", edge, self.x)
+
+    def test_right_split_follows_wrapped_chinese_display_rows_until_release(self):
+        lines = [f"{i:03d} aaa中文bbbbb\tend" for i in range(1, 201)]
+        lines[78] = "中文" * 30
+        with self.editor("aether-kitty", lines=lines):
+            pane = self.split_press("belowright vsplit")
+            edge = pane["last_row"]
+            self.mouse("drag", edge, self.x)
+            self.wait(lambda s: s["mode"] == "v" and s["line"] >= 81)
+            self.mouse("up", edge, self.x)
+            end = self.steady()
+            self.check_split(pane, end)
+            self.assertEqual((end["row"], end["col"]), (edge, 14))
+            self.assertGreaterEqual(len(end["wrapped"]), 3)
+            self.assertTrue(all(pane["first_row"] <= row <= edge for row in end["wrapped"].values()), end)
+            self.assertFalse(end["watching"])
+
+    def test_side_by_side_drag_ignores_gutter_divider_and_neighbor(self):
+        with self.editor("Forge"):
+            pane = self.split_press("aboveleft vsplit | setlocal number")
+            self.assertGreater(pane["textoff"], 0)
+            edge = pane["last_row"]
+            self.mouse("drag", edge, self.x)
+            self.check_split(pane, self.wait(lambda s: s["line"] >= pane["last"] + 2))
+            for col in (pane["separator"], pane["separator"] + 12, pane["left"]):
+                self.mouse("drag", edge, col)
+                self.wait(lambda s: s["mouse"]["screencol"] == col)
+                stopped = self.steady()
+                self.assertFalse(stopped["watching"])
+                self.check_split(pane, stopped)
+            self.mouse("up", edge, pane["left"])
+
+    def test_buffer_local_mapping_added_after_startup_owns_split_gesture(self):
+        with self.editor("Ember"):
+            pane = self.split_press("aboveleft split | xnoremap <buffer> <LeftRelease> <Nop>")
+            self.mouse("drag", pane["last_row"], self.x)
+            end = self.steady()
+            self.check_split(pane, end)
+            self.assertEqual((end["release"], end["line"]), ("<Nop>", pane["last"]))
+            self.assertFalse(end["watching"])
+            self.mouse("up", pane["last_row"], self.x)
 
     def test_user_maps_disabled_mouse_and_foreign_sessions(self):
         for host, local, env in [

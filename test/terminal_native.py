@@ -11,6 +11,7 @@ Aether shell check uses ps. Add --input-fixtures with native-pointer and
 install ImageMagick to check terminal mouse selection on Wayland.
 Combine --terminal with --wayland --input-fixtures DIR for mouse selection.
 Add --terminal-motion to exercise a finger flick, a reversal and held edge selection.
+Add --terminal-splits to scroll an inactive split and drag past its bottom edge.
 Add --terminal-ime to check preedit, candidate positioning and commit.
 For --input-fixtures, supply the directory
 built by jterm_core/crates/jterm_gtk_view/tests/build-wayland-fixtures.sh
@@ -99,6 +100,20 @@ function! TestObserve(timer) abort
           \ 'bridge': VimrcNativeIde(), 'project': getcwd() ==# $TEST_ROOT}
     let snap.anchor = mode() ==# 'v' ? line('v') : 0
     let snap.text = getline('.')
+    if !empty($TEST_TERMINAL_SPLITS)
+      let snap.left_releases = get(g:, 'test_left_releases', -1)
+    endif
+    if !empty($TEST_TERMINAL_SPLITS) && snap.windows == 2
+      let snap.enters = get(g:, 'test_entries', 0)
+      let snap.panes = []
+      for nr in [1, 2]
+        let info = getwininfo(win_getid(nr))[0]
+        let pos = getcurpos(info.winid)
+        call add(snap.panes, {'id':info.winid, 'buf':info.bufnr, 'x':info.wincol, 'y':info.winrow,
+              \ 'width':info.width, 'height':info.height, 'gutter':info.textoff,
+              \ 'first':info.topline, 'last':info.botline, 'line':pos[1], 'column':pos[2]})
+      endfor
+    endif
   endif
   if !empty($TEST_PEEK)
     let lookup = get(filter(popup_list(), {_,id -> getwinvar(id, 'vimrc_peek', 0)}), 0, 0)
@@ -136,6 +151,14 @@ endfunction
 if !empty($TEST_TERMINAL_MOTION)
   autocmd WinScrolled * call writefile([json_encode([reltimefloat(reltime()), line('w0'), line('.')])],
         \ $TEST_ROOT . '/scroll.jsonl', 'a')
+endif
+if !empty($TEST_TERMINAL_SPLITS)
+  autocmd WinEnter * let g:test_entries = get(g:, 'test_entries', 0) + 1
+  if exists('##KeyInputPre')
+    " Observe the resolved key. A mapped release need not set v:event.typed.
+    let g:test_left_releases = 0
+    autocmd KeyInputPre v let g:test_left_releases += v:char ==# "\<LeftRelease>"
+  endif
 endif
 autocmd VimEnter * call timer_start(80, function('g:TestObserve'), {'repeat':-1})
 autocmd VimLeavePre * call writefile([], $TEST_STATE . '.exit')
@@ -189,6 +212,7 @@ class Window:
         self.check_terminal_ime = args.terminal_ime
         self.terminal = args.terminal
         self.terminal_motion = args.terminal_motion
+        self.terminal_splits = args.terminal_splits
         self.terminal_metrics = {}
         self.embedded = args.embedded
         self.shell_launcher = args.shell_launcher
@@ -205,10 +229,13 @@ class Window:
             self.source = self.source.replace('Discounts are calculated from the original price.', '折扣按商品原价计算。')
         if self.terminal_motion:
             env["TEST_TERMINAL_MOTION"] = "1"
+        if self.terminal_splits:
+            env["TEST_TERMINAL_SPLITS"] = "1"
+        if self.terminal_motion or self.terminal_splits:
             # A run of single-height rows provides a stable physical pitch
             # independently of each terminal's fallback CJK font metrics.
-            self.source += "".join(f"# {i:04}  travel across the viewport 0123456789\n"
-                                   for i in range(14, 334))
+            label = "cart item" if self.terminal_splits else "travel across the viewport"
+            self.source += "".join(f"# {i:04}  {label} 0123456789\n" for i in range(14, 334))
         if self.calls:
             self.source = (ROOT / "test/fixtures/terminal_calls.py").read_text()
         if self.motion:
@@ -834,6 +861,8 @@ class Window:
             self.terminal_drag()
         if self.terminal_motion:
             self.terminal_flick_and_drag()
+        if self.terminal_splits:
+            self.terminal_split_input()
         self.type("5G")
         self.wait("saved Chinese text", lambda s: s.get("text") == changed)
         if self.check_terminal_ime:
@@ -1093,15 +1122,63 @@ class WaylandWindow(Window):
             for row in range(1, 5):
                 time.sleep(.1)
                 move("move", row)
-            self.wait("terminal drag across blank rows", lambda s:
-                      s.get("mode") == "v" and s["anchor"] == 4 and s["line"] == 8)
+            held = self.wait("terminal drag across blank rows", lambda s:
+                             s.get("mode") == "v" and s["anchor"] == 4 and s["line"] == 8)
         finally:
             move("up", 4)
         self.capture("05-selection")
         state = self.observe()
+        self.check_terminal_release(held, state)
         assert (state["mode"], state["anchor"], state["line"], state["modified"]) == ("v", 4, 8, 0), state
         self.key("Escape")
         self.wait("leave visual", lambda s: s.get("mode") == "n")
+
+    def terminal_flick(self, delta):
+        for _ in range(6):
+            self.send_pointer(f"finger {delta}")
+            time.sleep(.012)
+        self.send_pointer("finger 0")
+
+    @staticmethod
+    def terminal_position(state):
+        fields = ("line", "column", "anchor", "first", "tick", "mode", "modified", "win", "enters", "panes")
+        return tuple(state.get(k) for k in fields)
+
+    def terminal_stable(self, label, mode):
+        # Under software rendering the PTY may still be draining events
+        # when the first movement arrives. Require live Vim samples with
+        # unchanged positions and verify the result again after paint.
+        last = None
+        since = time.monotonic()
+        stamp = 0
+        # WebKit's application mouse reports cross IPC one at a time.
+        quiet = 1.5 if self.host == "aether" else .85
+
+        def settled(state):
+            nonlocal last, since, stamp
+            if state.get("sample", 0) <= stamp:
+                return False
+            stamp = state["sample"]
+            sample = self.terminal_position(state)
+            if sample != last:
+                last, since = sample, time.monotonic()
+            return state["mode"] == mode and time.monotonic() - since >= quiet
+
+        return self.wait(label, settled, 10)
+
+    def terminal_capture_still(self, name, before):
+        self.capture(name)
+        after = self.wait(f"{name} Vim heartbeat", lambda s: s.get("sample", 0) > before["sample"])
+        assert self.terminal_position(before) == self.terminal_position(after), (before, after)
+        return after
+
+    def check_terminal_release(self, held, after):
+        # A stationary Visual selection alone does not prove the host sent
+        # the button-up report. Use the existing samples around each release.
+        if self.terminal_splits and held["left_releases"] >= 0:
+            assert after["left_releases"] == held["left_releases"] + 1, (
+                "expected one Vim LeftRelease", held["left_releases"], after["left_releases"])
+            self.terminal_metrics["visual_releases"] = after["left_releases"]
 
     def terminal_flick_and_drag(self):
         self.type("160Gzz0")
@@ -1121,52 +1198,17 @@ class WaylandWindow(Window):
         def pointer(action, target):
             self.send_pointer(f"{action} {x} {round(target)} {width} {height}")
 
-        def flick(delta):
-            for _ in range(6):
-                self.send_pointer(f"finger {delta}")
-                time.sleep(.012)
-            self.send_pointer("finger 0")
-
-        fields = ("line", "column", "anchor", "first", "tick", "mode", "modified")
-
-        def stable(label, mode):
-            # Under software rendering the PTY may still be draining events
-            # when the first movement arrives. Require live Vim samples with
-            # unchanged positions and verify the result again after paint.
-            last = None
-            since = time.monotonic()
-            stamp = 0
-            # WebKit's application mouse reports cross IPC one at a time.
-            quiet = 1.5 if self.host == "aether" else .85
-
-            def settled(state):
-                nonlocal last, since, stamp
-                if state.get("sample", 0) <= stamp:
-                    return False
-                stamp = state["sample"]
-                sample = tuple(state[k] for k in fields)
-                if sample != last:
-                    last, since = sample, time.monotonic()
-                return state["mode"] == mode and time.monotonic() - since >= quiet
-
-            return self.wait(label, settled, 10)
-
-        def capture_still(name, before):
-            self.capture(name)
-            after = self.wait(f"{name} Vim heartbeat", lambda s: s.get("sample", 0) > before["sample"])
-            assert all(before[k] == after[k] for k in fields), (before, after)
-
         pointer("move", end)
         time.sleep(.15)
         trace = self.project / "scroll.jsonl"
         trace.write_text("")
-        flick(20)
+        self.terminal_flick(20)
         # One software-rendered frame may arrive long before the rest of
         # the burst. Wait for the expected travel before checking stability.
         rows = 120 * width / WAYLAND_SIZE[0] / pitch
         self.wait("finger moved terminal view", lambda s: s.get("first", 0) - start["first"] >= rows - 2)
-        rest = stable("finger motion settled", "n")
-        capture_still("08-settled", rest)
+        rest = self.terminal_stable("finger motion settled", "n")
+        self.terminal_capture_still("08-settled", rest)
         assert not rest["modified"]
         steps = [json.loads(line) for line in trace.read_text().splitlines()]
         assert len({step[1] for step in steps}) >= 2, steps
@@ -1177,7 +1219,7 @@ class WaylandWindow(Window):
         _, rest_y, _ = self.paint_band("08-settled", "343e4c", 240)
         travel = start["first"] - rest["first"] + rest["line"] - start["line"]
         assert abs(rest_y - y - travel * pitch) <= 3, (rest_y, y, travel, pitch)
-        flick(-20)
+        self.terminal_flick(-20)
         self.wait("reverse finger motion", lambda s: s.get("first", 9999) < rest["first"])
         self.type("160Gzz0")
         origin = self.wait("keyboard takes over", lambda s:
@@ -1195,12 +1237,12 @@ class WaylandWindow(Window):
             pointer("move", y + pitch * 3)
             self.wait("drag starts on source", lambda s: s.get("mode") == "v" and s["anchor"] == 160)
             pointer("move", bottom)
-            self.wait("held edge extends selection", lambda s:
-                      s.get("mode") == "v" and s["anchor"] == 160 and s["line"] >= origin["last"] + 3)
+            held = self.wait("held edge extends selection", lambda s:
+                             s.get("mode") == "v" and s["anchor"] == 160 and s["line"] >= origin["last"] + 3)
         finally:
             pointer("up", bottom)
-        still = stable("edge selection stopped on release", "v")
-        capture_still("09-edge", still)
+        still = self.terminal_stable("edge selection stopped on release", "v")
+        self.check_terminal_release(held, self.terminal_capture_still("09-edge", still))
         assert still["mode"] == "v" and still["anchor"] == 160 and not still["modified"]
         assert still["first"] <= still["line"] <= still["last"] and still["line"] > origin["last"]
         self.key("Escape")
@@ -1210,6 +1252,94 @@ class WaylandWindow(Window):
             "top_after": rest["first"], "scroll_events": len(steps),
             "cursor_line": rest["line"], "original_bottom": origin["last"],
             "edge_selection": [still["anchor"], still["line"]], "top_on_release": still["first"],
+        }
+
+    def terminal_split_input(self):
+        # Keep the source cursor eight rows above center. Its highlight and
+        # the destination's centered line give the physical grid pitch, even
+        # with fractional scaling and a WebKit sidebar or GTK decorations.
+        self.type("104Gzz08k0")
+        origin = self.wait("position split source", lambda s:
+                           s.get("line") == 96 and s["row"] < s["height"] // 2 - 4)
+        self.capture("split-origin")
+        left_x, top, band = self.paint_band("split-origin", "343e4c", 240)
+        self.type(" fj")
+        self.wait("open split navigation", lambda s: s.get("go"))
+        self.type(":160")
+        preview = self.wait("preview split destination", lambda s:
+                            any(line.startswith(">") and "# 0160" in line for line in s.get("go", [])))
+        assert (preview["win"], preview["first"], preview["line"]) == (origin["win"], origin["first"], 96)
+        self.key("ctrl+v")
+        opened = self.wait("open line 160 in right split", lambda s:
+                           s.get("panes") and s["line"] == 160 and s["mode"] == "n" and not s["go"]
+                           and abs(s["row"] - s["height"] // 2) <= 2)
+        left, right = opened["panes"]
+        assert left["id"] == origin["win"] and right["id"] == opened["win"]
+        assert left["buf"] == right["buf"] == origin["buf"] and left["line"] == 96
+        assert left["first"] == origin["first"] and left["x"] < right["x"]
+        assert left["y"] == right["y"] and left["height"] == right["height"]
+        assert all(p["last"] - p["first"] + 1 == p["height"] for p in (left, right)), (left, right)
+        self.terminal_capture_still("10-split-open", opened)
+        width, height = self.screenshot_size("10-split-open")
+        right_x, y, _ = self.paint_band("10-split-open", "343e4c", 160)
+        pitch = (y - top) / (opened["row"] - origin["row"])
+        cell = (right_x - left_x) / (right["x"] - left["x"])
+        assert abs(pitch - band) <= max(3, band / 5) and .3 * pitch < cell < .85 * pitch, (pitch, band, cell)
+        x = round(left_x + (left["gutter"] + 8.5) * cell)
+
+        def pointer(action, target):
+            self.send_pointer(f"{action} {x} {round(target)} {width} {height}")
+
+        pointer("move", y)
+        time.sleep(.2)
+        self.terminal_flick(20)
+        rows = 120 * width / WAYLAND_SIZE[0] / pitch
+        self.wait("finger moved inactive left split", lambda s:
+                  s.get("panes") and s["panes"][0]["first"] - left["first"] >= rows - 2)
+        scrolled = self.terminal_stable("split scroll settled", "n")
+        moved, peer = scrolled["panes"]
+        travel = moved["first"] - left["first"]
+        # Vim's default wheel action also scrolls an inactive split, but by
+        # three rows per event. Check distance, cursor and transient focus.
+        assert abs(travel - rows) <= 2 and moved["id"] == left["id"], (travel, rows)
+        assert peer == right and scrolled["win"] == right["id"] and scrolled["enters"] == opened["enters"]
+        self.terminal_capture_still("11-split-scroll", scrolled)
+        current_x, current_y, _ = self.paint_band("11-split-scroll", "343e4c", 160)
+        assert abs(current_x - right_x) <= 2 and abs(current_y - y) <= 2
+
+        # Enter the hovered pane by clicking a known source row. Keep the
+        # button down at its bottom edge; no synthetic motion after arrival.
+        anchor = moved["first"] + opened["row"] - 1
+        bottom = y + (left["height"] - opened["row"]) * pitch
+        pointer("down", y)
+        try:
+            self.wait("click activates hovered split", lambda s:
+                      s.get("win") == left["id"] and s["mode"] == "n" and s["line"] == anchor)
+            pointer("move", y + 3 * pitch)
+            self.wait("drag anchored in left split", lambda s:
+                      s.get("mode") == "v" and s["anchor"] == anchor and s["line"] == anchor + 3)
+            pointer("move", bottom)
+            held = self.wait("split edge extends selection", lambda s:
+                             s.get("mode") == "v" and s["anchor"] == anchor and s["line"] >= moved["last"] + 3)
+        finally:
+            pointer("up", bottom)
+        edge = self.terminal_stable("split selection stopped on release", "v")
+        selected, peer = edge["panes"]
+        assert peer == right and edge["win"] == left["id"] and edge["enters"] == opened["enters"] + 1
+        assert edge["anchor"] == anchor and moved["last"] < edge["line"] <= selected["last"]
+        assert edge["tick"] == origin["tick"] and not edge["modified"]
+        self.check_terminal_release(held, self.terminal_capture_still("12-split-edge", edge))
+        self.key("Escape")
+        self.wait("leave split selection", lambda s: s.get("mode") == "n")
+        self.type(":only")
+        self.key("Return")
+        self.wait("restore source split", lambda s:
+                  s.get("windows") == 1 and s["win"] == origin["win"] and not s["modified"])
+        self.terminal_metrics["splits"] = {
+            "logical_pixels": 120, "row_pixels": pitch, "cell_pixels": round(cell, 2),
+            "scroll_rows": travel, "edge_selection": [anchor, edge["line"]],
+            "focus": [s["win"] for s in (opened, scrolled, edge)],
+            "open": opened["panes"], "scrolled": scrolled["panes"], "released": edge["panes"],
         }
 
     def terminal_ime(self):
@@ -1611,6 +1741,7 @@ def main():
     parser.add_argument("--embedded", action="store_true", help="type vim in a managed shell")
     parser.add_argument("--terminal", action="store_true", help="open a plain shell and exercise terminal Vim and jvide")
     parser.add_argument("--terminal-motion", action="store_true", help="test finger scrolling and held edge drag in terminal Vim")
+    parser.add_argument("--terminal-splits", action="store_true", help="test hover scrolling and held edge drag across Vim splits")
     parser.add_argument("--terminal-ime", action="store_true", help="verify the ordinary shell's Wayland IME")
     parser.add_argument("--shell-launcher", action="store_true", help="type jvide in a managed shell")
     args = parser.parse_args()
@@ -1618,6 +1749,8 @@ def main():
         parser.error("--terminal-ime requires --terminal --wayland --input-fixtures DIR")
     if args.terminal_motion and not (args.terminal and args.wayland and args.input_fixtures):
         parser.error("--terminal-motion requires --terminal --wayland --input-fixtures")
+    if args.terminal_splits and not (args.terminal and args.wayland and args.input_fixtures):
+        parser.error("--terminal-splits requires --terminal --wayland --input-fixtures DIR")
     if args.terminal and any((args.launcher, args.embedded, args.shell_launcher, args.calls, args.motion,
                               args.debug, args.peek, args.setup, args.direct_actions)):
         parser.error("--terminal exercises a standalone shell without the IDE")

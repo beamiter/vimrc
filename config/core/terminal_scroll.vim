@@ -10,6 +10,8 @@ const STALE_MS = 220
 const SID = str2nr(matchstr(expand('<SID>'), '\d\+'))
 var direction = 0
 var last: list<number> = []
+var target = 0
+var source: list<number> = []
 var frame: list<number> = []
 var pending = 0
 var timer = -1
@@ -47,17 +49,35 @@ def Enabled(): bool
       && empty($TMUX) && empty($STY) && !has('gui_running')
 enddef
 
-def Editing(): bool
-  return mode(1) ==# 'n' && v:count == 0 && empty(reg_recording()) && empty(reg_executing())
-      && empty(&buftype) && !&previewwindow && !&diff && !&scrollbind && !&cursorbind
-      && Enabled() && !pumvisible() && (!has('popupwin') || empty(popup_list()))
+def Ordinary(): bool
+  return empty(win_gettype()) && empty(&buftype) && !&previewwindow && !&diff && !&scrollbind && !&cursorbind
       && get(maparg('<ScrollWheelDown>', 'n', false, true), 'sid', 0) == SID
       && get(maparg('<ScrollWheelUp>', 'n', false, true), 'sid', 0) == SID
 enddef
 
+def Editing(): bool
+  return mode(1) ==# 'n' && v:count == 0 && empty(reg_recording()) && empty(reg_executing())
+      && Enabled() && !pumvisible() && (!has('popupwin') || empty(popup_list())) && Ordinary()
+enddef
+
+def OtherEditor(win: number, column: number): bool
+  # Only a window ID in the current tab can be used. Check mappings in
+  # that buffer too, before choosing whether to return the native event.
+  if !exists('*win_execute') || win_id2win(win) == 0 || !empty(win_gettype(win))
+    return false
+  endif
+  var info = getwininfo(win)[0]
+  var cell = getwinvar(win, '&rightleft') ? info.width - column + 1 : column
+  if cell <= info.textoff
+    return false
+  endif
+  var check = 'noautocmd echo ' .. expand('<SID>') .. 'Ordinary() ? 1 : 0'
+  return trim(win_execute(win, check, 'silent!')) ==# '1'
+enddef
+
 def Frame(view: dict<number> = winsaveview()): list<number>
   return [win_getid(), bufnr(), b:changedtick, winwidth(0), winheight(0),
-    view.topline, view.skipcol, view.leftcol, view.lnum, view.col]
+    view.topline, view.skipcol, view.leftcol, view.lnum, view.col] + win_screenpos(0)
 enddef
 
 def Elapsed(): number
@@ -77,7 +97,7 @@ def Step()
     Stop()
     return
   endif
-  execute direction > 0 ? "normal! \<C-E>" : "normal! \<C-Y>"
+  execute direction > 0 ? "keepjumps normal! \<C-E>" : "keepjumps normal! \<C-Y>"
   var after = winsaveview()
   frame = Frame(after)
   if before.topline == after.topline && before.skipcol == after.skipcol
@@ -85,12 +105,9 @@ def Step()
   endif
 enddef
 
-def Tick(id: number)
-  if timer != id
-    return
-  endif
+def Advance(id: number)
   var age = Elapsed()
-  if wheel_command || !empty(state('moaxws')) || !Editing() || frame != Frame() || age > STALE_MS
+  if age > STALE_MS || frame != Frame() || (!empty(source) && !Ordinary())
     Stop()
     return
   endif
@@ -109,6 +126,21 @@ def Tick(id: number)
     timer = timer_start(min([48, 14 + Elapsed() / 2]), Tick)
   else
     Disarm()
+  endif
+enddef
+
+def Tick(id: number)
+  if timer != id
+    return
+  endif
+  if wheel_command || !empty(state('moaxws')) || !Editing() || getmousepos().winid != target
+    Stop()
+  elseif empty(source)
+    Advance(id)
+  elseif source != Frame() || win_id2win(target) == 0
+    Stop()
+  else
+    win_execute(target, 'noautocmd call ' .. expand('<SID>') .. 'Advance(' .. id .. ')')
   endif
 enddef
 
@@ -135,15 +167,31 @@ def Impulse(delta: number)
   wheel_command = true
 enddef
 
+# win_execute restores the keyboard window without entering the hovered
+# split. Keep a second snapshot so changes in either view cancel the tail.
+def Wheel(win: number, delta: number)
+  var active = win == win_getid() ? [] : Frame()
+  if target != win || source != active
+    Stop()
+    target = win
+    source = active
+  endif
+  if empty(active)
+    Impulse(delta)
+  else
+    win_execute(win, 'noautocmd call ' .. expand('<SID>') .. 'Impulse(' .. delta .. ')')
+  endif
+enddef
+
 # A non-recursive expression mapping can give Vim the original event,
-# including its pointer position over a different split or a popup.
+# including the pointer position over a non-editing split or a popup.
 def Route(delta: number): string
   var pos = getmousepos()
-  if pos.winid != win_getid() || pos.line == 0 || !Editing()
+  if pos.line == 0 || !Editing() || (pos.winid != win_getid() && !OtherEditor(pos.winid, pos.wincol))
     Stop()
     return delta > 0 ? "\<ScrollWheelDown>" : "\<ScrollWheelUp>"
   endif
-  return "\<Cmd>call " .. expand('<SID>') .. 'Impulse(' .. delta .. ")\<CR>"
+  return "\<Cmd>call " .. expand('<SID>') .. 'Wheel(' .. pos.winid .. ', ' .. delta .. ")\<CR>"
 enddef
 
 # SafeState fires after a completed command. Timer activity uses
@@ -164,7 +212,7 @@ def Attach()
   nnoremap <silent> <expr> <ScrollWheelUp> <SID>Route(-1)
   augroup jvide_terminal_scroll
     autocmd SafeState * call Idle()
-    autocmd ModeChanged,WinLeave,BufLeave,FocusLost,VimResized,VimSuspend,VimLeavePre * call Stop()
+    autocmd ModeChanged,WinLeave,WinClosed,BufLeave,FocusLost,VimResized,VimSuspend,VimLeavePre * call Stop()
   augroup END
 enddef
 

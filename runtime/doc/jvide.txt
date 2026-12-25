@@ -35,20 +35,35 @@ Use "jvide --tui file:42:8" to request terminal Vim explicitly. The --here
 option follows the terminal's usual Vim routing. Check "jvide --doctor"
 to see which launch mode will be used.
 
+To open multiple files in the current terminal, use one of these layouts: >
+    jvide --vsplit src/cart.py:42 tests/test_cart.py:15
+    jvide --split src/cart.py:42 src/cart.py:160:5
+    jvide --tabs README.org src/cart.py
+<
+These options imply --tui and accept two or more file arguments. Use
+--vsplit for side-by-side views, --split for stacked views, or --tabs
+for tab pages. You can open the same buffer at different positions.
+Available screen space and 'tabpagemax' determine how many views fit.
+If some do not fit, check :args and use :next to visit the remaining
+files. Only views opened at startup receive the requested positions.
+
 Direct terminal sessions with compatible settings use a block in Normal
 and Visual modes, a bar in Insert and an underline in Replace. To keep
 your terminal cursor, set g:jvide_mode_cursor to 0 in ~/.vimrc.before.
 Custom cursor shapes and non-empty 'ttymouse' settings take precedence.
 
-In a direct SGR session, scroll over the current editing window in Normal
+In a direct SGR session, scroll over an editing window in Normal
 mode to move one row per vertical report. Bursts are spread over a few
-frames. Reversing direction or typing cancels pending motion. Vim still
+frames. Scrolling a different split keeps keyboard focus in the original
+window. Reversing direction or typing cancels pending motion. Vim still
 applies 'scrolloff'. SGR reports contain no device or finger-up metadata,
 so the motion uses only the rows reported by the host.
 
-In a single editing window, drag a characterwise selection to the first
+In the active window, drag a characterwise selection to the first
 or last text row. Hold for 300 ms to extend it by display rows. Release
-or drag back into the text to stop. Existing mouse mappings take priority.
+or drag back into the text to stop. A split's number column, separator
+and adjacent windows do not trigger automatic extension. Diff and bound
+windows are excluded. Existing mouse mappings take priority.
 These features skip tmux and screen. To disable either, use the matching
 line in ~/.vimrc.before and restart Vim. >
     let g:jvide_terminal_scroll = 0
@@ -68,6 +83,11 @@ arrow keys, PageUp, PageDown, Home, End or the wheel. Click to select,
 double-click or press Enter to jump, then use CTRL-O to go back. Press
 Esc to cancel, or CTRL-U then Backspace to return to the menu. The same
 mouse gestures also work in the actions menu (Space vA).
+
+In the line preview, CTRL-V opens the target to the right, CTRL-X below
+and CTRL-T in a new tab. The new view shares unsaved text with the
+original window and leaves its cursor in place. Relative offsets such
+as :+20 are measured from the original cursor.
 
 Current file                                             *:JVideFile*
 

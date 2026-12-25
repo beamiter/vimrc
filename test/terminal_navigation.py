@@ -26,6 +26,11 @@ command! SimpleFinderFiles let g:picked = 'files'
 command! SimpleFinderLines let g:picked = 'lines'
 function! Watch(timer) abort
   let snap = {'source': [line('.'), col('.'), b:changedtick, &modified], 'picked': g:picked}
+  let snap.id = win_getid()
+  let snap.layout = winlayout()[0]
+  let snap.tabs = tabpagenr('$')
+  let snap.views = map(getwininfo(), {_, w -> [w.winid, w.bufnr, getcurpos(w.winid)[1:2]]})
+  let snap.text = getline(5)
   for id in popup_list()
     let kind = getwinvar(id, 'vimrc_go', 0) ? 'go' : getwinvar(id, 'vimrc_actions', 0) ? 'actions' : ''
     if !empty(kind)
@@ -128,6 +133,37 @@ class Navigation(unittest.TestCase):
             self.assertEqual(menu["source"], self.origin)
         self.send("\r")
         self.assertEqual(self.wait(lambda s: "kind" not in s)["source"][:2], [20, 4])
+
+    def test_preview_opens_the_live_buffer_in_a_new_view(self):
+        self.send("5G0i写\x1b0")
+        origin = self.wait(lambda s: s["source"][:2] == [5, 1] and s["text"] == "写中文 5")
+        self.assertTrue(origin["source"][3])
+        for key, layout, tabs in (("\x16", "row", 1), ("\x18", "col", 1), ("\x14", "leaf", 2)):
+            with self.subTest(layout=layout):
+                self.send(" fj:99" + key)
+                invalid = self.wait(lambda s: "行号" in "".join(s.get("rows", [])))
+                self.assertEqual(invalid["views"], origin["views"])
+                self.send("\x15+12:4" + key)
+                opened = self.wait(lambda s: "kind" not in s and s["id"] != origin["id"])
+                self.assertEqual(opened["layout"], layout)
+                self.assertEqual(opened["tabs"], tabs)
+                self.assertEqual(opened["views"], [*origin["views"],
+                                 [opened["id"], origin["views"][0][1], [17, 4]]])
+                self.assertEqual(opened["source"], [17, 4, *origin["source"][2:]])
+                self.assertEqual(opened["text"], origin["text"])
+                self.send(":close\r")
+                self.wait(lambda s: s["views"] == origin["views"])
+
+    def test_small_split_failure_keeps_normal_mode(self):
+        self.resize(7, 25)
+        self.send(":set winwidth=15 winminwidth=15\r fj:25")
+        menu = self.wait(lambda s: any("中文 25" in row for row in s.get("rows", [])))
+        self.send("\x16")
+        self.assertEqual(self.wait(lambda s: "kind" not in s)["views"], menu["views"])
+        self.send("j")
+        moved = self.wait(lambda s: s["source"][0] == 2)
+        self.assertEqual(moved["id"], menu["id"])
+        self.assertEqual(moved["source"][2:], self.origin[2:])
 
     def test_mouse_on_navigation_preview_and_actions(self):
         self.send(" fj")
