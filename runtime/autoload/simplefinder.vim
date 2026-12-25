@@ -413,6 +413,7 @@ const CONFIG_SPEC: list<dict<any>> = [
    min_note: 'the panel opens at 24 columns'},
   {name: 'position', type: v:t_string, allowed: ['left', 'right']},
   {name: 'close_on_select', type: v:t_number, flag: true},
+  {name: 'terminal_ui', type: v:t_number, flag: true},
   {name: 'preview', type: v:t_number, flag: true},
   {name: 'preview_syntax', type: v:t_number, flag: true},
   {name: 'preview_width', type: v:t_number, min: 0,
@@ -1639,7 +1640,7 @@ enddef
 
 def PanelClose()
   CancelRelated()
-  s_pending_key = ''
+  StopClicks()
   CancelTreeRefresh()
   RecordHistory()
   PreviewClose()
@@ -1997,23 +1998,49 @@ def ItemMarker(idx: number): string
   return cursor_ch .. mark_ch .. ' '
 enddef
 
-def FormatItemLine(idx: number, width: number): string
+# On narrow panels retain the basename, explicit address and buffer flags.
+# Only the displayed path is shortened. Match indices still refer to the
+# full path, so report the hidden character count to AddItemProps.
+def FileRow(marker: string, item: dict<any>, width: number, clip: dict<number>): string
+  var path = get(item, 'path', '')
+  var tail = s_file_target.suffix
+  if s_mode ==# 'buffers'
+    tail ..= get(item, 'modified', 0) ? ' [+]' : ''
+    tail ..= get(item, 'remote', false) ? ' [remote]' : ''
+  endif
+  var line = marker .. path .. tail
+  if strdisplaywidth(line) <= width
+    return line
+  endif
+  var room = width - strdisplaywidth(marker .. '…' .. tail)
+  if room < 1 || stridx(path, "\t") >= 0 || (empty(s_file_target.suffix) && !ConfigFlag('terminal_ui', false))
+    return TruncDisplay(line, width)
+  endif
+  var count = strchars(path, true)
+  var visible = 0
+  for glyph in reverse(split(strcharpart(path, max([0, count - room]), room, true), '\zs'))
+    room -= strwidth(glyph)
+    if room < 0
+      break
+    endif
+    visible += 1
+  endfor
+  clip.hidden = count - visible
+  return marker .. '…' .. strcharpart(path, clip.hidden, visible, true) .. tail
+enddef
+
+def FormatItemLine(idx: number, width: number, clip: dict<number> = {}): string
   var item = s_items[idx]
   var marker = ItemMarker(idx)
   var line = ''
 
-  if s_mode ==# 'files' || s_mode ==# 'recent' || s_mode ==# 'gitfiles'
-    line = marker .. get(item, 'path', '') .. s_file_target.suffix
+  if FileSource()
+    return FileRow(marker, item, width, clip)
   elseif s_mode ==# 'grep' || s_mode ==# 'igrep' || s_mode ==# 'symbols'
     var path = get(item, 'path', '')
     var lnum = get(item, 'lnum', 0)
     var text = get(item, 'text', '')
     line = marker .. path .. ':' .. string(lnum) .. ': ' .. text
-  elseif s_mode ==# 'buffers'
-    var path = get(item, 'path', '')
-    var mod = get(item, 'modified', 0) ? ' [+]' : ''
-    var remote = get(item, 'remote', false) ? ' [remote]' : ''
-    line = marker .. path .. s_file_target.suffix .. mod .. remote
   elseif s_mode ==# 'lines'
     line = marker .. string(get(item, 'lnum', 0)) .. ': ' .. get(item, 'text', '')
   elseif s_mode ==# 'help'
@@ -2045,7 +2072,8 @@ def AddItemProps(idx: number)
     return
   endif
   var bufline = idx - s_scroll_off + 4
-  var line = FormatItemLine(idx, s_eff_width)
+  var clip: dict<number> = {}
+  var line = FormatItemLine(idx, s_eff_width, clip)
   var item = s_items[idx]
   try
     if s_mode ==# 'grep' || s_mode ==# 'igrep' || s_mode ==# 'symbols'
@@ -2072,8 +2100,13 @@ def AddItemProps(idx: number)
       var prefix_chars = 3
       if s_mode ==# 'lines'
         prefix_chars = 3 + strchars(string(get(item, 'lnum', 0)) .. ': ')
+      elseif has_key(clip, 'hidden')
+        prefix_chars += 1 - clip.hidden
       endif
       for i in get(item, 'indices', [])
+        if i < get(clip, 'hidden', 0)
+          continue
+        endif
         var ci = prefix_chars + i
         if truncated && ci >= last_ci
           break
@@ -2713,7 +2746,116 @@ def RemoveSourceKeys()
   endif
 enddef
 
+# A render changes the panel tick, invalidating a press even if a new
+# result appears in exactly the same cell. Never queue a mouse action
+# against a pending search or a pasted query that has yet to be read.
+var s_press: list<number> = []
+var s_click: list<number> = []
+
+def PanelHit(): list<number>
+  var point = getmousepos()
+  var idx = s_scroll_off + point.line - 4
+  if point.winid != s_panel_winid || point.line < 4 || point.line > len(s_panel_snapshot) - 1
+      || idx >= len(s_items) || point.column < 1 || point.column > strlen(s_panel_snapshot[point.line - 1])
+      || s_debounce_timer > 0 || s_error !=# '' || s_loading
+      || s_panel_tick != getbufvar(s_panel_bufnr, 'changedtick')
+    return []
+  endif
+  return [idx, point.screenrow, point.screencol, s_panel_tick]
+enddef
+
+# Observe the first press before Vim changes windows. Native selection,
+# dragging and release remain available for copying text from the panel.
+def MouseKey()
+  if get(v:event, 'typed', false) && v:char ==# "\<LeftMouse>"
+    s_pending_key = ''
+    s_click = []
+    s_press = getcharmod() == 0 ? PanelHit() : []
+  elseif v:char ==# "\<LeftDrag>" || (get(v:event, 'typed', false) && v:char !=# "\<LeftRelease>")
+    s_press = []
+    s_click = []
+  endif
+enddef
+
+export def PanelWheel(delta: number)
+  if win_getid() == s_panel_winid && bufnr() == s_panel_bufnr && ConfigFlag('terminal_ui', false)
+    PanelHandleKey(0, delta > 0 ? "\<Down>" : "\<Up>")
+  endif
+enddef
+
+export def PanelRelease(second: bool = false)
+  var pressed = s_press
+  var repeated = !empty(s_click)
+  s_press = []
+  s_click = []
+  if win_getid() != s_panel_winid || bufnr() != s_panel_bufnr
+      || mode(1) !=# 'n' || !exists('#SimpleFinderMouse#KeyInputPre') || !ConfigFlag('terminal_ui', false)
+    return
+  endif
+  if empty(pressed) || second != repeated || pressed != PanelHit()
+    SyncCursorLine()
+    return
+  endif
+  if second
+    PanelHandleKey(0, "\<CR>")
+    return
+  endif
+  s_pending_key = ''
+  s_source_missing = false
+  var old = s_cursor_idx
+  var notice = !empty(s_notice)
+  s_notice = ''
+  s_cursor_idx = pressed[0]
+  PanelMoveCursor(old, s_cursor_idx, notice)
+  s_click = PanelHit()
+enddef
+
+# Treat the second press as another native single press, so it cannot
+# select a word or activate an item before the corresponding release.
+export def SecondClick(down: bool): string
+  if getmousepos().winid != s_panel_winid || !ConfigFlag('terminal_ui', false) || !g:VimrcFinderClicks()
+    return down ? "\<2-LeftMouse>" : "\<2-LeftRelease>"
+  endif
+  if down
+    s_press = s_click == PanelHit() ? s_click : []
+    return "\<LeftMouse>"
+  endif
+  return "\<LeftRelease>\<Cmd>call simplefinder#PanelRelease(1)\<CR>"
+enddef
+
+def StopClicks()
+  CancelPendingOpen()
+  if exists('#SimpleFinderMouse#KeyInputPre')
+    autocmd! SimpleFinderMouse
+  endif
+enddef
+
+def SetupMouse()
+  StopClicks()
+  b:simplefinder_terminal_mouse = ConfigFlag('terminal_ui', false)
+  # The scratch buffer is reused. Drop only our own mappings before
+  # checking for user bindings or an opt-out on a later invocation.
+  for [key, down] in [['<2-LeftMouse>', '1'], ['<2-LeftRelease>', '0']]
+    var mapping = maparg(key, 'n', false, true)
+    if get(mapping, 'buffer', 0) && mapping.rhs ==# 'simplefinder#SecondClick(' .. down .. ')'
+      execute 'nunmap <buffer> ' .. key
+    endif
+  endfor
+  if !b:simplefinder_terminal_mouse || !exists('*g:VimrcFinderClicks') || !g:VimrcFinderClicks()
+      || !empty(mapcheck('<2-LeftMouse>', 'n')) || !empty(mapcheck('<2-LeftRelease>', 'n'))
+    return
+  endif
+  nnoremap <silent><buffer><expr> <2-LeftMouse> simplefinder#SecondClick(1)
+  nnoremap <silent><buffer><expr> <2-LeftRelease> simplefinder#SecondClick(0)
+  augroup SimpleFinderMouse
+    autocmd KeyInputPre n call MouseKey()
+    autocmd FocusLost * call CancelPendingOpen()
+    execute 'autocmd WinClosed ' .. s_panel_winid .. ' call StopClicks()'
+  augroup END
+enddef
+
 def SetupMappings()
+  SetupMouse()
   nnoremap <silent><buffer> <CR> <ScriptCmd>PanelHandleKey(0, '<lt>CR>')<CR>
   nnoremap <silent><buffer> <Esc> <ScriptCmd>PanelHandleKey(0, '<lt>Esc>')<CR>
   nnoremap <silent><buffer> <C-c> <ScriptCmd>PanelHandleKey(0, '<lt>C-c>')<CR>
@@ -2771,6 +2913,8 @@ enddef
 
 export def CancelPendingOpen()
   s_pending_key = ''
+  s_press = []
+  s_click = []
 enddef
 
 def RunPendingKey()
@@ -2788,7 +2932,7 @@ def RunPendingKey()
 enddef
 
 def PanelHandleKey(winid: number, key: string): bool
-  s_pending_key = ''
+  CancelPendingOpen()
   var lost_target = s_source_missing
   s_source_missing = false
   var had_notice = s_notice !=# ''
@@ -4765,7 +4909,20 @@ def DeleteCurrentBuffer()
     return
   endif
   try
-    execute 'bdelete ' .. bufnr
+    if ConfigFlag('terminal_ui', false) && exists('*g:VimrcCloseBuffer')
+      var source = s_source_bufnr == bufnr && winbufnr(s_source_winid) == bufnr
+      g:VimrcCloseBuffer(bufnr)
+      # The source split survives a JVide close with a replacement buffer.
+      if source && win_id2win(s_source_winid) > 0
+        s_source_bufnr = winbufnr(s_source_winid)
+      endif
+    else
+      execute 'bdelete ' .. bufnr
+    endif
+  catch /^Remote write pending/
+    s_notice = 'Remote write pending. Close after acknowledgement.'
+    PanelRender()
+    return
   catch
     s_notice = 'Cannot delete buffer ' .. bufnr .. ' (unsaved changes?)'
     PanelRender()
@@ -6458,6 +6615,31 @@ enddef
 # Open item
 # =============================================================
 
+def EditorSplit(id: number): bool
+  return win_id2win(id) > 0 && empty(win_gettype(id)) && !getwinvar(id, '&previewwindow')
+    && !getwinvar(id, '&diff') && !getwinvar(id, '&cursorbind') && !getwinvar(id, '&scrollbind')
+enddef
+
+# An unqualified file pick follows the terminal file bar. Leave live views
+# alone and only restore a saved view after actually replacing a buffer.
+def SwitchBuffer(target: number, located: bool)
+  var reuse = !located && FileSource() && ConfigFlag('terminal_ui', false)
+    && win_getid() == s_source_winid && LocalSourceOwner() && EditorSplit(s_source_winid)
+    && LocalTextBuffer(target)
+  if reuse
+    for id in win_findbuf(target)
+      if EditorSplit(id)
+        win_gotoid(id)
+        return
+      endif
+    endfor
+  endif
+  execute 'buffer ' .. target
+  if reuse && win_getid() == s_source_winid && bufnr() == target && exists('*g:VimrcRestoreBufferView')
+    g:VimrcRestoreBufferView()
+  endif
+enddef
+
 def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = [])
   if empty(chosen) && (len(s_items) == 0 || s_cursor_idx >= len(s_items))
     return
@@ -6531,7 +6713,7 @@ def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = 
   endif
   if bufnr > 0 && mode ==# 'edit'
     if bufnr != bufnr('%')
-      execute 'buffer ' .. bufnr
+      SwitchBuffer(bufnr, lnum > 0)
     endif
   elseif bufnr > 0
     execute mode

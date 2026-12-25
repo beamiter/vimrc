@@ -384,7 +384,8 @@ if !exists('g:vimrc_root_markers')
 endif
 
 def NormalizeRoot(dir: string): string
-  var trimmed = substitute(dir, '\m[\\/]\+$', '', '')
+  # A trailing backslash is part of a valid Unix directory name.
+  var trimmed = substitute(dir, has('win32') ? '\m[\\/]\+$' : '\m/\+$', '', '')
   return empty(trimmed) ? dir : trimmed
 enddef
 

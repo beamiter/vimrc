@@ -10,6 +10,7 @@ $SIMPLECC_DEBUG	simplecc.txt	/*$SIMPLECC_DEBUG*
 :JVideHealth	jvide.txt	/*:JVideHealth*
 :JVideProfile	jvide.txt	/*:JVideProfile*
 :JVideReload	jvide.txt	/*:JVideReload*
+:JVideTerminal	jvide.txt	/*:JVideTerminal*
 :JVideUpdate	jvide.txt	/*:JVideUpdate*
 :JVideUpdateCheck	jvide.txt	/*:JVideUpdateCheck*
 :JVideUpdateStop	jvide.txt	/*:JVideUpdateStop*
@@ -484,6 +485,8 @@ files	simpleline.txt	/*files*
 g:SimpleCCTabExpansionProvider	simplecc.txt	/*g:SimpleCCTabExpansionProvider*
 g:SimpleTerminalSpecProvider	simpleterminal.txt	/*g:SimpleTerminalSpecProvider*
 g:jvide_daemon_path	jvide.txt	/*g:jvide_daemon_path*
+g:jvide_terminal_focus	jvide.txt	/*g:jvide_terminal_focus*
+g:jvide_terminal_title	jvide.txt	/*g:jvide_terminal_title*
 g:jvide_terminal_views	simpleline.txt	/*g:jvide_terminal_views*
 g:simplecc_auto_complete	simplecc.txt	/*g:simplecc_auto_complete*
 g:simplecc_auto_install	simplecc.txt	/*g:simplecc_auto_install*
@@ -568,6 +571,7 @@ g:simplefinder_remote	simplefinder.txt	/*g:simplefinder_remote*
 g:simplefinder_remote_search_projected	simplefinder.txt	/*g:simplefinder_remote_search_projected*
 g:simplefinder_symbol_all_languages	simplefinder.txt	/*g:simplefinder_symbol_all_languages*
 g:simplefinder_symbol_keywords	simplefinder.txt	/*g:simplefinder_symbol_keywords*
+g:simplefinder_terminal_ui	simplefinder.txt	/*g:simplefinder_terminal_ui*
 g:simplefinder_threads	simplefinder.txt	/*g:simplefinder_threads*
 g:simplegit_auto_enable	simplegit.txt	/*g:simplegit_auto_enable*
 g:simplegit_blame_delay	simplegit.txt	/*g:simplegit_blame_delay*

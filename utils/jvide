@@ -3,6 +3,7 @@
 
     jvide src/app.py:42:8
     jvide --tui src/app.py:42:8
+    jvide --tui src/app.py:42:8 tests/test_app.py:15
     jvide --vsplit src/app.py:42:8 tests/test_app.py:15
     jvide --split src/app.py:10 src/app.py:120
     jvide --tabs README.org src/app.py
@@ -16,7 +17,8 @@
 Positions use one-based lines and Vim UTF-8 byte columns. An existing
 literal filename wins, including one ending in a colon and digits.
 In an interactive shell started with --terminal, jvide stays in the
-current terminal by default. Use --host or JVIDE_HOST to pick a window.
+current terminal by default. Pass multiple files to visit their locations
+with :next and :previous. Use --host or JVIDE_HOST to pick a window.
 """
 import argparse
 import json
@@ -72,6 +74,13 @@ def location(value, literal):
     return path, None
 
 
+def local_tui(env, hinted):
+    """A child can inherit TERM_PROGRAM across an SSH hop or extra PTY."""
+    return (hinted in HOSTS and env.get("JTERM_JVIDE_TUI") == "title-v1"
+            and not any(env.get(key) for key in ("TMUX", "STY", "ZELLIJ", "SSH_CONNECTION",
+                                                  "SSH_CLIENT", "SSH_TTY", "NVIM", "VIM_TERMINAL")))
+
+
 def launch_mode(args, env, hinted):
     if args.mode:
         return args.mode
@@ -85,6 +94,12 @@ def launch_mode(args, env, hinted):
         if all(env.get("JTERM_VIM9_" + key) for key in
                ("HOST_SOCKET", "HOST_TOKEN", "FRONTEND", "SHIM_DIR")):
             return "here"
+        # New local hosts also advertise an unmanaged interactive shell.
+        # A managed shim, explicit preference or nested editor takes priority.
+        if (local_tui(env, hinted) and "JTERM_VIM9_AUTO_GUI" not in env
+                and not any(env.get("JTERM_VIM9_" + key) for key in
+                            ("HOST_SOCKET", "HOST_TOKEN", "FRONTEND", "SHIM_DIR", "ADDR", "TOKEN"))):
+            return "tui"
     return "ide" if env.get("DISPLAY") or env.get("WAYLAND_DISPLAY") else "here"
 
 
@@ -109,6 +124,10 @@ def in_place(files, layout, env):
     if layout:
         positions = [point or (0, 0) for _, point in files]
         args.extend([layout, f"+call JVideOpenLayout({json.dumps(positions)})"])
+    elif len(files) > 1:
+        positions = {i: point for i, (_, point) in enumerate(files) if point}
+        if positions:
+            args.append(f"+call JVideOpenArguments({json.dumps(positions)})")
     elif at:
         args.extend([f"+call cursor({at[0]}, {at[1]})", "+normal! zvzz"])
     if path.is_dir():
@@ -162,6 +181,10 @@ def doctor(host, mode):
         "workspace": f"--workspace · {host} workspace",
         "ide": f"--host {host} · dedicated editor window",
     }[mode])
+    hinted = os.environ.get("TERM_PROGRAM", "").lower().removesuffix("-kitty")
+    if hinted in HOSTS:
+        capability = "title-v1" if local_tui(os.environ, hinted) else "no direct title offer"
+        print("Current shell", hinted, "·", capability)
     print("Vim", shutil.which("vim") or "missing")
     daemon = next((p for profile in ("release", "debug")
                    if executable(p := ROOT / "target" / profile / "jvide-daemon")), None)
@@ -204,13 +227,13 @@ def main():
         if len(args.paths) < 2:
             parser.error("A file layout needs at least two paths")
         args.mode = "tui"
-    elif len(args.paths) > 1:
-        parser.error("Use --vsplit, --split or --tabs to open multiple files")
     if args.host and args.mode in ("here", "tui"):
         parser.error(f"--host cannot be combined with --{args.mode}")
     env = os.environ.copy()
     hinted = env.get("TERM_PROGRAM", "").lower().removesuffix("-kitty")
     mode = launch_mode(args, env, hinted)
+    if len(args.paths) > 1 and mode != "tui":
+        parser.error("Use --tui, --vsplit, --split or --tabs to open multiple files")
     preferred = env.get("JVIDE_HOST") if mode not in ("here", "tui") else None
     host = args.host or preferred or (hinted if hinted in HOSTS else "forge")
     if host not in HOSTS:
@@ -231,8 +254,8 @@ def main():
     try:
         files = [location(value, args.literal) for value in args.paths]
         for path, _ in files:
-            if args.layout and path.is_dir():
-                raise ValueError("File layouts do not accept directories")
+            if len(files) > 1 and path.is_dir():
+                raise ValueError("A list of files cannot include directories")
             if path.exists() and not (path.is_dir() or path.is_file()):
                 raise ValueError("Choose a regular file or a project directory")
         path, at = files[0]
@@ -243,6 +266,10 @@ def main():
             terminal_environment(env)
         if mode in ("here", "tui"):
             in_place(files, args.layout, env)
+        # Never lend a new window the parent's screen or title ownership.
+        for key in ("JTERM_JVIDE_TUI", "VIM_TERMINAL", "VIM_SERVERNAME", "NVIM",
+                    "TMUX", "TMUX_PANE", "STY", "ZELLIJ", "ZELLIJ_SESSION_NAME"):
+            env.pop(key, None)
         program, source = binary(host)
         if not program:
             raise ValueError(f"Could not find {host}. Run {ROOT}/utils/terminal-dev.py {host} bundle")

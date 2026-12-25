@@ -70,6 +70,8 @@ if command -v python3 >/dev/null 2>&1; then
   VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/launcher.py"
   if ((run_full)); then
     VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_cursor.py"
+    VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_title.py"
+    VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_host.py"
     VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_navigation.py"
     VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_scroll.py"
     VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_drag.py"

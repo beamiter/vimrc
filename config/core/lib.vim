@@ -21,6 +21,19 @@ def g:VimrcTerminalHost(): string
   return get(hosts, substitute(tolower($TERM_PROGRAM), '-kitty$', '', ''), '')
 enddef
 
+# A terminal name can survive a nested multiplexer or an editor subprocess.
+# Only a direct, interactive session should opt into host input handling.
+def g:VimrcDirectTerminal(): bool
+  return has('ttyin') && has('ttyout') && !has('gui_running') && !has('gui_starting')
+    && !g:VimrcNativeIde() && !empty(g:VimrcTerminalHost()) && empty($TMUX) && empty($STY)
+enddef
+
+# A child shell may have inherited its parent's display capabilities.
+def g:VimrcLocalTerminal(): bool
+  return g:VimrcDirectTerminal() && empty($SSH_CONNECTION) && empty($SSH_CLIENT)
+    && empty($SSH_TTY) && empty($VIM_TERMINAL) && empty($NVIM) && empty($ZELLIJ)
+enddef
+
 def g:VimrcWarn(message: string)
   echohl WarningMsg
   echomsg '[JVide] ' .. message

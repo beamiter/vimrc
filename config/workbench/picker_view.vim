@@ -125,13 +125,16 @@ export def Pointer(panel: dict<any>, key: string, Move: func, Scroll: func = nul
   elseif wheel != 0
     Move(hit.at + wheel, hit.first)
   elseif step == 0
-    # Keep an already selected row in the same frame. Repainting here can
-    # invalidate the second press even though nothing on screen changed.
-    if hit.first + offset != hit.at
+    if get(hit, 'columns', false)
+      # Only the line preview accepts columns. Keep the press coordinate
+      # across its redraw, even if the new focus clips a long line.
+      Move(hit.first + offset, hit.first, mouse.screencol - popup_getpos(panel.id).core_col)
+      panel.hit.press = mouse.screencol
+    elseif hit.first + offset != hit.at
       Move(hit.first + offset, hit.first)
     endif
     panel.hit.step = 1
-  elseif step == expected && hit.first + offset == hit.at
+  elseif step == expected && hit.first + offset == hit.at && get(hit, 'press', mouse.screencol) == mouse.screencol
     if step == len(CLICK) - 1
       return "\<CR>"
     endif
@@ -148,8 +151,7 @@ export def SetupMenu(id: number, menu: dict<any>, Callback: func, preview: bool 
     borderhighlight: ['Title', 'LineNr', 'LineNr', 'LineNr']})
   win_execute(id, 'noautocmd setlocal scrolloff=0')
   setwinvar(id, 'VimrcMenuResize', Callback)
-  setwinvar(id, 'VimrcMenuTty', has('ttyin') && has('ttyout') && !has('gui_running')
-    && !empty(g:VimrcTerminalHost()) && !g:VimrcNativeIde() && empty($TMUX) && empty($STY))
+  setwinvar(id, 'VimrcMenuTty', g:VimrcDirectTerminal())
   if getwinvar(id, 'VimrcMenuTty', false)
     menu.caret = strchars(menu.query, true)
   endif

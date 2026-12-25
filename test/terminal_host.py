@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Host -> Vim focus and Vim -> host shell handoff through real PTYs."""
+import fcntl
+import json
+import os
+import pty
+import shutil
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+import unittest
+from pathlib import Path
+
+from terminal_cursor import ROOT, VIM, read_until
+
+HOSTS = ("anvil", "forge", "ember", "frost", "aether")
+FOCUS_ON, FOCUS_OFF = b"\x1b[?1004h", b"\x1b[?1004l"
+PROBE = """#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["LOG"], "a") as log:
+    print(json.dumps([sys.argv, {k: v for k, v in os.environ.items() if k.startswith("JTERM_") or k in ("NVIM", "STY", "TMUX", "ZELLIJ")}]), file=log)
+"""
+
+
+class Host(unittest.TestCase):
+    def launch(self, host, before="", **extra):
+        temp = tempfile.TemporaryDirectory(prefix="jvide-host-")
+        self.addCleanup(temp.cleanup)
+        home = Path(temp.name)
+        self.project = home / "-目录 # | $(touch BAD)\\"
+        self.source = self.project / "src" / "text.txt"
+        self.source.parent.mkdir(parents=True)
+        self.source.write_text("initial\n")
+        (self.project / "pyproject.toml").touch()
+        self.log = home / "windows"
+        for name in HOSTS:
+            program = home / name
+            program.write_text(PROBE)
+            program.chmod(0o700)
+        env = dict(HOME=temp.name, PATH=temp.name + os.pathsep + os.environ["PATH"],
+                   LANG="C.UTF-8", TERM_PROGRAM=host, LOG=str(self.log),
+                   TERM="xterm-256color", JTERM_JVIDE_TUI="title-v1",
+                   VIMRC_SKIP_PLUGINS="1", VIMRC_SKIP_UPDATE_CHECK="1")
+        env.update(extra)
+        (home / ".vimrc.before").write_text(before + "\n")
+        (home / ".vimrc.local").write_text(r"""
+autocmd VimEnter * call echoraw('[vim-ready]')
+autocmd FocusLost * call echoraw('[focus-out]')
+autocmd FocusGained * call echoraw('[focus-in]')
+""")
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 105, 0, 0))
+        self.fd = master
+        try:
+            self.proc = subprocess.Popen(
+                [VIM, "-Nu", str(ROOT / ".vimrc"), "-n", "-i", "NONE",
+                 "--cmd", "set t_u7= t_RV= t_RF= t_RB=", "--", str(self.source)],
+                env=env, cwd=home, stdin=slave, stdout=slave, stderr=slave)
+        finally:
+            os.close(slave)
+        self.addCleanup(self.proc.wait, 5)
+        self.addCleanup(self.proc.kill)
+        return read_until(master, b"[vim-ready]")
+
+    def send(self, keys, marker):
+        os.write(self.fd, keys)
+        return read_until(self.fd, marker)
+
+    def quit(self):
+        result = self.send(b":qa!\r", None)
+        self.assertEqual(self.proc.wait(timeout=5), 0, result[-500:])
+        return result
+
+    def test_project_and_file_directory_are_literal_and_host_local(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            # A private checkout keeps local development bundles out of PATH resolution.
+            root = Path(scratch) / "JVide"
+            (root / "utils").mkdir(parents=True)
+            shutil.copy2(ROOT / "utils/jvide", root / "utils/jvide")
+            self.launch("aether-kitty", TMUX="old", STY="old", NVIM="old", ZELLIJ="old",
+                        JTERM_VIM9_HOST_TOKEN="test", JTERM_VIM9_FRONTEND="old")
+            self.send(f":let g:jvide_root = '{root}' | call echoraw('[set-up]')\r".encode(), b"[set-up]")
+            for i, name in enumerate(("aether", "forge", "anvil", "ember", "frost")):
+                command = " vt" if not i else f":JVideTerminal! {name}\r"
+                self.send(command.encode() + b":call echoraw('[done]')\r", b"[done]")
+                until = time.monotonic() + 6
+                while time.monotonic() < until and (
+                        not self.log.exists() or len(self.log.read_text().splitlines()) <= i):
+                    time.sleep(.02)
+                self.assertTrue(self.log.exists(), "no host window requested")
+                self.assertGreater(len(self.log.read_text().splitlines()), i, name)
+                argv, env = json.loads(self.log.read_text().splitlines()[i])
+                self.assertEqual(Path(argv[0]).name, name)
+                self.assertEqual(argv[1:], ["--terminal", "--", str(self.source.parent if i else self.project)])
+                self.assertEqual(env, {"JTERM_VIM9_AUTO_GUI": "0"})
+            self.send(b":JVideTerminal invalid\r:let b:vimrc_remote_read = {'pending': 1}\r"
+                      b":JVideTerminal forge\r:call echoraw('[blocked]')\r", b"[blocked]")
+            self.quit()
+            self.assertEqual(len(self.log.read_text().splitlines()), len(HOSTS))
+            self.assertFalse((self.log.parent / "BAD").exists())
+
+    def test_user_command_and_key_keep_ownership_after_reload(self):
+        self.launch("anvil", r"""
+command! JVideTerminal call echoraw('[personal-command]')
+nnoremap <Space>vt <Cmd>call echoraw('[personal-mapping]')<CR>
+""")
+        self.send(b":JVideReload\r:JVideTerminal\r", b"[personal-command]")
+        self.send(b" vt", b"[personal-mapping]")
+        self.quit()
+        self.assertFalse(self.log.exists())
+
+    def test_focus_return_refreshes_clean_files_and_keeps_unsaved_text(self):
+        for name in HOSTS:
+            with self.subTest(host=name):
+                profile = {}
+                if name == "aether":
+                    profile = self.jterm()
+                startup = self.launch(name, **profile)
+                self.assertIn(FOCUS_ON, startup)
+                self.send(b"\x1b[O", b"[focus-out]")
+                self.source.write_text("external change\n")
+                self.send(b"\x1b[I", b"[focus-in]")
+                self.send(b":call echoraw('read=' .. getline(1))\r", b"read=external change")
+                self.send(b"A local\x1b\x1b[O", b"[focus-out]")
+                self.source.write_text("second change on disk\n")
+                self.send(b"\x1b[I", b"[focus-in]")
+                self.send(b":call echoraw('keep=' .. getline(1) .. &modified)\r", b"keep=external change local1")
+                self.assertIn(FOCUS_OFF, self.quit())
+                self.doCleanups()
+
+    def jterm(self):
+        profile = Path(os.environ.get("JTERM_CORE_ROOT", ROOT.parent / "jterm_core"))
+        entry = profile / "crates/jterm_runtime/terminfo/jterm-256color.bin"
+        if not entry.is_file():
+            self.skipTest("Set JTERM_CORE_ROOT for the hosted terminfo entry")
+        return dict(TERM="jterm-256color", TERMINFO="hex:" + entry.read_bytes().hex())
+
+    def test_focus_offer_is_local_and_respects_personal_settings(self):
+        profile = self.jterm()
+        for before, env in [
+            ("", {"JTERM_JVIDE_TUI": ""}), ("", {"SSH_TTY": "/dev/pts/1"}),
+            ("", {"TMUX": "mux"}), ("let g:jvide_terminal_focus = 0", {}),
+            ("set t_fe=custom", {}), ("set t_fe= t_fd=", {}), ("set noesckeys", {}),
+        ]:
+            with self.subTest(before=before, env=env):
+                self.assertNotIn(FOCUS_ON, self.launch("aether", before, **profile, **env))
+                self.assertNotIn(FOCUS_OFF, self.quit())
+                self.doCleanups()
+
+
+if __name__ == "__main__":
+    unittest.main()

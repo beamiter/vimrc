@@ -35,7 +35,45 @@ Use "jvide --tui file:42:8" to request terminal Vim explicitly. The --here
 option follows the terminal's usual Vim routing. Check "jvide --doctor"
 to see which launch mode will be used.
 
-To open multiple files in the current terminal, use one of these layouts: >
+                                                        *:JVideTerminal*
+:JVideTerminal[!] [host]
+                        Open a new local shell window at the current project
+                        root (Space vt). Use ! for the file's directory.
+                        Tab completes anvil, forge, ember, frost or aether.
+                        Defaults to the current host. The original window,
+                        unsaved text and working directory stay in place.
+
+Local shells offering JTERM_JVIDE_TUI=title-v1 can display the active
+filename and [+] for unsaved changes. On exit, Vim restores the shell
+title. Hidden paths, remote projections, special panels, common key files
+and unsafe labels fall back to JVide. Custom Vim title settings take
+precedence. This is display metadata only. No directory or command is
+inferred from a title. See :VimrcWorkbench for the current settings.
+
+An unmanaged local shell with this offer defaults to terminal Vim when
+there is no explicit route. In managed shells use --tui to bypass the
+native editor for one invocation. The offer is ignored across SSH and
+nested terminals. Set either option in ~/.vimrc.before and restart Vim.
+
+                                                  *g:jvide_terminal_title*
+    let g:jvide_terminal_title = 0
+        Disable filename updates. Set to 1 to opt in on an older known
+        host with OSC 2 and window title save/restore support.
+                                                  *g:jvide_terminal_focus*
+    let g:jvide_terminal_focus = 0
+        Disable the missing focus termcodes fix for jterm-256color.
+        Existing focus codes and 'autoread' are unchanged.
+
+For a single window with multiple arguments, try: >
+    jvide --tui src/cart.py:4:5 tests/cart.py:8 src/cart.py:14:5
+<
+Use :args to inspect the list, :next or :previous to move through it,
+or :3argument to visit the third entry. Each requested position applies
+once per argument, including repeated files. This also works without
+--tui in a shell that automatically selects terminal Vim. A local argument
+list does not use the launcher's positions.
+
+To show several views at once, specify a layout: >
     jvide --vsplit src/cart.py:42 tests/test_cart.py:15
     jvide --split src/cart.py:42 src/cart.py:160:5
     jvide --tabs README.org src/cart.py
@@ -58,6 +96,12 @@ Space bn, Space bk and Space bl switch to the next, previous or alternate
 buffer. Returning to a hidden file restores that split's cursor and scroll
 position if the text is unchanged. This also works from the buffer bar
 and the local tree. See |g:jvide_terminal_views|.
+
+Space bb or Space fj followed by % opens the buffer list. Scroll the
+focused SimpleFinder panel to change the selection. When the results
+settle, click to select or double-click to open. CTRL-D closes a saved
+file and preserves the split layout. Untargeted file picks reuse a
+visible editor in this tab page. See |g:simplefinder_terminal_ui|.
 
 When there is room, click × next to the active file to close it (Space bd)
 or 重开 to reopen the last file (Space bR). Press and release in the same
@@ -102,6 +146,12 @@ window. Reversing direction or typing cancels pending motion. Vim still
 applies 'scrolloff'. SGR reports contain no device or finger-up metadata,
 so the motion uses only the rows reported by the host.
 
+With :setlocal nowrap, a horizontal SGR report pans the active or hovered
+split by one cell. The cursor stays on its line. Panning stops when that
+line's end is visible. Use :setlocal wrap to restore soft wrapping.
+Space vw or :VimrcWorkbench shows the mouse protocol, wheel mappings
+and view settings for the source window in a direct terminal session.
+
 In the active window, drag a characterwise selection to the first
 or last text row. Hold for 300 ms to extend it by display rows. Release
 or drag back into the text to stop. A split's number column, separator
@@ -138,6 +188,11 @@ CTRL-C closes the entire menu even when viewing the key list.
 In a direct terminal session on the five hosts, these menus avoid the
 source cursor when space permits. Click F1 or Esc in the title to use
 the displayed key. Click outside to cancel without moving the cursor.
+
+In the preview, click a source character to select its byte column.
+Either cell of a wide glyph selects the same character. Tab and Shift-Tab
+step through characters, keeping combining marks with their base. Clicking
+a line number or scrolling preserves the target column across short lines.
 
 The line preview and actions menu show the insertion point in the title.
 Try typing 13:5 in |:VimrcGoLine|, pressing Left three times, then Del and

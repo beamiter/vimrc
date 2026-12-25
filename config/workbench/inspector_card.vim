@@ -47,19 +47,42 @@ export def Clip(text: string, width: number, tail: bool = false): string
   return tail ? '…' .. result : result .. '…'
 enddef
 
+# Translate one displayed cell back to the original byte column. Tabs,
+# control bytes and wide glyphs all have more than one selectable cell.
+def SourceColumn(text: string, start: number, count: number, cell: number): number
+  var column = byteidx(text, start) + 1
+  var x = 0
+  for glyph in split(strcharpart(text, start, count, true), '\zs')
+    x += strwidth(Display(glyph))
+    if x > cell
+      return column
+    endif
+    column += strlen(glyph)
+  endfor
+  return 0
+enddef
+
 # Slice a bounded neighborhood even on very long lines. Group combining
 # marks with their base character, including for byte offsets inside a glyph.
-export def Focus(text: string, column: number, width: number): dict<any>
+export def Focus(text: string, column: number, width: number, cell: number = -1): dict<any>
   var index = empty(text) ? 0 : charidx(text, min([column - 1, strlen(text) - 1]))
   var start = max([0, index - width])
   var left = Display(strcharpart(text, start, index - start, true))
   var glyph = empty(text) ? ' ' : Display(strcharpart(text, index, 1, true))
   var right = Display(strcharpart(text, index + 1, width + 1, true))
+  var before = left
+  var after = right
   if strwidth(left .. glyph .. right) > width
     left = Clip(left, width / 2, true)
     right = Clip(right, width - strwidth(left .. glyph))
   endif
-  return {text: left .. glyph .. right, offset: strlen(left), length: strlen(glyph)}
+  var shown = left .. glyph .. right
+  var hit = 0
+  if cell >= 0 && !empty(text) && (left ==# before || cell >= strwidth('…'))
+      && cell < strwidth(shown) - (right ==# after ? 0 : strwidth('…'))
+    hit = SourceColumn(text, start, index - start + width + 2, cell + strwidth(before) - strwidth(left))
+  endif
+  return {text: shown, offset: strlen(left), length: strlen(glyph), column: hit}
 enddef
 
 export def Show(source: number, heading: string, lnum: number, column: number): bool

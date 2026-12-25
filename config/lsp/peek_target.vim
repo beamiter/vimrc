@@ -114,13 +114,16 @@ def Disk(path: string, budget: dict<number> = {}): list<string>
     endif
     budget.bytes -= size
   endif
+  # Early Vim 9.1 requires a return outside try/catch when compiling
+  # the Quick Open action dispatcher.
+  var lines: list<string>
   try
-    var lines = readfile(path, '', MAX_LINES)
-    return len(lines) >= MAX_LINES || match(lines, '\n') >= 0 ? [] : lines
+    lines = readfile(path, '', MAX_LINES)
   catch /^Vim\%((\a\+)\)\=:E484:/
     # The file may disappear between the size check and readfile().
     return []
   endtry
+  return len(lines) >= MAX_LINES || match(lines, '\n') >= 0 ? [] : lines
 enddef
 
 # LSP locations may have just a start. Text search always has an exact

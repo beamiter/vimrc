@@ -16,7 +16,7 @@ Add --terminal-ime to check preedit, candidate positioning and commit.
 Use --terminal-ui separately with --terminal --wayland --input-fixtures DIR
 to exercise two same-named files, the buffer bar and both navigation menus.
 Use --terminal-explorer instead to browse SimpleTree, close and reopen a
-file, then edit a line preview from the status line. Both UI scenarios
+file, then edit and click a line preview from the status line. Both UI scenarios
 require Vim with has('statusline_click'). The explorer also requires
 the built JVide daemon for directory scans.
 For --input-fixtures, supply the directory
@@ -169,6 +169,9 @@ function! TestObserve(timer) abort
     let snap.go = go ? getbufline(winbufnr(go), 1, '$') : []
     let snap.screen_column = wincol()
     let snap.terminal = {'program': $TERM_PROGRAM, 'host': VimrcTerminalHost(),
+          \ 'title_offer': $JTERM_JVIDE_TUI ==# 'title-v1',
+          \ 'title_sync': exists('*VimrcTerminalTitle') && VimrcTerminalTitle(),
+          \ 'focus': &esckeys && !empty(&t_fe) && !empty(&t_fd),
           \ 'auto_gui': $JTERM_VIM9_AUTO_GUI, 'ttymouse': &ttymouse, 'pid': getpid(),
           \ 'term': &term, 'env_term': $TERM, 'mouse': &mouse, 'alternate': stridx(&t_ti, "\e[?1049h") >= 0,
           \ 'si': strtrans(&t_SI), 'ei': strtrans(&t_EI), 'sr': strtrans(&t_SR),
@@ -206,6 +209,7 @@ function! TestObserve(timer) abort
     if !empty($TEST_TERMINAL_EXPLORER)
       let snap.clickable = has('statusline_click')
       let snap.go_title = go ? get(popup_getoptions(go), 'title', '') : ''
+      let snap.go_pos = go ? popup_getpos(go) : {}
       let snap.cart_listed = buflisted('src/cart.py')
       let snap.top = win_screenpos(winnr())[0]
       let snap.bottom = &lines - 1
@@ -942,6 +946,9 @@ class Window:
             assert tty["tui"] and tty["project"] and tty["auto_gui"] == "0", tty
             assert not tty["bridge"] and not editor["connected"], editor
             assert tty["host"].lower() == self.host and tty["mouse"] and tty["ttymouse"] == "sgr", tty
+            if tty["title_offer"]:
+                assert tty["title_sync"] and tty["focus"], tty
+                self.checks.append("local host title and focus integration")
             self.checks.append("terminal Vim without native bridge")
             return editor
 
@@ -1279,6 +1286,11 @@ class WaylandWindow(Window):
             if area == "tree":
                 entry = next(item for item in s["tree"] if label in row(item["cells"]))
                 cells, line, origin = entry["cells"], entry["row"], s["panes"][0]["x"]
+            elif area == "preview":
+                pos = s["go_pos"]
+                n, text = next((i, r) for i, r in enumerate(s["go"], 1) if r.startswith(">") and label in r)
+                assert text.isascii() and pos["firstline"] <= n <= pos["lastline"]
+                cells, line, origin = list(text), pos["core_line"] + n - pos["firstline"], pos["core_col"]
             else:
                 cells, line, origin = s[area], s["bottom"] if area == "footer" else 1, 1
             clean(row(cells))
@@ -1376,16 +1388,19 @@ class WaylandWindow(Window):
                             source_view(s) and re.search(r":14[▏|]:5", s["go_title"])
                             and any(r.startswith(">") and "def total(" in r for r in s["go"]))
         self.capture("10-preview")
+        click(preview, "total", "preview")  # middle t of total, byte column 7
+        selected = self.wait("pick a source column without moving the editor", lambda s:
+                             source_view(s) and re.search(r":14:7[▏|]", s["go_title"]))
         self.key("Return")
         jumped = self.wait("confirm jump in original editor", lambda s:
                            not s.get("go") and s.get("win") == editor["win"] and s["path"] == source
-                           and (s["line"], s["column"]) == (14, 5) and s["windows"] == 1)
+                           and (s["line"], s["column"]) == (14, 7) and s["windows"] == 1)
         self.capture("11-jump")
         return {"paths": [source, target], "output_pixels": [width, height], "clicks": clicks,
                 "tree": [clean(item) for item in names(tree)], "tree_width": sidebar["width"],
                 "tabline": clean(row(opened["strip"])), "status": clean(row(opened["footer"])),
                 "history": [clean(row(s["strip"])) for s in (expanded, closed, reopened)],
-                "queries": [clean(s["go_title"].strip()) for s in (editing, preview)],
+                "queries": [clean(s["go_title"].strip()) for s in (editing, preview, selected)],
                 "from": f'{reopened["line"]}:{reopened["column"]}',
                 "to": [jumped["line"], jumped["column"]], "disk_unchanged": True}
 

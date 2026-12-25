@@ -8,6 +8,10 @@ const HINTS = ['输入搜索  ↑↓ 选择  ^F 收藏  Enter 执行  F1 帮助 
   '↑↓  ^F 收藏  Enter  F1', '^F 收藏  F1', 'F1']
 const QUERY_HINTS = ['^U 清空  ^F 收藏  Enter 执行  F1 帮助  Esc', '^U 清空   Enter 执行   F1 帮助',
   '^U 清空  F1', 'F1']
+const ROW_COLORS = [
+  ['MoreMsg', '[+*]'], ['Comment', '..\S.\{-}  \+\zs\a\w*\%( \l\+\)\?'],
+  ['Title', '..\S.\{-}  \+\S\+\%( \S\+\)\?  \+\zs\S.*'],
+]
 const GUIDE = ['F1     返回', '↑↓     选择', 'Enter  执行', '双击   执行', '滚轮   选择',
   'Ctrl-F 切换收藏', '+      查看收藏', '*      最近标记', '@      命令前缀',
   'Ctrl-W 删除一词', 'Ctrl-U 清空搜索', 'PgUp   上一页', 'PgDn   下一页',
@@ -294,9 +298,7 @@ def Render(id: number, menu: dict<any>, current: number = 1, keep: string = '')
     : favorites ? '无匹配收藏，按 Ctrl-U 查看全部，Ctrl-F 收藏' : '无匹配动作，按 Ctrl-U 清空搜索'
   var height = max([1, min([16, &lines - 5])])
   var lines = mapnew(rows, (_, row) => Row(row, width))
-  View.MenuColors(id, empty(lines) ? [['WarningMsg', '.*']] : [
-    ['MoreMsg', '[+*]'], ['Comment', '..\S.\{-}  \+\zs\a\w*\%( \l\+\)\?'],
-    ['Title', '..\S.\{-}  \+\S\+\%( \S\+\)\?  \+\zs\S.*']])
+  View.MenuColors(id, empty(lines) ? [['WarningMsg', '.*']] : ROW_COLORS)
   var pos = empty(keep) ? -1 : indexof(rows, (_, row) => row.id ==# keep)
   var target = pos >= 0 ? pos + 1 : max([1, min([len(rows), current])])
   View.MenuList(menu, id, empty(lines) ? [Card.Clip(missing, width)] : lines, target, height)

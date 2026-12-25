@@ -28,6 +28,10 @@ def OwnsRelease(): bool
       && get(maparg('<LeftRelease>', 'n', false, true), 'sid', 0) == SID
 enddef
 
+def g:VimrcFinderClicks(): bool
+  return exists('##KeyInputPre') && OwnsRelease()
+enddef
+
 def BarPress(info: dict<any>, win: number, part: number, serial: number = 0): number
   Stop()
   if info.button !=# 'l' || info.nclicks != 1 || !empty(info.mods) || mode(1) !=# 'n'
@@ -244,6 +248,9 @@ def Release(): string
   elseif &filetype ==# 'simpletree' && mode(1) ==# 'n'
       && get(g:, 'simpletree_terminal_ui', false) && exists('*simpletree#OnDisclosure')
     return "\<LeftRelease>\<Cmd>call simpletree#OnDisclosure()\<CR>"
+  elseif get(b:, 'simplefinder_terminal_mouse', false) && mode(1) ==# 'n'
+      && g:VimrcFinderClicks() && exists('*simplefinder#PanelRelease')
+    return "\<LeftRelease>\<Cmd>call simplefinder#PanelRelease()\<CR>"
   endif
   return "\<LeftRelease>"
 enddef

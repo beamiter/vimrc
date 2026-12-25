@@ -5,7 +5,11 @@ var C = g:vimrc_context
 # ============================================================================
 # 核心选项
 # ============================================================================
-set nocompatible
+# Reapplying this even when already off resets settings from ~/.vimrc.before
+# (including noesckeys, which disables focus reporting).
+if &compatible
+  set nocompatible
+endif
 
 # The GTK pane can resize its PTY between startup and the first paint.
 # A startup scroll region ending at the old bottom row can leave file text

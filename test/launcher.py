@@ -44,7 +44,7 @@ class Launcher(unittest.TestCase):
         path.write_text("""#!/usr/bin/env python3
 import os, sys, json
 env = {k:os.getenv(k) for k in ('JTERM_VIM9_VIMRC','VIMINIT','JVIDE_OPEN_AT')}
-env.update((k,v) for k,v in os.environ.items() if k.startswith('JTERM_VIM9_'))
+env.update((k,v) for k,v in os.environ.items() if k.startswith('JTERM_VIM9_') or k == 'JTERM_JVIDE_TUI')
 print(json.dumps([sys.argv, os.getcwd(), env]))
 """)
         path.chmod(0o700)
@@ -92,6 +92,27 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         self.assertEqual(json.loads(self.tty("--workspace"))[0], [str(self.bin / "aether"), str(self.cwd)])
         self.env["JVIDE_HOST"] = "frost"
         self.assertEqual(json.loads(self.tty("."))[0][:2], [str(self.bin / "frost"), "--ide"])
+
+    def test_local_desktop_offer_preserves_user_routing_and_stays_child_local(self):
+        self.env.update(JTERM_JVIDE_TUI="title-v1")
+        for host in HOSTS:
+            self.env["TERM_PROGRAM"] = host + "-kitty"
+            argv, _, env = json.loads(self.tty(self.source.name))
+            self.assertEqual(argv[0], str(self.bin / "vim"))
+            self.assertEqual(env["JTERM_JVIDE_TUI"], "title-v1")
+        self.assertIn(b"Current shell aether", self.tty("--doctor"))
+        for mode in (["--terminal"], ["--workspace"], ["--host", "forge"]):
+            self.assertNotIn("JTERM_JVIDE_TUI", json.loads(self.tty(*mode))[2])
+        for key in ("TMUX", "STY", "ZELLIJ", "SSH_CLIENT", "VIM_TERMINAL", "JTERM_VIM9_AUTO_GUI"):
+            self.env[key] = "1"
+            self.assertEqual(json.loads(self.tty("."))[0][1], "--ide")
+            del self.env[key]
+        self.env["JTERM_JVIDE_TUI"] = "title-v2"
+        self.assertEqual(json.loads(self.tty("."))[0][1], "--ide")
+        self.env.update(JTERM_JVIDE_TUI="title-v1", JTERM_VIM9_HOST_SOCKET="s",
+                        JTERM_VIM9_HOST_TOKEN="test", JTERM_VIM9_FRONTEND="f", JTERM_VIM9_SHIM_DIR="dir")
+        self.assertIn("JTERM_VIM9_HOST_SOCKET", json.loads(self.tty("."))[2])
+        self.assertNotIn("JTERM_VIM9_HOST_SOCKET", json.loads(self.tty("--tui"))[2])
 
     def test_plain_shell_needs_an_explicit_terminal_signal_or_tui(self):
         self.env.update(TERM_PROGRAM="anvil", JTERM_VIM9_AUTO_GUI="1")
@@ -177,17 +198,91 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         for flag in ("--terminal", "--here", "--workspace", "--setup-debug"):
             self.invoke(flag, "--split", "a", "b", ok=False)
 
-    def test_layout_positions_real_vim_views_including_the_same_buffer(self):
+    def test_tui_file_arguments_and_automatic_routing(self):
+        self.env.update(JTERM_VIM9_AUTO_GUI="0", JTERM_VIM9_HOST_TOKEN="old", JVIDE_OPEN_AT="old")
+        args = ("--", "-n", "+quit", self.source.name + ":2:4")
+        expected = [str(self.bin / "vim"), "-N", "-u", str(self.profile),
+                    '+call JVideOpenArguments({"2": [2, 4]})', "--",
+                    str(self.cwd / "-n"), str(self.cwd / "+quit"), str(self.source)]
+        self.assertEqual(self.invoke("--tui", *args)[0], expected)
+        for host in HOSTS:
+            with self.subTest(host=host):
+                self.env["TERM_PROGRAM"] = host + "-kitty"
+                argv, cwd, env = json.loads(self.tty(*args))
+                self.assertEqual(argv, expected)
+                self.assertEqual(cwd, str(self.cwd))
+                self.assertEqual(env["JTERM_VIM9_AUTO_GUI"], "0")
+                self.assertNotIn("JTERM_VIM9_HOST_TOKEN", env)
+                self.assertIsNone(env["JVIDE_OPEN_AT"])
+        literal = self.source.name + ":2:4"
+        self.assertEqual(self.invoke("--tui", "--literal", *args)[0][4:],
+                         ["--", str(self.cwd / "-n"), str(self.cwd / "+quit"), str(self.cwd / literal)])
+        for mode in (("--here",), ("--host", "frost"), ("--terminal",), ("--workspace",)):
+            self.invoke(*mode, "a", "b", ok=False)
+        for bad in (("a", "."), (".", "a"), ("a", self.source.name + ":0"), ("a", "b\n")):
+            self.invoke("--tui", *bad, ok=False)
+
+    def real_vim(self):
         target = shutil.which(os.getenv("VIM9_TEST_VIM") or "vim")
         (self.bin / "vim").unlink()
         (self.bin / "vim").symlink_to(target)
         self.profile.unlink()
         self.profile.symlink_to(ROOT / ".vimrc")
-        result = self.cwd / "layout.json"
+        result = self.cwd / "startup.json"
         self.env.update(TERM="xterm-256color", TERM_PROGRAM="forge-kitty", RESULT=str(result),
                         VIMRC_SKIP_PLUGINS="1", VIMRC_SKIP_UPDATE_CHECK="1")
         other = self.cwd / "第二个 file:10"
         other.write_text("".join(f"中文 {i}\n" for i in range(1, 200)))
+        return result, other
+
+    def test_argument_positions_follow_indices_only_once_in_real_vim(self):
+        result, other = self.real_vim()
+        self.env["JTERM_VIM9_AUTO_GUI"] = "0"
+        (self.home / ".vimrc.local").write_text(r"""
+set noswapfile viminfo= shortmess+=F
+function! Record() abort
+  let states = []
+  for cmd in ['', '3argument', 'previous', 'next', 'next', 'next', 'call cursor(66, 4)', 'first', 'last']
+    execute cmd
+    silent doautocmd SafeState
+    call add(states, [argidx(), expand('%:p'), line('.'), col('.')])
+  endfor
+  call writefile([json_encode([winnr('$'), tabpagenr('$'), states, exists('#jvide_argument_points#BufWinEnter')])], $RESULT)
+  qall!
+endfunction
+autocmd VimEnter * ++nested call Record()
+""")
+        self.tty(other.name + ":20:4", self.source.name + ":2:5", other.name + ":100",
+                 other.name + ":1", other.name + ":150:4")
+        self.assertEqual(json.loads(result.read_text()), [1, 1, [
+            [0, str(other), 20, 4], [2, str(other), 100, 1], [1, str(self.source), 2, 4],
+            [2, str(other), 100, 1], [3, str(other), 1, 1], [4, str(other), 150, 4],
+            [4, str(other), 66, 4], [0, str(other), 66, 1], [4, str(other), 66, 1]], 0])
+
+    def test_replaced_argument_list_cannot_reuse_positions(self):
+        result, other = self.real_vim()
+        (self.home / ".vimrc.local").write_text(r"""
+set noswapfile viminfo= shortmess+=F
+function! Record() abort
+  arglocal
+  next
+  let local_position = line('.')
+  argglobal
+  first
+  2argdelete
+  argadd replacement
+  next
+  call writefile([json_encode([local_position, expand('%:t'), line('.'), exists('#jvide_argument_points#BufWinEnter')])], $RESULT)
+  qall!
+endfunction
+autocmd VimEnter * ++nested call Record()
+""")
+        (self.cwd / "replacement").write_text("x\n" * 50)
+        self.tty("--tui", self.source.name, other.name + ":20:4")
+        self.assertEqual(json.loads(result.read_text()), [1, "replacement", 1, 0])
+
+    def test_layout_positions_real_vim_views_including_the_same_buffer(self):
+        result, other = self.real_vim()
         (self.home / ".vimrc.local").write_text(r"""
 set noswapfile viminfo=
 function! Record() abort

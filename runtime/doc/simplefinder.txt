@@ -428,6 +428,20 @@ Navigation and opening~
   <C-k> <C-p> <Up>     previous result
   <Esc> <C-c>     close the panel
 
+                                               *g:simplefinder_terminal_ui*
+In ordinary Anvil, Forge, Ember, Frost and Aether terminals, JVide enables
+g:simplefinder_terminal_ui. With the default direct SGR mouse mappings,
+scroll over the focused panel to select a result. Click a result to preview
+it, or double-click to open it on release. Clicks require |KeyInputPre|.
+Wait for the search to finish before clicking. Dragging or a result refresh
+cancels a click.
+
+For local Files, Git Files, Buffers and Recent results, <CR> prefers a
+regular split showing that file in this tab. Switching to a hidden file
+recalls its saved view in the source split. Long paths are shortened at
+the front to keep the filename and position visible. Add :line:column to jump in
+the source split, or use <C-v>, <C-x> or <C-t> for a separate view.
+
 An immediate open, mark, or export after typing waits for the current
 query. A new key or leaving the panel cancels a pending action. Once a
 streaming search has shown a batch for this query you can open a visible
@@ -574,6 +588,10 @@ panel.
 Buffers mode~
   <C-d>           delete (:bdelete) the selected buffer if unmodified
 
+With g:simplefinder_terminal_ui enabled, JVide keeps the splits intact and
+adds the file to the history for :VimrcReopenBuffer. Wait for a pending
+remote write to finish before closing the buffer.
+
 If a buffer is renamed, unlisted or edited while the panel is open, the old
 row cannot be opened, deleted or exported. Press <Esc> and use
 |:SimpleFinderResume| to refresh. A modified buffer can still be opened.
@@ -590,6 +608,7 @@ Set before the plugin loads; defaults shown. >
   g:simplefinder_panel_width = 50        panel width in columns
   g:simplefinder_position = 'right'      'left' or 'right'
   g:simplefinder_close_on_select = 1     close panel after opening a result
+  g:simplefinder_terminal_ui = 0         JVide terminal mouse and file actions
   g:simplefinder_preview = 1             preview popup on by default
   g:simplefinder_preview_syntax = 1      highlight the preview
   g:simplefinder_preview_width = 0       preview width (0 = all that is free)

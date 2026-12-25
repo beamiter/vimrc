@@ -45,6 +45,58 @@ def g:JVideOpenLayout(positions: list<list<number>>)
   endif
 enddef
 
+# After BufWinEnter, :next can replace the first nonblank of line 1 with
+# the last position in a repeated file. Correct just that native move.
+var first_line: list<number> = []
+def FirstLine()
+  var expected = first_line
+  first_line = []
+  if !empty(expected) && mode() ==# 'n' && arglistid() == 0
+      && expected[: 4] == [win_getid(), bufnr(), b:changedtick, argidx(), line('.')]
+      && (line('.') != 1 || col('.') != expected[5])
+    cursor(1, expected[5])
+    normal! zvzz
+  endif
+enddef
+
+# The launcher supplies absolute paths after -- and only numeric positions
+# in the +command. Use the original argv, so :args and :argdelete cannot
+# redirect a pending position to another file. Splits may have local lists.
+def LocateArgument()
+  if arglistid() != 0 || !empty(&buftype) || empty(bufname())
+    return
+  endif
+  var i = argidx()
+  var start = index(v:argv, '--') + 1
+  var path = fnamemodify(argv(i), ':p')
+  if start == 0 || argc() != len(v:argv) - start || i >= argc()
+      || path !=# fnamemodify(v:argv[start + i], ':p')
+    g:jvide_argument_points = {}
+  elseif expand('%:p') ==# path && has_key(g:jvide_argument_points, string(i))
+    var [row, column] = remove(g:jvide_argument_points, string(i))
+    cursor(row, column)
+    normal! zvzz
+    if v:vim_did_enter && line('.') == 1 && (col('.') == 1 || col('.') == matchend(getline(1), '^\s*') + 1)
+      first_line = [win_getid(), bufnr(), b:changedtick, i, line('''"'), col('.')]
+      autocmd! jvide_argument_points SafeState * ++once call FirstLine()
+    endif
+  endif
+  if empty(g:jvide_argument_points)
+    autocmd! jvide_argument_points BufWinEnter
+    unlet g:jvide_argument_points
+  endif
+enddef
+
+def g:JVideOpenArguments(points: dict<list<number>>)
+  # Retain unvisited positions across :VimrcReload.
+  g:jvide_argument_points = points
+  augroup jvide_argument_points
+    autocmd!
+    autocmd BufWinEnter * call LocateArgument()
+  augroup END
+  LocateArgument()
+enddef
+
 # Apply a structured startup position after restoring the normal Vim marks.
 # Ignore inherited or malformed data and never evaluate the supplied filename.
 if !empty($JVIDE_OPEN_AT)

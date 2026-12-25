@@ -40,9 +40,9 @@ const GUIDE = ['F1     返回', '↑↓     选择', 'Tab    下一项', 'Enter 
   '双击   打开', '滚轮   选择', 'PgUp   上一页', 'PgDn   下一页', 'Home   首项',
   'End    末项', ':42    预览行', ':+5    后五行', ':-5    前五行', 'Ctrl-G 返回', 'Ctrl-C 关闭面板']
 const LINE_GUIDE = ['F1     返回', 'Enter  跳转', '↑↓     预览', 'Ctrl-V 左右分屏', 'Ctrl-X 上下分屏',
-  'Ctrl-T 新标签页', 'Ctrl-U 清空', 'BS     退格', '单击   预览', '双击   跳转', '滚轮   预览',
-  'PgUp   上一页', 'PgDn   下一页', 'Home   首行', 'End    末行', '42:8   字节列 8',
-  'Ctrl-G 返回', 'Ctrl-C 关闭面板']
+  'Ctrl-T 新标签页', 'Ctrl-U 清空', 'BS     退格', '双击   跳转', '滚轮   预览',
+  'PgUp/Dn 翻页', 'Home/End 首尾', '42:8   字节列 8', 'Ctrl-G 返回', 'Ctrl-C 关闭面板']
+const COLUMN_GUIDE = ['点正文 选字符', '点行号 保留列', 'Tab    下一字符', 'S-Tab  上一字符']
 
 const PREFIXES = join(mapnew(ROUTES, (_, route) => route[0]), '')
 const ROUTE_IDS = ['simple_quick_open'] + mapnew(ROUTES, (_, route) => route[2])
@@ -162,6 +162,7 @@ def Preview(menu: dict<any>, win: number, previous: number = -1)
   var mark: list<number> = []
   var first = 1
   var at = line('.')
+  var gutter = 0
   var invalid = empty(target) && !empty(menu.query)
   menu.height = View.MenuFrame(win, menu.width, max([1, min([9, &lines - 5])]),
     invalid ? 1 : line('$'), false, true)
@@ -186,7 +187,8 @@ def Preview(menu: dict<any>, win: number, previous: number = -1)
       if menu.width < max([5, digits]) + 6
         prefix = menu.width >= digits + 5 ? printf('%s%*d ', pointer, digits, i) : pointer
       endif
-      var room = menu.width - strwidth(prefix)
+      gutter = strwidth(prefix)
+      var room = menu.width - gutter
       if i == at
         var focus = Card.Focus(text, target[1], room)
         if strwidth(focus.text) <= room
@@ -204,7 +206,8 @@ def Preview(menu: dict<any>, win: number, previous: number = -1)
   var title = View.MenuTitle(menu, '跳转', menu.width, counter, LINE_HINTS, ':')
   popup_setoptions(win, {title: title})
   View.MenuRows(win, lines, 1, menu.height)
-  menu.hit = {first: first, top: 1, count: empty(target) ? 0 : len(lines), at: at, step: 0}
+  menu.hit = {first: first, top: 1, count: empty(target) ? 0 : len(lines), at: at, step: 0,
+    columns: has_key(menu, 'caret'), gutter: gutter, column: get(target, 1, 1)}
   if !empty(mark) && has('textprop')
     var buf = winbufnr(win)
     if empty(prop_type_get('VimrcGoTarget', {bufnr: buf}))
@@ -214,13 +217,46 @@ def Preview(menu: dict<any>, win: number, previous: number = -1)
   endif
 enddef
 
-def MoveLine(menu: dict<any>, win: number, row: number, previous: number)
-  var column = get(Location(menu.query), 1, 1)
+def SetLocation(menu: dict<any>, win: number, row: number, column: number, previous: number)
   menu.query = string(max([1, min([line('$'), row])])) .. (column > 1 ? ':' .. column : '')
   if has_key(menu, 'caret')
     menu.caret = strlen(menu.query)
   endif
   Preview(menu, win, previous)
+enddef
+
+def MoveLine(menu: dict<any>, win: number, row: number, previous: number, cell: number = -1)
+  var hit = menu.hit
+  var column = hit.column
+  if cell >= hit.gutter
+    # The active row can be clipped at either end. Other rows show the
+    # beginning of the source. A gutter or padding click keeps the column.
+    var point = Card.Focus(getline(row), row == hit.at ? column : 1,
+      menu.width - hit.gutter, cell - hit.gutter)
+    if point.column > 0
+      column = point.column
+    endif
+  endif
+  if cell >= 0 && row == hit.at && column == hit.column
+    return
+  endif
+  SetLocation(menu, win, row, column, previous)
+enddef
+
+def MoveCharacter(menu: dict<any>, win: number, delta: number)
+  var hit = menu.hit
+  if hit.count == 0
+    return
+  endif
+  var text = getline(hit.at)
+  if empty(text)
+    return
+  endif
+  var index = charidx(text, min([hit.column - 1, strlen(text) - 1])) + delta
+  var offset = index < 0 ? -1 : byteidx(text, index)
+  if offset >= 0 && offset < strlen(text)
+    SetLocation(menu, win, hit.at, offset + 1, hit.first)
+  endif
 enddef
 
 def LineKey(menu: dict<any>, win: number, event: string)
@@ -234,6 +270,9 @@ def LineKey(menu: dict<any>, win: number, event: string)
     return
   elseif empty(menu.query) && index(["\<BS>", "\<C-H>", "\<Del>"], key) >= 0
     ShowChoices(menu, win)
+    return
+  elseif menu.hit.columns && (key ==# "\<Tab>" || key ==# "\<S-Tab>")
+    MoveCharacter(menu, win, key ==# "\<Tab>" ? 1 : -1)
     return
   elseif index(["\<Down>", "\<C-N>", "\<Up>", "\<C-P>", "\<PageDown>", "\<PageUp>"], key) >= 0
     var step = key ==# "\<PageDown>" || key ==# "\<PageUp>" ? max([1, menu.height - 1]) : 1
@@ -350,7 +389,7 @@ def Select(menu: dict<any>, win: number, event: string): bool
     g:VimrcWarn('源窗口、光标或内容已变化，请重新打开快速导航')
     return true
   endif
-  if View.GuideKey(menu, win, event, menu.line ? LINE_GUIDE : GUIDE)
+  if View.GuideKey(menu, win, event, menu.line ? menu.line_guide : GUIDE)
     return true
   endif
   if menu.line
@@ -442,6 +481,7 @@ def Open(query: string, start_line: bool = false)
   menu.id = win
   setwinvar(win, 'vimrc_go', true)
   View.SetupMenu(win, menu, function(Layout, [menu, win]), true)
+  menu.line_guide = LINE_GUIDE + (has_key(menu, 'caret') ? COLUMN_GUIDE : ['单击   预览'])
   Layout(menu, win, 1)
 enddef
 

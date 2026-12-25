@@ -986,6 +986,61 @@ def FromReport(view: string = '')
   endtry
 enddef
 
+# Read the source window before creating the report split. A normal shell
+# has no bridge to negotiate and the report buffer has its own mappings.
+def EditorReport(native: bool): list<string>
+  if !native && g:VimrcDirectTerminal()
+    var wheel = exists('*g:VimrcTerminalWheel')
+    var rows = [
+      'Editor: terminal Vim  ·  ' .. BoundedString(&term, 64),
+      'Mouse: ' .. (empty(&mouse) ? 'off' : empty(&ttymouse) ? 'Vim default' : &ttymouse),
+      'Vertical wheel: ' .. (wheel && g:VimrcTerminalWheel(false) ? 'one row per report' : 'Vim or user mapping'),
+      'Horizontal wheel: ' .. (!(wheel && g:VimrcTerminalWheel(true)) ? 'Vim or user mapping'
+        : &wrap ? 'use :setlocal nowrap to pan' : 'one cell per report'),
+      'Line preview: :VimrcGoLine  ·  Tab / Shift-Tab select characters',
+      'File views: ' .. (Flag('jvide_terminal_views') ? 'remembered per split' : 'Vim defaults'),
+    ]
+    var title = exists('*g:VimrcTerminalTitle') && g:VimrcTerminalTitle()
+    var focus = &esckeys && !empty(&t_fe) && !empty(&t_fd)
+    add(rows, 'Host title: ' .. (title ? 'file and edits' : 'Vim or user settings')
+      .. '  ·  Focus reports: ' .. (focus ? 'requested' : 'off'))
+    if g:VimrcLocalTerminal()
+      add(rows, 'Project shell: :JVideTerminal [host]  ·  ! for file directory')
+    endif
+    if argc() > 1
+      add(rows, printf('Arguments: %d files  ·  :args   :next   :previous', argc()))
+    endif
+    return rows
+  endif
+  var render_protocol: any = get(g:, 'jterm_vim9_render_protocol', 0)
+  var native_popups = native && type(render_protocol) == v:t_number && render_protocol >= 6
+  var native_cards = native && Flag('jterm_vim9_popup_cards', false)
+    && Flag('simplecc_popup_cards')
+  var native_picker = native && Flag('jterm_vim9_popup_keys', false)
+    && Flag('vimrc_native_picker')
+  # This is an explicit, authenticated capability. Older protocol-6 bridges
+  # support popups but still fall back for every virtual text property.
+  var native_after = native && Flag('jterm_vim9_virtual_text_after', false)
+  var native_inline = native && Flag('jterm_vim9_virtual_text_inline', false)
+  var native_wrap = native && type(render_protocol) == v:t_number && render_protocol >= 9
+  return [
+    'Render protocol: ' .. (native && type(render_protocol) == v:t_number && render_protocol > 0
+      ? string(render_protocol) : 'not negotiated'),
+    'Editor: ' .. (native ? 'authenticated native Vim bridge' : 'ordinary Vim / bridge disconnected'),
+    'This file: :JVideFile  ·  Space vf  ·  ' .. (native_picker ? 'native picker' : 'Vim picker'),
+    'Popups: ' .. (native_popups ? 'native text surfaces from opted-in plugins; complex popups use Vim compatibility'
+      : 'Vim compatibility view'),
+    'LSP cards: ' .. (native_cards ? 'native rounded documentation cards; Ctrl-F/Ctrl-B scroll, Space lq closes'
+      : 'classic popup presentation'),
+    'Virtual text: ' .. (native_after ? 'native after-line CodeLens and diagnostics'
+      : 'Vim compatibility view'),
+    'Inline hints: ' .. (native_inline ? 'native single-line hints in nowrap views; complex layouts use Vim compatibility'
+      : 'Vim compatibility view'),
+    'Soft wrap: ' .. (native_wrap ? 'native wrapped rows with smoothscroll; virtual text on long lines uses Vim compatibility'
+      : native ? 'nowrap native view; this host predates native wrapped rows' : 'Vim view'),
+  ]
+enddef
+
 def g:VimrcWorkbenchReport()
   var source = get(b:, 'vimrc_workbench_source', 0)
   if source > 0 && win_id2win(source) > 0
@@ -993,17 +1048,6 @@ def g:VimrcWorkbenchReport()
   endif
   RefreshRoot()
   var state = CaptureState()
-  var render_protocol: any = get(g:, 'jterm_vim9_render_protocol', 0)
-  var native_popups = state.native && type(render_protocol) == v:t_number && render_protocol >= 6
-  var native_cards = state.native && Flag('jterm_vim9_popup_cards', false)
-    && Flag('simplecc_popup_cards')
-  var native_picker = state.native && Flag('jterm_vim9_popup_keys', false)
-    && Flag('vimrc_native_picker')
-  # This is an explicit, authenticated capability. Older protocol-6 bridges
-  # support popups but still fall back for every virtual text property.
-  var native_after = state.native && Flag('jterm_vim9_virtual_text_after', false)
-  var native_inline = state.native && Flag('jterm_vim9_virtual_text_inline', false)
-  var native_wrap = state.native && type(render_protocol) == v:t_number && render_protocol >= 9
   var available = AvailableActions(Catalog.ACTIONS, {plugins: state.plugins})
   var origin = win_getid()
   var source_buffer = bufnr()
@@ -1016,22 +1060,9 @@ def g:VimrcWorkbenchReport()
     '',
     'Integration: ' .. (Flag('vimrc_workbench_enable') ? 'enabled' : 'disabled'),
     'Terminal: ' .. (empty(g:VimrcTerminalHost()) ? 'other / unspecified' : g:VimrcTerminalHost()),
-    'Render protocol: ' .. (state.native && type(render_protocol) == v:t_number && render_protocol > 0
-      ? string(render_protocol) : 'not negotiated'),
+  ] + EditorReport(state.native) + [
     'Quick open: :VimrcGo  ·  : line   > actions   @ document   # project   = problems   + changes   & results   ^ TODO',
     "            ~ windows   , edits   * related   ] compare   $ commits   ; tasks   ! text   !! peek   % buffers   ' recent   ? keys",
-    'Editor: ' .. (state.native ? 'authenticated native Vim bridge' : 'ordinary Vim / bridge disconnected'),
-    'This file: :JVideFile  ·  Space vf  ·  ' .. (native_picker ? 'native picker' : 'Vim picker'),
-    'Popups: ' .. (native_popups ? 'native text surfaces from opted-in plugins; complex popups use Vim compatibility'
-      : 'Vim compatibility view'),
-    'LSP cards: ' .. (native_cards ? 'native rounded documentation cards; Ctrl-F/Ctrl-B scroll, Space lq closes'
-      : 'classic popup presentation'),
-    'Virtual text: ' .. (native_after ? 'native after-line CodeLens and diagnostics'
-      : 'Vim compatibility view'),
-    'Inline hints: ' .. (native_inline ? 'native single-line hints in nowrap views; complex layouts use Vim compatibility'
-      : 'Vim compatibility view'),
-    'Soft wrap: ' .. (native_wrap ? 'native wrapped rows with smoothscroll; virtual text on long lines uses Vim compatibility'
-      : state.native ? 'nowrap native view; this host predates native wrapped rows' : 'Vim view'),
     'Workspace: ' .. state.root,
     'Buffer: ' .. BoundedString(bufname(), 4096),
     'Large file: ' .. (state.large_file ? 'protected' : 'no'),

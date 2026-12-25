@@ -57,6 +57,10 @@ function! Watch(timer) abort
     let s.origin = win_getid()
     let s.text = getline('.')
   endif
+  if exists('g:watch_finder')
+    let s.key_input = exists('##KeyInputPre')
+    let s.results = bufname() ==# 'SimpleFinder' ? getline(4, 5) : []
+  endif
   call writefile([json_encode(s)], 'state.tmp')
   call rename('state.tmp', 'state.json')
 endfunction
@@ -464,6 +468,39 @@ call writefile(['peer'], 'other')
                 back = self.wait(lambda s: s["name"] == "text")
                 for field in ("origin", "line", "col", "top", "row", "peers"):
                     self.assertEqual(back[field], before[field], field)
+
+    def test_finder_wheel_and_double_click_return_to_the_live_editor(self):
+        setup = self.file_setup + """
+runtime plugin/simplefinder.vim
+let g:watch_finder = 1
+set mousetime=1000
+"""
+        for host in ("Anvil", "Forge-kitty", "Ember", "Frost", "Aether-kitty"):
+            with self.subTest(host=host), self.editor(host, setup) as initial:
+                if not initial["key_input"]:
+                    self.skipTest("Finder click handling requires KeyInputPre")
+                self.send("80G0i改\x1b08l:vsplit other\r")
+                peer = self.wait(lambda s: s["windows"] == 2 and s["name"] == "other")
+                self.send(" fj%")
+                menu = self.wait(lambda s: len(s["results"]) == 2 and s["results"][0].startswith("▸"))
+                row = menu["first_row"] + 3
+                x = menu["left"] + 4
+                self.send(f"\x1b[<65;{x};{row}M")
+                self.wait(lambda s: s["results"] and s["results"][1].startswith("▸"))
+                target = next(i for i, text in enumerate(menu["results"]) if "text" in text)
+                self.mouse("down", row + target, x)
+                self.mouse("up", row + target, x)
+                self.wait(lambda s: s["results"] and s["results"][target].startswith("▸")
+                          and s["mouse"]["screenrow"] == row + target)
+                self.mouse("down", row + target, x)
+                self.pump(.08)
+                self.assertEqual(json.loads(self.state.read_text())["origin"], menu["origin"])
+                self.mouse("up", row + target, x)
+                back = self.wait(lambda s: not s["results"] and s["windows"] == 2)
+                self.assertEqual(back["origin"], initial["origin"])
+                self.assertEqual(back["peers"][0][0], peer["origin"])
+                self.assertEqual([back["line"], back["col"]], peer["peers"][0][-1])
+                self.assertTrue(back["modified"] and back["text"].startswith("改"))
 
     def test_reopen_button_does_not_offer_to_replace_a_plugin_window(self):
         with self.editor("Ember", self.file_setup) as editor:

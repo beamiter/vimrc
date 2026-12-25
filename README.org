@@ -40,6 +40,7 @@ vim
 jvide --doctor
 jvide --host anvil --terminal .
 jvide --tui src/app.py:42:8
+jvide --tui src/app.py:42:8 tests/test_app.py:15
 jvide --vsplit src/app.py:42:8 tests/test_app.py:15
 jvide --split src/app.py:10 src/app.py:120
 jvide --tabs README.org src/app.py
@@ -51,6 +52,10 @@ jvide --here README.org
 =--terminal [目录]= 打开普通终端窗口，默认目录为当前目录。五端以这种方式
 启动的交互式 shell 中，直接执行 =jvide 文件名= 会留在当前终端。要在其他
 环境中也强制用终端 Vim，使用 =--tui=。=--here= 则沿用 PATH 中 vim 的路由设置。
+
+普通 shell 自动留在终端时，或显式使用 =--tui= 时，可一次传入多个文件。
+默认只开一个编辑窗。用 =:args= 查看列表，=:next=、=:previous= 和 =:3argument=
+切换。每个参数指定的行号和字节列只在首次访问该项时生效。文件名可以重复。
 
 =--vsplit= 左右并排，=--split= 上下排列，=--tabs= 分别打开标签页。三者都在
 当前终端运行，可以同时传入两个或更多文件，每个文件可各自指定行号和字节列。
@@ -625,6 +630,90 @@ let g:vimrc_focus_cursorline = 0
 选择器。若文件、光标或目标已变，请重新搜索。各来源轮流提供数据，合计最多
 128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
 将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
+
+*** v37 项目终端、窗口标题与焦点回传
+
+在已更新的 Anvil、Forge、Ember、Frost 和 Aether 中，可以在 Vim 与普通
+shell 之间往返。以在项目根目录打开一份源码为例。
+
+#+begin_src sh
+jvide --host anvil --terminal .
+# 在新开的 shell 执行
+jvide src/cart.py:14:5
+#+end_src
+
+1. 编辑时，宿主标题会从 =JVide · cart.py= 变为 =JVide [+] · cart.py=。
+   保存或撤销到未修改状态后，标记消失。切换文件和分屏会更新标题。
+   退出 Vim 后恢复原 shell 标题，宿主的手动命名和隐私设置仍优先。
+2. 在源码里按 =Space vt=，在同一宿主新开一个项目根目录的 shell 窗口。
+   用 =:JVideTerminal! frost= 可改在 Frost 打开当前文件所在目录。
+   宿主名可用 Tab 补全。这个操作只传目录，不写入文件，也不把选中文本送进 shell。
+3. 在新窗口里用外部工具修改文件，切回启用焦点上报的编辑窗时，
+   Vim 会依据 ='autoread'= 检查当前未修改文件。已编辑的内容保留在缓冲区。
+4. 按 =Space vw= 查看标题和焦点状态。=jvide --doctor= 可在 shell 查看
+   当前宿主、启动路由和实际可执行文件路径。
+
+五端的本地交互 shell 通过 =JTERM_JVIDE_TUI= 声明 =title-v1= 支持。
+直连、未托管且没有显式路由偏好时，=jvide 文件名= 留在当前终端。
+已有托管入口、=--host=、=JVIDE_HOST= 或显式启动模式继续优先。
+在启用了自动图形入口的 shell 里，仍可用 =jvide --tui 文件名=。
+旧版宿主继续按原有路径启动，不会自动打开标题同步。
+
+标题只取本地普通文件的短文件名，不显示完整路径。隐藏目录、远程投影、
+特殊面板、常见密钥文件和含控制字符的名称只显示 =JVide=。远程 SSH 会话、
+嵌套终端和复用器不接管标题。若在共享屏幕或不希望披露任何文件名，
+可在 =~/.vimrc.before= 中关闭标题同步。第二项只禁用 JVide 为
+=jterm-256color= 补充的焦点控制码。重启 Vim 生效。
+
+#+begin_src vim
+let g:jvide_terminal_title = 0
+let g:jvide_terminal_focus = 0
+#+end_src
+
+=./utils/check.sh --full= 覆盖五端的启动、标题、焦点与目录传递。
+设置 =JTERM_CORE_ROOT= 指向含 terminfo 的 =jterm_core= 检出即可测试 Aether
+的专用词条。在相邻的 Aether 检出中还可运行真实 PTY 和终端解析器联调。
+
+#+begin_src sh
+JVIDE_ROOT="$PWD" cargo test --locked --manifest-path ../aether/bridge/Cargo.toml \
+  --lib live::tests::jvide -- --include-ignored
+#+end_src
+
+*** v36 在普通终端里逐个读文件、选字符和切换分屏
+
+在 Anvil、Forge、Ember、Frost 或 Aether 的普通 shell 里，试试用一个窗口
+对照同一文件的两处代码和一份测试。
+
+#+begin_src sh
+jvide --tui src/cart.py:4:5 tests/cart.py:8 src/cart.py:14:5
+#+end_src
+
+1. 按顺序执行两次 =:next=，先看测试，再回到实现的第 14 行。
+   也可以用 =:3argument= 直接到第三项。再次访问同一项时沿用 Vim 的阅读位置。
+2. 按 =Space fj= 再输入 =:14=。单击预览里的源码可选字符，标题显示对应的
+   UTF-8 字节列。汉字两格指向同一个字，组合音标与基字符一起移动。按 =Tab=
+   或 =Shift-Tab= 逐字前进或后退。点行号或滚动只换行，保留目标列。
+   双击或回车确认，=Ctrl-V= 另开左右分屏，=Esc= 取消。
+3. 按 =Space bb= 或 =Space fj= 后输入 =%= 查找打开的文件。在 SimpleFinder 面板中滚轮换项，
+   等搜索完成后单击选中、双击打开。普通文件、Git 文件、缓冲区和最近文件列表
+   会优先复用当前标签页的已有分屏。输入行列后缀可明确在来源窗口定位。
+   缓冲区列表中用 =Ctrl-D= 关闭已保存的文件，分屏保持原样，=Space bR= 可重开。
+4. 长行可用 =:setlocal nowrap= 关闭换行。在普通模式下对着正文横向滚动，
+   每个横向 SGR 事件平移一格，直到该分屏光标行的末尾可见。
+   滚动旁边的分屏不会抢走键盘焦点。用 =:setlocal wrap= 恢复换行。
+
+在直连终端里按 =Space vw= 或执行 =:VimrcWorkbench= 可查看来源窗口的鼠标协议、
+滚轮映射、换行提示和视图恢复设置。SimpleFinder 点击要求 Vim 支持 =KeyInputPre=
+且保留默认的 SGR 拖选映射，滚轮换项使用默认滚动映射。横向滚动还需终端发送
+横向事件。可在 =~/.vimrc.before= 中单独关闭以下功能。
+
+#+begin_src vim
+let g:simplefinder_terminal_ui = 0
+let g:jvide_terminal_scroll = 0
+#+end_src
+
+沿用 [[file:test/snapshots/vim9-hosts-v34.json][v34 五端版本]]。=./utils/check.sh --full= 会验证多文件启动、横向滚动、
+双击切窗和预览选字。下文的 =--terminal-explorer= 场景也会用鼠标选择函数名中的字符。
 
 *** v35 在普通终端里切换文件和修改查询
 

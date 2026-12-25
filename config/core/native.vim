@@ -1,8 +1,6 @@
 vim9script
 
-const plain_tty = !v:vim_did_enter && !g:VimrcNativeIde() && !empty(g:VimrcTerminalHost())
-    && has('ttyin') && has('ttyout') && !has('gui_running') && !has('gui_starting')
-    && empty($TMUX) && empty($STY)
+const plain_tty = !v:vim_did_enter && g:VimrcDirectTerminal()
 
 # Vim does not infer xterm mouse reporting from the shared jterm entry.
 # Retain its terminfo and key protocol, including bracketed paste.
@@ -41,6 +39,12 @@ if exists('+guicursor') && get(g:, 'jvide_mode_cursor', true)
     &t_SR = "\e[4 q"
     &t_ti ..= &t_EI
   endif
+endif
+
+if plain_tty && get(g:, 'jvide_terminal_title', $JTERM_JVIDE_TUI ==# 'title-v1')
+    && has('unix') && exists('*echoraw') && exists('+t_ST')
+    && (&term ==# 'jterm-256color' || &term =~# '^xterm\%(-.*\)\?$')
+  execute 'source ' .. fnameescape(g:jvide_root .. '/config/core/terminal_title.vim')
 endif
 
 def PaintDefaults()

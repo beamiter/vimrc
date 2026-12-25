@@ -38,6 +38,7 @@ def Keyboard()
   # A prefix like f can still be awaiting its target when mode() says n.
   # The mapping's <Cmd> and normal! scrolling are not typed input.
   if get(v:event, 'typed', false) && v:char !=# "\<ScrollWheelDown>" && v:char !=# "\<ScrollWheelUp>"
+      && v:char !=# "\<ScrollWheelLeft>" && v:char !=# "\<ScrollWheelRight>"
     Stop()
   endif
 enddef
@@ -49,18 +50,22 @@ def Enabled(): bool
       && empty($TMUX) && empty($STY) && !has('gui_running')
 enddef
 
-def Ordinary(): bool
+def Ordinary(horizontal: bool = false): bool
   return empty(win_gettype()) && empty(&buftype) && !&previewwindow && !&diff && !&scrollbind && !&cursorbind
-      && get(maparg('<ScrollWheelDown>', 'n', false, true), 'sid', 0) == SID
-      && get(maparg('<ScrollWheelUp>', 'n', false, true), 'sid', 0) == SID
+      && get(maparg(horizontal ? '<ScrollWheelLeft>' : '<ScrollWheelDown>', 'n', false, true), 'sid', 0) == SID
+      && get(maparg(horizontal ? '<ScrollWheelRight>' : '<ScrollWheelUp>', 'n', false, true), 'sid', 0) == SID
 enddef
 
-def Editing(): bool
+def g:VimrcTerminalWheel(horizontal: bool): bool
+  return Enabled() && Ordinary(horizontal)
+enddef
+
+def Editing(horizontal: bool = false): bool
   return mode(1) ==# 'n' && v:count == 0 && empty(reg_recording()) && empty(reg_executing())
-      && Enabled() && !pumvisible() && (!has('popupwin') || empty(popup_list())) && Ordinary()
+      && !pumvisible() && (!has('popupwin') || empty(popup_list())) && g:VimrcTerminalWheel(horizontal)
 enddef
 
-def OtherEditor(win: number, column: number): bool
+def OtherEditor(win: number, column: number, horizontal: bool): bool
   # Only a window ID in the current tab can be used. Check mappings in
   # that buffer too, before choosing whether to return the native event.
   if !exists('*win_execute') || win_id2win(win) == 0 || !empty(win_gettype(win))
@@ -71,8 +76,38 @@ def OtherEditor(win: number, column: number): bool
   if cell <= info.textoff
     return false
   endif
-  var check = 'noautocmd echo ' .. expand('<SID>') .. 'Ordinary() ? 1 : 0'
+  var check = 'noautocmd echo ' .. expand('<SID>') .. $'Ordinary(v:{horizontal}) ? 1 : 0'
   return trim(win_execute(win, check, 'silent!')) ==# '1'
+enddef
+
+# A touchpad report represents one cell. Vim's native six-column step can
+# move the cursor to an unrelated line, while plain zl may snap back when
+# 'sidescrolloff' bisects a tab or a wide character. Keep the cursor on the
+# same line and expose only columns containing text.
+def Pan(delta: number)
+  var left = winsaveview().leftcol + delta
+  var width = winwidth(0) - getwininfo(win_getid())[0].textoff
+  if &wrap || left < 0 || width <= &sidescrolloff * 2 + 1 || foldclosed('.') >= 0
+    return
+  endif
+  var row = line('.')
+  # Probe only up to the new right edge, even on a very long line.
+  var right = left + width
+  if delta > 0 && virtcol([row, virtcol2col(0, row, right)]) < right
+    return
+  endif
+  var low = left + 1 + &sidescrolloff
+  var high = right - &sidescrolloff
+  var [start, end] = virtcol('.', true)
+  if start < low || end > high
+    var column = virtcol2col(0, row, start < low ? low : high)
+    var [first, final] = virtcol([row, column], true)
+    if first < low || final > high
+      column = virtcol2col(0, row, first < low ? final + 1 : first - 1)
+    endif
+    cursor(row, column)
+  endif
+  winrestview({leftcol: left})
 enddef
 
 def Frame(view: dict<number> = winsaveview()): list<number>
@@ -144,7 +179,18 @@ def Tick(id: number)
   endif
 enddef
 
-def Impulse(delta: number)
+def Impulse(delta: number, horizontal: bool)
+  # A diagonal gesture can send horizontal reports immediately after a
+  # vertical burst. Keep its pending rows and original expiry time.
+  if horizontal
+    if direction != 0 && frame != Frame()
+      Stop()
+    endif
+    Pan(delta)
+    frame = Frame()
+    wheel_command = true
+    return
+  endif
   var age = direction == 0 ? 0 : Elapsed()
   if direction != delta || frame != Frame() || age > STALE_MS
     Stop()
@@ -169,7 +215,7 @@ enddef
 
 # win_execute restores the keyboard window without entering the hovered
 # split. Keep a second snapshot so changes in either view cancel the tail.
-def Wheel(win: number, delta: number)
+def Wheel(win: number, delta: number, horizontal: bool)
   var active = win == win_getid() ? [] : Frame()
   if target != win || source != active
     Stop()
@@ -177,21 +223,30 @@ def Wheel(win: number, delta: number)
     source = active
   endif
   if empty(active)
-    Impulse(delta)
+    Impulse(delta, horizontal)
   else
-    win_execute(win, 'noautocmd call ' .. expand('<SID>') .. 'Impulse(' .. delta .. ')')
+    win_execute(win, 'noautocmd call ' .. expand('<SID>') .. $'Impulse({delta}, v:{horizontal})')
   endif
 enddef
 
 # A non-recursive expression mapping can give Vim the original event,
 # including the pointer position over a non-editing split or a popup.
-def Route(delta: number): string
+def Route(delta: number, horizontal: bool = false): string
   var pos = getmousepos()
-  if pos.line == 0 || !Editing() || (pos.winid != win_getid() && !OtherEditor(pos.winid, pos.wincol))
+  if !horizontal && get(b:, 'simplefinder_terminal_mouse', false) && pos.winid == win_getid() && pos.line > 0
+      && Enabled() && v:count == 0 && exists('*simplefinder#PanelWheel')
     Stop()
+    return "\<Cmd>call simplefinder#PanelWheel(" .. delta .. ")\<CR>"
+  endif
+  if pos.line == 0 || !Editing(horizontal)
+      || (pos.winid != win_getid() && !OtherEditor(pos.winid, pos.wincol, horizontal))
+    Stop()
+    if horizontal
+      return delta > 0 ? "\<ScrollWheelRight>" : "\<ScrollWheelLeft>"
+    endif
     return delta > 0 ? "\<ScrollWheelDown>" : "\<ScrollWheelUp>"
   endif
-  return "\<Cmd>call " .. expand('<SID>') .. 'Wheel(' .. pos.winid .. ', ' .. delta .. ")\<CR>"
+  return "\<Cmd>call " .. expand('<SID>') .. $'Wheel({pos.winid}, {delta}, v:{horizontal})' .. "\<CR>"
 enddef
 
 # SafeState fires after a completed command. Timer activity uses
@@ -205,7 +260,14 @@ def Idle()
 enddef
 
 def Attach()
-  if !Enabled() || !empty(mapcheck('<ScrollWheelDown>', 'n')) || !empty(mapcheck('<ScrollWheelUp>', 'n'))
+  if !Enabled()
+    return
+  endif
+  if empty(mapcheck('<ScrollWheelLeft>', 'n')) && empty(mapcheck('<ScrollWheelRight>', 'n'))
+    nnoremap <silent> <expr> <ScrollWheelLeft> <SID>Route(-1, true)
+    nnoremap <silent> <expr> <ScrollWheelRight> <SID>Route(1, true)
+  endif
+  if !empty(mapcheck('<ScrollWheelDown>', 'n')) || !empty(mapcheck('<ScrollWheelUp>', 'n'))
     return
   endif
   nnoremap <silent> <expr> <ScrollWheelDown> <SID>Route(1)

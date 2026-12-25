@@ -36,6 +36,9 @@ function! Watch(timer) abort
   let snap.tabs = tabpagenr('$')
   let snap.views = map(getwininfo(), {_, w -> [w.winid, w.bufnr, getcurpos(w.winid)[1:2]]})
   let snap.text = getline(5)
+  if get(b:, 'vimrc_workbench_report', 0)
+    let snap.report = getline(1, 15)
+  endif
   for id in popup_list()
     let kind = getwinvar(id, 'vimrc_go', 0) ? 'go' : getwinvar(id, 'vimrc_actions', 0) ? 'actions' : ''
     if !empty(kind)
@@ -107,11 +110,11 @@ class Navigation(unittest.TestCase):
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
         os.kill(self.vim.pid, signal.SIGWINCH)
 
-    def mouse(self, menu, row, button=0):
+    def mouse(self, menu, row, button=0, cell=3):
         pos = menu["pos"]
         y = pos["core_line"] + row - pos["firstline"]
         self.assertTrue(pos["core_line"] <= y < pos["core_line"] + pos["core_height"], pos)
-        seq = f"\x1b[<{button};{pos['core_col'] + 3};{y}"
+        seq = f"\x1b[<{button};{pos['core_col'] + cell};{y}"
         self.send(seq + "M" + (seq + "m" if button == 0 else ""))
 
     def click_title(self, menu, label, offset=0):
@@ -139,6 +142,65 @@ class Navigation(unittest.TestCase):
         self.assertEqual(restored["rows"], preview["rows"])
         self.send("\r")
         self.assertEqual(self.wait(lambda s: "kind" not in s)["source"], [14, 4, *self.origin[2:]])
+
+    def test_terminal_report_reads_the_source_mapping_and_wrap_setting(self):
+        self.send(":argadd next.txt\r vw")
+        report = self.wait(lambda s: s.get("report"))["report"]
+        self.assertIn("Terminal: Forge", report)
+        self.assertIn("Editor: terminal Vim  ·  xterm-256color", report)
+        self.assertIn("Mouse: sgr", report)
+        self.assertIn("Vertical wheel: one row per report", report)
+        self.assertIn("Horizontal wheel: use :setlocal nowrap to pan", report)
+        self.assertIn("Arguments: 2 files", "\n".join(report))
+        self.send("q:setlocal nowrap\r:nnoremap <buffer> <ScrollWheelUp> <Nop>\r vw")
+        changed = self.wait(lambda s: "Horizontal wheel: one cell per report" in s.get("report", []))
+        self.assertIn("Vertical wheel: Vim or user mapping", changed["report"])
+        self.send("q")
+        self.assertEqual(self.wait(lambda s: "report" not in s)["source"], self.origin)
+
+    def test_preview_click_and_tab_select_source_characters_by_byte(self):
+        self.send(':call setline(5, "a\\t中e\u0301文")\r4G0l:VimrcGoLine\r')
+        origin = self.wait(lambda s: "4/40" in s.get("title", ""))
+        self.assertEqual(origin["source"][:2], [4, 4])
+        self.assertEqual(origin["text"], "a\t中e\u0301文")
+        self.assertTrue(origin["source"][3])
+        row = next(i for i, line in enumerate(origin["rows"], 1) if "a  中" in line)
+        start = origin["rows"][row - 1].index("a")
+        self.mouse(origin, row, cell=start + 2)  # second cell of the expanded tab
+        tab = self.wait(lambda s: ":5:2▏" in s.get("title", ""))
+        self.mouse(tab, row, cell=start + 4)  # second cell of 中, on the selected row
+        self.wait(lambda s: ":5:3▏" in s.get("title", ""))
+        self.send("\t")
+        self.wait(lambda s: ":5:6▏" in s.get("title", ""))
+        self.send("\t\t")  # skip the combining accent and stop at the last glyph
+        self.wait(lambda s: ":5:9▏" in s.get("title", ""))
+        self.send("\x1b[Z")
+        selected = self.wait(lambda s: ":5:6▏" in s.get("title", ""))
+        self.assertEqual(selected["source"], origin["source"])
+        self.mouse(selected, row, cell=start + 7)
+        self.mouse(selected, row, cell=start + 7)
+        jumped = self.wait(lambda s: "kind" not in s)
+        self.assertEqual(jumped["source"], [5, 9, *origin["source"][2:]])
+        self.send("\x0f")
+        self.wait(lambda s: s["source"] == origin["source"])
+
+    def test_clipped_source_click_and_empty_query_keep_the_live_column(self):
+        self.send(':call setline(5, repeat("界", 500) .. "ABC")\r5G$' + ":VimrcGoLine\r")
+        preview = self.wait(lambda s: "5/40" in s.get("title", ""))
+        self.assertEqual(preview["source"][:2], [5, 1503])
+        self.mouse(preview, 1, 65)
+        self.wait(lambda s: ":6:1503▏" in s.get("title", ""))
+        self.send("\x1bOA")
+        restored = self.wait(lambda s: ":5:1503▏" in s.get("title", ""))
+        row = next(i for i, line in enumerate(restored["rows"], 1) if "ABC" in line)
+        text = restored["rows"][row - 1]
+        self.assertIn("…", text)
+        cell = text.index("A") + text.count("界")
+        self.mouse(restored, row, cell=cell)
+        picked = self.wait(lambda s: ":5:1501▏" in s.get("title", ""))
+        self.assertEqual(picked["source"], preview["source"])
+        self.send("\x1b")
+        self.assertEqual(self.wait(lambda s: "kind" not in s)["source"], preview["source"])
 
     def test_palette_editing_preserves_selection_on_caret_motion(self):
         self.send(" vAfnder\x01\x1bOCi\x1bOB")  # Ctrl-A, Right, insert i, Down

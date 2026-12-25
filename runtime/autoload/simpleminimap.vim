@@ -75,7 +75,9 @@ const SYNTAX_CLASSES = 'csktn'
 # on a huge file would still ask for 8000 of them in one pass; anything past
 # this budget renders unclassified rather than stalling the render.
 const SYNTAX_MAX_PROBE_LINES = 2000
-import autoload 'jvide/daemon.vim' as transport
+# Match jvide/core.vim's relative import. Early Vim 9.1 can reject that
+# import on VimEnter if the minimap registered a lazy import first.
+import './jvide/daemon.vim' as transport
 
 # key (minimap window ID as string) -> session dictionary.
 var sessions: dict<any> = {}

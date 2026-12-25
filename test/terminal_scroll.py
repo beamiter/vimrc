@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 VIM = os.getenv("VIM9_TEST_VIM") or shutil.which("vim")
 DOWN, UP = "\x1b[<65;12;8M", "\x1b[<64;12;8M"
 RIGHT_DOWN, RIGHT_UP = "\x1b[<65;72;8M", "\x1b[<64;72;8M"
+LEFT, RIGHT = "\x1b[<66;12;8M", "\x1b[<67;12;8M"
+OTHER_LEFT, OTHER_RIGHT = "\x1b[<66;72;8M", "\x1b[<67;72;8M"
 WATCH = r"""
 let g:start = reltime()
 let g:frames = []
@@ -36,12 +38,17 @@ function! Watch(timer) abort
         \ 'watching': exists('#jvide_terminal_scroll#KeyInputPre'),
         \ 'key_input': exists('##KeyInputPre'), 'held': get(g:, 'held', []),
         \ 'mode': mode(1), 'error': v:errmsg, 'turn': get(g:, 'turn', 0), 'margin': &scrolloff,
-        \ 'other': 0, 'win': win_getid(), 'switches': g:switches,
+        \ 'other': 0, 'win': win_getid(), 'switches': g:switches, 'left': winsaveview().leftcol,
+        \ 'horizontal': [maparg('<ScrollWheelLeft>', 'n'), maparg('<ScrollWheelRight>', 'n')],
         \ 'maps': [maparg('<ScrollWheelDown>', 'n'), maparg('<ScrollWheelUp>', 'n'),
         \          maparg('<ScrollWheelDown>', 'x'), maparg('<ScrollWheelDown>', 'i')]}
   if winnr('$') > 1
     let id = win_getid(2)
     let snap.other = line('w0', id)
+    let snap.other_left = get(getwininfo(id)[0], 'leftcol', -1)
+    if snap.other_left < 0
+      let snap.other_left = str2nr(trim(win_execute(id, 'echo winsaveview().leftcol')))
+    endif
     let snap.other_cursor = line('.', id)
     let snap.other_modified = getbufvar(winbufnr(id), '&modified')
     if empty(g:other_frames) || g:other_frames[-1][1] != snap.other
@@ -255,6 +262,70 @@ endif
             self.assertEqual(after["top"], closed["top"])
             self.assertFalse(after["watching"])
 
+    def test_sideways_wheel_across_five_terminals(self):
+        profile = Path(os.getenv("JTERM_CORE_ROOT", ROOT.parent / "jterm_core"))
+        profile /= "crates/jterm_runtime/terminfo/jterm-256color.bin"
+        for host in ("Anvil", "Forge-kitty", "ember", "FROST", "aether-kitty"):
+            env = {"TERM_PROGRAM": host}
+            if host == "aether-kitty" and profile.is_file():
+                env.update(TERM="jterm-256color", TERMINFO="hex:" + profile.read_bytes().hex())
+            with self.subTest(host=host), self.session(**env) as start:
+                self.assertTrue(all(start["horizontal"]))
+                self.send(':setlocal nowrap | call setline(80, repeat("中文", 60))\r')
+                self.wait(lambda s: s["modified"])
+                # The default sidescrolloff bisects a double-width character
+                # at every second step. Neither step should snap back.
+                for left in (1, 2, 3):
+                    self.send(RIGHT)
+                    step = self.wait(lambda s: s["left"] > left - 1)
+                    self.assertEqual((step["left"], step["cursor"]), (left, 80))
+                    self.assertEqual((step["column"] - 1) % 3, 0)
+                self.send(LEFT * 3)
+                self.wait(lambda s: not s["left"])
+                self.send(":set nosplitright | vsplit second\r90Gzz")
+                split = self.wait(lambda s: s["other"] and s["cursor"] == 90)
+                self.send(RIGHT_DOWN * 3 + OTHER_RIGHT * 4)
+                moved = self.wait(lambda s: s["other_left"] > 0)
+                end = self.settle(moved)
+                self.assertEqual((end["other_left"], end["other"]), (4, split["other"] + 3))
+                self.assertEqual(end["other_cursor"], 80)
+                for key in ("context", "left", "top", "cursor", "column"):
+                    self.assertEqual(end[key], split[key], key)
+                self.send(OTHER_LEFT * 4 + "i汉字")
+                typed = self.wait(lambda s: s["text"].startswith("汉字second"))
+                self.assertEqual((typed["other_left"], typed["win"]), (0, split["win"]))
+
+    def test_sideways_stops_at_end_and_leaves_wrapped_and_short_lines_alone(self):
+        with self.session():
+            # Eight spaces followed by 80 letters, in an 84-cell text area.
+            self.send(':set nowrap nonumber norelativenumber signcolumn=no tabstop=8'
+                      ' | call setline(80, ["\\t" .. repeat("a", 80), repeat("b", 180)])\r')
+            self.wait(lambda s: s["modified"])
+            self.send(RIGHT * 9)
+            end = self.settle(self.wait(lambda s: s["left"] > 0))
+            self.assertEqual((end["left"], end["cursor"], end["column"]), (4, 80, 3))
+            self.send(LEFT * 8 + "k")
+            short = self.wait(lambda s: s["cursor"] == 79)
+            self.send(RIGHT * 5)
+            stopped = self.settle(short)
+            self.assertEqual((stopped["left"], stopped["cursor"]), (0, 79))
+            self.send(":set wrap\r81G")
+            wrapped = self.wait(lambda s: s["cursor"] == 81)
+            self.send(RIGHT * 4)
+            after = self.settle(wrapped)
+            self.assertEqual((after["left"], after["column"]), (0, wrapped["column"]))
+
+    def test_sideways_preserves_native_scroll_in_guarded_split(self):
+        for guard in ("setlocal diff", "setlocal cursorbind", "nnoremap <buffer> <ScrollWheelLeft> gg"):
+            with self.subTest(guard=guard), self.session():
+                self.send(':setlocal nowrap | call setline(80, repeat("a", 240))\r'
+                          f':{guard}\r:set nosplitright | vsplit second\r90Gzz')
+                split = self.wait(lambda s: s["other"] and s["cursor"] == 90)
+                self.send(OTHER_RIGHT)
+                moved = self.wait(lambda s: s["other_left"] > 0)
+                self.assertEqual(moved["other_left"], 6)
+                self.assertEqual(moved["win"], split["win"])
+
     def test_hovered_gutter_and_status_line_keep_native_behavior(self):
         with self.session():
             self.send(":set nosplitright | vsplit\r")
@@ -327,8 +398,15 @@ autocmd SafeState * call ModifyOther()
                        {"local": "set mouse="}, {"local": "set ttymouse=xterm2"}):
             with self.subTest(config=config), self.session(**config) as start:
                 self.assertEqual(start["maps"][:2], ["", ""])
+                self.assertEqual(start["horizontal"], ["", ""])
+        with self.session(local="nnoremap <ScrollWheelLeft> gg") as start:
+            self.assertEqual(start["horizontal"], ["gg", ""])
+            self.assertTrue(all(start["maps"][:2]))
+            self.send(LEFT)
+            self.wait(lambda s: s["cursor"] == 1)
         with self.session(local="nnoremap <ScrollWheelDown> gg") as start:
             self.assertEqual(start["maps"][:2], ["gg", ""])
+            self.assertTrue(all(start["horizontal"]))
             self.send(DOWN)
             self.wait(lambda s: s["cursor"] == 1)
 
