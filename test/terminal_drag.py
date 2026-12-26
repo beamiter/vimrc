@@ -184,6 +184,10 @@ autocmd CursorHold * let g:idle_column = getmousepos().screencol
                 return last
         self.fail(f"last observation {last}, PTY ending {self.tail!r}")
 
+    def resize(self, width, height=20):
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
+        os.kill(self.vim.pid, signal.SIGWINCH)
+
     def send(self, text):
         os.write(self.fd, text.encode())
 
@@ -909,8 +913,7 @@ nnoremap <silent> <LeftMouse> <Cmd>call setreg('z', 'click')<CR>
             self.send(" bh\x1bOB")
             self.wait(lambda s: s.get("selected") == 2)
             for width in (30, 22, 18):
-                fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 20, width, 0, 0))
-                os.kill(self.vim.pid, signal.SIGWINCH)
+                self.resize(width)
                 menu = self.wait(lambda s: s.get("panel", {}).get("core_width") == width - 5)
                 self.assertTrue(menu["closed"][0].startswith("tes"), menu["closed"])
                 self.assertTrue(menu["closed"][1].startswith("src"), menu["closed"])

@@ -5,7 +5,8 @@ import '../workbench/inspector_card.vim' as Card
 import './preview_search.vim' as Search
 
 def Hints(tip: string): list<string>
-  return [tip .. '  / 查找  Enter 打开  ^V 左右  ^X 上下  F1  Esc',
+  return [tip .. '  / 查找  * 取词  Enter 打开  ^V 左右  ^X 上下  F1  Esc',
+    tip .. '  / 查找  Enter 打开  ^V 左右  ^X 上下  F1  Esc',
     tip .. ' / 查找 Enter 打开 ^V 左右 ^X 上下 F1 Esc',
     tip .. ' Enter 打开 ^V 左右 ^X 上下 F1 Esc', tip .. ' Enter 打开 / 查找 F1 Esc',
     tip .. ' Enter 打开 F1 Esc', '/ 查找  Enter 打开', 'Enter 打开  Esc', 'Enter  Esc', 'Esc']
@@ -13,11 +14,21 @@ enddef
 
 const HINTS = Hints('单击选字')
 const SELECTED = Hints('. 原位')
-const BROWSE = ['[ 上个  ] 下个  / 查找  Enter 打开  ^V 左右  ^X 上下  F1  Esc',
+const BROWSE = ['[ 上个  ] 下个  / 查找  * 取词  Enter 打开  ^V 左右  ^X 上下  F1  Esc',
+  '[ 上个 ] 下个 / 查找 * 取词 Enter 打开 ^V 左右 ^X 上下 F1',
+  '[ 上个 ] 下个 / 查找 * 取词 Enter 打开 F1',
   '[ 上个  ] 下个  / 查找  Enter 打开  F1  Esc', '[ 上个 ] 下个 / 查找 Enter 打开',
   '[ 上个 ] 下个 Enter 打开', '[ 上个 ] 下个', '[ ]  Enter', '[ ]']
+const BROWSE_SELECTED = ['[ 上个  ] 下个  / 查找  * 取词  . 原位  Enter 打开  ^V 左右  ^X 上下  F1  Esc',
+  '[ 上个 ] 下个 / 查找 * 取词 . 原位 Enter 打开 F1', '[ 上个 ] 下个 / 查找 . 原位 Enter 打开'] + BROWSE
+const BROWSE_FOUND = ['[ 上个  ] 下个  N 上一处  n 下一处  / 查找  Enter 打开  F1  Esc',
+  '[ 上个 ] 下个 N 上一处 n 下一处 Enter 打开', '[ ]  N 上一处  n 下一处  Enter 打开',
+  '[ 上个 ] 下个 Enter 打开', '[ ]  N n  Enter 打开', '[ ]  Enter 打开', 'Enter 打开', 'Enter']
+const BROWSE_MISS = ['[ 上个  ] 下个  / 查找  . 原位  F1  Esc', '[ 上个 ] 下个 / 查找 . 原位',
+  '[ ]  / 查找  . 原位', '[ ]  . 原位', '. 原位', '.']
 const GUIDE = ['单击   选择源码字符', '行号   选择首个非空字符', '双击   打开选中位置',
   '/      在预览中查找', 'n/N    下一处或上一处',
+  '*/#    取词查找下一处或上一处',
   'Enter  打开', 'Ctrl-V 左右分屏', 'Ctrl-X 上下分屏', 'J/K    选下一行或上一行',
   '← →    逐字选择', '.      恢复原位置', 'j/k    向下或向上滚动', '滚轮   滚动一行',
   'PgUp/Dn 翻页', 'Home/End 首尾', 'Esc    返回列表', 'F1     返回预览']
@@ -43,7 +54,14 @@ def Title(menu: dict<any>, last: number): string
   # match, its address and the confirmation button usable on narrow screens.
   var term = has_key(menu, 'saved') ? menu.query : get(find, 'query', '')
   var available = width - strwidth(term .. position) - 48
+  if browsing && width >= 60
+    available = max([12, available])
+  endif
   var file = available >= 12 ? Card.Clip(menu.name, min([available, 24]), true) .. ' ' : ''
+  if browsing && width >= 36 && width < 60 && !has_key(menu, 'saved')
+    # A repeated match can have exactly the same address in every file.
+    file = Card.Clip(menu.name, min([12, width - 28]), true) .. ' '
+  endif
   if has_key(menu, 'saved')
     menu.controls = [['Enter', ' 选中'], ['↑', ' 上一处'], ['↓', ' 下一处'], ['^U', ' 清空']]
     var counter = find.total > 0 ? printf('%d/%d', find.at, find.total)
@@ -52,10 +70,29 @@ def Title(menu: dict<any>, last: number): string
     return View.MenuTitle(menu, '查找 ' .. file .. location, width, counter, hints, '/')
   endif
   menu.controls = [['Enter', ' 打开'], ['^V', ' 左右'], ['^X', ' 上下'], ['.', ' 原位'],
-    ['[', ' 上个'], [']', ' 下个'], ['/', ' 查找'], ['n', ' 下一处'], ['N', ' 上一处']]
+    ['[', ' 上个'], [']', ' 下个'], ['/', ' 查找'], ['*', ' 取词'], ['n', ' 下一处'], ['N', ' 上一处']]
   if find.total > 0
     var label = width >= 54 ? position .. '  /' .. Card.Clip(find.query, min([24, width / 4])) : position
-    return View.MenuTitle(menu, file .. label, width, printf('%d/%d', find.at, find.total), FOUND_HINTS)
+    var heading = file .. label
+    var counter = printf('%d/%d', find.at, find.total)
+    if browsing && ((width >= 94 && strwidth(heading) <= width - 68) || width < 36)
+      var progress = printf('%d/%d ', menu.browse.at, menu.browse.count)
+      if strwidth(progress .. heading .. counter) + 2 <= width
+        heading = progress .. heading
+      endif
+    endif
+    if strwidth(heading .. counter) + 2 > width
+      heading = location
+    endif
+    return View.MenuTitle(menu, heading, width, counter,
+      browsing ? BROWSE_FOUND : FOUND_HINTS)
+  elseif !empty(term)
+    var prefix = width < 52 ? printf('%d/%d', menu.browse.at, menu.browse.count) : name
+    var label = prefix .. ' ' .. file .. '/' .. Card.Clip(term, 18)
+    if strwidth(label) + 15 > width
+      return View.MenuTitle(menu, '无匹配', width, '', BROWSE_MISS)
+    endif
+    return View.MenuTitle(menu, label, width, '无匹配', BROWSE_MISS)
   endif
   if strwidth(name .. position) + 2 > width
     return View.MenuTitle(menu, strwidth(position) < width ? position : location, width, '', ['Esc'])
@@ -69,7 +106,7 @@ def Title(menu: dict<any>, last: number): string
     name ..= ' ' .. Card.Clip(menu.name, room > 26 ? max([16, room - 46]) : room, true)
   endif
   return View.MenuTitle(menu, name .. ' ' .. position, width, range,
-    browsing ? BROWSE : menu.selected ? SELECTED : HINTS)
+    browsing ? (menu.selected ? BROWSE_SELECTED : BROWSE) : menu.selected ? SELECTED : HINTS)
 enddef
 
 # Highlight the other hits in visible source only. Never search a gutter,
@@ -133,7 +170,7 @@ def Render(id: number, menu: dict<any>, current: number = 1)
         var visible = strpart(focus.text, focus.offset)
         length = stridx(visible, match) == 0 ? strlen(match) : max([length, strlen(visible) - strlen('…')])
       endif
-      if !has_key(menu, 'saved') || empty(menu.query) || menu.find.total > 0
+      if menu.find.total > 0 || empty(get(menu.find, 'query', ''))
         View.Mark(row, 'IncSearch', strlen(prefix) + focus.offset + 1, length)
       endif
       add(rows, row)
@@ -217,6 +254,73 @@ def Step(menu: dict<any>, direction: number)
   endif
 enddef
 
+def FindWord(menu: dict<any>, direction: number)
+  var word = Search.Word(menu.lines[menu.lnum - 1], menu.column)
+  if empty(word)
+    g:VimrcInfo('请先选中长度不超过 80 的词')
+    return
+  endif
+  menu.query = word
+  menu.find = Search.Index(menu.lines, word, menu.lnum, menu.column, menu.folded)
+  # The initial step selects the word under the mark. The second step
+  # visits the adjacent occurrence in the requested direction.
+  Search.Step(menu.lines, menu.find, 1)
+  View.RememberQuery(menu)
+  Step(menu, direction)
+enddef
+
+# Only a live handoff between two previews can carry search state.
+# Remember addresses and a digest, never source text, buffer references
+# or callbacks from earlier windows. Limit the trail for large projects.
+def Browse(menu: dict<any>, direction: number)
+  if empty(menu.browse)
+    return
+  endif
+  var query = get(menu.find, 'query', '')
+  filter(menu.views, (_, view) => view.path !=# menu.path)
+  insert(menu.views, {path: menu.path, digest: sha256(join(menu.lines, "\n")), query: query,
+    lnum: menu.lnum, column: menu.column, selected: menu.selected, first: menu.first})
+  if len(menu.views) > 32
+    remove(menu.views, -1)
+  endif
+  setwinvar(menu.id, 'vimrc_preview_trail', {views: menu.views, history: menu.query_history, query: query})
+  try
+    menu.browse.Move(menu.id, direction)
+  finally
+    if !empty(popup_getpos(menu.id))
+      setwinvar(menu.id, 'vimrc_preview_trail', {})
+    endif
+  endtry
+enddef
+
+def Resume(menu: dict<any>, previous: number)
+  var trail = getwinvar(previous, 'vimrc_preview_trail', {})
+  if empty(trail)
+    return
+  endif
+  menu.views = trail.views
+  menu.query_history = trail.history
+  var idx = indexof(menu.views, (_, view) => view.path ==# menu.path && view.query ==# trail.query)
+  if idx >= 0
+    var view = menu.views[idx]
+    if view.digest ==# sha256(join(menu.lines, "\n"))
+      menu.lnum = view.lnum
+      menu.column = view.column
+      menu.first = view.first
+      menu.selected = view.selected
+    endif
+  endif
+  if !empty(trail.query)
+    menu.find = Search.Index(menu.lines, trail.query, menu.lnum, menu.column, menu.folded)
+    if menu.find.total > 0
+      Search.Step(menu.lines, menu.find, 1)
+      menu.lnum = menu.find.row
+      menu.column = menu.find.column
+      menu.selected = true
+    endif
+  endif
+enddef
+
 def FindKey(menu: dict<any>, key: string)
   if key ==# "\<Esc>"
     CancelFind(menu)
@@ -272,10 +376,10 @@ def Activate(menu: dict<any>, id: number, action: string)
     StartFind(menu)
   elseif action ==# 'n' || action ==# 'N'
     Step(menu, action ==# 'n' ? 1 : -1)
+  elseif action ==# '*' || action ==# '#'
+    FindWord(menu, action ==# '*' ? 1 : -1)
   elseif action ==# '[' || action ==# ']'
-    if !empty(menu.browse)
-      menu.browse.Move(id, action ==# ']' ? 1 : -1)
-    endif
+    Browse(menu, action ==# ']' ? 1 : -1)
   elseif action ==# '.'
     Reset(menu)
   else
@@ -284,15 +388,23 @@ def Activate(menu: dict<any>, id: number, action: string)
 enddef
 
 def Open(menu: dict<any>, id: number, action: string)
+  if menu.find.total == 0 && !empty(get(menu.find, 'query', ''))
+    g:VimrcInfo('无匹配，请重新查找或按 . 复位')
+    return
+  endif
   if index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>"], action) < 0
     return
   endif
   var split = get({"\<C-V>": 'vsplit', "\<C-X>": 'split'}, action, '')
   popup_close(id)
-  if !menu.selected && empty(split)
+  var current = g:VimrcPreviewText(menu.path)
+  if !empty(current.error)
+    # Plain Enter must not create an empty buffer for a vanished file.
+    g:VimrcWarn(current.error)
+  elseif !menu.selected && empty(split)
     # An ordinary Enter still reuses a newer live view.
     menu.Accept()
-  elseif g:VimrcPreviewText(menu.path).lines !=# menu.lines
+  elseif current.lines !=# menu.lines
     g:VimrcWarn('文件内容已变化，请重新预览')
   else
     menu.Accept(split, function(Place, [menu]))
@@ -315,7 +427,7 @@ def Handle(menu: dict<any>, id: number, event: string): bool
     FindKey(menu, key)
   elseif index(["\<Esc>", "\<C-C>", "\<C-L>", 'P', 'q'], key) >= 0
     popup_close(id)
-  elseif index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>", '.', '[', ']', '/', 'n', 'N'], key) >= 0
+  elseif index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>", '.', '[', ']', '/', 'n', 'N', '*', '#'], key) >= 0
     Activate(menu, id, key)
   elseif key ==# 'J' || key ==# 'K'
     var row = min([len(menu.lines), max([1, menu.lnum + (key ==# 'J' ? 1 : -1)])])
@@ -360,7 +472,9 @@ def g:VimrcShowTextPreview(path: string, lnum: number, column: number, Accept: f
   endif
   var snapshot = g:VimrcPreviewText(path)
   if !empty(snapshot.error)
-    g:VimrcWarn(snapshot.error)
+    if !get(browse, 'quiet', false)
+      g:VimrcWarn(snapshot.error)
+    endif
     return 0
   endif
   var buf = snapshot.buf
@@ -371,11 +485,14 @@ def g:VimrcShowTextPreview(path: string, lnum: number, column: number, Accept: f
     name: Card.Display(fnamemodify(path, ':~:.')), label: empty(label) ? '' : label .. ' · ',
     modified: buf > 0 && getbufvar(buf, '&modified') ? ' [+]' : '',
     path: path, lnum: row, column: col, original: [row, col], selected: false, first: 0,
-    browse: browse, find: {total: 0}, folded: [], query: '', query_history: [],
+    browse: browse, views: [], find: {total: 0}, folded: [], query: '', caret: 0, query_history: [],
     title_keys: TITLE_KEYS, Activate: Activate, Accept: Accept}
+  if get(browse, 'previous', 0) > 0
+    Resume(menu, browse.previous)
+  endif
   var id = popup_create([''], {filter: function(Handle, [menu]), zindex: 250, mapping: false,
     drag: false, wrap: false, scrollbar: false, border: [], highlight: 'Pmenu',
-    moved: [line('.'), 1, col('$')]})
+    moved: [line('.'), 0, col('$')]})
   try
     menu.id = id
     setwinvar(id, 'vimrc_text_preview', 1)

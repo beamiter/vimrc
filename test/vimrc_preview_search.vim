@@ -5,6 +5,17 @@ import '../config/buffers/preview_search.vim' as Search
 set nomore noignorecase
 @/ = 'original search'
 const HISTORY = histnr('search')
+assert_equal('idx_01', Search.Word('x.idx_01()', 6))
+assert_equal('', Search.Word('x.idx_01()', 2))
+assert_equal('', Search.Word('test', 0))
+assert_equal('', Search.Word('test', 5))
+assert_equal('', Search.Word('', 1))
+assert_equal('中文', Search.Word('  中文!', 6))
+assert_equal('中文', Search.Word('  中文!', 4))
+assert_equal('élan', Search.Word('élan.', 1))
+assert_equal(repeat('a', 80), Search.Word(repeat('a', 80), 40))
+assert_equal('', Search.Word(repeat('a', 81), 1))
+assert_equal('', Search.Word(repeat('a', 16384), 16384))
 const TEXT = ['[a+b]', 'Item[0] item[0] ITEM[0]', '笔记', 'Item[0]']
 var find = Search.Index(TEXT, 'item[0]', 2, 12)
 assert_equal(4, find.total)

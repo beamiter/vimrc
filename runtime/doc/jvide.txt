@@ -261,9 +261,10 @@ the historical position independently of any existing editor showing
 newer changes to the file.
 
                                                      *jvide-terminal-preview*
-Press P on a file in the tree or CTRL-L in |:VimrcClosedFiles|. The popup
-shows the current text, including unsaved edits in a loaded buffer. It
-marks the original line and UTF-8 byte column. Scroll with the wheel,
+Press P on a file in the tree, CTRL-L in |:VimrcClosedFiles| or <F4> in
+a local SimpleFinder file list (Files, Git Files, Buffers or Recent).
+The popup shows current text including unsaved edits in loaded buffers.
+It marks the original line and UTF-8 byte column. Scroll with the wheel,
 j/k, Up/Down or PageUp/PageDown without changing the destination.
 
 Click a character to choose a destination. Click the line number to
@@ -273,10 +274,16 @@ original position. Double-click or press Enter to open. CTRL-V opens a
 vertical split and CTRL-X a horizontal split. With an explicit selection
 or split, changed text requires a fresh preview. Plain Enter without a
 selection keeps the usual behavior when the file is already visible.
-Esc returns to the previous selection. F1 shows the keys. No editor
-window or buffer is opened for the file until you confirm.
+F1 shows the keys. No editor window or buffer is opened for the file
+until you confirm.
 
-Type / in either preview to find literal text in its snapshot. Lowercase
+With multiple files, [ and ] cycle through siblings in tree order or
+the filtered results in the list. Click the title buttons when visible.
+Esc in the tree or closed files list leaves the last file selected.
+Esc in an enlarged Finder preview restores the original list selection,
+scroll position and query.
+
+Type / in the preview to find literal text in its snapshot. Lowercase
 queries ignore case. An uppercase letter makes the query case-sensitive.
 The title shows the byte position and match count. Up/Down or CTRL-P/N
 step through matches, wrapping at the ends. CTRL-U clears the input.
@@ -284,9 +291,18 @@ Use CTRL-R/Y to browse confirmed queries within this preview. Esc while
 typing restores the earlier selection, scroll position and search.
 Enter accepts a match and stays in the preview. Use n/N for next/previous,
 then Enter to open the chosen position. An unmatched query stays editable.
-This search leaves the editor's |@/| and search history untouched.
+Use * or # to take the keyword at the mark and find the next or previous
+literal occurrence, using the same case rules. This search leaves |@/|
+and the editor's search history untouched.
 
-These two previews accept local UTF-8 text up to 1 MiB, 20000 lines and
+A confirmed query follows you across files. If there is no match, Enter
+and split commands are inactive. Continue browsing, start another search,
+choose a character or press . to clear the query and reset the position.
+This preview remembers the last 32 files' marks and scroll positions
+until dismissed. Returning restores them only if both the content and the
+query are unchanged.
+
+These previews accept local UTF-8 text up to 1 MiB, 20000 lines and
 16 KiB per line. They skip hidden paths, common key files, Vim-encrypted
 data, binary files and remote projections. To use Vim's preview window
 for the tree instead, see |g:simpletree_popup_preview|.

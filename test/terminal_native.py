@@ -26,7 +26,8 @@ the tree, open buffers and closed files, and click a line preview.
 Use --terminal-picker-ui to click title buttons, scroll a buffer preview
 and select code from the tree. Use --terminal-preview-search to search
 inside a tree preview, pick a location in the buffer list and navigate
-between closed files. These UI scenarios require a Vim with
+between closed files. Use --terminal-preview-browse to carry a search
+between files, jump by word and enlarge a Finder preview. These UI scenarios require a Vim with
 has('statusline_click'). The tree also requires the built JVide daemon.
 For --input-fixtures, supply the directory
 built by jterm_core/crates/jterm_gtk_view/tests/build-wayland-fixtures.sh
@@ -281,7 +282,8 @@ function! TestObserve(timer) abort
       let snap.finder_rows = finder ? getbufline(winbufnr(finder), 1, '$') : []
       let snap.finder_marks = finder ? getmatches(finder) : []
       if !empty($TEST_TERMINAL_PICKER_UI)
-        let popup = actions ? actions : go ? go : finder ? finder : peek
+        " The enlarged preview is above a still-visible Finder preview.
+        let popup = actions ? actions : go ? go : peek ? peek : finder
         let snap.popup_pos = popup ? popup_getpos(popup) : {}
         let snap.header = popup ? map(range(1, &columns), {_,c -> screenstring(snap.popup_pos.line, c)}) : []
         let snap.favorites = get(g:, 'vimrc_action_favorites', [])
@@ -457,9 +459,8 @@ class Window:
         self.terminal_splits = args.terminal_splits
         self.terminal_colors = args.terminal_colors
         self.terminal_ui = args.terminal_ui
-        self.terminal_picker_ui = args.terminal_picker_ui
-        self.terminal_preview_search = args.terminal_preview_search
-        self.terminal_explorer = args.terminal_explorer or self.terminal_picker_ui or self.terminal_preview_search
+        self.terminal_picker = args.terminal_picker
+        self.terminal_explorer = args.terminal_explorer or bool(self.terminal_picker)
         self.terminal_metrics = {}
         self.embedded = args.embedded
         self.shell_launcher = args.shell_launcher
@@ -514,7 +515,7 @@ class Window:
             (self.project / "docs").mkdir()
             (self.project / "docs/结算规则.md").write_text("# 结算规则\n\n所有单价均按分计算。\n")
             (self.project / "README.md").write_text("# 茶铺订单\n\n运行 `python -m src.checkout` 查看小票。\n")
-        if self.terminal_picker_ui or self.terminal_preview_search:
+        if self.terminal_picker:
             env["TEST_TERMINAL_PICKER_UI"] = "1"
             # Keep the target in the middle of a scrollable live buffer.
             teas = ("乌龙茶", "龙井茶", "普洱茶", "茉莉花茶", "红茶")
@@ -1217,9 +1218,7 @@ command TestReset call echoraw("\e]111\x07")
             if self.terminal_explorer:
                 assert (self.project / "src/checkout.py").read_bytes() == CHECKOUT.encode()
             self.capture("16-shell" if self.terminal_explorer else "08-shell")
-            report_key = "explorer" if self.terminal_explorer else "ui"
-            if self.terminal_picker_ui or self.terminal_preview_search:
-                report_key = "picker_ui" if self.terminal_picker_ui else "preview_search"
+            report_key = self.terminal_picker or ("explorer" if self.terminal_explorer else "ui")
             (self.out / "result.json").write_text(json.dumps({
                 "host": self.host, "display": self.env["GDK_BACKEND"], "checks": self.checks,
                 "jvide": {k: v for k, v in initial["terminal"].items() if k != "pid"},
@@ -1818,11 +1817,12 @@ class WaylandWindow(Window):
                 self.send_pointer(f"up {x} {y} {width} {height}")
                 time.sleep(.1)
 
-        if self.terminal_preview_search:
-            result = self.preview_search_workspace(editor, click)
+        if self.terminal_picker in ("preview_search", "preview_browse"):
+            run = self.preview_search_workspace if self.terminal_picker == "preview_search" else self.preview_browse_workspace
+            result = run(editor, click)
             return dict(result, output_pixels=[width, height], clicks=clicks)
 
-        if self.terminal_picker_ui:
+        if self.terminal_picker == "picker_ui":
             def scroll(pos):
                 x, y = point(pos["core_col"] + 4, pos["core_line"] + 3)
                 self.send_pointer(f"move {x} {y} {width} {height}")
@@ -2026,6 +2026,146 @@ class WaylandWindow(Window):
                 "from": f'{reopened["line"]}:{reopened["column"]}',
                 "to": [jumped["line"], jumped["column"]], "disk_unchanged": True}
 
+    def choose_buffer_location(self, click, initial_shot, selected_shot):
+        self.type(" bbsrc/cart")
+        # The query is rendered while an older result set can still show
+        # both src/ files. Wait for the single matching buffer before clicking.
+        finder = self.wait("buffer preview shows saved position", lambda s:
+                           "src/cart.py" in s.get("finder_title", "") and "60:5" in s["finder_title"]
+                           and len(s["finder_panel"]) >= 4 and s["finder_panel"][0].endswith("1 result")
+                           and "src/cart" in s["finder_panel"][1]
+                           and "src/cart.py" in s["finder_panel"][3] and any("· 061" in r for r in s["finder_rows"]))
+        self.capture(initial_shot)
+        # Click the e of Item on line 61. Previewing must not change
+        # the underlying editor, query or selected buffer-list row.
+        click(finder, "Item", "finder")
+        picked = self.wait("select byte 7 in buffer preview", lambda s: "选中 61:7" in "".join(s.get("header", [])))
+        line = next(i for i, r in enumerate(picked["finder_rows"], 1) if "· 061" in r)
+        marks = {mark["group"]: mark.get("pos1") for mark in picked["finder_marks"]}
+        assert marks["SFinderPreviewLine"] == [line] and marks["SFinderMatch"] == [line, 7, 1], marks
+        for key in ("finder_panel", "win", "buf", "line", "column", "panes"):
+            assert picked[key] == finder[key], (key, picked[key], finder[key])
+        self.capture(selected_shot)
+        return finder, picked, marks
+
+    def preview_browse_workspace(self, editor, click):
+        source, target = "src/cart.py", "src/checkout.py"
+
+        def header(s):
+            return "".join(s.get("header", []))
+
+        def at(s, path, line, column):
+            return (s.get("path") == path and s["win"] == editor["win"] and s["windows"] == 1
+                    and (s["line"], s["column"]) == (line, column) and not s["modified"])
+
+        click(editor, "目录")
+        tree = self.wait("start on cart with checkout visible", lambda s:
+                         s.get("path") == "SimpleTree" and "cart.py" in s["text"]
+                         and any("checkout.py" in "".join(r["cells"]) for r in s["tree"]))
+        pane = tree["panes"][1]
+        assert (pane["id"], pane["line"], pane["column"]) == (editor["win"], 4, 5)
+
+        def preview(label, path, *parts):
+            # Match the painted title, not just the requested popup options.
+            state = self.wait(label, lambda s:
+                              path in s.get("peek_title", "") and all(text in s["peek_title"] for text in parts)
+                              and s["peek_rows"] and s["peek_title"].strip() in header(s))
+            assert state["win"] == tree["win"] and state["panes"][1] == pane
+            assert not state["changed"] and not state["error"] and state["qf"] == editor["qf"]
+            return state
+
+        self.type("P")
+        first = preview("preview first sibling at live cursor", "cart.py", "1/2", "4:5", "] 下个")
+        self.capture("02-preview")
+        click(first, "] 下个", "header")
+        second = preview("click title to preview second sibling", "checkout.py", "2/2", "1:1")
+        assert any("def checkout(" in row for row in second["peek_rows"])
+        self.capture("03-neighbor")
+        self.type("/item")
+        preview("search three Item occurrences", "checkout.py", "/item", "1/3", "1:22")
+        self.key("Return")
+        preview("confirm search before changing files", "checkout.py", "选中 1:22", "Enter 打开")
+        self.type("n")
+        chosen = preview("select second occurrence in checkout", "checkout.py", "选中 7:9", "/item", "2/3")
+        assert chosen["peek_marks"] == ["Item"] and chosen["other_marks"] == ["Item", "Item"]
+        self.capture("04-match")
+        self.type("[")
+        carried = preview("carry item query to cart", "cart.py", "选中 4:7", "/item", "Enter 打开")
+        assert carried["peek_marks"] == ["Item"] and any(r.startswith(">") and "class Item:" in r
+                                                       for r in carried["peek_rows"])
+        self.capture("05-carry")
+        self.type("]")
+        restored = preview("restore second occurrence when returning to checkout", "checkout.py",
+                           "选中 7:9", "/item", "2/3", "Enter 打开")
+        assert restored["peek_rows"] == chosen["peek_rows"] and restored["peek_marks"] == ["Item"]
+        self.capture("06-restored")
+        self.type("*")
+        forward = preview("word search advances to the third Item", "checkout.py", "选中 8:9", "/Item", "3/3")
+        assert forward["peek_marks"] == ["Item"] and any(r.startswith(">") and "青瓷杯" in r
+                                                       for r in forward["peek_rows"])
+        self.capture("07-word")
+        self.type("#")
+        backward = preview("reverse word search returns to the second Item", "checkout.py", "选中 7:9", "/Item", "2/3")
+        self.type("/checkout")
+        preview("find a word unique to checkout", "checkout.py", "/checkout", "15:5")
+        self.key("Return")
+        preview("accept unique term", "checkout.py", "选中 15:5", "/checkout")
+        self.type("[")
+        empty = preview("report no matches in neighboring cart", "cart.py", "无匹配", ". 原位")
+        assert not empty["peek_marks"] and not empty["other_marks"]
+        self.capture("08-missing")
+        click(empty, ". 原位", "header")
+        reset = preview("restore the original position after a miss", "cart.py", "1/2", "4:5", "] 下个")
+        assert reset["peek_rows"] == first["peek_rows"] and "无匹配" not in header(reset)
+        self.capture("09-reset")
+        self.key("Escape")
+        back = self.wait("dismiss preview with cart selected in tree", lambda s:
+                         s.get("win") == tree["win"] and not s["peek_rows"] and "cart.py" in s["text"])
+        assert back["panes"][1] == pane
+        self.type("q")
+        self.wait("close tree at original source byte", lambda s: at(s, source, 4, 5))
+
+        self.type("60G5|")
+        self.wait("save source position before Finder", lambda s: at(s, source, 60, 5))
+        self.type(":edit src/checkout.py")
+        self.key("Return")
+        self.wait("switch to checkout to inspect another buffer", lambda s: at(s, target, 1, 1))
+        finder, picked, _ = self.choose_buffer_location(click, "10-finder", "11-picked")
+        self.key("F4")
+        enlarged = self.wait("enlarge Finder at selected byte", lambda s:
+                             "cart.py" in header(s) and "61:7" in header(s) and s.get("peek_marks") == ["e"])
+        self.capture("12-enlarged")
+        self.type("/item")
+        self.wait("find Item covering selected byte", lambda s:
+                  "/item" in header(s) and "61:5" in header(s) and s.get("peek_marks") == ["Item"])
+        self.key("Return")
+        self.wait("keep enlarged preview after confirming query", lambda s: "选中 61:5" in header(s))
+        self.type("n")
+        found = self.wait("next Item in enlarged view", lambda s:
+                          "选中 62:5" in header(s) and any(r.startswith(">") and "· 062" in r for r in s["peek_rows"]))
+        self.capture("13-large-search")
+        self.key("Escape")
+        cancelled = self.wait("cancel enlarged view to restore Finder selection", lambda s:
+                              not s.get("peek_rows") and "选中 61:7" in header(s))
+        for step in (enlarged, found, cancelled):
+            for key in ("finder_panel", "finder_rows", "finder_title", "win", "buf", "line", "column", "panes"):
+                assert step[key] == picked[key], (key, step[key], picked[key])
+        self.capture("14-cancel")
+        self.key("F4")
+        self.wait("reopen Finder preview at the original pick", lambda s:
+                  "cart.py" in header(s) and "61:7" in header(s) and s.get("peek_marks") == ["e"])
+        self.key("Return")
+        opened = self.wait("open enlarged location in original editor", lambda s:
+                           at(s, source, 61, 7) and not s.get("peek_rows") and not s.get("finder_title"))
+        assert not opened["error"] and opened["qf"] == editor["qf"] and opened["history_count"] == 0
+        self.capture("15-open")
+        return {"tree": [s["peek_title"] for s in (first, second, chosen, carried, restored)],
+                "word": [forward["peek_title"], backward["peek_title"]],
+                "miss": [empty["peek_title"], reset["peek_title"]],
+                "buffers": [finder["finder_title"], picked["finder_title"], cancelled["finder_title"]],
+                "enlarged": [enlarged["peek_title"], found["peek_title"]],
+                "opened": [opened["path"], opened["line"], opened["column"]]}
+
     def preview_search_workspace(self, editor, click):
         source, target = "src/cart.py", "src/checkout.py"
 
@@ -2085,25 +2225,7 @@ class WaylandWindow(Window):
         click(opened, "目录")
         self.wait("close tree without changing the opened position", lambda s:
                   at(s, target, 7, 9) and not s["tree"] and s["windows"] == 1)
-        self.type(" bbsrc/cart")
-        # The query is rendered while an older result set can still show
-        # both src/ files. Wait for the single matching buffer before clicking.
-        finder = self.wait("buffer preview shows saved position", lambda s:
-                           "src/cart.py" in s.get("finder_title", "") and "60:5" in s["finder_title"]
-                           and len(s["finder_panel"]) >= 4 and s["finder_panel"][0].endswith("1 result")
-                           and "src/cart" in s["finder_panel"][1]
-                           and "src/cart.py" in s["finder_panel"][3] and any("· 061" in r for r in s["finder_rows"]))
-        self.capture("09-finder")
-        # Click the e of Item on line 61. Previewing must not change
-        # the underlying editor, query or selected buffer-list row.
-        click(finder, "Item", "finder")
-        picked = self.wait("select byte 7 in buffer preview", lambda s: "选中 61:7" in header(s))
-        line = next(i for i, r in enumerate(picked["finder_rows"], 1) if "· 061" in r)
-        marks = {mark["group"]: mark.get("pos1") for mark in picked["finder_marks"]}
-        assert marks["SFinderPreviewLine"] == [line] and marks["SFinderMatch"] == [line, 7, 1], marks
-        for key in ("finder_panel", "win", "buf", "line", "column", "panes"):
-            assert picked[key] == finder[key], (key, picked[key], finder[key])
-        self.capture("10-picked")
+        finder, picked, marks = self.choose_buffer_location(click, "09-finder", "10-picked")
         self.key("Return")
         self.wait("open the chosen byte in cart", lambda s:
                   at(s, source, 61, 7) and s["windows"] == 1 and not s["finder_title"])
@@ -3097,8 +3219,13 @@ def prepare(argv=None):
     parser.add_argument("--terminal-colors", action="store_true", help="check live colors and picker in terminal Vim")
     parser.add_argument("--terminal-ui", action="store_true", help="test the ordinary shell's buffer bar and navigation menus")
     parser.add_argument("--terminal-explorer", action="store_true", help="test file tree, reopen and status line navigation in terminal Vim")
-    parser.add_argument("--terminal-picker-ui", action="store_true", help="test clickable titles and previews in terminal Vim")
-    parser.add_argument("--terminal-preview-search", action="store_true", help="search and choose preview locations in terminal Vim")
+    picker = parser.add_mutually_exclusive_group()
+    picker.add_argument("--terminal-picker-ui", action="store_const", dest="terminal_picker",
+                        const="picker_ui", help="test clickable titles and previews in terminal Vim")
+    picker.add_argument("--terminal-preview-search", action="store_const", dest="terminal_picker",
+                        const="preview_search", help="search and choose preview locations in terminal Vim")
+    picker.add_argument("--terminal-preview-browse", action="store_const", dest="terminal_picker",
+                        const="preview_browse", help="browse sibling files and enlarge a Finder preview in terminal Vim")
     parser.add_argument("--terminal-ime", action="store_true", help="verify the ordinary shell's Wayland IME")
     parser.add_argument("--shell-launcher", action="store_true", help="type jvide in a managed shell")
     args = parser.parse_args(argv)
@@ -3108,12 +3235,12 @@ def prepare(argv=None):
         parser.error("--terminal-motion requires --terminal --wayland --input-fixtures")
     if args.terminal_splits and not (args.terminal and args.wayland and args.input_fixtures):
         parser.error("--terminal-splits requires --terminal --wayland --input-fixtures DIR")
-    if args.terminal_picker_ui or args.terminal_preview_search:
-        scenario = "--terminal-preview-search" if args.terminal_preview_search else "--terminal-picker-ui"
+    if args.terminal_picker:
+        scenario = "--terminal-" + args.terminal_picker.replace("_", "-")
         if not (args.terminal and args.wayland and args.input_fixtures):
             parser.error(f"{scenario} requires --terminal --wayland --input-fixtures DIR")
         if any((args.terminal_colors, args.terminal_explorer, args.terminal_ui, args.terminal_motion,
-                args.terminal_splits, args.terminal_ime, args.terminal_picker_ui and args.terminal_preview_search)):
+                args.terminal_splits, args.terminal_ime)):
             parser.error(f"{scenario} uses its own project")
     if args.terminal_colors:
         if not (args.terminal and args.wayland and args.input_fixtures):

@@ -453,6 +453,17 @@ clears the choice. Marks and list exports keep their original addresses.
 This requires the click mappings above and a local text buffer or a disk
 preview up to 2 MiB. If the text changes, select a fresh position.
 
+In a direct local JVide terminal, press <F4> in any of those four file
+lists to enlarge the preview. You can also click F4 放大 in the preview
+title where shown. The shortcut respects existing mappings and works
+when the side preview is hidden. An explicit pick takes precedence over
+a location suffix or saved view. Search with / in the full preview.
+Use [ and ] to browse the filtered files. Each press tries at most four
+neighbors, wrapping at the ends. If none can be shown, the current
+preview stays open. Esc returns to the original list, query and scroll
+position. <CR>, <C-v> and <C-x> open the displayed file at the chosen
+position. The limits in |jvide-terminal-preview| apply.
+
 For local Files, Git Files, Buffers and Recent results, <CR> prefers a
 regular split showing that file in this tab. Switching to a hidden file
 recalls its saved view in the source split. Long paths are shortened at

@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
 """Select a destination inside a read-only preview using terminal Vim."""
 
-import fcntl
-import os
-import signal
-import struct
-import termios
 import unicodedata
 import unittest
 
@@ -32,10 +27,6 @@ class Preview(unittest.TestCase):
         for _ in range(count):
             self.pty.mouse("down", row, col)
             self.pty.mouse("up", row, col)
-
-    def resize(self, width):
-        fcntl.ioctl(self.pty.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 20, width, 0, 0))
-        os.kill(self.pty.vim.pid, signal.SIGWINCH)
 
     def title_click(self, state, label, offset=0):
         title = state["peek_title"]
@@ -76,7 +67,7 @@ class Preview(unittest.TestCase):
     def test_search_title_caret_history_help_and_cancel(self):
         with self.pty.editor("forge", self.pty.file_setup):
             self.open_history()
-            self.resize(116)
+            self.pty.resize(116)
             ready = self.pty.wait(lambda s: s.get("peek_panel", {}).get("core_width") == 104)
             self.title_click(ready, "/ 查找", 3)
             self.pty.wait(lambda s: "/▏" in s.get("peek_title", ""))
@@ -103,6 +94,22 @@ class Preview(unittest.TestCase):
             self.pty.wait(lambda s: s.get("peek_title") == accepted["peek_title"])
             self.pty.send(".")
             self.pty.wait(lambda s: s["peek_title"] == ready["peek_title"])
+
+    def test_click_word_search_on_chinese_mark_and_recall_query(self):
+        lines = [f"{i:03d} // 中文" for i in range(1, 101)]
+        with self.pty.editor("aether-kitty", self.pty.file_setup, lines=lines):
+            self.open_history()
+            self.pty.resize(116)
+            ready = self.pty.wait(lambda s: "* 取词" in s.get("peek_title", ""))
+            self.title_click(ready, "* 取词", 3)
+            following = self.pty.wait(lambda s: s.get("marked") == "中文" and "81/100" in s["peek_title"])
+            self.assertIn("选中 81:8", following["peek_title"])
+            self.pty.send("#")
+            self.pty.wait(lambda s: "选中 80:8" in s.get("peek_title", "") and s.get("marked") == "中文")
+            self.pty.send("./\x12")
+            self.pty.wait(lambda s: "/中文▏" in s.get("peek_title", ""))
+            self.pty.send("\x1b")
+            self.pty.wait(lambda s: s.get("peek_title") == ready["peek_title"])
 
     def double_click_title(self, before, label, after, prefix="peek_"):
         def cell(state, field, key):
@@ -193,7 +200,7 @@ class Preview(unittest.TestCase):
             self.pty.wait(lambda s: s["name"] == "other" and s["history"] == 1)
             self.pty.send(" bh")
             self.pty.wait(lambda s: s["closed"])
-            self.resize(50)
+            self.pty.resize(50)
             menu = self.pty.wait(lambda s: s.get("panel", {}).get("core_width") == 45)
             self.pty.send("\x0c")
             peek = self.pty.wait(lambda s: s["preview"])
@@ -238,7 +245,7 @@ autocmd BufEnter text if filereadable('armed') | call setline(1, 'new header') |
             self.click(original, 81, 8 + 9)
             picked = self.pty.wait(lambda s: "选中 81:13" in s.get("peek_title", ""))
             for width in (40, 26):
-                self.resize(width)
+                self.pty.resize(width)
                 picked = self.pty.wait(lambda s: s.get("peek_panel", {}).get("core_width") == width - 8)
                 self.assertIn("81:13", picked["peek_title"])
                 self.assertEqual(picked["marked"], "界")

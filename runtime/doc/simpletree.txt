@@ -511,10 +511,22 @@ g:simpletree_popup_preview
         characters. Type / and a literal query to search the preview.
         Enter accepts the match, n/N step through results, and Esc while
         typing cancels the search. Press . to restore the original position.
+        Press * or # to search for the word at the marked character.
+
+        With multiple files shown in the same directory, use [ and ] or
+        the title buttons to preview the previous or next file in tree
+        order. These keys wrap at either end and respect the active filter.
+        They do not expand folders. An accepted search follows you across
+        files. Returning to an unchanged file restores its marked position.
+        The counter includes candidates that may turn out to be binary or
+        too large. Each key tries up to four candidates and keeps the old
+        preview if none can be displayed.
+
         Double-click or press Enter to open, CTRL-V to split vertically
         or CTRL-X to split horizontally. Scrolling the preview does not
         reposition an existing editor. Press Esc, P, CTRL-L or q to
-        dismiss it. See |jvide-terminal-preview|.
+        return to the last previewed row in the tree. See
+        |jvide-terminal-preview|.
 
         Previews are limited to small local UTF-8 text files. Hidden paths,
         common key files, encrypted buffers and remote projections are

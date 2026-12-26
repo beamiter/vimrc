@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Open a full read-only preview from a real terminal SimpleFinder panel."""
+
+import json
+import unicodedata
+import unittest
+
+import terminal_drag
+
+
+F4 = "\x1bOS"
+HOSTS = ("anvil", "forge", "ember", "frost", "aether-kitty")
+
+
+class Expand(unittest.TestCase):
+    def setUp(self):
+        self.pty = terminal_drag.Drag()
+
+    def preview(self, marker):
+        return self.pty.wait(lambda s: marker in s.get("peek_title", ""))
+
+    def test_side_pick_scroll_search_cancel_and_reopen(self):
+        for host in HOSTS:
+            with self.subTest(host=host), self.pty.editor(host, self.pty.finder_setup) as source:
+                if not source["key_input"]:
+                    self.skipTest("Preview clicks require KeyInputPre")
+                self.pty.send("80G0i改\x1b08l:SimpleFinderBuffers text\r")
+                menu = self.pty.wait(lambda s: "80:11 [+]" in s["finder_title"])
+                self.assertIn("F4 放大", menu["finder_note"])
+                pos = menu["finder_pos"]
+                row = pos["core_line"] + menu["finder_rows"].index(self.pty.source[80])
+                col = pos["core_col"] + 10  # Right half of 文.
+                self.pty.mouse("down", row, col)
+                self.pty.mouse("up", row, col)
+                self.pty.wait(lambda s: "选中 81:11" in s["finder_title"])
+                self.pty.send(f"\x1b[<65;{col};{row}M")
+                picked = self.pty.wait(lambda s: s["finder_rows"][0] == menu["finder_rows"][1])
+                self.pty.send(F4)
+                big = self.preview("81:11")
+                self.assertEqual((big["marked"], big["popups"]), ("文", 2))
+                self.pty.send("/083\r")
+                self.preview("83:1")
+                self.pty.send("\x1b")
+                back = self.pty.wait(lambda s: not s["preview"] and s["finder_pos"])
+                for state in (big, back):
+                    for field in ("win", "results", "finder_title", "finder_rows", "finder_marks",
+                                  "finder_query", "peers", "line", "col", "windows"):
+                        self.assertEqual(state[field], picked[field], field)
+                self.pty.send(F4)
+                self.preview("81:11")
+                if host == "anvil":
+                    # Reflow may close the side popup while the full one
+                    # still shows the originally clicked destination.
+                    self.pty.resize(60)
+                    self.pty.wait(lambda s: not s["finder_pos"] and "81:11" in s.get("peek_title", ""))
+                self.pty.send("\r")
+                opened = self.pty.wait(lambda s: s["name"] == "text" and not s["popups"])
+                self.assertEqual((opened["origin"], opened["line"], opened["col"]), (source["origin"], 81, 11))
+                self.assertTrue(opened["modified"])
+
+    def test_neighbor_keeps_the_original_list_and_opens_in_split(self):
+        for key in ("\x16", "\x18"):
+            with self.subTest(split=key), self.pty.editor("forge", self.pty.finder_setup) as source:
+                for name in ("a.txt", "二.txt"):
+                    (self.pty.state.parent / name).write_text(f"{name}\n  中文\n")
+                self.pty.send(":badd a.txt\r:badd 二.txt\r:SimpleFinderBuffers .txt\r")
+                menu = self.pty.wait(lambda s: s["finder_rows"] and "二.txt" in "".join(s["results"]))
+                other = "二.txt" if menu["finder_rows"][0] == "a.txt" else "a.txt"
+                self.pty.send(F4)
+                self.preview("预览 1/2")
+                self.pty.send("]")
+                neighbor = self.preview("预览 2/2")
+                self.assertIn(other, neighbor["peek_title"])
+                self.assertEqual(neighbor["results"], menu["results"])
+                self.assertEqual(neighbor["finder_rows"], menu["finder_rows"])
+                self.pty.send("J")
+                self.preview("2:3")
+                self.pty.send(key)
+                split = self.pty.wait(lambda s: not s["popups"] and s["windows"] == 2)
+                self.assertEqual((split["name"], split["line"], split["col"]), (other, 2, 3))
+                self.assertEqual(split["peers"][0][0], source["origin"])
+
+    def test_title_button_and_hidden_side_preview(self):
+        with self.pty.editor("ember", self.pty.finder_setup) as source:
+            if not source["key_input"]:
+                self.skipTest("Preview clicks require KeyInputPre")
+            self.pty.resize(140, height=26)
+            self.pty.wait(lambda s: len(s["strip"]) == 140)
+            self.pty.send(":SimpleFinderFiles :81:8\r")
+            menu = self.pty.wait(lambda s: "F4 放大" in s["finder_title"])
+            pos = menu["finder_pos"]
+            x = pos["core_col"] + sum(2 if unicodedata.east_asian_width(c) in "WF" else 1
+                                      for c in menu["finder_title"].rsplit("放大", 1)[0])
+            y = pos["line"]
+            self.pty.mouse("down", y, x)
+            self.pty.mouse("up", y, x + 1)
+            self.pty.pump(.12)
+            self.assertFalse(json.loads(self.pty.state.read_text())["preview"])
+            self.pty.mouse("down", y, x + 3)
+            self.pty.mouse("up", y, x + 3)
+            self.assertEqual(self.preview("81:8")["marked"], "中")
+            self.pty.send("\x1b\x05")
+            self.pty.wait(lambda s: not s["popups"] and s["results"])
+            self.pty.send(F4)
+            self.assertEqual(self.preview("81:8")["popups"], 1)
+            self.pty.send("J\r")
+            opened = self.pty.wait(lambda s: not s["results"] and not s["popups"])
+            self.assertEqual((opened["origin"], opened["line"], opened["col"]), (source["origin"], 82, 1))
+
+    def test_user_mapping_owns_f4(self):
+        setup = self.pty.finder_setup + """
+nnoremap <silent> <F4> <Cmd>call setreg('z', 'user')<CR>
+"""
+        with self.pty.editor("frost", setup):
+            self.pty.send(":SimpleFinderBuffers text\r" + F4)
+            menu = self.pty.wait(lambda s: s["yank"] == "user")
+            self.assertNotIn("F4", menu["finder_title"] + menu["finder_note"])
+            self.assertFalse(menu["preview"])
+
+    def test_browse_skips_missing_results_with_a_bounded_scan(self):
+        with self.pty.editor("anvil", self.pty.finder_setup):
+            names = [c + ".txt" for c in "abcdef"]
+            for name in names:
+                (self.pty.state.parent / name).write_text(name + "\n")
+            self.pty.send("".join(f":badd {name}\r" for name in names) + ":SimpleFinderBuffers .txt\r")
+            menu = self.pty.wait(lambda s: s["finder_rows"] and s["finder_rows"][0] in names)
+            first = menu["finder_rows"][0]
+            second = next(n for n in names if n in menu["results"][1])
+            self.pty.send(F4)
+            self.preview("预览 1/6")
+            self.pty.send("[")
+            last = self.preview("预览 6/6")
+            sixth = next(n for n in names if n in last["peek_title"])
+            self.pty.send("]")
+            self.preview("预览 1/6")
+            (self.pty.state.parent / second).unlink()
+            self.pty.send("]")
+            self.preview("预览 3/6")
+            self.pty.send("[")
+            self.preview("预览 1/6")
+            for name in set(names) - {first, second, sixth}:
+                (self.pty.state.parent / name).unlink()
+            self.pty.send("]")
+            self.pty.pump(.15)
+            stayed = json.loads(self.pty.state.read_text())
+            self.assertIn("预览 1/6", stayed["peek_title"])
+            self.pty.send("[")
+            self.preview("预览 6/6")
+            self.pty.send("\x1b")
+            back = self.pty.wait(lambda s: not s["preview"] and s["results"])
+            for key in ("finder_rows", "results", "win", "line", "col", "finder_query"):
+                self.assertEqual(menu[key], back[key])
+
+    def test_enter_does_not_create_a_deleted_file(self):
+        with self.pty.editor("anvil", self.pty.finder_setup):
+            self.pty.send(":badd other\r:SimpleFinderBuffers other\r")
+            menu = self.pty.wait(lambda s: s["finder_rows"] == ["peer"])
+            self.pty.send(F4)
+            self.preview("other 1:1")
+            (self.pty.state.parent / "other").unlink()
+            self.pty.send("\r")
+            back = self.pty.wait(lambda s: not s["preview"])
+            for field in ("win", "finder_query", "results", "peers"):
+                self.assertEqual(back[field], menu[field], field)
+
+    def test_restricted_path_and_reused_panel(self):
+        with self.pty.editor("frost", self.pty.finder_setup):
+            (self.pty.state.parent / "demo.pem").write_text("sample\n")
+            self.pty.send(":badd demo.pem\r:SimpleFinderBuffers demo\r")
+            self.pty.wait(lambda s: "demo" in s["finder_query"])
+            self.pty.send(F4)
+            self.pty.pump(.15)
+            self.assertFalse(json.loads(self.pty.state.read_text())["preview"])
+            self.pty.send("\x1b")
+            self.pty.wait(lambda s: not s["results"])
+            self.pty.send(":SimpleFinderBuffers text\r" + F4)
+            self.preview("text 1:1")
+
+
+if __name__ == "__main__":
+    unittest.main()

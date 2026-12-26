@@ -82,10 +82,20 @@ assert_match('选中 src/checkout.py', simpletree#StatusLine())
 # Select a visible file in the other editor without opening it or changing
 # the target editor. A later Enter cannot open a different/stale row.
 def g:VimrcShowTextPreview(path: string, lnum: number, column: number, Accept: func,
-    label: string = ''): number
+    label: string = '', browse: dict<any> = {}): number
+  if index(get(g:, 'tree_unavailable', []), path) >= 0
+    assert_true(get(browse, 'quiet', false))
+    return 0
+  endif
+  if !get(browse, 'previous', 0) && exists('g:tree_popup')
+    popup_close(g:tree_popup)
+  endif
   g:tree_preview = [path, lnum, column, label]
   g:AcceptTreePreview = Accept
-  return 1
+  g:tree_browse = browse
+  g:tree_popup = popup_create('test', {hidden: true})
+  setwinvar(g:tree_popup, 'vimrc_text_preview', 1)
+  return g:tree_popup
 enddef
 def g:VimrcSavedBufferView(win: number, buf: number): dict<number>
   g:tree_lookup = [win, buf]
@@ -102,7 +112,75 @@ assert_equal(editors, winlayout())
 assert_equal(tree, win_getid())
 assert_equal(source, t:simpletree_target_winid)
 assert_match('选中 src/checkout.py', simpletree#StatusLine())
+assert_equal([2, 3], [g:tree_browse.at, g:tree_browse.count])
+var first_popup = g:tree_popup
+g:tree_browse.Move(first_popup, -1)
+assert_equal([CART, 4, 5, '目录树'], g:tree_preview)
+assert_equal([1, 3, first_popup], [g:tree_browse.at, g:tree_browse.count, g:tree_browse.previous])
+assert_true(empty(popup_getpos(first_popup)))
+assert_equal(CART, simpletree#ExternalSelectedPath())
+assert_equal([4, 5], getcurpos(source)[1 : 2])
+assert_equal([12, 3], getcurpos(peer)[1 : 2])
+assert_equal(editors, winlayout())
+g:tree_browse.Move(g:tree_popup, -1)
+assert_equal([LONG, 1, 1, '目录树'], g:tree_preview)
+assert_false(bufloaded(LONG))
+var last_popup = g:tree_popup
+g:tree_unavailable = [CART, PEER]
+g:tree_browse.Move(last_popup, 1)
+assert_equal([last_popup, LONG], [g:tree_popup, simpletree#ExternalSelectedPath()])
+g:tree_unavailable = [CART]
+g:tree_browse.Move(last_popup, 1)
+assert_equal([PEER, 12, 3, '目录树'], g:tree_preview)
+g:tree_unavailable = []
+if has('unix') && executable('ln')
+  # The same tree label can now point at a different file, even before
+  # an async refresh has reflected the filesystem change in the index.
+  assert_equal(0, rename(PEER, PEER .. '.bak'))
+  system('ln -s ' .. shellescape(CART) .. ' ' .. shellescape(PEER))
+  assert_equal(0, v:shell_error)
+  g:AcceptTreePreview()
+  assert_equal(tree, win_getid())
+  g:tree_browse.Move(g:tree_popup, 1)
+  assert_equal(PEER, simpletree#ExternalSelectedPath())
+  delete(PEER)
+  assert_equal(0, rename(PEER .. '.bak', PEER))
+endif
+def AwaitExtraRows(present: bool)
+  # Refresh may briefly retain the previous subtree at the same selected
+  # path. Wait for the new sibling list as well as the selected file.
+  for i in range(200)
+    if simpletree#ExternalSelectedPath() ==# PEER && (search('cast3', 'nw') > 0) == present
+      return
+    endif
+    sleep 20m
+  endfor
+  assert_equal(present, search('cast3', 'nw') > 0)
+  assert_equal(PEER, simpletree#ExternalSelectedPath())
+enddef
+var added = mapnew(range(4), (_, i) => SRC .. '/cast' .. i .. '.txt')
+for file in added
+  writefile(['new row'], file)
+endfor
+simpletree#Refresh()
+AwaitExtraRows(true)
+g:tree_browse.Move(g:tree_popup, -1)
+assert_equal([added[-1], 1, 1, '目录树'], g:tree_preview)
+assert_equal(7, g:tree_browse.count)
+g:tree_browse.Move(g:tree_popup, 1)
+assert_equal(PEER, simpletree#ExternalSelectedPath())
+for file in added
+  delete(file)
+endfor
+# Even missing files count toward the four-candidate I/O budget.
+var before_missing = g:tree_popup
+g:tree_browse.Move(before_missing, -1)
+assert_equal([before_missing, PEER], [g:tree_popup, simpletree#ExternalSelectedPath()])
+simpletree#Refresh()
+AwaitExtraRows(false)
 cursor(Find('部署'), 1)
+g:tree_browse.Move(g:tree_popup, -1)
+assert_equal(LONG, simpletree#ExternalSelectedPath(), 'stale browse callback')
 g:AcceptTreePreview()
 assert_equal(tree, win_getid())
 feedkeys('P', 'xt')
@@ -196,6 +274,8 @@ AwaitFile(PEER)
 assert_equal(['checkout'], g:filter_events)
 assert_notequal('', simpletree#FilterSource())
 assert_equal(0, search('cart.py', 'nw'))
+feedkeys('P', 'xt')
+assert_equal({}, g:tree_browse, 'filtered files do not participate in browsing')
 var active_filter = winsaveview()
 feedkeys("F\<C-U>cart\<F4>\<Esc>\<Ignore>", 'xt')
 assert_match('当前无匹配', g:previews[-1][1])

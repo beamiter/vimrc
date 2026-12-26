@@ -7438,22 +7438,109 @@ def PreviewPosition(path: string): list<number>
   return [1, 1]
 enddef
 
-def AcceptPreview(tree: number, generation: number, path: string, split: string = '', Place: func = null_function)
-  # A filesystem event can replace the row while the popup has focus.
-  if win_getid() == tree && tree == TreeWin() && s_session_generation == generation
-      && ExternalSelectedPath() ==# path && getftype(resolve(path)) ==# 'file'
-    try
-      OpenFile(path, index(['vsplit', 'split'], split) >= 0 ? split : 'edit', Place)
-    catch /^Vim\%((\a\+)\)\=:E36:/
-      # OpenFile focuses the destination before attempting the split.
-      if tree == TreeWin()
-        win_gotoid(tree)
-      endif
-      echo '[SimpleTree] 没有足够空间分屏'
-    endtry
-  else
+# Use the filtered tree order. Check only the varying part of sibling
+# names here. The snapshot reader validates the full and resolved paths.
+# Defer filesystem checks to the small set of candidates we actually try.
+def PreviewPeers(node: dict<any>): list<string>
+  var files: list<string> = []
+  var parent = fnamemodify(node.path, ':h')
+  var filter_names = exists('*g:VimrcTerminalPath')
+  for entry in s_line_index
+    if !IsActionableNode(entry) || entry.is_dir || entry.depth != node.depth
+        || fnamemodify(entry.path, ':h') !=# parent
+        || (filter_names && !g:VimrcTerminalPath('/' .. entry.name))
+      continue
+    endif
+    add(files, entry.path)
+  endfor
+  return files
+enddef
+
+def PreviewTarget(path: string): string
+  try
+    return resolve(path)
+  catch
+    # A newly created symlink cycle must not escape the popup filter.
+    return ''
+  endtry
+enddef
+
+def PreviewCurrent(origin: dict<any>): bool
+  # A filesystem event can replace the row or retarget a symlink while
+  # the popup has focus. Never navigate using the previous line number.
+  if win_getid() != origin.tree || origin.tree != TreeWin() || s_session_generation != origin.session
+      || s_root !=# origin.root || ExternalSelectedPath() !=# origin.path
+      || PreviewTarget(origin.path) !=# origin.resolved || getftype(origin.resolved) !=# 'file'
     echo '[SimpleTree] 文件或选中项已变化，请重新预览'
+    return false
   endif
+  return true
+enddef
+
+def AcceptPreview(origin: dict<any>, split: string = '', Place: func = null_function)
+  if !PreviewCurrent(origin)
+    return
+  endif
+  try
+    OpenFile(origin.path, index(['vsplit', 'split'], split) >= 0 ? split : 'edit', Place)
+  catch /^Vim\%((\a\+)\)\=:E36:/
+    # OpenFile focuses the destination before attempting the split.
+    if origin.tree == TreeWin()
+      win_gotoid(origin.tree)
+    endif
+    echo '[SimpleTree] 没有足够空间分屏'
+  endtry
+enddef
+
+def ShowTreePreview(path: string, files: list<string>, previous: number = 0): number
+  var origin = {tree: win_getid(), session: s_session_generation, root: s_root,
+    path: path, resolved: PreviewTarget(path), render: s_line_index_gen}
+  var position = PreviewPosition(path)
+  var Accept = function(AcceptPreview, [origin])
+  var at = index(files, path)
+  if at < 0 || len(files) < 2
+    return g:VimrcShowTextPreview(path, position[0], position[1], Accept, '目录树')
+  endif
+  var browse = {at: at + 1, count: len(files), previous: previous, quiet: previous > 0,
+    Move: function(BrowsePreview, [origin, files])}
+  return g:VimrcShowTextPreview(path, position[0], position[1], Accept, '目录树', browse)
+enddef
+
+def BrowsePreview(origin: dict<any>, peers: list<string>, id: number, delta: number)
+  if !getwinvar(id, 'vimrc_text_preview', false) || !PreviewCurrent(origin)
+    return
+  endif
+  var files = origin.render == s_line_index_gen ? peers : PreviewPeers(CursorNode())
+  var at = index(files, origin.path)
+  if at < 0 || len(files) < 2
+    echo '[SimpleTree] 当前目录没有其他可预览文件'
+    return
+  endif
+  # Bound both metadata checks and content reads, even if every sibling
+  # disappeared after the last scan or the directory is full of assets.
+  for step in range(1, min([len(files) - 1, 4]))
+    var path = files[(at + step * delta + len(files)) % len(files)]
+    var row = PathLine(path)
+    if row <= 0 || get(s_line_index[row - 1], 'path', '') !=# path
+        || getftype(path) !=# 'file' || !filereadable(path)
+      continue
+    endif
+    var next = ShowTreePreview(path, files, id)
+    if next > 0
+      if !PreviewCurrent(origin) || get(get(s_line_index, row - 1, {}), 'path', '') !=# path
+        popup_close(next)
+        return
+      endif
+      # Vim's popup 'moved' columns are zero-based. Re-anchor after
+      # validating the snapshot, so a failed preview never moves the tree.
+      cursor(row, 1)
+      popup_setoptions(next, {moved: [row, 0, col('$')]})
+      popup_close(id)
+      redrawstatus
+      return
+    endif
+  endfor
+  echo '[SimpleTree] 相邻文件无法预览'
 enddef
 
 export def OnPreview()
@@ -7463,9 +7550,7 @@ export def OnPreview()
   endif
   if UsePreviewPopup() && win_getid() == TreeWin()
     ClosePath()
-    var at = PreviewPosition(node.path)
-    g:VimrcShowTextPreview(node.path, at[0], at[1],
-      function(AcceptPreview, [win_getid(), s_session_generation, node.path]), '目录树')
+    ShowTreePreview(node.path, PreviewPeers(node))
     return
   endif
   var target_win = ResolveTargetWindow()

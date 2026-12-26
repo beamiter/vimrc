@@ -116,14 +116,14 @@ def Reopen(menu: dict<any>, id: number, row: dict<any>, split: string = '', Plac
   endtry
 enddef
 
-def Preview(menu: dict<any>, id: number, at: number): number
+def Preview(menu: dict<any>, id: number, at: number, previous: number = 0): number
   var row = menu.rows[at - 1]
   if !Available(row)
     g:VimrcWarn('关闭记录已变化，请重新打开历史')
     return 0
   endif
   var browse: dict<any> = len(menu.rows) > 1
-    ? {at: at, count: len(menu.rows), Move: function(Browse, [menu, id, row])} : {}
+    ? {at: at, count: len(menu.rows), previous: previous, Move: function(Browse, [menu, id, row])} : {}
   return g:VimrcShowTextPreview(row.name, row.lnum, row.column,
     function(Reopen, [menu, id, row]), '最近关闭', browse)
 enddef
@@ -136,7 +136,7 @@ def Browse(menu: dict<any>, id: number, row: dict<any>, preview: number, delta: 
   var at = (line('.', id) - 1 + delta + count) % count + 1
   # Keep the old preview and selection until the next snapshot passes
   # the same validation as Ctrl-L. Browsing never consumes a record.
-  if Preview(menu, id, at) > 0
+  if Preview(menu, id, at, preview) > 0
     Render(id, menu, at)
     popup_close(preview)
   endif

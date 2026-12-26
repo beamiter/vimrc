@@ -11,10 +11,10 @@ class Recent(unittest.TestCase):
     def setUp(self):
         self.pty = terminal_drag.Drag()
 
-    def history(self, earlier="旧.txt"):
+    def history(self, earlier="旧.txt", old="first\n  中文\n", new="recent\n[context]\nabc123\n"):
         """The two .txt files are separated by an unrelated history item."""
-        files = [(earlier, "first\n  中文\n", "2G03l"),
-                 ("skip.log", "unrelated\n", ""), ("new.txt", "recent\n[context]\nabc123\n", "3G02l")]
+        files = [(earlier, old, "2G03l"),
+                 ("skip.log", "unrelated\n", ""), ("new.txt", new, "3G02l")]
         for at, (name, text, motion) in enumerate(files, 1):
             (self.pty.state.parent / name).write_text(text)
             self.pty.send(f":edit {name}\r{motion} bd")
@@ -79,9 +79,77 @@ class Recent(unittest.TestCase):
             self.assertEqual((found["selected"], found["title"]), (1, first["title"]))
             self.pty.send("\r]")
             second = self.peek(2)
-            self.assertEqual(second["marked"], "文")
-            self.pty.send("[")
+            self.assertIn("/[context]", second["peek_title"])
+            self.assertIn("无匹配", second["peek_title"])
+            self.assertNotIn("打开", second["peek_title"])
+            self.assertEqual(second["marked"], "")
+            self.pty.send("\r\x16\x18[")  # no target to open, even in a split
+            back = self.pty.wait(lambda s: s.get("marked") == "[context]" and "选中 2:1" in s["peek_title"])
+            self.assertEqual((back["windows"], back["history"], back["origin"]),
+                             (first["windows"], 3, first["origin"]))
+            self.pty.send(".")
             self.assertEqual(self.peek(1)["peek_title"], first["peek_title"])
+
+    def test_word_search_restores_match_and_scroll_and_shares_local_history(self):
+        with self.pty.editor("anvil", self.pty.file_setup):
+            self.history(old="first\n  中文 item\n", new="a\nb\nitem\n" + "line\n" * 30 + "Item\n" + "end\n" * 20)
+            self.pty.send("*")
+            hit = self.pty.wait(lambda s: s.get("marked") == "Item" and "选中 34:1" in s["peek_title"])
+            self.assertIn("2/2", hit["peek_title"])
+            self.pty.send("jj")
+            scrolled = self.pty.wait(lambda s: s.get("peek_top") == hit["peek_top"] + 2)
+            self.pty.send("]")
+            other = self.pty.wait(lambda s: s.get("marked") == "item" and "选中 2:10" in s["peek_title"])
+            self.assertEqual(other["selected"], 2)
+            self.pty.send("./\x12")
+            self.pty.wait(lambda s: "/item" in s.get("peek_title", "") and "查找" in s["peek_title"])
+            self.pty.send("\r[")
+            back = self.pty.wait(lambda s: s.get("marked") == "Item" and s.get("selected") == 1)
+            self.assertEqual(back["peek_top"], scrolled["peek_top"])
+            self.assertEqual(back["preview"], scrolled["preview"])
+            self.pty.send("N#")
+            reverse = self.pty.wait(lambda s: "选中 34:1" in s.get("peek_title", "") and "/item" in s["peek_title"]
+                                    and s.get("peek_top") == hit["peek_top"])
+            self.assertEqual(reverse["marked"], "Item")
+            self.pty.send("\x16")
+            result = self.pty.wait(lambda s: s["windows"] == 2 and not s["popups"])
+            self.assertEqual((result["name"], result["line"], result["col"]), ("new.txt", 34, 1))
+
+    def test_narrow_titles_distinguish_same_address_and_show_missing_target(self):
+        with self.pty.editor("forge", self.pty.file_setup):
+            self.history(new="a\nb\nitem\nitem\n", old="a\nb\nitem\nitem\n")
+            self.pty.send("/item\rn")
+            self.pty.wait(lambda s: "选中 4:1" in s.get("peek_title", ""))
+            self.pty.resize(48)
+            self.pty.wait(lambda s: s.get("peek_panel", {}).get("core_width") == 40)
+            self.pty.send("]")
+            old = self.pty.wait(lambda s: "旧.txt" in s.get("peek_title", ""))
+            self.assertIn("选中 3:1", old["peek_title"])
+            self.pty.send("n[")
+            back = self.pty.wait(lambda s: "new.txt" in s.get("peek_title", ""))
+            self.assertIn("选中 4:1", back["peek_title"])
+            self.pty.resize(20)
+            self.pty.wait(lambda s: s.get("peek_panel", {}).get("core_width") == 12)
+            (self.pty.state.parent / "旧.txt").write_text("no hits\n")
+            self.pty.send("]")
+            miss = self.pty.wait(lambda s: "无匹配" in s.get("peek_title", ""))
+            self.assertEqual(miss["marked"], "")
+            self.pty.send("\r[")
+            hit = self.pty.wait(lambda s: s.get("selected") == 1 and "4:1" in s.get("peek_title", ""))
+            self.assertIn("2/2", hit["peek_title"])
+
+    def test_changed_file_reindexes_instead_of_reusing_previous_position(self):
+        with self.pty.editor("ember", self.pty.file_setup):
+            self.history(new="a\nb\nitem\nitem\n")
+            self.pty.send("/item\rn")
+            self.pty.wait(lambda s: "选中 4:1" in s.get("peek_title", ""))
+            self.pty.send("]")
+            self.assertIn("无匹配", self.peek(2)["peek_title"])
+            (self.pty.state.parent / "new.txt").write_text("a\nb\n--item\nitem\n")
+            self.pty.send("[")
+            changed = self.pty.wait(lambda s: "选中 3:3" in s.get("peek_title", ""))
+            self.assertIn("1/2", changed["peek_title"])
+            self.assertEqual(changed["marked"], "item")
 
     def test_wrap_to_hidden_row_and_compare_with_unsaved_source(self):
         with self.pty.editor("aether-kitty", self.pty.file_setup):

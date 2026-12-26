@@ -1,6 +1,6 @@
 vim9script
 
-# Requested explicitly from the file tree or closed-file list. Never :edit,
+# Requested explicitly from the tree, Finder or closed files. Never :edit,
 # bufload, run a modeline, or fetch a remote projection just to inspect it.
 const MAX_BYTES = 1024 * 1024
 const MAX_ROWS = 20000

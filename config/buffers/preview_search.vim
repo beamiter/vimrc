@@ -1,5 +1,21 @@
 vim9script
 
+# Use the keyword at the requested byte, never expand('<cword>') in the
+# editor behind a preview. Keep the same query limit as typed searches.
+export def Word(text: string, column: number): string
+  if column < 1 || column > strlen(text)
+    return ''
+  endif
+  var at = charidx(text, column - 1)
+  var start = max([0, at - 80])
+  var right = matchstr(strcharpart(text, at, 81, true), '^\k\+')
+  if empty(right)
+    return ''
+  endif
+  var word = matchstr(strcharpart(text, start, at - start, true), '\k\+$') .. right
+  return strchars(word) <= 80 ? word : ''
+enddef
+
 # Index a bounded, immutable snapshot, never an editor buffer or the user's
 # search register. One cumulative count per line keeps dense one-letter
 # queries cheap even when almost every byte in a 1 MiB file matches.

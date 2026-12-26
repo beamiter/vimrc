@@ -27,6 +27,9 @@ var s_mode: string = ''          # 'files' | 'gitfiles' | 'grep' | 'igrep' | 'sy
 var s_query: string = ''
 var s_file_target: dict<any> = {query: '', suffix: '', lnum: 0, col: 0}
 var s_pending_key = ''
+var s_expand_key = false
+var s_expand_start = -1
+const EXPAND_HINT = 'F4 放大'
 var s_query_cursor: number = 0   # insertion point, in characters, within s_query
 var s_items: list<dict<any>> = []
 var s_cursor_idx: number = 0
@@ -1561,6 +1564,7 @@ def PanelOpen(mode: string, initial_query: string = '', keep_options: bool = fal
     EnsurePanel()
     SetupSyntax()
   endif
+  SetupExpandKey()
   PanelRender()
   # After the render, not before it: a message echoed first is painted over by
   # the panel and the user never sees the one thing that explains why their
@@ -1945,9 +1949,10 @@ def PanelRender()
   elseif s_mode ==# 'buffers'
     help = " \u23ce open  \u21e5 mark  ^f edit  ^d bdelete  ^q qf  ^l loc  esc"
   endif
-  if s_mode ==# 'buffers' && ConfigFlag('terminal_ui', false) && s_notice ==# '' && s_error ==# ''
-    help = ' 回车打开  ^D 关闭'
-    var hints = ['^E 预览', 'Tab 标记']
+  if (s_mode ==# 'buffers' || s_expand_key) && ConfigFlag('terminal_ui', false) && s_notice ==# '' && s_error ==# ''
+    help = s_mode ==# 'buffers' ? ' 回车打开  ^D 关闭' : ' 回车打开'
+    var hints = s_expand_key ? [EXPAND_HINT] : []
+    extend(hints, ['^E 预览', 'Tab 标记'])
     if s_source_index >= 0
       add(hints, 'Shift+←→ 切换')
     endif
@@ -2806,6 +2811,12 @@ def PreviewUpdate()
   else
     title = ' ' .. TruncDisplay(label, max([1, width - 4 - strlen(address)])) .. address .. ' '
   endif
+  # Track the actual trailing button, never matching text in a filename.
+  s_expand_start = -1
+  if s_expand_key && !empty(s_preview_slice) && strwidth(title .. '  ' .. EXPAND_HINT .. ' ') <= width
+    s_expand_start = strwidth(title) + 1
+    title ..= ' ' .. EXPAND_HINT .. ' '
+  endif
   if s_preview_winid <= 0 || empty(popup_getpos(s_preview_winid))
     s_preview_winid = popup_create(lines, {
       line: 2,
@@ -2883,6 +2894,7 @@ var s_press: list<number> = []
 var s_click: list<number> = []
 const PREVIEW_HEADER = -1
 const PREVIEW_CODE = -2
+const PREVIEW_EXPAND = -3
 
 def PanelHit(): list<number>
   var point = getmousepos()
@@ -2894,6 +2906,11 @@ def PanelHit(): list<number>
     var pos = popup_getpos(s_preview_winid)
     if empty(pos) || point.screencol < pos.core_col || point.screencol >= pos.core_col + pos.core_width
       return []
+    endif
+    var cell = point.screencol - pos.core_col
+    if point.screenrow == pos.line && s_expand_start >= 0
+        && cell >= s_expand_start && cell < s_expand_start + strwidth(EXPAND_HINT)
+      return [PREVIEW_EXPAND, point.screenrow, point.screencol, s_panel_tick, s_preview_frame]
     endif
     if point.screenrow == pos.line && (s_preview_scroll != 0 || !empty(s_preview_pick))
       return [PREVIEW_HEADER, point.screenrow, point.screencol, s_panel_tick, s_preview_frame]
@@ -2966,6 +2983,10 @@ export def PanelRelease(second: bool = false)
   endif
   if empty(pressed) || second != repeated || pressed != PanelHit()
     SyncCursorLine()
+    return
+  endif
+  if pressed[0] == PREVIEW_EXPAND
+    ExpandFile()
     return
   endif
   if pressed[0] == PREVIEW_HEADER
@@ -3051,6 +3072,122 @@ def SetupMouse()
     autocmd FocusLost * call CancelPendingOpen()
     execute 'autocmd WinClosed ' .. s_panel_winid .. ' call StopClicks()'
   augroup END
+enddef
+
+def CanExpand(): bool
+  return FileSource() && ConfigFlag('terminal_ui', false) && empty(s_remote_workspace)
+    && LocalSourceOwner() && EditorSplit(s_source_winid)
+    && exists('*g:VimrcShowTextPreview') && exists('*g:VimrcLocalTerminal') && g:VimrcLocalTerminal()
+enddef
+
+def SetupExpandKey()
+  # A source cycle reuses the scratch buffer, even for non-file pickers.
+  var mapping = maparg('<F4>', 'n', false, true)
+  if get(mapping, 'buffer', 0) && mapping.rhs ==# '<Cmd>call simplefinder#ExpandFile()<CR>'
+    nunmap <buffer> <F4>
+  endif
+  s_expand_key = CanExpand() && empty(mapcheck('<F4>', 'n'))
+  if s_expand_key
+    nnoremap <silent><buffer> <F4> <Cmd>call simplefinder#ExpandFile()<CR>
+  endif
+enddef
+
+export def ExpandFile()
+  if s_expand_key && win_getid() == s_panel_winid && bufnr() == s_panel_bufnr && CanExpand()
+    PanelHandleKey(0, "\<F4>")
+  endif
+enddef
+
+# The expanded popup owns its browsing index. The underlying finder keeps
+# its selected result, marks, query and preview scroll position for Esc.
+def ExpansionCurrent(frame: dict<any>): bool
+  if win_getid() != s_panel_winid || frame.panel != s_panel_winid || bufnr() != s_panel_bufnr
+      || !CanExpand() || s_panel_tick != b:changedtick || s_loading || s_debounce_timer > 0 || !empty(s_error)
+      || frame.owner != [s_source_winid, s_source_bufnr, getbufvar(s_source_bufnr, 'changedtick')]
+      || frame.mode !=# s_mode || frame.query !=# s_query || frame.start != s_cursor_idx
+      || frame.items isnot s_items || frame.count != len(s_items)
+      || frame.item isnot get(s_items, frame.at, {}) || frame.path !=# fnamemodify(ResolvePath(frame.item), ':p')
+    g:VimrcWarn('文件列表已变化，请重新预览')
+    return false
+  endif
+  return true
+enddef
+
+def AcceptExpanded(frame: dict<any>, split: string = '', Place: func = null_function)
+  if !ExpansionCurrent(frame)
+    return
+  endif
+  var mode = index(['vsplit', 'split'], split) >= 0 ? split : 'edit'
+  try
+    var pick = frame.at == frame.start ? frame.pick : {}
+    AcceptItem(mode, Located(frame.item), [], {pick: pick, Place: Place, owner: frame.owner})
+  catch /^Vim\%((\a\+)\)\=:E36:/
+    g:VimrcWarn('没有足够空间分屏')
+  catch
+    g:VimrcWarn(v:exception)
+  endtry
+enddef
+
+def ExpandResult(at: number, previous: number = 0, saved: dict<any> = {}): number
+  if at < 0 || at >= len(s_items) || !CanExpand()
+    return 0
+  endif
+  var item = Located(s_items[at])
+  if s_mode ==# 'buffers' && !BufferRowCurrent(item)
+    if previous == 0
+      g:VimrcWarn('文件列表已变化，请重新预览')
+    endif
+    return 0
+  endif
+  var raw = ResolvePath(item)
+  if empty(raw) || raw =~# '^\a[[:alnum:]+.-]*://'
+    if previous == 0
+      g:VimrcWarn('仅支持本地文件预览')
+    endif
+    return 0
+  endif
+  var path = fnamemodify(raw, ':p')
+  var position: dict<any> = {}
+  # Narrowing the terminal can dismiss the side preview. The expanded
+  # popup still shows the original byte, even after browsing away and back.
+  var pick = previous > 0 ? saved : s_preview_pick
+  if at == s_cursor_idx && !empty(pick)
+    if !PreviewPickCurrent(pick, item)
+      if previous == 0
+        g:VimrcWarn('文件内容已变化，请重新预览')
+      endif
+      return 0
+    endif
+    position = pick
+  elseif s_file_target.lnum == 0
+    var target = LoadedBufferFor(path)
+    if target > 0 && LocalTextBuffer(target)
+      position = EditorPosition(target)
+    endif
+  endif
+  var frame: dict<any> = {panel: s_panel_winid, mode: s_mode, query: s_query, start: s_cursor_idx,
+    owner: [s_source_winid, s_source_bufnr, getbufvar(s_source_bufnr, 'changedtick')],
+    items: s_items, count: len(s_items), at: at, item: s_items[at], path: path, pick: pick}
+  var browse: dict<any> = frame.count > 1 ? {at: at + 1, count: frame.count,
+    Move: function(MoveExpanded, [frame]), previous: previous, quiet: previous > 0} : {}
+  var focus = empty(position) ? item : position
+  return g:VimrcShowTextPreview(path, get(focus, 'lnum', 1), get(focus, 'col', 1),
+    function(AcceptExpanded, [frame]), '文件列表', browse)
+enddef
+
+def MoveExpanded(frame: dict<any>, previous: number, delta: number)
+  if !getwinvar(previous, 'vimrc_text_preview', false) || !ExpansionCurrent(frame)
+    return
+  endif
+  # Never scan an entire result set of binary or oversized files.
+  for step in range(1, min([4, frame.count - 1]))
+    var at = (frame.at + step * delta + frame.count) % frame.count
+    if ExpandResult(at, previous, frame.pick) > 0
+      popup_close(previous)
+      return
+    endif
+  endfor
+  g:VimrcWarn('相邻文件无法预览')
 enddef
 
 def SetupMappings()
@@ -3214,7 +3351,8 @@ def PanelHandleKey(winid: number, key: string): bool
       || (s_mode ==# 'list' && !empty(s_list_all) && has_key(s_list_all[0], '_simplefinder_live_bytes')))
   var refine = s_mode ==# 'list' && has_key(s_list_hooks, '_result_source')
       && index(["\<C-a>", "\<C-d>", "\<C-r>"], k) >= 0
-  if open !=# '' || export_all || batch || refine || k ==# "\<Tab>" || k ==# "\<S-Tab>"
+  var expand = k ==# "\<F4>" && s_expand_key
+  if open !=# '' || expand || export_all || batch || refine || k ==# "\<Tab>" || k ==# "\<S-Tab>"
       || (k ==# "\<C-d>" && s_mode ==# 'buffers')
     # A quick Shift+Arrow followed by Enter (including an Enter queued
     # during a Files request) must never activate a replacement row.
@@ -3229,7 +3367,7 @@ def PanelHandleKey(winid: number, key: string): bool
       DispatchSearch()
     endif
     var current_batch = s_current_id > 0 && s_stream_id == s_current_id && !empty(s_items)
-    if s_error !=# '' || (s_loading && (!current_batch || export_all))
+    if s_error !=# '' || (s_loading && (!current_batch || export_all || expand))
       if s_loading && !s_remote_switching && s_error ==# '' && k !=# "\<C-d>"
         # Replay only the last explicit result action after the final batch.
         # Query edits, focus changes and Escape all cancel this intent.
@@ -3237,6 +3375,10 @@ def PanelHandleKey(winid: number, key: string): bool
       endif
       return true
     endif
+  endif
+  if expand
+    ExpandResult(s_cursor_idx)
+    return true
   endif
   if open !=# ''
     AcceptItem(open)
@@ -6843,13 +6985,17 @@ def BufferView(item: dict<any>): dict<number>
       || !BufferRowCurrent(item)
     return {}
   endif
-  var id = EditorFor(item.bufnr)
+  return EditorPosition(item.bufnr)
+enddef
+
+def EditorPosition(target: number): dict<number>
+  var id = EditorFor(target)
   if id > 0
     var pos = getcurpos(id)
     return {lnum: pos[1], col: pos[2]}
   endif
   if exists('*g:VimrcSavedBufferView')
-    var view = g:VimrcSavedBufferView(s_source_winid, item.bufnr)
+    var view = g:VimrcSavedBufferView(s_source_winid, target)
     if !empty(view)
       return {lnum: view.lnum, col: view.col + 1}
     endif
@@ -6903,7 +7049,8 @@ def PreviewOpened(pick: dict<any>): bool
     : line('$') == len(pick.disk) && getline(1, '$') ==# pick.disk
 enddef
 
-def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = [])
+def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = [],
+    expanded: dict<any> = {})
   if empty(chosen) && (len(s_items) == 0 || s_cursor_idx >= len(s_items))
     return
   endif
@@ -6913,7 +7060,8 @@ def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = 
     return
   endif
 
-  var pick = empty(chosen) ? s_preview_pick : {}
+  var Place = get(expanded, 'Place', null_function)
+  var pick = empty(chosen) ? s_preview_pick : get(expanded, 'pick', {})
   if !empty(pick)
     if !PreviewPickCurrent(pick, item)
       PreviewReset()
@@ -6958,6 +7106,11 @@ def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = 
   endif
 
   # Restoring focus can run a BufEnter hook that invalidates this row.
+  if !empty(expanded) && (!CanExpand() || expanded.owner != [win_getid(), bufnr(), b:changedtick]
+      || (LoadedBufferFor(path) <= 0 && !PreviewDiskFile(path)))
+    g:VimrcWarn('原窗口或文件已变化，请重新预览')
+    return
+  endif
   if (from_buffers && !BufferRowCurrent(item)) || (!empty(pick)
       && (win_getid() != s_source_winid || !PreviewPickCurrent(pick, item)))
     echohl WarningMsg | echomsg 'simplefinder: Buffer changed. Reopen the picker.' | echohl None
@@ -6990,7 +7143,7 @@ def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = 
   endif
   if bufnr > 0 && mode ==# 'edit'
     if bufnr != bufnr('%')
-      SwitchBuffer(bufnr, lnum > 0)
+      SwitchBuffer(bufnr, lnum > 0 || Place != null_function)
     endif
   elseif bufnr > 0
     execute mode
@@ -7004,7 +7157,9 @@ def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = 
     return
   endif
   CancelRemoteResultJump()
-  if lnum > 0
+  if Place != null_function
+    Place()
+  elseif lnum > 0
     if !empty(remote) && bufname() ==# path
         && !empty(get(b:, 'vimrc_remote_read', {}))
         && SameRemoteConnection(remote, ActiveRemoteWorkspace())
