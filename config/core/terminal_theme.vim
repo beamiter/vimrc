@@ -6,15 +6,20 @@ vim9script
 var applied = &background
 var waiting: list<number> = []
 var enabled = true
+var query_overridden = false
 var applying = false
 const initial_background = execute('verbose set background?')
 
-def g:VimrcFollowTerminalTheme(): bool
-  return enabled && get(g:, 'jvide_terminal_theme', true) && &esckeys
+def CanQuery(): bool
+  return !query_overridden && get(g:, 'jvide_terminal_theme', true) && &esckeys
     && get(g:, 'colors_name', '') ==# 'spacemacs' && !empty(g:VimrcTerminalBackground())
+    && len(split(execute('verbose set t_RB?'), "\n")) == 1
+enddef
+
+def g:VimrcFollowTerminalTheme(): bool
+  return enabled && CanQuery()
     && &background ==# applied && get(g:, 'vimrc_background', '') ==# applied
     && get(g:, 'spacemacs_theme_mode', '') ==# applied
-    && len(split(execute('verbose set t_RB?'), "\n")) == 1
 enddef
 
 def Request()
@@ -22,6 +27,33 @@ def Request()
     waiting = reltime()
     echoraw("\e]11;?\e\\")
   endif
+enddef
+
+def Follow()
+  if !CanQuery()
+    g:VimrcWarn('需要本地宿主、Spacemacs 配色和已启用的背景查询')
+    return
+  endif
+  # Rejoin the live pane after a manual toggle. Its launch hint may now
+  # be stale. Keep the current palette until a new reply arrives.
+  applied = &background
+  g:vimrc_background = applied
+  g:spacemacs_theme_mode = applied
+  enabled = true
+  Request()
+enddef
+
+var follow_command = ''
+if exists(':JVideFollowTheme') != 2 && get(g:, 'jvide_terminal_theme', true)
+  command JVideFollowTheme call Follow()
+  follow_command = execute('command JVideFollowTheme')
+endif
+
+# Only advertise our own command. A personal command may have been
+# installed before startup or replaced ours in ~/.vimrc.local.
+def g:VimrcCanFollowTerminalTheme(): bool
+  return !empty(follow_command) && CanQuery() && exists(':JVideFollowTheme') == 2
+    && execute('command JVideFollowTheme') ==# follow_command
 enddef
 
 def Start()
@@ -63,7 +95,12 @@ def Receive()
   timer_start(0, function(Apply, [luma < 1280000 ? 'dark' : 'light']))
 enddef
 
-def CheckOverride()
+def CheckOverride(option: string)
+  # A direct :set t_RB= has no script location. An empty default alone
+  # is inconclusive, since jterm-256color starts with this field empty.
+  if option ==# 't_RB'
+    query_overridden = true
+  endif
   # Explicitly selecting the current mode also pins it. Ignore only our
   # own switch and the default colors installed during :JVideReload.
   if !applying && !get(g:vimrc_context, 'setting_colors', false)
@@ -77,6 +114,6 @@ augroup jvide_terminal_theme
   autocmd VimEnter * call Start()
   autocmd FocusGained,VimResume * call Request()
   autocmd TermResponseAll background call Receive()
-  autocmd ColorScheme * call CheckOverride()
-  autocmd OptionSet background,t_RB call CheckOverride()
+  autocmd ColorScheme * call CheckOverride('')
+  autocmd OptionSet background,t_RB call CheckOverride(expand('<amatch>'))
 augroup END

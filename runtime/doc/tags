@@ -7,6 +7,7 @@ $SIMPLECC_DEBUG	simplecc.txt	/*$SIMPLECC_DEBUG*
 :JVideCalls	jvide.txt	/*:JVideCalls*
 :JVideDebug	jvide.txt	/*:JVideDebug*
 :JVideFile	jvide.txt	/*:JVideFile*
+:JVideFollowTheme	jvide.txt	/*:JVideFollowTheme*
 :JVideHealth	jvide.txt	/*:JVideHealth*
 :JVideProfile	jvide.txt	/*:JVideProfile*
 :JVideReload	jvide.txt	/*:JVideReload*

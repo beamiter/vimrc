@@ -302,6 +302,33 @@ redir END
 assert_match('no terminal session', no_session,
   'Send() with no sessions reported the wrong reason')
 
+# --- 9. A delayed bar click and a stale exit belong to their own buffer -----
+g:simpleterminal_shell = '/bin/sh'
+var previous = simpleterminal#OpenLocal('/tmp')
+assert_true(previous > 0)
+assert_equal(0, simpleterminal#HiddenLocal())
+simpleterminal#Hide()
+assert_equal(previous, simpleterminal#HiddenLocal())
+var latest = simpleterminal#OpenLocal('/tmp')
+assert_true(latest > 0 && latest != previous)
+simpleterminal#Hide()
+assert_false(simpleterminal#ResumeLocal(previous))
+assert_equal(0, simpleterminal#State().popup)
+assert_equal(latest, simpleterminal#HiddenLocal())
+assert_true(simpleterminal#ResumeLocal(latest))
+var live_popup = simpleterminal#State().popup
+term_sendkeys(previous, "exit 0\<CR>")
+assert_true(WaitExited(previous))
+sleep 50m
+assert_equal(live_popup, simpleterminal#State().popup)
+assert_equal(latest, winbufnr(live_popup))
+simpleterminal#Hide()
+term_sendkeys(latest, "exit 0\<CR>")
+assert_true(WaitExited(latest))
+assert_false(simpleterminal#ResumeLocal(latest))
+assert_equal([], SessionBuffers())
+assert_equal(0, simpleterminal#HiddenLocal())
+
 if !empty(v:errors)
   writefile(v:errors, ROOT .. '/tests/errors.log')
   cquit

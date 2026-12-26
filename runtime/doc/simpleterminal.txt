@@ -32,6 +32,9 @@ Requires Vim 9.1 with |+terminal| and |+popupwin|.
 :SimpleTerminalToggle
                 Show the current session's popup, or hide it if it is up.
                 Inside the popup <F8> does the same, <F7> and <S-F7> cycle.
+                A shell started with s in |:JVideTerminals| closes its
+                popup on success. On failure the popup keeps the output
+                and shows the exit code until you press <F8>.
 
 :SimpleTerminalShow                             *:SimpleTerminalShow*
 :SimpleTerminalHide                             *:SimpleTerminalHide*
@@ -287,6 +290,12 @@ simpleterminal#OpenLocal({directory}): number
                 its terminal buffer number or -1 on failure. Used by the
                 |:JVideTerminals| picker. Does not send text to a shell or
                 change Vim's working directory.
+simpleterminal#HiddenLocal(): number
+                Return the current hidden OpenLocal shell's buffer number
+                or zero. Safe to query while drawing the buffer bar.
+simpleterminal#ResumeLocal({buf}): bool
+                Show that hidden shell only if it is still current and
+                running. Return false if the target changed or exited.
 simpleterminal#Run({command}): number
                 Like New({command}) and returns the new terminal's buffer
                 number, or -1 when nothing was started -- for a sibling that

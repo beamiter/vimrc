@@ -50,14 +50,28 @@ to see which launch mode will be used.
                         The list shows local builds, programs on PATH and
                         missing hosts. Start at the project root or use !
                         to start at the current file's directory. Press Tab
-                        or click Tab in the title to switch directories.
+                        or click the directory in the title to switch.
                         Select with j/k, arrows, 1-5, mouse or wheel.
+                        Press a, f or e to cycle by initial. Press r to
+                        check all launchers again without losing your
+                        selection or changing the target directory.
                         Enter, a click on the Enter hint or a double-click
                         opens the selected host. Missing hosts leave the
                         picker open. With |+terminal|, s starts a local
                         |simpleterminal| shell in Vim at the shown directory,
                         regardless of the selected host. F8 hides or restores
-                        that shell. F1 shows help. Esc cancels the picker.
+                        that shell. Click the resume button on the buffer
+                        bar to return to the same running shell. See
+                        |:SimpleTerminalToggle| for exit behavior.
+                        F1 shows help. Esc cancels the picker.
+
+                                                      *:JVideFollowTheme*
+:JVideFollowTheme       Resume following the current pane after a manual
+                        toggle. Request a fresh background color, keeping
+                        the current palette until the terminal replies.
+                        Available with the bundled Spacemacs theme on
+                        supported local terminals when live background
+                        queries are enabled. See |g:jvide_terminal_theme|.
 
 With the local title-v1 offer, JTERM_JVIDE_BACKGROUND supplies the pane's
 light or dark setting at shell creation. A new shell picks up a changed

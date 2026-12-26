@@ -276,6 +276,11 @@ export def MenuTitle(menu: dict<any>, name: string, width: number, counter: stri
       return Card.Clip(query, width, true)
     endif
   endif
+  # A static heading can itself switch context. Match its complete cell
+  # range separately from the hints, including spaces inside a path.
+  if empty(prompt) && has_key(menu, 'heading_action') && strwidth(heading) <= width
+    menu.buttons[menu.heading_action] = [2, 2 + strwidth(name)]
+  endif
   var pad = !empty(menu.field) && width < 26 ? 0 : 1
   for hint in hints
     var prefix = heading .. (width < 26 ? ' ' : '  ')

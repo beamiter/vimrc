@@ -173,6 +173,7 @@ function! TestObserve(timer) abort
     let snap.go = go ? getbufline(winbufnr(go), 1, '$') : []
     let hosts = get(filter(popup_list(), {_,id -> getwinvar(id, 'jvide_terminals', 0)}), 0, 0)
     let snap.embedded = !empty(filter(popup_list(), {_, id -> getwinvar(id, '&buftype') ==# 'terminal'}))
+    let snap.resume = exists('*simpleterminal#HiddenLocal') ? simpleterminal#HiddenLocal() : 0
     let snap.focus = get(g:, 'test_focus', 0)
     let snap.hosts = hosts ? get(popup_getoptions(hosts), 'title', '') : ''
     let snap.chosen = hosts ? getbufline(winbufnr(hosts), line('.', hosts))[0] : ''
@@ -949,7 +950,9 @@ command TestReset call echoraw("\e]111\x07")
         self.wait("embedded shell in project", lambda _: inner.exists() and inner.read_text().strip() == str(self.project))
         self.capture("04-embedded")
         self.key("F8")
-        state = self.wait("F8 returns to source", lambda s: s.get("mode") == "n" and not s["embedded"])
+        state = self.wait("F8 returns to source", lambda s:
+                          s.get("mode") == "n" and not s["embedded"] and s["resume"] == session["buf"])
+        self.capture("04-resume")
         assert all(state[k] == edited[k] for k in ("tick", "win", "text", "line", "column", "modified"))
         self.key("F8")
         self.wait("F8 restores terminal input", lambda s:
@@ -962,8 +965,13 @@ command TestReset call echoraw("\e]111\x07")
         self.key("F8")
         back = self.wait("back to unsaved source", lambda s: s.get("mode") == "n" and not s["embedded"])
         assert all(back[k] == edited[k] for k in ("tick", "win", "text", "line", "column", "modified"))
-        self.type(":SimpleTerminalKill")
+        self.key("F8")
+        self.wait("same shell before exit", lambda s: s.get("mode") == "t" and s["buf"] == session["buf"])
+        self.type("exit 0")
         self.key("Return")
+        closed = self.wait("clean shell exit returns to source", lambda s:
+                           s.get("mode") == "n" and not s["embedded"] and s["resume"] == 0)
+        assert all(closed[k] == edited[k] for k in ("tick", "win", "text", "line", "column", "modified"))
 
     def wait_for_aether_shell(self, pid):
         # The plain /bin/sh ignores startup files (ENV=/dev/null).
@@ -1659,6 +1667,15 @@ class WaylandWindow(Window):
             assert all(state[k] == edited[k] for k in ("tick", "win", "text", "line", "column", "modified"))
             assert state["terminal"]["host_background"] == "light"
             self.capture("04-" + expected)
+        self.type(":SpacemacsThemeDark")
+        self.key("Return")
+        self.wait("manual theme pauses follow", lambda s:
+                  s.get("mode") == "n" and s["terminal"]["background"] == "dark" and not s["terminal"]["follow"])
+        self.type(":JVideFollowTheme")
+        self.key("Return")
+        state = self.wait("follow pane without leaving Vim", lambda s:
+                          s.get("mode") == "n" and s["terminal"]["background"] == "light" and s["terminal"]["follow"])
+        assert all(state[k] == edited[k] for k in ("tick", "win", "text", "line", "column", "modified"))
         self.sway(f"[con_id={other}]", "focus")
         self.type("pwd > .second")
         self.key("Return")

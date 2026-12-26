@@ -189,6 +189,10 @@ def RestorableSelections(): bool
     && get(data, 'changedtick', 0) is b:changedtick
 enddef
 
+def CanFollowTheme(): bool
+  return exists('*g:VimrcCanFollowTerminalTheme') && g:VimrcCanFollowTerminalTheme()
+enddef
+
 def InScope(entry: dict<string>, cache: dict<any>): bool
   var scope = entry.scope
   if scope ==# 'zoom'
@@ -201,6 +205,8 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
       && get(g:, 'simpleremote_status', '') !~# '^connecting '
   elseif scope ==# 'launcher'
     return has('popupwin')
+  elseif scope ==# 'host-theme'
+    return g:VimrcCanPickTerminal() && CanFollowTheme()
   elseif scope ==# 'host-shell'
     return g:VimrcCanPickTerminal()
   elseif scope ==# 'keys'
@@ -1011,7 +1017,8 @@ def EditorReport(native: bool): list<string>
       var offered = g:VimrcTerminalBackground()
       add(rows, 'Background: ' .. &background .. '  ·  Host at shell startup: '
         .. (empty(offered) ? 'unspecified' : offered)
-        .. (exists('*g:VimrcFollowTerminalTheme') && g:VimrcFollowTerminalTheme() ? '  ·  Refresh on focus' : ''))
+        .. (exists('*g:VimrcFollowTerminalTheme') && g:VimrcFollowTerminalTheme()
+          ? '  ·  Refresh on focus' : CanFollowTheme() ? '  ·  :JVideFollowTheme' : ''))
     endif
     if argc() > 1
       add(rows, printf('Arguments: %d files  ·  :args   :next   :previous', argc()))

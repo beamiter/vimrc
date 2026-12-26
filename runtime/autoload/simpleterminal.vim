@@ -325,11 +325,31 @@ def Registered(bufnr: number): bool
   return IndexOfBuffer(bufnr) >= 0
 enddef
 
+def FinishEmbedded(session: dict<any>, _timer: number)
+  if v:dying
+    return
+  endif
+  # The user may already have hidden this shell or opened another one.
+  # Never act on the current session just because a different one exited.
+  if PopupAlive() && winbufnr(s_popup) == session.bufnr
+    if session.status == 0
+      Hide()
+    else
+      RefreshTitle(session)
+    endif
+  endif
+  redrawtabline
+enddef
+
 def OnExit(buf: number, _job: any, status: number)
   for session in s_sessions
     if get(session, 'bufnr', -1) == buf
       session.status = status
       session.running = false
+      if session.embedded && !v:dying
+        # Leave the terminal's exit callback before changing windows.
+        timer_start(0, function(FinishEmbedded, [session]))
+      endif
       break
     endif
   endfor
@@ -346,6 +366,9 @@ def PopupTitle(session: dict<any>): string
   var label = strtrans(get(session, 'name', 'terminal'))
   var title = empty(alias) ? $' {label} ' : $' {alias} · {label} '
   if get(session, 'embedded', false)
+    if !session.running && session.status != 0
+      return $' 退出码 {session.status}  F8 返回 '
+    endif
     var hint = '  F8 隐藏 '
     var width = PopupWidth()
     if strwidth(title .. hint) <= width
@@ -519,6 +542,24 @@ export def OpenLocal(directory: string): number
     return -1
   endif
   return Start(LocalSpec('', directory), true)
+enddef
+
+# Read-only tabline query. Never prune, reap jobs or open a new shell
+# during a redraw. The click handler checks the same buffer again.
+export def HiddenLocal(): number
+  if s_current < 0 || s_current >= len(s_sessions) || PopupAlive()
+    return 0
+  endif
+  var session = s_sessions[s_current]
+  return session.embedded && session.running && bufloaded(session.bufnr) ? session.bufnr : 0
+enddef
+
+export def ResumeLocal(buf: number): bool
+  if buf <= 0 || buf != HiddenLocal() || !SessionAlive(s_sessions[s_current])
+    return false
+  endif
+  OpenPopup(s_sessions[s_current])
+  return true
 enddef
 
 export def Run(command: string): number

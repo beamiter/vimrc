@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import pty
+import re
 import shutil
 import signal
 import struct
@@ -198,6 +199,10 @@ nnoremap <Space>vT <Cmd>call echoraw('[personal-picker]')<CR>
                 self.send(b":SpacemacsThemeLight\r", b"[applied light]")
                 self.send(b"\x1b[O", b"[focus-out]")
                 self.assertNotIn(query, self.send(b"\x1b[I", b"[focus-in]"))
+                # No focus switch or restart is needed to rejoin a pane.
+                self.send(b":JVideFollowTheme\r", query)
+                self.send(b"\x1b]11;rgb:0000/0000/0000\x07", b"[applied dark]")
+                self.send(b":call echoraw('resumed=' .. getline(1) .. &modified)\r", b"resumed=initial dirty1")
                 self.quit()
                 self.doCleanups()
 
@@ -216,6 +221,23 @@ nnoremap <Space>vT <Cmd>call echoraw('[personal-picker]')<CR>
                 self.assertNotIn(query, self.send(b"\x1b[I", b"[focus-in]"))
                 self.quit()
                 self.doCleanups()
+
+    def test_disabling_live_theme_queries_keeps_the_host_picker_available(self):
+        startup = self.launch("ember", colors=True, JTERM_JVIDE_BACKGROUND="light", VIMRC_SKIP_PLUGINS="0")
+        actions = (b":let ids = map(VimrcWorkbenchActions(), 'v:val.id') | "
+                   b"call echoraw('available=' .. (index(ids,'simple_host_shell') >= 0) .. "
+                   b"(index(ids,'simple_host_theme') >= 0) .. '!')\r")
+        self.send(actions, b"available=11!" if b"\x1b]11;?\x1b\\" in startup else b"available=10!")
+        self.send(b":let g:jvide_terminal_theme = 0\r" + actions, b"available=10!")
+        self.send(b":let g:jvide_terminal_theme = 1 | set t_RB=\r" + actions, b"available=10!")
+        self.quit()
+        self.doCleanups()
+
+        self.launch("ember", colors=True, JTERM_JVIDE_BACKGROUND="light", VIMRC_SKIP_PLUGINS="0",
+                    local="command! JVideFollowTheme call echoraw('[personal-theme]')")
+        self.send(actions, b"available=10!")
+        self.send(b":JVideFollowTheme\r", b"[personal-theme]")
+        self.quit()
 
     def test_personal_or_nested_background_never_requests_a_focus_report(self):
         for before, extra in [
@@ -265,6 +287,70 @@ nnoremap <Space>vT <Cmd>call echoraw('[personal-picker]')<CR>
         self.quit()
         self.assertFalse(self.log.exists())
         self.assertEqual(self.source.read_text(), "initial\n")
+
+    def test_hidden_shell_returns_on_release_and_clean_exit_restores_editor(self):
+        local = r"""
+function! SampleTerminal(timer) abort
+  if mode() ==# 't'
+    call echoraw('[job ' .. bufnr() .. ']')
+  elseif mode() ==# 'n' && win_gettype() ==# '' && exists('*simpleterminal#HiddenLocal')
+    let cells = map(range(1, &columns), {_,c -> screenstring(1,c)})
+    let col = index(cells, '继') + 1
+    call echoraw(printf('[source %d %d %d %d %d %s]', bufnr(), has('statusline_click'),
+          \ simpleterminal#HiddenLocal(), col, &modified, v:errmsg))
+  endif
+endfunction
+autocmd VimEnter * call timer_start(80, function('SampleTerminal'), {'repeat': -1})
+"""
+        self.launch("ember", "let g:simpleterminal_shell = '/bin/sh'", local=local,
+                    VIMRC_SKIP_PLUGINS="0", JTERM_JVIDE_BACKGROUND="dark")
+        self.send(b"A dirty\x1b vTs", b"[job ")
+        self.send(b"parent=$$\r", b"[job ")
+        sample = self.send(b"\x1b[19~", b" 1 ]")
+        match = re.search(rb"\[source (\d+) ([01]) (\d+) (\d+) 1 \]", sample)
+        self.assertIsNotNone(match, sample[-200:])
+        source, clickable, buf, col = map(int, match.groups())
+        self.assertGreater(buf, 0)
+        self.assertGreater(col, 0)
+        hidden = match[0]
+        if clickable:
+            # Move off the original cell to cancel. Use a different
+            # press position so the next gesture is not a double-click.
+            self.send(f"\x1b[<0;{col + 2};1M".encode(), hidden)
+            self.send(f"\x1b[<0;{col + 3};1m".encode(), hidden)
+            self.send(f"\x1b[<0;{col};1M".encode(), hidden)
+            restore = f"\x1b[<0;{col};1m".encode()
+        else:
+            restore = b"\x1b[19~"
+        self.send(restore, f"[job {buf}]".encode())
+        self.send(b'test "$parent" = "$$" && echo same-\'job\'\r', b"same-job")
+        self.send(b"exit 0\r", f"[source {source} {clickable} 0 0 1 ]".encode())
+        self.send(b":call echoraw('kept=' .. getline(1))\r", b"kept=initial dirty")
+        self.quit()
+
+    def test_unsuccessful_embedded_shell_exit_keeps_output_until_f8(self):
+        local = r"""
+function! SampleExit(timer) abort
+  if &columns != 48
+    return
+  endif
+  let terms = filter(popup_list(), {_,id -> getwinvar(id, '&buftype') ==# 'terminal'})
+  if !empty(terms)
+    call echoraw('resized=' .. trim(popup_getoptions(terms[0]).title))
+  elseif mode() ==# 'n' && win_gettype() ==# ''
+    call echoraw('editor=' .. getline(1) .. '/' .. v:errmsg .. '!')
+  endif
+endfunction
+autocmd VimEnter * call timer_start(80, function('SampleExit'), {'repeat': -1})
+"""
+        self.launch("frost", "let g:simpleterminal_shell = '/bin/sh'", local=local, VIMRC_SKIP_PLUGINS="0")
+        self.send(b" vTs", "F8 隐藏".encode())
+        self.send(b"echo check-failure; exit 7\r", "退出码 7".encode())
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 48, 0, 0))
+        os.kill(self.proc.pid, signal.SIGWINCH)
+        self.send(b"", "resized=退出码 7  F8 返回".encode())
+        self.send(b"\x1b[19~", b"editor=initial/!")
+        self.quit()
 
     def test_focus_return_refreshes_clean_files_and_keeps_unsaved_text(self):
         for name in HOSTS:

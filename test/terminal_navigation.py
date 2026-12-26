@@ -54,6 +54,7 @@ function! Watch(timer) abort
       let snap.title_width = strwidth(snap.title)
       let snap.border = map(range(1, &columns), {_, c -> screenstring(snap.pos.line, c)})
       let snap.rows = getbufline(winbufnr(id), 1, '$')
+      let snap.message = v:statusmsg
       let snap.error = v:errmsg
     endif
   endfor
@@ -245,6 +246,63 @@ class Navigation(unittest.TestCase):
         self.click_title(kept, "Enter", offset=7)
         self.wait(self.host_arguments_ready)
         self.assertEqual((home / "opened").read_text().splitlines(), ["--terminal", "--", str(home)])
+
+    def test_initials_cycle_and_directory_caption_switches_without_launching(self):
+        home = self.state.parent
+        folder = home / ("商品" * 12) / "src" / "交付"
+        folder.mkdir(parents=True)
+        (home / "pyproject.toml").touch()
+        self.send(f":edit {folder.relative_to(home)}/item.py\ri待保存\x1b")
+        edited = self.wait(lambda s: s["source"][-1] and s["mode"] == "n")
+        self.send(" vT")
+        menu = self.wait(lambda s: "项目根目录" in s.get("title", "") and "项" in s["border"])
+        self.click_title(menu, "项", 1)  # the second cell of a wide glyph
+        self.wait(lambda s: "文件目录 …/src/交付" in s.get("title", ""))
+        for key, number in (("F", 4), ("f", 2), ("a", 5), ("a", 1), ("e", 3)):
+            self.send(key)
+            current = self.wait(lambda s: s.get("at") == number)
+            self.assertIn("文件目录", current["title"])
+        self.click_title(current, "付")
+        restored = self.wait(lambda s: "项目根目录" in s.get("title", ""))
+        self.assertEqual(restored["at"], 3)
+        self.send("\x1b")
+        back = self.wait(lambda s: "kind" not in s)
+        self.assertEqual((back["source"], back["views"]), (edited["source"], edited["views"]))
+        self.assertFalse((folder / "item.py").exists())
+
+    def test_host_refresh_updates_missing_and_replaced_launchers_in_place(self):
+        home = self.state.parent
+        checkout = home / "JVide"
+        checkout.mkdir()
+        host = home / "forge"
+        host.write_text("#!/bin/sh\nexit 1\n")
+        host.chmod(0o700)
+        self.resize(25, 100)
+        self.send(":let g:jvide_root = $HOME .. '/JVide'\r:let $PATH = $HOME\r:JVideTerminals!\r")
+        menu = self.wait(lambda s: "r 刷新" in s.get("title", "") and "刷" in s["border"])
+        self.assertIn("PATH", menu["rows"][1])
+        host.rename(home / "frost")
+        self.send("\r")  # vanished after opening, so update all rows and keep the menu
+        missing = self.wait(lambda s: s.get("at") == 2 and "未找到" in s["rows"][1])
+        self.assertIn("PATH", missing["rows"][3])
+        local = checkout / "target/terminals/forge/current/forge"
+        local.parent.mkdir(parents=True)
+        (home / "frost").rename(local)
+        self.click_title(missing, "刷")
+        found = self.wait(lambda s: s.get("at") == 2 and "本地构建" in s["rows"][1])
+        self.assertIn("未找到", found["rows"][3])
+        self.assertIn("可用宿主 1/5", found["message"])
+        self.resize(10, 26)
+        self.wait(lambda s: s["screen"] == [10, 26] and "本地" in s["rows"][1])
+        local.unlink()
+        self.send("r")
+        narrow = self.wait(lambda s: s.get("at") == 2 and "缺失" in s["rows"][1])
+        self.assertIn("当前", narrow["rows"][1])
+        self.assertIn("文件", narrow["title"])
+        self.assertIn("可用宿主 0/5", narrow["message"])
+        self.assertEqual(narrow["source"], self.origin)
+        self.send("q")
+        self.wait(lambda s: "kind" not in s)
 
     def test_host_picker_palette_resize_guide_and_cancel(self):
         self.send(":VimrcActions JVideTerminals\r")

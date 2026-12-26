@@ -2766,9 +2766,33 @@ def ToolKey(tool: list<string>): string
   return (leader ==# ' ' ? 'Space ' : keytrans(leader)) .. tool[1]
 enddef
 
-def TabTools(keys: list<string>, space: number, clickable: bool): string
+def ResumeTarget(): number
+  var buf = exists('*simpleterminal#HiddenLocal') ? simpleterminal#HiddenLocal() : 0
+  return buf > 0 && exists('*g:VimrcCanPickTerminal') && g:VimrcCanPickTerminal() ? buf : 0
+enddef
+
+export def TablineResume(info: dict<any>): number
+  var buf = get(info, 'minwid', 0)
+  if !TabConfBool('simpletabline_terminal_ui', false) || !TabConfBool('simpletabline_clickable', true)
+      || get(info, 'button', '') !=# 'l' || get(info, 'nclicks', 1) != 1
+      || !empty(get(info, 'mods', '')) || mode(1) !=# 'n' || s_pick_mode
+      || type(buf) != v:t_number || buf <= 0 || buf != ResumeTarget()
+    return 0
+  endif
+  return exists('*g:VimrcResumePress') ? g:VimrcResumePress(info) : 0
+enddef
+
+def TabTools(keys: list<string>, space: number, clickable: bool, resume: number, hint: bool, can_resume: bool): string
   var room = space - 2
   var tools = ''
+  if resume > 0
+    var caption = hint && room >= strwidth(' 继续 F8 ') ? ' 继续 F8 ' : can_resume ? ' 继续 ' : ' F8 '
+    if room >= strwidth(caption) && (can_resume || hint)
+      var button = '%#SimpleTablineActive#' .. caption
+      tools = can_resume ? ClickRegion(resume, button, 'TablineResume') : button
+      room -= strwidth(caption)
+    endif
+  endif
   for [i, key] in items(keys)
     if empty(key)
       continue
@@ -2989,9 +3013,17 @@ export def Tabline(): string
   var tools: list<string> = []
   var tree: list<any> = []
   var buttons = [0, 0]
+  var clickable = TabConfBool('simpletabline_clickable', true) && ClickSupported()
+  var can_resume = false
+  var resume = 0
+  var hint = false
   if TabConfBool('simpletabline_terminal_ui', false)
     tools = mapnew(TAB_TOOLS, (_, tool) => ToolKey(tool))
     buttons = FileButtons(editor, curbn, len(all))
+    resume = ResumeTarget()
+    can_resume = resume > 0 && clickable && exists('*g:VimrcResumePress')
+      && exists('*g:VimrcFinderClicks') && g:VimrcFinderClicks()
+    hint = resume > 0 && maparg('<F8>', 'n') ==# '<Cmd>SimpleTerminalToggle<CR>'
     if exists(':SimpleRemoteTree') == 2
       var sidebar = TreeWindow()
       var align = sidebar > 0 && getwinvar(sidebar, '&filetype') ==# 'simpletree'
@@ -2999,7 +3031,7 @@ export def Tabline(): string
       tree = [TreeKey(), sidebar > 0, align ? winwidth(sidebar) : 0]
     endif
   endif
-  var memo_key = TablineMemoKey(all, curbn, marks, tools, tree, buttons)
+  var memo_key = TablineMemoKey(all, curbn, marks, tools, tree, buttons + [resume, hint ? 1 : 0, can_resume ? 1 : 0])
   if memo_key ==# s_tabline_key
     return s_tabline_cache
   endif
@@ -3028,7 +3060,6 @@ export def Tabline(): string
 
   var style = SeparatorStyle()
   var use_powerline = (style !=# 'plain') && ConfBool('simpleline_nerdfont', true)
-  var clickable = TabConfBool('simpletabline_clickable', true) && ClickSupported()
   var spare = &columns - layout.width
   var s = ''
   if !empty(tree)
@@ -3144,7 +3175,7 @@ export def Tabline(): string
     s ..= '%#SimpleTablineFill# ' .. ClickRegion(buttons[1], '%#SimpleTablineAction#' .. reopen, 'TablineReopen')
     spare -= strwidth(' ' .. reopen)
   endif
-  s ..= '%#SimpleTablineFill#%=' .. TabTools(tools, spare, clickable)
+  s ..= '%#SimpleTablineFill#%=' .. TabTools(tools, spare, clickable, resume, hint, can_resume)
   s_tabline_key = memo_key
   s_tabline_cache = s
   return s

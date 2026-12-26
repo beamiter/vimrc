@@ -93,41 +93,55 @@ enddef
 const ROW_COLORS = [['Title', '[1-5]'], ['MoreMsg', '.*\zs当前'],
     ['Comment', '.*\zs\%(PATH\|本地\%(构建\)\?\|未找到\|缺失\)$']]
 const GUIDE = ['↑↓ j/k 移动', '1–5    选中宿主', 'Tab    项目根目录 / 文件目录',
-  'Enter  新开终端窗口', '双击   新开终端窗口', '滚轮   移动', 'Esc    取消', 'F1     返回']
+  'Enter  新开终端窗口', '双击   新开终端窗口', 'a f e  按首字母循环选中',
+  'r      刷新宿主路径', '点目录 切换目标目录', '滚轮   移动', 'Esc    取消', 'F1     返回']
+
+def Heading(menu: dict<any>)
+  var actions = 'Tab 切换  Enter 新窗' .. (menu.embedded ? '  s 内嵌' : '')
+  var compact = menu.embedded ? 'Tab  Enter  s 内嵌' : 'Tab  Enter'
+  # Reserve both actions, the 1/5 counter and its padding before
+  # clipping the path. Prefer whole folder names over a partial parent.
+  var budget = menu.width - strwidth(compact) - 8
+  menu.name = menu.directory ? '文件目录' : '项目根目录'
+  if strwidth(menu.name) > budget
+    menu.name = menu.directory ? '文件' : '项目'
+  endif
+  var room = min([20, budget - strwidth(menu.name) - 1])
+  if room >= 4
+    var path = Card.Display(fnamemodify(menu.path, ':~'))
+    var shown = Card.Clip(path, room, true)
+    var slash = stridx(shown, '/')
+    menu.name ..= ' ' .. (shown !=# path && slash >= 0 ? '…' .. strpart(shown, slash) : shown)
+  endif
+  menu.hints = [actions .. '  r 刷新  F1  Esc', actions .. '  r 刷新  F1',
+    actions .. '  F1', compact .. '  r 刷新  F1', actions, compact]
+    + (menu.embedded ? ['Tab s 内嵌', 'Tab s'] : ['Tab 切换'])
+    + ['Tab  F1', 'Tab']
+enddef
 
 def Render(id: number, menu: dict<any>, current: number)
   if View.ShowGuide(menu, id, current)
     return
   endif
-  var width = max([1, min([76, &columns - 5])])
+  var width = max([1, min([84, &columns - 5])])
   menu.width = width
   menu.step = 0
   menu.pressed = ''
-  var label = menu.directory ? '文件目录' : '项目根目录'
-  var path = Card.Display(fnamemodify(menu.path, ':~'))
-  # A long directory must not push both launch actions off a split
-  # window. Reserve the compact controls, spacing and the 1/5 counter.
-  var compact = 'Tab  Enter  s 内嵌'
-  var room = menu.embedded ? width - strwidth(label .. compact) - 9 : width - 30
-  menu.name = width < 22 ? (menu.directory ? '文件' : '项目')
-    : room < 4 ? label : label .. ' ' .. Card.Clip(path, min([20, room]), true)
-  menu.hints = menu.embedded
-    ? ['Tab 切换  Enter 新窗  s 内嵌  F1  Esc', 'Tab 切换  Enter 新窗  s 内嵌', compact, 'Tab  s 内嵌', 'Tab  F1', 'Tab']
-    : ['Tab 切换  Enter 新窗  F1  Esc', 'Tab 切换  Enter  F1', 'Tab 切换  F1', 'Tab 切换', 'Tab']
+  Heading(menu)
   var lines: list<string> = []
   for [i, host] in items(HOSTS)
     var here = host ==# menu.host
     var name = toupper(host[0]) .. host[1 :]
-    var left = printf('%d  %-6s', i + 1, name)
-    # 9 cells for the numbered name, 6 for 当前 and up to 8 for origin,
-    # plus a separator. Keep the current host visible on small splits.
-    if here && width >= 24
-      left ..= '  当前'
+    var left = width < 20 ? printf('%d %s', i + 1, name) : printf('%d  %-6s', i + 1, name)
+    # A running host may no longer be on PATH. Show both facts even
+    # in narrow side-by-side editors.
+    if here && width >= 18
+      left ..= width < 20 ? ' 当前' : '  当前'
     endif
     var origin = empty(menu.rows[i]) ? '未找到' : menu.rows[i]
-    if here && width < 24
+    if here && width < 18
       origin = '当前'
-    elseif width < 19
+    elseif width < 24
       origin = empty(menu.rows[i]) ? '缺失' : origin ==# 'PATH' ? origin : '本地'
     endif
     add(lines, View.Aligned(left, origin, width))
@@ -148,14 +162,24 @@ def SwitchDirectory(menu: dict<any>, id: number)
 enddef
 
 def Activate(menu: dict<any>, id: number, action: string)
-  if action ==# 'Tab'
+  if action ==# 'Tab' || action ==# 'directory'
     SwitchDirectory(menu, id)
     return
   endif
-  var host = HOSTS[line('.', id) - 1]
-  if action ==# 'Enter' && empty(Origin(host))
-    # Keep both the chosen directory and the other available hosts.
-    g:VimrcWarn('未找到 ' .. host .. '，请选择其他宿主或用 jvide --doctor 检查路径')
+  var current = line('.', id)
+  var host = HOSTS[current - 1]
+  if action ==# 'r' || (action ==# 'Enter' && empty(Origin(host)))
+    # Recheck every row after a missing launcher. A user may have installed
+    # or moved another host while this menu was open.
+    menu.rows = mapnew(HOSTS, (_, name) => Origin(name))
+    Render(id, menu, current)
+    if action ==# 'Enter'
+      g:VimrcWarn(&columns >= 64 ? '未找到 ' .. host .. '，请用 jvide --doctor 检查路径，按 r 刷新'
+        : '未找到，r 刷新')
+    else
+      var available = len(filter(copy(menu.rows), (_, origin) => !empty(origin)))
+      g:VimrcInfo(printf('可用宿主 %d/%d', available, len(HOSTS)))
+    endif
     return
   endif
   popup_close(id)
@@ -179,6 +203,19 @@ def HandleKey(menu: dict<any>, id: number, event: string): bool
     popup_close(id)
   elseif key =~# '^[1-5]$'
     Render(id, menu, str2nr(key))
+  elseif key =~? '^[afe]$'
+    # Keep the ordering and numeric shortcuts stable. Repeating an
+    # initial cycles through its matches, including unavailable hosts.
+    var at = line('.', id) - 1
+    for step in range(1, len(HOSTS))
+      var target = (at + step) % len(HOSTS)
+      if HOSTS[target][0] ==? key
+        Render(id, menu, target + 1)
+        break
+      endif
+    endfor
+  elseif key ==# 'r'
+    Activate(menu, id, key)
   elseif key ==# 's' && menu.embedded
     Activate(menu, id, 's')
   elseif key ==# "\<CR>" || key ==# "\<kEnter>"
@@ -211,7 +248,8 @@ def Pick(directory: bool)
   var menu: dict<any> = {host: host, directory: directory, path: path, query: '',
     source: [win_getid(), bufnr(), expand('%:p')], rows: mapnew(HOSTS, (_, name) => Origin(name))}
   menu.Activate = Activate
-  menu.controls = [['Tab', ' 切换'], ['Enter', ' 新窗']]
+  menu.heading_action = 'directory'
+  menu.controls = [['Tab', ' 切换'], ['Enter', ' 新窗'], ['r', ' 刷新']]
   menu.embedded = has('terminal') && exists(':SimpleTerminalNew') == 2 && g:VimrcLocalTerminal()
   menu.help = copy(GUIDE)
   if menu.embedded

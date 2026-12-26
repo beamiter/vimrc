@@ -295,6 +295,7 @@ export const ACTIONS = [
   {id: 'simple_actions', command: 'VimrcActions', label: '搜索工作台动作', title: 'Search workbench actions', scope: 'launcher'},
   {id: 'simple_quick_open', command: 'VimrcGo', label: '快速导航', title: 'Quick open files, symbols, lines and actions', scope: 'launcher'},
   {id: 'simple_host_shell', command: 'JVideTerminals', label: '选择宿主打开项目终端', title: 'Choose a terminal host for a project shell', scope: 'host-shell'},
+  {id: 'simple_host_theme', command: 'JVideFollowTheme', label: '重新跟随宿主明暗', title: 'Follow terminal background again', scope: 'host-theme'},
   {id: 'simple_copy_snippet', command: 'SimpleCopySnippet', label: '复制带位置的代码片段', title: 'Copy code snippet with source location', scope: 'file'},
   {id: 'simple_multi_undo', command: 'SimpleMultiUndo', label: '撤销上次选区变化', title: 'Undo last selection change', scope: 'undo-selection'},
   {id: 'simple_multi_move_up', command: 'SimpleEditMoveUp', bang: '!', label: '多选行上移', title: 'Move selected lines up', scope: 'selection-shift'},
