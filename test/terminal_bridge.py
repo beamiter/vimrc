@@ -141,6 +141,71 @@ let g:vimrc_tasks[getcwd()] = {
         editor.pump(0.1)
         self.assertEqual(fixture.capture(editor, "&showtabline"), 0)
 
+    def test_colors(self):
+        for host in HOSTS:
+            with self.subTest(term=host):
+                fixture = bridge.VimrcWorkbenchTests()
+                fixture.setUp()
+                try:
+                    self.exercise_colors(fixture, host)
+                finally:
+                    fixture.tearDown()
+
+    def exercise_colors(self, fixture, host):
+        source = "accent = 0x38bdf8\n比例 = #fb0 rgb(167 139 250)\n"
+        path = fixture.root / "colors.txt"
+        path.write_text(source, encoding="utf-8")
+        editor = fixture.editor(authenticate=False, extra_env={"TERM_PROGRAM": host})
+        editor.send({"action": "auth", "token": editor.token, "protocol": 1, "render_protocol": 9})
+        editor.wait(lambda m: m.get("event") == "state")
+        editor.ex("edit colors.txt | call cursor(1, 12)")
+
+        def painted(color, popup=False):
+            deadline = time.monotonic() + 4
+            while True:
+                editor.pump(.05)
+                frame = editor.gui_frame()
+                self.assertTrue(frame["supported"], frame.get("fallback_reason"))
+                ink = next((r for r in frame["runs"] if r["line"] == 1
+                            and r["byte_start"] <= 11 < r["byte_end"]), {})
+                if (ink.get("style", {}).get("background") == color and
+                        bool(frame.get("popups")) == popup):
+                    return frame
+                if time.monotonic() >= deadline:
+                    self.fail((host, hex(color), ink, frame.get("popups", [])[:1]))
+                time.sleep(.02)
+
+        first = painted(0x38bdf8)
+        self.assertTrue(all(w["native_pointer"] and w["native_scroll"] for w in first["windows"]))
+        inline = {r["text"]: r["style"]["background"] for r in first["runs"] if r["line"] == 2}
+        self.assertEqual(inline["#fb0"], 0xffbb00)
+        self.assertEqual(inline["rgb(167 139 250)"], 0xa78bfa)
+        editor.keys("ciw0x37e391")
+        painted(0x37e391)
+        self.assertTrue(editor.snapshot()["mode"].startswith("i"))
+        editor.keys(b"\x1b")
+        editor.state_where(lambda s: s["mode"] == "n")
+        origin = source_identity(editor.snapshot())
+        editor.keys(" coL")
+        trial = painted(0x47e391, popup=True)
+        self.assertEqual(source_identity(editor.snapshot()), origin)
+        self.assertEqual(["picker"], [p["kind"] for p in trial["popups"]])
+        self.assertTrue(all(not w["native_pointer"] and not w["native_scroll"] for w in trial["windows"]))
+        runs = trial["popups"][0]["runs"]
+        for hex_value in ("37e391", "47e391"):
+            self.assertTrue(any("#" + hex_value in r["text"] and
+                                r["style"]["background"] == int(hex_value, 16) for r in runs))
+        editor.keys(b"\x1b")
+        painted(0x37e391)
+        self.assertEqual(source_identity(editor.snapshot()), origin)
+        editor.keys(" coLf\r")
+        applied = painted(0x47e391)
+        self.assertIn("rgb(71, 227, 145)", "".join(r["text"] for r in applied["runs"]))
+        editor.keys("u")
+        painted(0x37e391)
+        self.assertEqual(fixture.capture(editor, "getline(1)"), "accent = 0x37e391")
+        self.assertEqual(path.read_text(encoding="utf-8"), source)
+
     def test_file_peek(self):
         for host in HOSTS:
             with self.subTest(term=host):

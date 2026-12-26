@@ -42,6 +42,8 @@ if empty(maparg(g:mapleader .. 'vA', 'n'))
   nnoremap <silent> <leader>vA <Cmd>VimrcActions<CR>
 endif
 const LOCAL_KEYS = [
+  ['co', 'JVideColor', 'pick-color'],
+  ['cO', 'JVideColorToggle', 'toggle-color-preview'],
   ['vt', 'JVideTerminal', 'open-project-shell-window'],
   ['vT', 'JVideTerminals', 'choose-terminal-host'],
   ['vf', 'JVideFile', 'browse-this-file'],

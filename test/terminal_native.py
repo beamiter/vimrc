@@ -17,6 +17,8 @@ Combine --terminal with --wayland --input-fixtures DIR for mouse selection.
 Add --terminal-motion to exercise a finger flick, a reversal and held edge selection.
 Add --terminal-splits to scroll an inactive split and drag past its bottom edge.
 Add --terminal-ime to check preedit, candidate positioning and commit.
+Use --terminal-colors separately with --terminal --wayland --input-fixtures DIR
+to check live color pixels, slider dragging, format changes and undo.
 Use --terminal-ui separately with --terminal --wayland --input-fixtures DIR
 to exercise two same-named files, the buffer bar and both navigation menus.
 Use --terminal-explorer instead to browse SimpleTree, compare previews from
@@ -64,6 +66,23 @@ DEBUG_SOURCE = SOURCE.replace("    return total - discount\n\n",
                               "    total -= discount\n    return total\n").replace(
     "    assert price(20, 5)", '    total, discount = 20, 5\n    cart = {"sku": "tea", "count": 3}\n'
     '    assert price(total, discount)')
+COLOR_SOURCE = """# 界面配色 · 订单状态
+
+ACCENT = 0x38bdf8
+SURFACE = 0x18263b
+OVERLAY = 0x8094a3b8
+
+STATUS = {
+    "待付款": "#fbbf24",
+    "已发货": "rgb(167, 139, 250)",
+    "已签收": "hsl(168 76% 42%)",
+    "已退款": "#f87171",
+}
+
+CHART = ["#fb7", "#5eead4", "#818cf8", "#f9a8d4"]
+SHADOW = "rgba(8, 16, 32, 0.5)"
+BORDER = "#b3e1f580"
+"""
 UI_SOURCE = '''from dataclasses import dataclass
 
 @dataclass(frozen=True)
@@ -206,6 +225,11 @@ function! TestObserve(timer) abort
           \ 'bridge': VimrcNativeIde(), 'project': getcwd() ==# $TEST_ROOT}
     let snap.anchor = mode() ==# 'v' ? line('v') : 0
     let snap.text = getline('.')
+    if !empty($TEST_TERMINAL_COLORS)
+      let colors = get(filter(popup_list(), {_,id -> getwinvar(id, 'jvide_color_picker', 0)}), 0, 0)
+      let snap.colors = colors ? getbufline(winbufnr(colors), 1, '$') : []
+      let snap.chip_yank = getreg('a')
+    endif
     if !empty($TEST_TERMINAL_SPLITS) || !empty($TEST_TERMINAL_UI)
       let snap.left_releases = get(g:, 'test_left_releases', -1)
     endif
@@ -397,6 +421,7 @@ class Window:
         self.terminal_light = args.terminal_light
         self.terminal_motion = args.terminal_motion
         self.terminal_splits = args.terminal_splits
+        self.terminal_colors = args.terminal_colors
         self.terminal_ui = args.terminal_ui
         self.terminal_explorer = args.terminal_explorer
         self.terminal_metrics = {}
@@ -436,6 +461,10 @@ class Window:
         self.choices = None
         self.project = out / "project"
         self.file = self.project / "test_cart.py"
+        if self.terminal_colors:
+            env["TEST_TERMINAL_COLORS"] = "1"
+            self.source = COLOR_SOURCE
+            self.file = self.project / "palette.py"
         if self.terminal_ui or self.terminal_explorer:
             env["TEST_TERMINAL_UI"] = "1"
             self.source = UI_SOURCE
@@ -1122,6 +1151,17 @@ command TestReset call echoraw("\e]111\x07")
             assert result.read_text().split() == [str(code), shell], result.read_text()
             self.checks.append(f"{status} exit status {code}")
 
+        if self.terminal_colors:
+            initial = open_editor("jvide palette.py:3:12", "jvide-status")
+            self.color_preview(initial)
+            quit_editor(":qa!", "jvide-status", 0)
+            assert self.file.read_bytes() == self.source.encode()
+            (self.out / "result.json").write_text(json.dumps({
+                "host": self.host, "display": self.env["GDK_BACKEND"], "checks": self.checks,
+                "jvide": {k: v for k, v in initial["terminal"].items() if k != "pid"},
+            }, indent=2, ensure_ascii=False))
+            return
+
         if self.terminal_ui or self.terminal_explorer:
             command = ("jvide src/cart.py:4:5" if self.terminal_explorer else
                        "jvide --vsplit src/cart.py:4:5 tests/cart.py:8:5")
@@ -1429,6 +1469,85 @@ class WaylandWindow(Window):
         self.pointer.stdin.flush()
         if not select.select([self.pointer.stdout], [], [], 4)[0] or self.pointer.stdout.readline() != "done\n":
             raise RuntimeError(f"Wayland pointer failed at {event}")
+
+    def color_preview(self, initial):
+        def check(name, present, absent=()):
+            self.capture(name)
+            raw = subprocess.check_output(["convert", str(self.out / f"{name}.png"),
+                                           "-depth", "8", "rgb:-"], env=self.env, timeout=8)
+            for rgb in (*present, *absent):
+                count = raw.count(bytes.fromhex(rgb) * 3)
+                assert (count > 24) == (rgb in present), (name, rgb, count)
+            self.checks.append(f"{name} pixels")
+            return raw
+
+        assert initial["text"] == "ACCENT = 0x38bdf8" and not initial["modified"]
+        check("01-inline", ("38bdf8", "fbbf24", "a78bfa", "ffbb77"))
+        self.type("ciw0x37e391")
+        self.wait("edit without leaving insert mode", lambda s:
+                  s.get("mode") == "i" and s["text"] == "ACCENT = 0x37e391")
+        check("02-insert", ("37e391",), ("38bdf8",))
+        self.key("Escape")
+        self.type("u")
+        restored = self.wait("undo live edit", lambda s:
+                             s.get("text") == initial["text"] and not s["modified"])
+        self.type(" co")
+        self.wait("color picker", lambda s: s.get("colors") and "#38bdf8" in s["colors"][1])
+        self.type("Ll")
+        trial = self.wait("live slider", lambda s: s.get("colors") and "#49bdf8" in s["colors"][1])
+        assert trial["tick"] == restored["tick"] and not trial["modified"]
+        check("03-picker", ("38bdf8", "49bdf8"))
+        # Infer the actual terminal cell size from two known source rows
+        # and the original swatch. Coordinates include the host chrome.
+        _, first, _ = self.paint_band("01-inline", "38bdf8", 14)
+        _, last, _ = self.paint_band("01-inline", "fbbf24", 14)
+        pitch = (last - first) / 5
+        left, center, span = self.paint_band("03-picker", "38bdf8", 50, span=True)
+        cell = span / 25
+        width, height = self.screenshot_size("03-picker")
+        assert .28 * pitch < cell < .9 * pitch
+
+        def pointer(action, column):
+            x, y = round(left + (column + .5) * cell), round(center + 2 * pitch)
+            self.send_pointer(f"{action} {x} {y} {width} {height}")
+            time.sleep(.15)
+
+        pointer("move", 17)
+        pointer("down", 17)
+        try:
+            self.wait("press red slider", lambda s: s.get("colors") and s["colors"][1] != trial["colors"][1])
+            pointer("move", 53)
+            self.wait("drag to maximum", lambda s: s.get("colors") and "#ffbdf8" in s["colors"][1])
+        finally:
+            pointer("up", 53)
+        pixels = check("03-drag", ("ffbdf8", "38bdf8"))
+        # Inspect the code itself. The slider can also contain either color.
+        band = pixels[int(first - pitch / 2) * width * 3:int(first + pitch / 2) * width * 3]
+        assert band.count(bytes.fromhex("ffbdf8") * 3) > 24
+        assert self.observe()["tick"] == restored["tick"]
+        self.key("Escape")
+        self.wait("cancel preserves undo and cursor", lambda s: not s.get("colors") and
+                  s["tick"] == restored["tick"] and s["column"] == restored["column"])
+        self.type(" coLf")
+        self.wait("cycle output format", lambda s: s.get("colors") and s["colors"][10].startswith(">  rgb(72,"))
+        self.key("Return")
+        self.wait("replace only the literal", lambda s: not s.get("colors") and
+                  s["text"] == "ACCENT = rgb(72, 189, 248)")
+        check("04-converted", ("48bdf8",), ("38bdf8",))
+        self.type("u")
+        self.wait("single undo restores literal", lambda s:
+                  s.get("text") == initial["text"] and not s["modified"])
+        self.type("viw")
+        self.wait("visual selection", lambda s: s.get("mode") == "v")
+        check("04-visual", ("fbbf24", "a78bfa"), ("38bdf8",))
+        self.type('"ay')
+        self.wait("yank exact source bytes", lambda s:
+                  s.get("mode") == "n" and s["chip_yank"] == "0x38bdf8")
+        self.type(" cO")
+        check("05-disabled", (), ("38bdf8", "fbbf24", "a78bfa", "ffbb77"))
+        self.type(" cO")
+        check("06-restored", ("38bdf8", "fbbf24", "a78bfa", "ffbb77"))
+        assert not self.observe()["error"], self.observe()
 
     def explore_project(self):
         source, target = "src/cart.py", "src/checkout.py"
@@ -2543,6 +2662,7 @@ def prepare(argv=None):
     parser.add_argument("--terminal-light", action="store_true", help="verify a light shell and the host chooser")
     parser.add_argument("--terminal-motion", action="store_true", help="test finger scrolling and held edge drag in terminal Vim")
     parser.add_argument("--terminal-splits", action="store_true", help="test hover scrolling and held edge drag across Vim splits")
+    parser.add_argument("--terminal-colors", action="store_true", help="check live colors and picker in terminal Vim")
     parser.add_argument("--terminal-ui", action="store_true", help="test the ordinary shell's buffer bar and navigation menus")
     parser.add_argument("--terminal-explorer", action="store_true", help="test file tree, reopen and status line navigation in terminal Vim")
     parser.add_argument("--terminal-ime", action="store_true", help="verify the ordinary shell's Wayland IME")
@@ -2554,6 +2674,11 @@ def prepare(argv=None):
         parser.error("--terminal-motion requires --terminal --wayland --input-fixtures")
     if args.terminal_splits and not (args.terminal and args.wayland and args.input_fixtures):
         parser.error("--terminal-splits requires --terminal --wayland --input-fixtures DIR")
+    if args.terminal_colors:
+        if not (args.terminal and args.wayland and args.input_fixtures):
+            parser.error("--terminal-colors requires --terminal --wayland --input-fixtures DIR")
+        if args.terminal_ui or args.terminal_explorer or args.terminal_motion or args.terminal_splits or args.terminal_ime:
+            parser.error("--terminal-colors uses its own project")
     if args.terminal_ui:
         if not (args.terminal and args.wayland and args.input_fixtures):
             parser.error("--terminal-ui requires --terminal --wayland --input-fixtures DIR")

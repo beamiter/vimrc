@@ -5,6 +5,9 @@ $SIMPLECC_DEBUG	simplecc.txt	/*$SIMPLECC_DEBUG*
 :JVideBuildStatus	jvide.txt	/*:JVideBuildStatus*
 :JVideBuildStop	jvide.txt	/*:JVideBuildStop*
 :JVideCalls	jvide.txt	/*:JVideCalls*
+:JVideColor	jvide.txt	/*:JVideColor*
+:JVideColorRefresh	jvide.txt	/*:JVideColorRefresh*
+:JVideColorToggle	jvide.txt	/*:JVideColorToggle*
 :JVideCopyLocation	jvide.txt	/*:JVideCopyLocation*
 :JVideDebug	jvide.txt	/*:JVideDebug*
 :JVideFile	jvide.txt	/*:JVideFile*
@@ -489,6 +492,8 @@ ends	simplefinder.txt	/*ends*
 files	simpleline.txt	/*files*
 g:SimpleCCTabExpansionProvider	simplecc.txt	/*g:SimpleCCTabExpansionProvider*
 g:SimpleTerminalSpecProvider	simpleterminal.txt	/*g:SimpleTerminalSpecProvider*
+g:jvide_color_0x_order	jvide.txt	/*g:jvide_color_0x_order*
+g:jvide_color_preview	jvide.txt	/*g:jvide_color_preview*
 g:jvide_daemon_path	jvide.txt	/*g:jvide_daemon_path*
 g:jvide_terminal_focus	jvide.txt	/*g:jvide_terminal_focus*
 g:jvide_terminal_theme	jvide.txt	/*g:jvide_terminal_theme*
@@ -817,6 +822,7 @@ g:simplewhichkey_show_builtins	simplewhichkey.txt	/*g:simplewhichkey_show_builti
 g:simplewhichkey_sort	simplewhichkey.txt	/*g:simplewhichkey_sort*
 g:simplewhichkey_width	simplewhichkey.txt	/*g:simplewhichkey_width*
 jvide	jvide.txt	/*jvide*
+jvide-colors	jvide.txt	/*jvide-colors*
 jvide-daemon	jvide.txt	/*jvide-daemon*
 jvide-terminal	jvide.txt	/*jvide-terminal*
 jvide-terminal-preview	jvide.txt	/*jvide-terminal-preview*

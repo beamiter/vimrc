@@ -26,6 +26,41 @@ symlinks, reads ~/.vimrc.before, loads the modules in config/, then reads
                                                         *:JVideBuildStop*
 :JVideBuildStop         Cancel the build.
 
+Live colors                                              *jvide-colors*
+
+In terminal Vim and the native editor, JVide paints the source text itself.
+Previewing adds no cells, buffer edits or undo entries. Selection takes
+precedence. Supported literals include #RGB, #RGBA, #RRGGBB, #RRGGBBAA,
+0xRRGGBB and 0xAARRGGBB. Single-line rgb(), rgba(), hsl() and hsla() take
+numeric arguments in comma or space/slash syntax. Expressions are ignored.
+
+                                                        *:JVideColor*
+:JVideColor             Open the picker on the literal under the cursor
+                        (Space co). Drag a slider or use Tab and Shift-Tab
+                        to choose a channel, h/l for one step and H/L for
+                        sixteen. Use j/k or arrows, or scroll on a slider.
+                        Click a format or press f/F to cycle. Press y to
+                        copy, r to reset, Esc to cancel or Enter to replace
+                        this literal. One u undoes the replacement. Check
+                        the output syntax before changing formats.
+                        Samples blend alpha over the Normal background.
+                        The contrast ratio compares that result against the
+                        same background for regular text (AA 4.5, AAA 7).
+
+                                                        *:JVideColorToggle*
+:JVideColorToggle       Toggle inline previews (Space cO). The picker
+                        remains available when previews are off.
+                                                        *:JVideColorRefresh*
+:JVideColorRefresh      Repaint after a manual configuration change.
+                                                    *g:jvide_color_preview*
+Set g:jvide_color_preview to 0 in ~/.vimrc.before to start with previews
+off, or b:jvide_color_preview to 0 to exclude one buffer. The current tab
+shares 256 colors, with up to 512 matches per visible buffer. Binary and
+large-file buffers and lines longer than 8192 bytes are skipped.
+                                                   *g:jvide_color_0x_order*
+Set g:jvide_color_0x_order to 'rgba' for 0xRRGGBBAA. The default is 'argb'.
+This setting affects only eight-digit 0x values. CSS alpha always comes last.
+
 Terminal Vim                                             *jvide-terminal*
 
 Use "jvide --host forge --terminal ." to open a shell in the current

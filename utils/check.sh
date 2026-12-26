@@ -114,7 +114,7 @@ printf 'vimrc core smoke: OK\n'
 
 # Keep new regression suites isolated and retain verbose diagnostics only when
 # a suite fails; -es alone can otherwise hide a Vim9 compile/runtime error.
-for suite in editing workflow search replace_scan replace_edit replace \
+for suite in editing colors workflow search replace_scan replace_edit replace \
     rename_plan rename_apply rename_preview rename_keys \
     format_request format_plan document_preview fix_request fix_preview fix_keys \
     changes diskdiff compare selected_save git_status git_diff git_review merge_plan merge merge_keys \

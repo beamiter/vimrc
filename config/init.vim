@@ -96,6 +96,7 @@ g:vimrc_context = {
 
 # Close transient UI before replacing its script-local callbacks.
 for cleanup in [
+  'JVideStopColors',
   'VimrcCloseFileItems', 'VimrcCloseProblems', 'VimrcClosePeek', 'JVideCloseCalls', 'VimrcCancelRename',
   'VimrcCancelDocument', 'VimrcCloseMerge', 'VimrcCancelReplace',
   'VimrcCloseChanges', 'VimrcCloseTimeline', 'VimrcCloseGitReview',
@@ -126,6 +127,7 @@ Load('core/plugins.vim')
 Load('core/native.vim')
 Load('core/terminal_host.vim')
 Load('core/behavior.vim')
+Load('core/colors.vim')
 Load('core/compat.vim')
 Load('core/workflow.vim')
 Load('system/health.vim')

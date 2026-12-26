@@ -40,8 +40,10 @@ nnoremap <leader>fJ <Cmd>VimrcAction simple_finder_jumps<CR>
 nnoremap <leader>fl <Cmd>SimpleFinderLines<CR>
 nnoremap <buffer> <expr> <leader>fl g:unreadable_mapping
 VimrcActions
-assert_equal(17, len(Lines()))
-assert_match('动作面板.*F1.*1/17', popup_getoptions(Panel()).title)
+assert_equal(19, len(Lines()))
+assert_match('动作面板.*F1.*1/19', popup_getoptions(Panel()).title)
+assert_match('JVideColor\s\+Space co', join(Lines()))
+assert_match('JVideColorToggle\s\+Space cO', join(Lines()))
 assert_match('JVidePeek\s\+Space sP', join(Lines()))
 assert_match('JVideFile\s\+Space vf', join(Lines()))
 assert_match('VimrcTestSetup\s\+Space Ts', join(Lines()))

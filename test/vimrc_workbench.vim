@@ -36,7 +36,8 @@ assert_equal('<Cmd>VimrcWorkbench<CR>', maparg(g:mapleader .. 'vw', 'n'))
 assert_equal(':VimrcAction ', maparg(g:mapleader .. 'va', 'n'))
 assert_equal('<Cmd>VimrcAction simple_plugin_status<CR>', maparg(g:mapleader .. 'Ps', 'n'))
 assert_equal('<Cmd>VimrcAction simple_plugin_stop<CR>', maparg(g:mapleader .. 'Px', 'n'))
-assert_equal(['simple_compare_select', 'simple_actions', 'simple_quick_open', 'simple_workbench'], g:VimrcWorkbenchCapabilities())
+assert_equal(['simple_compare_select', 'simple_color_picker', 'simple_color_preview',
+  'simple_actions', 'simple_quick_open', 'simple_workbench'], g:VimrcWorkbenchCapabilities())
 assert_match('unavailable', Act('simple_files'))
 
 # Loading an old native bridge or inheriting its startup environment does
@@ -139,7 +140,9 @@ command! SimpleMarkdown call Called('markdown')
 command! SimpleWhichKey call Called('keys')
 
 var capabilities = g:VimrcWorkbenchCapabilities()
-assert_equal(57, len(capabilities), 'named source in a Git repository')
+assert_equal(59, len(capabilities), 'named source in a Git repository')
+assert_true(index(capabilities, 'simple_color_picker') >= 0)
+assert_true(index(capabilities, 'simple_color_preview') >= 0)
 assert_true(index(capabilities, 'simple_peek_text') >= 0)
 assert_true(index(capabilities, 'simple_inspector') >= 0)
 assert_true(index(capabilities, 'simple_file_items') >= 0)

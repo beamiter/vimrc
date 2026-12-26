@@ -191,6 +191,8 @@ export const ACTIONS = [
   {id: 'simple_treesitter_end', command: 'TsHlScopeEnd', label: '跳到作用域末尾', title: 'Jump to scope end', scope: 'treesitter'},
   {id: 'simple_comment_add', command: 'SimpleCommentAdd', label: '只添加缺失的注释', title: 'Add missing comments', scope: 'comment'},
   {id: 'simple_comment_remove', command: 'SimpleCommentRemove', label: '只去掉已有的注释', title: 'Remove existing comments', scope: 'comment'},
+  {id: 'simple_color_picker', command: 'JVideColor', label: '调整光标处的颜色', title: 'Pick color under cursor', scope: 'text'},
+  {id: 'simple_color_preview', command: 'JVideColorToggle', label: '切换行内颜色预览', title: 'Toggle inline color preview', scope: 'text'},
   {id: 'simple_edit_character', command: 'SimpleEditUnicodeInfo', label: '查看光标字符的码位与名称', title: 'Inspect Unicode code point and symbol name', scope: 'text'},
   {id: 'simple_tree_grep_marked', command: 'SimpleTreeGrepMarked', label: '搜索文件树中标记的文件', title: 'Search text in marked project files', scope: 'marked'},
   {id: 'simple_pick_diagnostics', command: 'SimpleCCPickDiagnostics', label: '按来源和错误码搜索项目诊断', title: 'Find project diagnostics by source, code and message', scope: 'project-diagnostics', requires: 'validated-picker'},

@@ -631,6 +631,47 @@ let g:vimrc_focus_cursorline = 0
 128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
 将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
 
+*** v44 边写代码边预览和调整颜色
+
+在 Anvil、Forge、Ember、Frost 或 Aether 里试试下面这几行。普通终端
+Vim 和原生编辑视图都默认开启预览。输入最后一位就能看到颜色，不用保存。
+色块直接画在原文上，文字自动选用黑色或白色。选中文本时优先显示选区。
+
+#+begin_src python
+accent = 0x38bdf8
+overlay = 0x8038bdf8
+chart = ["#fb7", "#5eead4", "rgb(167 139 250)", "hsl(168 76% 42% / 70%)"]
+#+end_src
+
+把光标放到 =0x38bdf8= 上按 =Space co= 或执行 =:JVideColor=。
+试着拖动红色滑块，面板和代码里的色块会一起变。原色留在面板左侧，方便比较。
+右上角按编辑区背景估算普通字号文字的 WCAG 对比度，AA 从 4.5 开始，AAA 从 7 开始。
+半透明颜色先与编辑区背景合成。实际网页或应用使用其他背景时，对比度也会变。
+
+| 操作 | 按键或鼠标 |
+|-
+| 切换红、绿、蓝、透明度 | =Tab= / =Shift-Tab= ，=j= / =k= 或上下键 |
+| 调整数值 | 左右键或 =h= / =l= 每次 1，=H= / =L= 每次 16。也可点击、拖动或在滑块上滚轮微调 |
+| 选择输出格式 | 点击格式行或按 =f= / =F= 在十六进制、0x、RGB、HSL 之间切换 |
+| 复制或重置 | =y= 复制所选格式，=r= 恢复原色和原格式 |
+| 写回或取消 | 回车只替换当前字面量，按 =u= 可撤销。=Esc= 退出并保留原文 |
+| 开关行内预览 | =Space cO= 或 =:JVideColorToggle= ，关闭后仍可调色 |
+
+支持 =#RGB= 、=#RGBA= 、=#RRGGBB= 、=#RRGGBBAA= 、=0xRRGGBB= 和
+=0xAARRGGBB= ，也支持单行 =rgb()= 、=rgba()= 、=hsl()= 、=hsla()= 的
+逗号写法及空格、斜杠写法。只解析数值常量。八位 =0x= 默认透明度在前，
+若项目约定透明度在后，可在 =~/.vimrc.before= 写入第一行。第二行可选。
+
+#+begin_src vim
+let g:jvide_color_0x_order = 'rgba'
+let g:jvide_color_preview = 0
+#+end_src
+
+临时更改设置后执行 =:JVideColorRefresh= 。用 =:let b:jvide_color_preview = 0=
+可单独关闭当前缓冲区的色块。预览只扫描当前标签页中的可见区域，跳过二进制、
+大文件模式和超过 8192 字节的行。每个缓冲区最多显示 512 处，所有可见窗口共用
+256 个颜色槽。调色只改变单个字面量，切换格式时请确认新写法适合当前语言。
+
 *** v43 先看文件内容，再决定在哪里打开
 
 在 Anvil、Forge、Ember、Frost 或 Aether 的普通 shell 里运行
