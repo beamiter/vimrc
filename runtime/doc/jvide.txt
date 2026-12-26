@@ -43,6 +43,29 @@ to see which launch mode will be used.
                         Defaults to the current host. The original window,
                         unsaved text and working directory stay in place.
 
+                                                        *:JVideTerminals*
+:JVideTerminals[!]      Choose a host for a new local shell (Space vT).
+                        When there is room, the terminal button on the
+                        right of the buffer bar opens the same picker.
+                        The list shows local builds, programs on PATH and
+                        missing hosts. Start at the project root or use !
+                        to start at the current file's directory. Press Tab
+                        or click Tab in the title to switch directories.
+                        Select with j/k, arrows, 1-5, mouse or wheel.
+                        Enter or double-click opens the window. F1 shows
+                        help. Esc cancels without moving the source cursor.
+
+With the local title-v1 offer, JTERM_JVIDE_BACKGROUND supplies the pane's
+light or dark setting at shell creation. A new shell picks up a changed
+host palette. :VimrcWorkbench shows both the offer and the current Vim
+setting. The bundled Spacemacs theme adapts the status line, tree and menu
+selection. To choose a fixed default, put one of these in ~/.vimrc.before: >
+    let g:vimrc_background = 'light'
+    let g:vimrc_background = 'dark'
+<
+Without a valid local offer the default remains dark. Custom colorschemes
+can set their own background. See also :SpacemacsThemeToggle.
+
 Local shells offering JTERM_JVIDE_TUI=title-v1 can display the active
 filename and [+] for unsaved changes. On exit, Vim restores the shell
 title. Hidden paths, remote projections, special panels, common key files

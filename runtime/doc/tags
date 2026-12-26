@@ -11,6 +11,7 @@ $SIMPLECC_DEBUG	simplecc.txt	/*$SIMPLECC_DEBUG*
 :JVideProfile	jvide.txt	/*:JVideProfile*
 :JVideReload	jvide.txt	/*:JVideReload*
 :JVideTerminal	jvide.txt	/*:JVideTerminal*
+:JVideTerminals	jvide.txt	/*:JVideTerminals*
 :JVideUpdate	jvide.txt	/*:JVideUpdate*
 :JVideUpdateCheck	jvide.txt	/*:JVideUpdateCheck*
 :JVideUpdateStop	jvide.txt	/*:JVideUpdateStop*

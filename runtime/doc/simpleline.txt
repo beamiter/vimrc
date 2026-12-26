@@ -317,7 +317,8 @@ The default ellipsis becomes the number of hidden files on each side. A
 left click on that number visits the nearest hidden file. A custom
 g:simpletabline_ellipsis keeps its text. Pick mode retains normal paging.
 Quick Open and actions appear on the right only if the bindings match the
-commands and the row has room. See |jvide-terminal| for keys and examples.
+commands and the row has room. With space left, 终端 opens |:JVideTerminals|
+from a local editor. See |jvide-terminal| for keys and examples.
 
                                                *g:simpletabline_file_buttons*
 On the five hosts, with at least two files, the plain bar can show × beside

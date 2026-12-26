@@ -282,10 +282,19 @@ endif
 # 颜色
 # ============================================================================
 Default('vimrc_colorscheme', 'spacemacs')
-Default('vimrc_background', 'dark')
+var offered = g:VimrcTerminalBackground()
+if !empty(offered) && len(split(execute('verbose set background?'), "\n")) > 1
+  # Respect an explicit :set background in ~/.vimrc.before or --cmd.
+  offered = &background
+endif
+Default('vimrc_background', empty(offered) ? 'dark' : offered)
 &background = g:vimrc_background
 try
   execute 'colorscheme ' .. fnameescape(g:vimrc_colorscheme)
 catch /^Vim\%((\a\+)\)\=:E185/
-  colorscheme habamax
+  if &background ==# 'light'
+    colorscheme morning
+  else
+    colorscheme habamax
+  endif
 endtry

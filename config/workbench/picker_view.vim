@@ -282,7 +282,10 @@ export def MenuTitle(menu: dict<any>, name: string, width: number, counter: stri
     var left = prefix .. hint
     if strwidth(left .. counter) + pad + 1 <= width
       # Only the hints are buttons, never "F1" or "Esc" in a search.
-      for [key, label] in [['F1', ' 帮助'], ['Esc', ' 返回']]
+      for [key, label] in [['F1', ' 帮助'], ['Esc', ' 返回'], ['Tab', ' 切换']]
+        if key ==# 'Tab' && !has_key(menu, 'Switch')
+          continue
+        endif
         var offset = stridx(hint, key)
         if offset >= 0
           var start = 1 + strwidth(prefix .. strpart(hint, 0, offset))
@@ -515,6 +518,9 @@ const EDIT_GUIDE = ['← →    移光标', 'Ctrl-←→ 按词', 'Ctrl-A 开头
 export def GuideKey(menu: dict<any>, id: number, key: string, rows: list<string>): bool
   var action = MenuGesture(menu, id, key)
   if action ==# 'held'
+    return true
+  elseif action ==# 'Tab' && has_key(menu, 'Switch')
+    menu.Switch(menu, id)
     return true
   elseif action ==# 'outside' || (action ==# 'Esc' && !has_key(menu, 'guide'))
     popup_close(id)

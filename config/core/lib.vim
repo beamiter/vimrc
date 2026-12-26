@@ -34,6 +34,16 @@ def g:VimrcLocalTerminal(): bool
     && empty($SSH_TTY) && empty($VIM_TERMINAL) && empty($NVIM) && empty($ZELLIJ)
 enddef
 
+# This is a snapshot from the shell's own PTY, never a colorscheme name
+# or an instruction to query a terminal that may be running another app.
+def g:VimrcTerminalBackground(): string
+  if g:VimrcLocalTerminal() && $JTERM_JVIDE_TUI ==# 'title-v1'
+      && index(['light', 'dark'], $JTERM_JVIDE_BACKGROUND) >= 0
+    return $JTERM_JVIDE_BACKGROUND
+  endif
+  return ''
+enddef
+
 def g:VimrcWarn(message: string)
   echohl WarningMsg
   echomsg '[JVide] ' .. message

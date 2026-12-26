@@ -201,6 +201,8 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
       && get(g:, 'simpleremote_status', '') !~# '^connecting '
   elseif scope ==# 'launcher'
     return has('popupwin')
+  elseif scope ==# 'host-shell'
+    return g:VimrcCanPickTerminal()
   elseif scope ==# 'keys'
     return Flag('simplewhichkey_enable')
   elseif scope ==# 'local-project' || scope ==# 'bookmarks' || scope ==# 'todos'
@@ -1005,7 +1007,10 @@ def EditorReport(native: bool): list<string>
     add(rows, 'Host title: ' .. (title ? 'file and edits' : 'Vim or user settings')
       .. '  ·  Focus reports: ' .. (focus ? 'requested' : 'off'))
     if g:VimrcLocalTerminal()
-      add(rows, 'Project shell: :JVideTerminal [host]  ·  ! for file directory')
+      add(rows, 'Project shell: :JVideTerminal [host]  ·  ! for file directory  ·  Space vT to choose')
+      var offered = g:VimrcTerminalBackground()
+      add(rows, 'Background: ' .. &background .. '  ·  Host at shell startup: '
+        .. (empty(offered) ? 'unspecified' : offered))
     endif
     if argc() > 1
       add(rows, printf('Arguments: %d files  ·  :args   :next   :previous', argc()))

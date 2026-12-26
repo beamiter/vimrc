@@ -2664,7 +2664,8 @@ def ClickRegion(id: number, label: string, handler: string = 'TablineClick'): st
   return '%' .. id .. '[simpleline#' .. handler .. ']' .. label .. '%[]'
 enddef
 
-const TAB_TOOLS = [['导航', 'fj', 'VimrcGo'], ['动作', 'vA', 'VimrcActions']]
+const TAB_TOOLS = [['导航', 'fj', 'VimrcGo'], ['动作', 'vA', 'VimrcActions'],
+  ['终端', 'vT', 'JVideTerminals']]
 
 def TreeWindow(): number
   for [i, buf] in items(tabpagebuflist())
@@ -2751,6 +2752,9 @@ enddef
 # Check the active buffer's mappings before advertising shortcuts. User
 # overrides, including a different leader, must survive a config reload.
 def ToolKey(tool: list<string>): string
+  if tool[2] ==# 'JVideTerminals' && (!exists('*g:VimrcCanPickTerminal') || !g:VimrcCanPickTerminal())
+    return ''
+  endif
   var leader = get(g:, 'mapleader', ' ')
   if type(leader) != v:t_string || empty(leader) || !exists(':' .. tool[2])
     return ''
@@ -3034,8 +3038,9 @@ export def Tabline(): string
   endif
   # Only spend spare cells. Never remove another filename to make a
   # button fit. Reserve compact navigation and action labels first.
+  # The optional host picker must not displace close or reopen.
   var reserve = 2
-  for [i, key] in items(tools)
+  for [i, key] in items(tools[: 1])
     if !empty(key)
       reserve += strwidth(' ' .. TAB_TOOLS[i][0] .. ' ')
     endif

@@ -68,6 +68,7 @@ const PLight = {
 # for identifiers and numbers, with one background across the editor edges.
 const NATIVE = exists('*g:VimrcNativeIde') && g:VimrcNativeIde()
   && get(g:, 'jvide_native_palette', true)
+const TERMINAL = exists('*g:VimrcLocalTerminal') && g:VimrcLocalTerminal()
 const P = extend(copy(mode ==# 'dark' ? PDark : PLight), !NATIVE ? {} : mode ==# 'dark' ? {
   bg: '#121720', bg_alt: '#1b2330', row: '#202e40', gutter: '#78889e',
   accent: '#94c8ff', active: '#294568', fg: '#c7d3e3', fg_alt: '#e0e9f6',
@@ -203,6 +204,26 @@ if NATIVE
 else
   HL('PmenuSel', P.bg, P.blue, {ctermfg: P.ct_bg, ctermbg: P.ct_blue, bold: OPT_BOLD})
 endif
+if TERMINAL
+  # Match the selected file tab. Vim's default popup selection can have
+  # very little contrast against the light menu background.
+  HL('PopupSelected', P.accent, P.active, {ctermfg: P.ct_accent, ctermbg: P.ct_active, bold: OPT_BOLD})
+  if !exists('g:simpletree_dir_guifg') && !exists('g:simpletree_dir_ctermfg')
+    Link('SimpleTreeDirColor', 'Directory')
+  endif
+  # Finder defaults target a dark canvas. Use this palette's syntax
+  # colors for matches and keep source text legible in the preview.
+  if get(g:, 'simplefinder_terminal_ui', false)
+    for [name, group] in items({Title: 'Title', Prompt: 'Title', Border: 'Directory',
+        Cursor: 'Directory', Sep: 'LineNr', Status: 'Comment', Path: 'Identifier',
+        Lnum: 'Number', Flag: 'Keyword', Selected: 'PopupSelected',
+        PreviewLine: 'CursorLine', Error: 'Exception'})
+      Link('SFinder' .. name, group)
+    endfor
+    HL('SFinderMatch', P.orange, 'NONE', {ctermfg: P.ct_orange, bold: OPT_BOLD})
+    HL('SFinderMarked', P.green, 'NONE', {ctermfg: P.ct_green, bold: OPT_BOLD})
+  endif
+endif
 HL('PmenuSbar', 'NONE', P.border, {ctermbg: P.ct_border})
 HL('PmenuThumb', 'NONE', P.sel, {ctermbg: P.ct_sel})
 
@@ -265,6 +286,23 @@ if NATIVE
   endfor
   for name in ['MidSep', 'RightSep', 'PosSep']
     HL('SimpleLine' .. name, P.bg_alt, P.bg, {})
+  endfor
+elseif TERMINAL && get(g:, 'simpleline_terminal_ui', false)
+  # The compact terminal strip has no powerline glyphs. Keep the source
+  # path and position on one surface and reserve solid fills for modes.
+  for [name, key] in items({Normal: 'accent', Insert: 'green', Visual: 'violet',
+      Replace: 'red', Command: 'yellow', Terminal: 'cyan', Rec: 'red'})
+    var color = P['ct_' .. key]
+    HL('SimpleLine' .. name, P.bg, P[key], {ctermfg: P.ct_bg, ctermbg: color, bold: OPT_BOLD})
+    HL('SimpleLine' .. name .. 'Sep', P[key], P.bg_alt, {ctermfg: color, ctermbg: P.ct_bg_alt})
+  endfor
+  for [name, key] in items({Mid: 'fg', Right: 'comment', Pos: 'accent', LSP: 'cyan',
+      Git: 'yellow', Hunks: 'green', Search: 'green', Remote: 'violet',
+      DiagError: 'red', DiagWarn: 'orange'})
+    HL('SimpleLine' .. name, P[key], P.bg_alt, {ctermfg: P['ct_' .. key], ctermbg: P.ct_bg_alt})
+  endfor
+  for name in ['MidSep', 'RightSep', 'PosSep']
+    HL('SimpleLine' .. name, P.bg_alt, P.bg, {ctermfg: P.ct_bg_alt, ctermbg: P.ct_bg})
   endfor
 endif
 

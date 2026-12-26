@@ -185,6 +185,9 @@ def doctor(host, mode):
     if hinted in HOSTS:
         capability = "title-v1" if local_tui(os.environ, hinted) else "no direct title offer"
         print("Current shell", hinted, "·", capability)
+        background = os.environ.get("JTERM_JVIDE_BACKGROUND")
+        if local_tui(os.environ, hinted) and background in ("light", "dark"):
+            print("Shell background", background)
     print("Vim", shutil.which("vim") or "missing")
     daemon = next((p for profile in ("release", "debug")
                    if executable(p := ROOT / "target" / profile / "jvide-daemon")), None)
@@ -267,7 +270,7 @@ def main():
         if mode in ("here", "tui"):
             in_place(files, args.layout, env)
         # Never lend a new window the parent's screen or title ownership.
-        for key in ("JTERM_JVIDE_TUI", "VIM_TERMINAL", "VIM_SERVERNAME", "NVIM",
+        for key in ("JTERM_JVIDE_TUI", "JTERM_JVIDE_BACKGROUND", "VIM_TERMINAL", "VIM_SERVERNAME", "NVIM",
                     "TMUX", "TMUX_PANE", "STY", "ZELLIJ", "ZELLIJ_SESSION_NAME"):
             env.pop(key, None)
         program, source = binary(host)

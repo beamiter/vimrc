@@ -7,7 +7,9 @@ use Git and a built JVide daemon. --calls uses the daemon and Pyright. X11 uses 
 dbus-run-session, xdotool and ImageMagick import. Wayland uses headless
 Sway, dbus-daemon, wtype and grim. --terminal opens an ordinary shell and
 checks both vim and jvide without needing the IDE, Pyright or pytest. The
-Aether shell check uses ps. Add --input-fixtures with native-pointer and
+Aether shell check uses ps. On Ember and Frost, --terminal-light exercises
+light palette handoff and the shell chooser without mouse fixtures.
+Add --input-fixtures with native-pointer and
 install ImageMagick to check terminal mouse selection on Wayland.
 Combine --terminal with --wayland --input-fixtures DIR for mouse selection.
 Add --terminal-motion to exercise a finger flick, a reversal and held edge selection.
@@ -167,9 +169,13 @@ function! TestObserve(timer) abort
     let snap.margin = &scrolloff
     let go = get(filter(popup_list(), {_,id -> getwinvar(id, 'vimrc_go', 0)}), 0, 0)
     let snap.go = go ? getbufline(winbufnr(go), 1, '$') : []
+    let hosts = get(filter(popup_list(), {_,id -> getwinvar(id, 'jvide_terminals', 0)}), 0, 0)
+    let snap.hosts = hosts ? get(popup_getoptions(hosts), 'title', '') : ''
+    let snap.chosen = hosts ? getbufline(winbufnr(hosts), line('.', hosts))[0] : ''
     let snap.screen_column = wincol()
     let snap.terminal = {'program': $TERM_PROGRAM, 'host': VimrcTerminalHost(),
           \ 'title_offer': $JTERM_JVIDE_TUI ==# 'title-v1',
+          \ 'host_background': VimrcTerminalBackground(), 'background': &background,
           \ 'title_sync': exists('*VimrcTerminalTitle') && VimrcTerminalTitle(),
           \ 'focus': &esckeys && !empty(&t_fe) && !empty(&t_fd),
           \ 'auto_gui': $JTERM_VIM9_AUTO_GUI, 'ttymouse': &ttymouse, 'pid': getpid(),
@@ -325,6 +331,7 @@ class Window:
         self.host = args.host
         self.check_terminal_ime = args.terminal_ime
         self.terminal = args.terminal
+        self.terminal_light = args.terminal_light
         self.terminal_motion = args.terminal_motion
         self.terminal_splits = args.terminal_splits
         self.terminal_ui = args.terminal_ui
@@ -425,6 +432,12 @@ class Window:
             config.parent.mkdir(mode=0o700)
             config.write_text("eva_companion_enabled = false\nascii_organism_enabled = false\n")
             config.chmod(0o600)
+        if self.terminal_light:
+            config = out / f"config/{self.host}/config.toml"
+            config.parent.mkdir(mode=0o700, exist_ok=True)
+            with config.open("a") as stream:
+                stream.write('theme = "light"\n')
+            self.env["JTERM_JVIDE_BACKGROUND"] = "dark"
         self.env.update(TEST_ROOT=str(self.project), TEST_PYTHON=sys.executable, TEST_STATE=str(self.state),
                         TEST_SETUP="1" if self.setup else "")
         self.checks = []
@@ -949,6 +962,11 @@ class Window:
             if tty["title_offer"]:
                 assert tty["title_sync"] and tty["focus"], tty
                 self.checks.append("local host title and focus integration")
+            if self.terminal_light:
+                assert tty["host_background"] == "light", tty
+            if tty["host_background"]:
+                assert tty["host_background"] == tty["background"], tty
+                self.checks.append("Vim uses local shell background")
             self.checks.append("terminal Vim without native bridge")
             return editor
 
@@ -981,6 +999,17 @@ class Window:
         initial = open_editor("vim test_cart.py", "vim-status")
         assert initial["line"] == 1 and not initial["modified"], initial
         self.capture("01-terminal")
+        if self.terminal_light:
+            self.type(" vT")
+            self.wait("current host in shell chooser", lambda s:
+                      "项目根目录" in s["hosts"] and self.host in s["chosen"].lower()
+                      and "当前" in s["chosen"] and "未找到" not in s["chosen"])
+            self.capture("01-hosts")
+            self.key("Tab")
+            self.wait("switch to file directory", lambda s: "文件目录" in s["hosts"])
+            self.key("Escape")
+            self.wait("cancel without moving", lambda s: not s["hosts"] and s["line"] == 1
+                      and not s["modified"] and s["win"] == initial["win"])
         if self.input_fixtures:
             # Vim's timer can run before the first software-rendered frame.
             try:
@@ -2166,6 +2195,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--embedded", action="store_true", help="type vim in a managed shell")
     parser.add_argument("--terminal", action="store_true", help="open a plain shell and exercise terminal Vim and jvide")
+    parser.add_argument("--terminal-light", action="store_true", help="verify a light Ember/Frost shell and the host chooser")
     parser.add_argument("--terminal-motion", action="store_true", help="test finger scrolling and held edge drag in terminal Vim")
     parser.add_argument("--terminal-splits", action="store_true", help="test hover scrolling and held edge drag across Vim splits")
     parser.add_argument("--terminal-ui", action="store_true", help="test the ordinary shell's buffer bar and navigation menus")
@@ -2189,6 +2219,8 @@ def main():
             parser.error("--terminal-explorer requires --terminal --wayland --input-fixtures DIR")
         if args.terminal_ui or args.terminal_motion or args.terminal_splits or args.terminal_ime:
             parser.error("--terminal-explorer uses its own project")
+    if args.terminal_light and (not args.terminal or args.input_fixtures or args.host not in ("ember", "frost")):
+        parser.error("--terminal-light requires --terminal on Ember or Frost without --input-fixtures")
     if args.terminal and any((args.launcher, args.embedded, args.shell_launcher, args.calls, args.motion,
                               args.debug, args.peek, args.setup, args.direct_actions)):
         parser.error("--terminal exercises a standalone shell without the IDE")
@@ -2261,6 +2293,9 @@ def main():
         selected = Path(vim).resolve(strict=True)
         (out / "bin").mkdir(mode=0o700)
         (out / "bin/vim").symlink_to(selected)
+        if args.terminal_light:
+            # Exercise host discovery as if installed in this private PATH.
+            (out / "bin" / args.host).symlink_to(binary)
         # Login shells can replace the inherited PATH. Install the fixture
         # launcher for both login and interactive Bash in this private home.
         (out / "home/.bash_profile").write_text('export PATH="$TEST_PATH"\n')

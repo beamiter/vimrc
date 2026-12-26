@@ -27,6 +27,7 @@ command! SimpleFinderLines let g:picked = 'lines'
 function! Watch(timer) abort
   let snap = {'source': [line('.'), col('.'), b:changedtick, &modified], 'picked': g:picked}
   let snap.id = win_getid()
+  let snap.mode = mode()
   let snap.cursor = screenpos(win_getid(), line('.'), col('.'))
   let snap.caps = [&t_ve, &t_vi, &t_SI, &t_EI]
   let snap.screen = [&lines, &columns]
@@ -40,7 +41,8 @@ function! Watch(timer) abort
     let snap.report = getline(1, 15)
   endif
   for id in popup_list()
-    let kind = getwinvar(id, 'vimrc_go', 0) ? 'go' : getwinvar(id, 'vimrc_actions', 0) ? 'actions' : ''
+    let kind = getwinvar(id, 'vimrc_go', 0) ? 'go' : getwinvar(id, 'vimrc_actions', 0) ? 'actions'
+          \ : getwinvar(id, 'jvide_terminals', 0) ? 'hosts' : ''
     if !empty(kind)
       let snap.kind = kind
       let snap.pos = popup_getpos(id)
@@ -157,6 +159,60 @@ class Navigation(unittest.TestCase):
         self.assertIn("Vertical wheel: Vim or user mapping", changed["report"])
         self.send("q")
         self.assertEqual(self.wait(lambda s: "report" not in s)["source"], self.origin)
+
+    def test_choose_a_shell_with_the_mouse_and_keep_the_edited_source(self):
+        # An isolated bundle takes precedence even if the developer has
+        # installed all five terminals or built them in this checkout.
+        home = self.state.parent
+        checkout = home / "JVide"
+        (checkout / "utils").mkdir(parents=True)
+        shutil.copy2(ROOT / "utils/jvide", checkout / "utils/jvide")
+        host = checkout / "target/terminals/aether/current/aether"
+        host.parent.mkdir(parents=True)
+        host.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HOME/opened\"\n")
+        host.chmod(0o700)
+        (home / "src").mkdir()
+        (home / "pyproject.toml").touch()
+        self.send(":let g:jvide_root = $HOME .. '/JVide'\r:edit src/new.txt\rihello\x1b")
+        edited = self.wait(lambda s: s["source"][-1] and s["mode"] == "n")["source"]
+        self.send(" vT")
+        menu = self.wait(lambda s: s.get("kind") == "hosts")
+        self.assertIn("项目根目录", menu["title"])
+        self.assertIn("当前", menu["rows"][menu["at"] - 1])
+        self.assertIn("本地构建", menu["rows"][-1])
+        self.click_title(menu, "Tab")
+        menu = self.wait(lambda s: "文件目录" in s.get("title", ""))
+        self.assertIn("src", menu["title"])
+        self.mouse(menu, 5)
+        menu = self.wait(lambda s: s.get("at") == 5)
+        self.assertFalse((home / "opened").exists())
+        self.mouse(menu, 5)
+        result = self.wait(lambda s: "kind" not in s and (home / "opened").exists())
+        self.assertEqual(result["source"], edited)
+        self.assertEqual((home / "opened").read_text().splitlines(), ["--terminal", "--", str(home / "src")])
+        self.assertFalse((home / "src/new.txt").exists())
+
+    def test_host_picker_palette_resize_guide_and_cancel(self):
+        self.send(":VimrcActions JVideTerminals\r")
+        actions = self.wait(lambda s: s.get("kind") == "actions")
+        self.assertIn("JVideTerminals", actions["rows"][0])
+        self.send("\r")
+        menu = self.wait(lambda s: s.get("kind") == "hosts")
+        self.assertEqual(menu["at"], 2)
+        self.send("5\t")
+        self.wait(lambda s: s.get("at") == 5 and "文件目录" in s["title"])
+        self.resize(10, 26)
+        narrow = self.wait(lambda s: s["screen"] == [10, 26] and s.get("title_width", 100) <= 21)
+        self.assertEqual(narrow["at"], 5)
+        self.assertIn("当前", narrow["rows"][1])
+        self.send("\x07")
+        self.wait(lambda s: "按键" in s.get("title", ""))
+        self.send("\x1b")
+        self.wait(lambda s: s.get("at") == 5 and "文件" in s["title"])
+        self.send("k")
+        self.wait(lambda s: s.get("at") == 4)
+        self.send("\x1b")
+        self.assertEqual(self.wait(lambda s: "kind" not in s)["source"], self.origin)
 
     def test_preview_click_and_tab_select_source_characters_by_byte(self):
         self.send(':call setline(5, "a\\t中e\u0301文")\r4G0l:VimrcGoLine\r')

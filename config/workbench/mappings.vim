@@ -43,6 +43,7 @@ if empty(maparg(g:mapleader .. 'vA', 'n'))
 endif
 const LOCAL_KEYS = [
   ['vt', 'JVideTerminal', 'open-project-shell-window'],
+  ['vT', 'JVideTerminals', 'choose-terminal-host'],
   ['vf', 'JVideFile', 'browse-this-file'],
   ['vi', 'VimrcInspector', 'toggle-file-inspector'],
   ['vI', 'VimrcInspectorFocus', 'focus-file-inspector'],

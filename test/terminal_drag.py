@@ -51,6 +51,7 @@ function! Watch(timer) abort
     let s.name = expand('%:t')
     let s.bar = join(map(range(1, &columns), {_,c -> screenstring(&lines - 1, c)}), '')
     let s.strip = map(range(1, &columns), {_,c -> screenstring(1, c)})
+    let s.hosts = !empty(filter(popup_list(), {_, id -> getwinvar(id, 'jvide_terminals', 0)}))
     let s.history = len(g:vimrc_closed_buffers)
     let s.startofline = &startofline
     let s.held = getmousepos().screencol
@@ -182,6 +183,23 @@ call writefile(['peer'], 'other')
         keys = ("mode", "anchor", "line", "col", "row", "top", "off", "modified")
         self.assertEqual([before[k] for k in keys], [after[k] for k in keys])
         return after
+
+    def test_host_button_opens_the_picker_and_respects_a_personal_mapping(self):
+        with self.editor("Ember", self.file_setup) as editor:
+            if not editor["clickable"]:
+                self.skipTest("Vim lacks statusline_click")
+            self.send("70Gzz")
+            before = self.wait(lambda s: s["line"] == 70 and "终" in s["strip"])
+            col = before["strip"].index("终") + 1
+            self.mouse("down", 1, col)
+            self.mouse("up", 1, col)
+            self.wait(lambda s: s["hosts"])
+            self.send("\x1b")
+            after = self.wait(lambda s: not s["hosts"])
+            for field in ("origin", "col", "top", "line", "row", "modified"):
+                self.assertEqual(before[field], after[field])
+            self.send(":nnoremap <buffer> <Space>vT <Nop>\r:redrawtabline\r")
+            self.wait(lambda s: "终" not in s["strip"] and "导" in s["strip"])
 
     def test_bottom_dwell_keeps_cjk_column_across_blank_lines_and_release(self):
         lines = [f"{i:03d} aaa中文bbbbb\tend" for i in range(1, 201)]

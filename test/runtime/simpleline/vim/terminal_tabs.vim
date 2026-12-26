@@ -45,6 +45,25 @@ assert_match('动作 Space vA', Labels())
 nnoremap <buffer> <expr> <leader>fj <Cmd>VimrcGo<CR>
 assert_notmatch('导航', Labels())
 nunmap <buffer> <leader>fj
+command! JVideTerminals echo 'hosts'
+nnoremap <leader>vT <Cmd>JVideTerminals<CR>
+g:can_pick_terminal = true
+def g:VimrcCanPickTerminal(): bool
+  return g:can_pick_terminal
+enddef
+set columns=130
+assert_match('动作 Space vA .*终端 Space vT', Labels())
+if has('statusline_click')
+  assert_match('%3\[simpleline#TablineAction\]', simpleline#Tabline())
+endif
+nnoremap <buffer> <leader>vT <Nop>
+assert_notmatch('终端', Labels())
+assert_equal(0, simpleline#TablineAction({button: 'l', minwid: 3}))
+nunmap <buffer> <leader>vT
+g:can_pick_terminal = false
+assert_notmatch('终端', Labels())
+assert_equal(0, simpleline#TablineAction({button: 'l', minwid: 3}))
+set columns=89
 if exists('*getcellwidths')
   var cells = getcellwidths()
   try
@@ -136,6 +155,7 @@ assert_equal(1, simpleline#TablineOverflow({button: 'l', minwid: omitted}))
 assert_equal(omitted, bufnr())
 assert_match('‹\d', Labels())
 assert_true(!!getbufvar(first, '&modified'))
+g:can_pick_terminal = true
 for width in range(18, 125)
   &columns = width
   # The tabline is a single row across the whole terminal. strdisplaywidth()

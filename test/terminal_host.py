@@ -106,11 +106,71 @@ autocmd FocusGained * call echoraw('[focus-in]')
         self.launch("anvil", r"""
 command! JVideTerminal call echoraw('[personal-command]')
 nnoremap <Space>vt <Cmd>call echoraw('[personal-mapping]')<CR>
+command! JVideTerminals call echoraw('[personal-menu]')
+nnoremap <Space>vT <Cmd>call echoraw('[personal-picker]')<CR>
 """)
         self.send(b":JVideReload\r:JVideTerminal\r", b"[personal-command]")
         self.send(b" vt", b"[personal-mapping]")
+        self.send(b":JVideTerminals\r", b"[personal-menu]")
+        self.send(b" vT", b"[personal-picker]")
         self.quit()
         self.assertFalse(self.log.exists())
+
+    def test_chooser_rechecks_the_displayed_root_before_launch(self):
+        self.launch("forge", JTERM_JVIDE_BACKGROUND="light")
+        root = self.log.parent / "JVide"
+        (root / "utils").mkdir(parents=True)
+        shutil.copy2(ROOT / "utils/jvide", root / "utils/jvide")
+        self.send(b":let g:jvide_root = $HOME .. '/JVide'\r vT", "项目根目录".encode())
+        (self.source.parent / "pyproject.toml").touch()
+        self.send(b"\r", "目标目录已变化".encode())
+        self.send(b":JVideTerminals!\r", "文件目录".encode())
+        self.send(b"1\r:call echoraw('source=' .. expand('%:t'))\r", b"source=text.txt")
+        until = time.monotonic() + 6
+        while time.monotonic() < until and not (self.log.exists() and self.log.read_text()):
+            time.sleep(.02)
+        self.quit()
+        argv, env = json.loads(self.log.read_text())
+        self.assertEqual(Path(argv[0]).name, "anvil")
+        self.assertEqual(argv[1:], ["--terminal", "--", str(self.source.parent)])
+        self.assertEqual(env, {"JTERM_VIM9_AUTO_GUI": "0"})
+
+    def test_background_in_each_host_and_lightweight_fallback(self):
+        for host in HOSTS:
+            with self.subTest(host=host):
+                profile = self.jterm() if host == "aether" else {}
+                self.launch(host + "-kitty", JTERM_JVIDE_BACKGROUND="light", VIMRC_SKIP_PLUGINS="0", **profile)
+                self.send(b":call echoraw('bg=' .. &background .. '/' .. g:colors_name)\r", b"bg=light/spacemacs")
+                self.send(b""":call echoraw('strip=' .. synIDattr(hlID('SimpleLineMid'), 'bg#', 'gui'))\r""",
+                          b"strip=#f2efe9")
+                self.send(b""":call echoraw('preview=' .. synIDattr(synIDtrans(hlID('SFinderPreviewLine')), 'bg#', 'gui'))\r""",
+                          b"preview=#e4edf5")
+                self.send(b""":call echoraw('tree=' .. synIDattr(synIDtrans(hlID('SimpleTreeDirColor')), 'fg#', 'gui'))\r""",
+                          b"tree=#245fa2")
+                self.send(b":SpacemacsThemeDark\r:call echoraw('manual=' .. &background)\r", b"manual=dark")
+                self.send(b""":call echoraw('strip=' .. synIDattr(hlID('SimpleLineMid'), 'bg#', 'gui'))\r""",
+                          b"strip=#212026")
+                self.send(b""":call echoraw('preview=' .. synIDattr(synIDtrans(hlID('SFinderPreviewLine')), 'bg#', 'gui'))\r""",
+                          b"preview=#343e4c")
+                self.quit()
+                self.doCleanups()
+        self.launch("anvil", JTERM_JVIDE_BACKGROUND="light")
+        self.send(b":call echoraw('fallback=' .. &background .. '/' .. g:colors_name)\r", b"fallback=light/morning")
+        self.quit()
+
+    def test_background_requires_a_direct_offer_and_respects_preferences(self):
+        for before, override in [
+            ("let g:vimrc_background = 'dark'", {}), ("set background=dark", {}),
+            ("", {"JTERM_JVIDE_TUI": ""}), ("", {"JTERM_JVIDE_TUI": "future"}),
+            ("", {"JTERM_JVIDE_BACKGROUND": "light|quit"}), ("", {"TMUX": "mux"}),
+            ("", {"SSH_CONNECTION": "remote"}), ("", {"VIM_TERMINAL": "1"}),
+            ("", {"TERM_PROGRAM": "unknown"}), ("", {"JTERM_JVIDE_BACKGROUND": "dark"}),
+        ]:
+            with self.subTest(before=before, env=override):
+                self.launch("forge", before, **{"JTERM_JVIDE_BACKGROUND": "light", **override})
+                self.send(b":call echoraw('bg=' .. &background .. '/' .. g:vimrc_background)\r", b"bg=dark/dark")
+                self.quit()
+                self.doCleanups()
 
     def test_focus_return_refreshes_clean_files_and_keeps_unsaved_text(self):
         for name in HOSTS:

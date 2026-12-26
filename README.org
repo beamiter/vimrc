@@ -631,6 +631,37 @@ let g:vimrc_focus_cursorline = 0
 128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
 将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
 
+*** v38 在 Vim 里选择终端，跟随宿主明暗
+
+在五个宿主的普通 shell 中运行 =jvide --tui src/cart.py=，按 =Space vT=
+选择新开窗口的宿主。文件栏空间足够时也可以单击右上角的「终端」。
+面板默认选中当前宿主，右侧显示启动器会使用本地构建、
+=PATH= 中的程序，还是尚未找到程序。也可用 =:JVideTerminals= 或在
+=Space vA= 的动作面板里搜索“选择宿主”。
+
+| 操作 | 效果 |
+|-
+| 按 =Tab= 或点击标题里的 =Tab 切换= | 在项目根目录和文件目录间切换，标题预览目标路径 |
+| =j= / =k=、方向键、滚轮、单击或数字 1–5 | 选中宿主，保留当前文件和光标 |
+| 回车或双击宿主 | 在选定目录新开普通 shell 窗口 |
+| =F1= / =Esc= | 查看按键或返回，面板中按 =Esc= 取消 |
+
+用 =:JVideTerminals!= 可直接从文件目录开始选择。只想用当前宿主时，
+=Space vt= 仍然直接打开项目终端。两种入口都不写入未保存的修改。
+
+五个宿主会在创建本地交互 shell 时，根据终端背景色提供
+=JTERM_JVIDE_BACKGROUND= 的 =light= 或 =dark= 提示。JVide 启动时按此选择
+配色，内置 Spacemacs 的状态栏、目录文字和弹窗选中行随之调整。
+改了宿主主题后，新建 shell 可获得更新后的提示。已打开的 Vim 可以用
+=:SpacemacsThemeToggle= 临时切换。想一直用浅色或深色，可在
+=~/.vimrc.before= 里设置 ~let g:vimrc_background = 'light'~ 或
+~let g:vimrc_background = 'dark'~。
+
+在 Vim 中按 =Space vw= 对照当前明暗和宿主启动时提供的提示，或在 shell
+运行 =jvide --doctor=。没有有效提示时仍默认深色。SSH、复用器、嵌套编辑器
+和原生 IDE 不采用这个提示。用下方的 Wayland 测试在 Ember 或 Frost 下加
+=--terminal --terminal-light=，可验证浅色启动、选择宿主、取消和返回原 shell。
+
 *** v37 项目终端、窗口标题与焦点回传
 
 在已更新的 Anvil、Forge、Ember、Frost 和 Aether 中，可以在 Vim 与普通

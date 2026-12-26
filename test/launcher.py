@@ -44,7 +44,7 @@ class Launcher(unittest.TestCase):
         path.write_text("""#!/usr/bin/env python3
 import os, sys, json
 env = {k:os.getenv(k) for k in ('JTERM_VIM9_VIMRC','VIMINIT','JVIDE_OPEN_AT')}
-env.update((k,v) for k,v in os.environ.items() if k.startswith('JTERM_VIM9_') or k == 'JTERM_JVIDE_TUI')
+env.update((k,v) for k,v in os.environ.items() if k.startswith(('JTERM_VIM9_', 'JTERM_JVIDE_')))
 print(json.dumps([sys.argv, os.getcwd(), env]))
 """)
         path.chmod(0o700)
@@ -94,20 +94,25 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         self.assertEqual(json.loads(self.tty("."))[0][:2], [str(self.bin / "frost"), "--ide"])
 
     def test_local_desktop_offer_preserves_user_routing_and_stays_child_local(self):
-        self.env.update(JTERM_JVIDE_TUI="title-v1")
+        self.env.update(JTERM_JVIDE_TUI="title-v1", JTERM_JVIDE_BACKGROUND="light")
         for host in HOSTS:
             self.env["TERM_PROGRAM"] = host + "-kitty"
             argv, _, env = json.loads(self.tty(self.source.name))
             self.assertEqual(argv[0], str(self.bin / "vim"))
             self.assertEqual(env["JTERM_JVIDE_TUI"], "title-v1")
+            self.assertEqual(env["JTERM_JVIDE_BACKGROUND"], "light")
         self.assertIn(b"Current shell aether", self.tty("--doctor"))
+        self.assertIn(b"Shell background light", self.tty("--doctor"))
         for mode in (["--terminal"], ["--workspace"], ["--host", "forge"]):
-            self.assertNotIn("JTERM_JVIDE_TUI", json.loads(self.tty(*mode))[2])
+            env = json.loads(self.tty(*mode))[2]
+            self.assertNotIn("JTERM_JVIDE_TUI", env)
+            self.assertNotIn("JTERM_JVIDE_BACKGROUND", env)
         for key in ("TMUX", "STY", "ZELLIJ", "SSH_CLIENT", "VIM_TERMINAL", "JTERM_VIM9_AUTO_GUI"):
             self.env[key] = "1"
             self.assertEqual(json.loads(self.tty("."))[0][1], "--ide")
             del self.env[key]
         self.env["JTERM_JVIDE_TUI"] = "title-v2"
+        self.assertNotIn(b"Shell background", self.tty("--doctor"))
         self.assertEqual(json.loads(self.tty("."))[0][1], "--ide")
         self.env.update(JTERM_JVIDE_TUI="title-v1", JTERM_VIM9_HOST_SOCKET="s",
                         JTERM_VIM9_HOST_TOKEN="test", JTERM_VIM9_FRONTEND="f", JTERM_VIM9_SHIM_DIR="dir")
