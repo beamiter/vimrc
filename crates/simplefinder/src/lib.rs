@@ -722,6 +722,7 @@ struct GrepOptions {
 /// `total` counts every match the walk saw, not just the ones that fit into
 /// `items`, so the panel can say `200/5312 results` instead of an
 /// unfalsifiable `200+`.
+#[derive(Default)]
 struct GrepOutcome {
     items: Vec<GrepItem>,
     total: usize,
@@ -786,7 +787,7 @@ struct GrepScan {
     /// max-heap keeps exactly the `max` smallest items under `GrepItem`'s
     /// (path, lnum, col) ordering — the same set a full sort-then-truncate
     /// would have produced — without ever holding more than `max` items.
-    best: std::sync::Mutex<std::collections::BinaryHeap<GrepItem>>,
+    best: std::sync::Mutex<BinaryHeap<GrepItem>>,
     total: AtomicUsize,
     ceiling_hit: AtomicBool,
     last_flush: std::sync::Mutex<Instant>,
@@ -804,7 +805,7 @@ impl GrepScan {
     ) -> Self {
         GrepScan {
             matcher,
-            best: std::sync::Mutex::new(std::collections::BinaryHeap::new()),
+            best: std::sync::Mutex::new(BinaryHeap::new()),
             total: AtomicUsize::new(0),
             ceiling_hit: AtomicBool::new(false),
             // Backdated so the very first file with matches paints
@@ -835,6 +836,17 @@ impl GrepScan {
         self.matcher.clone()
     }
 
+    // Once full, the worst retained path can only improve. If it already
+    // sorts before this file, no row in this file can survive. Equal names
+    // must still compete on line and column (e.g. lossy path conversion).
+    fn may_place(&self, rel: &str) -> bool {
+        if self.total.load(Ordering::Relaxed) < self.max_results {
+            return true;
+        }
+        let heap = self.best.lock().unwrap();
+        heap.len() < self.max_results || heap.peek().is_some_and(|last| rel <= last.path.as_str())
+    }
+
     /// Search one file and fold its matches into the best-of set.
     ///
     /// `rel` is the path as the panel will show it — relative to the search
@@ -850,17 +862,24 @@ impl GrepScan {
     ) {
         let mut local_items: Vec<GrepItem> = Vec::new();
         let mut local_total: usize = 0;
+        let mut keep = self.max_results;
         let _ = searcher.search_path(
             matcher,
             path,
             UTF8(|lnum, line| {
                 local_total += 1;
+                // Check once, on the first match. Files with no matches
+                // never touch the heap, and count-only hits avoid a second
+                // regex search, line clipping and path/text allocations.
+                if local_total == 1 && !self.may_place(rel) {
+                    keep = 0;
+                }
                 // Matches arrive in ascending line order within one file, so
                 // its first `max_results` are the only ones that can survive
                 // the global ordering; the rest are only counted.  Reading on
                 // past that point is what makes `total` honest, and the file
                 // is open either way.
-                if local_items.len() < self.max_results {
+                if local_items.len() < keep {
                     let (col, col_end) = matcher
                         .find(line.as_bytes())
                         .ok()
@@ -888,36 +907,31 @@ impl GrepScan {
             }),
         );
 
-        if local_total > 0 {
-            let seen = self.total.fetch_add(local_total, Ordering::Relaxed) + local_total;
-            if seen >= self.ceiling {
-                self.ceiling_hit.store(true, Ordering::Relaxed);
-            }
-        }
-        if local_items.is_empty() {
+        if local_total == 0 || token.is_cancelled() {
             return;
         }
+        let seen = self.total.fetch_add(local_total, Ordering::Relaxed) + local_total;
+        if seen >= self.ceiling {
+            self.ceiling_hit.store(true, Ordering::Relaxed);
+        }
 
-        {
+        if !local_items.is_empty() {
             let mut heap = self.best.lock().unwrap();
             for item in local_items {
-                // The heap is a max-heap over the same (path, lnum, col)
-                // order in which one file's matches arrive, so once it is
-                // full an item at or past its maximum can never enter the
-                // top-k — pushing it just to pop the maximum is the
-                // identity — and neither can anything after it in this file.
-                if heap.len() >= self.max_results && heap.peek().is_some_and(|top| item >= *top) {
-                    break;
-                }
-                heap.push(item);
-                if heap.len() > self.max_results {
-                    // BinaryHeap is a max-heap, so this drops the item
-                    // furthest down the (path, lnum, col) order.
-                    heap.pop();
+                if heap.len() < self.max_results {
+                    heap.push(item);
+                } else if let Some(mut worst) = heap.peek_mut() {
+                    // Workers may have improved the cutoff since may_place.
+                    // Later matches from this file cannot rank any higher.
+                    if item >= *worst {
+                        break;
+                    }
+                    *worst = item;
                 }
             }
         }
 
+        // Even count-only files can advance the displayed total.
         // Repaint at most every STREAM_INTERVAL.  `last_flush` is taken before
         // `best` here and never the other way round, so the two locks cannot
         // deadlock against each other.
@@ -935,6 +949,9 @@ impl GrepScan {
         };
         if let Some(mut items) = snapshot {
             for item in &mut items {
+                if token.is_cancelled() {
+                    return;
+                }
                 item.fill_spans(matcher);
             }
             sink(
@@ -945,21 +962,27 @@ impl GrepScan {
         }
     }
 
-    /// Drain the best-of set into the reply.  `walked` is the caller's to fill
-    /// in: only it knows whether this scan walked anything.
-    fn finish(&self) -> GrepOutcome {
+    /// Skip sorting and span generation for a superseded query. Its
+    /// caller discards the response and must not publish a partial walk.
+    fn finish(&self, token: &CancellationToken, walked: Option<Vec<String>>) -> GrepOutcome {
+        if token.is_cancelled() {
+            return GrepOutcome::default();
+        }
         let heap = std::mem::take(&mut *self.best.lock().unwrap());
         // Only enumerate matches on retained rows, outside the heap lock.
         // Counting a broad query across a large tree stays one hit per line.
         let mut items = heap.into_sorted_vec();
         for item in &mut items {
+            if token.is_cancelled() {
+                return GrepOutcome::default();
+            }
             item.fill_spans(&self.matcher);
         }
         GrepOutcome {
             items,
             total: self.total.load(Ordering::Relaxed),
             total_exact: !self.ceiling_hit.load(Ordering::Relaxed),
-            walked: None,
+            walked,
         }
     }
 }
@@ -1171,7 +1194,7 @@ fn grep_by_list_in_order(
         }
         scan.visit(&mut searcher, &matcher, &root_path.join(rel), rel, token);
     }
-    scan.finish()
+    scan.finish(token, None)
 }
 
 fn new_searcher() -> grep_searcher::Searcher {
@@ -1238,6 +1261,13 @@ fn handle_grep_at(
     // has no stream sink, so the final result deterministically replaces any
     // provisional batches from the fast pass.
     if scan.hit_ceiling() && !token.is_cancelled() {
+        // With one cached chunk, the first pass itself followed the
+        // canonical order. Reopening the files cannot improve the prefix.
+        if let Some(files) = cached.as_ref()
+            && (files.len() == 1 || worker_threads(options.threads) == 1)
+        {
+            return Ok(scan.finish(token, None));
+        }
         // All three walk paths already sort before sharing their lists.
         // Borrow the canonical slice even for a warm, very large project.
         if cached.is_none() && walked.is_none() {
@@ -1263,10 +1293,7 @@ fn handle_grep_at(
         walked = None;
     }
 
-    Ok(GrepOutcome {
-        walked,
-        ..scan.finish()
-    })
+    Ok(scan.finish(token, walked))
 }
 
 // ─────────────────── stdout writer ───────────────────
@@ -2469,6 +2496,65 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn count_only_hits_still_stream_progress_and_allow_late_promotions() {
+        let root = temp_project();
+        fs::write(root.join("b"), "中 hit hit\nhit\n").unwrap();
+        fs::write(root.join("z"), "hit\n".repeat(100)).unwrap();
+        fs::write(root.join("a"), "hit first\n").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink: GrepSink = Arc::new(move |items, total, exact| {
+            tx.send((items, total, exact)).unwrap();
+        });
+        let matcher = grep_regex::RegexMatcher::new("hit").unwrap();
+        let scan = GrepScan::new(matcher, 2, 1000, Some(sink));
+        let matcher = scan.matcher_for_worker();
+        let mut searcher = new_searcher();
+        let token = CancellationToken::new();
+
+        scan.visit(&mut searcher, &matcher, &root.join("b"), "b", &token);
+        let (first, count, exact) = rx.try_recv().unwrap();
+        assert_eq!((count, exact), (2, true));
+        assert_eq!(first[0].spans, [[5, 8], [9, 12]]);
+        assert!(scan.may_place("b"), "equal paths must still compare rows");
+        assert!(!scan.may_place("z"));
+
+        *scan.last_flush.lock().unwrap() = Instant::now() - STREAM_INTERVAL;
+        scan.visit(&mut searcher, &matcher, &root.join("z"), "z", &token);
+        let progress = rx.try_recv().unwrap();
+        assert_eq!(progress, (first.clone(), 102, true));
+
+        scan.visit(&mut searcher, &matcher, &root.join("a"), "a", &token);
+        let result = scan.finish(&token, None);
+        assert_eq!((result.total, result.total_exact), (103, true));
+        assert_eq!(result.items[0].path, "a");
+        assert_eq!(result.items[1], first[0]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_superseded_stream_does_not_finish_a_page_or_return_a_cache_entry() {
+        let root = temp_project();
+        fs::write(root.join("file"), "hit hit\n".repeat(100)).unwrap();
+        let token = CancellationToken::new();
+        let cancel = token.clone();
+        let sink: GrepSink = Arc::new(move |_, _, _| cancel.cancel());
+        let result = handle_grep_sync(
+            root.to_str().unwrap(),
+            "hit",
+            grep_options(100),
+            None,
+            Some(sink),
+            &token,
+        )
+        .unwrap();
+        assert!(token.is_cancelled());
+        assert!(result.items.is_empty());
+        assert!(!result.total_exact);
+        assert!(result.walked.is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
     /// Once the ceiling trips, the fast pass has counted files in worker
     /// completion order.  The deterministic replay must replace that result
     /// with the same canonical prefix for a cold walk, a cached list and the
@@ -2520,9 +2606,13 @@ mod tests {
                 .map(|file| format!("file{file:03}.txt"))
                 .collect::<Vec<_>>(),
         );
-        let cached = run(options.clone(), Some(files));
-        assert_eq!(cached.total, first.total);
-        assert_eq!(serde_json::to_string(&cached.items).unwrap(), expected);
+        for threads in [1, 4] {
+            options.threads = threads;
+            let cached = run(options.clone(), Some(Arc::clone(&files)));
+            assert_eq!(cached.total, first.total);
+            assert!(!cached.total_exact);
+            assert_eq!(serde_json::to_string(&cached.items).unwrap(), expected);
+        }
 
         options.file_cache = false;
         let opted_out = run(options, None);
