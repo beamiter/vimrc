@@ -217,6 +217,19 @@ positional paths and implies --tui. Layout options still work. Directories
 and control characters in names are unsupported. Split very large lists
 into batches to stay within the system command-line limit.
 
+To open ripgrep matches in terminal Vim, try: >
+    rg --json 'TODO|FIXME' src | jvide --rg-json -
+    jvide --rg-json matches.jsonl
+<
+Each match becomes an argument, including repeated hits on a line.
+Multiline matches start at the first matching byte. Inverted matches
+use column 1. Use line numbers and newline-delimited UTF-8 text, without
+rg --null-data. Paths are literal and must exist. Run in the original
+working directory and repeat the search if the files have changed.
+Input is limited to 1 MiB per event, 64 MiB total and 5000 locations.
+System argument limits still apply. Layout options work as below.
+Use |:JVideArgs| to return to a match after :next has visited it.
+
                                                               *:JVideArgs*
 In a regular terminal Vim window with popup support, press Space ba or
 use :JVideArgs [filter] to browse the window's argument list. For example,
@@ -230,9 +243,20 @@ in the preview to cycle through the filtered entries. Each step tries up
 to four neighboring entries, skipping unavailable files. Esc returns to
 the list. Enter or double-click visits the chosen argument. CTRL-V, CTRL-X
 and CTRL-T open in a vertical split, horizontal split or new tab.
-Use :next or :previous to continue from there. CTRL-Q in the list creates
-a new quickfix list from the filtered entries, keeping duplicate locations
-and the selection. The argument list stays intact. See |:arglocal|.
+Use :next or :previous to continue from there.
+
+In the list, CTRL-D toggles a mark on one entry. CTRL-B marks all
+filtered entries or unmarks them if all are marked. In the preview,
+press CTRL-L again to mark the displayed position and return to the
+list. Unmarking restores the original position. If the file changes,
+choose a fresh preview position or unmark the entry before exporting.
+Esc in the list discards the marks.
+
+CTRL-Q creates a quickfix list. CTRL-K creates a location list for the
+original window. Both export all marked entries, even those hidden by
+the filter. With no marks, they export the filtered entries. Order and
+duplicates are preserved. The current entry stays selected if included.
+The argument list stays intact. See |:arglocal|, |:cnext| and |:lnext|.
 
 To show several views at once, specify a layout: >
     jvide --vsplit src/cart.py:42 tests/test_cart.py:15
@@ -354,6 +378,14 @@ Esc in an enlarged Finder preview restores the original list selection,
 scroll position and query. CTRL-L or the 带回 button returns the displayed
 file and position to the Finder list, preserving its query and marks.
 You can continue choosing files before opening the result.
+
+In a direct local terminal on the five hosts, press Y to copy the
+absolute path, line and UTF-8 byte column. R copies a POSIX shell
+command to open that position with jvide --tui --at. The command uses
+the on-disk file, so save edits first. Both keys copy to the unnamed
+register. SimpleClipboard also tries the system clipboard when available.
+Protected paths and changed previews cannot be copied. Lowercase y
+still copies the displayed color.
 
 Type / in the preview to find literal text in its snapshot. Lowercase
 queries ignore case. An uppercase letter makes the query case-sensitive.
