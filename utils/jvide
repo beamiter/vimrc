@@ -11,6 +11,7 @@
     jvide --tabs --files-from locations.txt
     git diff --name-only --diff-filter=ACMR -z | jvide -0 --files-from -
     rg --json 'TODO|FIXME' src | jvide --rg-json -
+    jvide --git-changes
     jvide --host anvil --terminal .
     jvide --host frost .
     jvide --host forge --workspace .
@@ -31,18 +32,27 @@ Ripgrep JSON opens one argument per match, including repeats on a line.
 Paths are literal and must exist. Keep the search and Vim in the same
 directory. Use UTF-8 text, with line numbers enabled.
 Limit JSON to 1 MiB per event, 64 MiB total and 5000 locations.
+Git changes use worktree line numbers across the whole repository,
+including staged edits. Deletions point to a surviving adjacent line.
+Before the first commit, tracked files are compared to the empty tree.
+Limit Git diffs to 64 MiB, 5000 locations and 20 seconds.
+In terminal Vim, ]a and [a revisit imported positions. Use ]A and [A
+to move between groups of consecutive arguments for the same file.
 """
 import argparse
 import base64
+import codecs
 import errno
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import venv
 from contextlib import nullcontext
 from pathlib import Path
+from threading import Timer
 
 ROOT = Path(__file__).resolve().parents[1]
 HOSTS = ("forge", "anvil", "ember", "frost", "aether")
@@ -180,6 +190,87 @@ def read_rg(stream):
             raise ValueError(f"--rg-json line {number}: {error}") from error
     if not files:
         raise ValueError("--rg-json found no matches")
+    return files
+
+
+def git_hunks(stream, root):
+    # --no-prefix gives the destination relative to the worktree root.
+    # Git C-quotes unusual bytes and appends a tab to headers with spaces.
+    files = []
+    path = None
+    remaining = 64 * 1024 * 1024
+    while line := stream.readline(remaining + 1):
+        remaining -= len(line)
+        if remaining < 0:
+            raise ValueError("--git-changes diff exceeds 64 MiB")
+        if line.startswith(b"diff --git "):
+            path = None
+        elif line.startswith(b"+++ "):
+            name = line[4:].removesuffix(b"\n").removesuffix(b"\t")
+            if name == b"/dev/null":
+                path = None
+                continue
+            if name.startswith(b'"'):
+                name = codecs.escape_decode(name[1:-1])[0]
+            relative, _ = location(os.fsdecode(name), literal=True)
+            if relative.is_absolute() or ".." in relative.parts:
+                raise ValueError("Unexpected path in Git diff")
+            path = root / relative
+            if path.is_symlink() or not path.is_file():
+                path = None
+        elif path and line.startswith(b"@@ "):
+            hunk = re.match(rb"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
+            if not hunk:
+                raise ValueError("Unexpected Git hunk header")
+            if len(files) >= 5000:
+                raise ValueError("--git-changes found more than 5000 locations")
+            # Like SimpleGit, anchor pure deletions on the preceding line.
+            row = position(hunk[1].decode() if hunk[1] != b"0" else "1")
+            files.append((path, (row, 1)))
+    return files
+
+
+def git_changes():
+    git = shutil.which("git")
+    if not git:
+        raise ValueError("--git-changes needs Git on PATH")
+    git = os.path.abspath(git)
+    try:
+        top = subprocess.check_output([git, "rev-parse", "--show-toplevel"], timeout=10)
+        root, _ = location(os.fsdecode(top.removesuffix(b"\n")), literal=True)
+        head = subprocess.run([git, "rev-parse", "--verify", "--quiet", "HEAD"],
+                              stdout=subprocess.PIPE, timeout=10)
+        if head.returncode == 1:
+            # Ask Git for the empty tree ID in the repository's object format.
+            base = subprocess.check_output([git, "hash-object", "-t", "tree", "--stdin"],
+                                           stdin=subprocess.DEVNULL, timeout=10)
+        else:
+            head.check_returncode()
+            base = head.stdout
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        raise ValueError("--git-changes needs a Git working tree") from error
+
+    # Request root-relative paths without changing how Git resolves GIT_DIR.
+    # Keep added lines (including "++ path") distinct from +++ headers.
+    # Text conversion or extra context would shift the worktree coordinates.
+    command = [git, "diff", "--no-relative", "--no-ext-diff", "--no-textconv", "--no-color", "--no-prefix",
+               "--output-indicator-new=>", "-U0", "--inter-hunk-context=0", "--find-renames",
+               "--ignore-submodules=all", "--diff-filter=ACMRT", base.strip(), "--"]
+    env = os.environ.copy()
+    env.pop("GIT_DIFF_OPTS", None)
+    with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as diff:
+        timer = Timer(20, diff.kill)
+        timer.start()
+        try:
+            files = git_hunks(diff.stdout, root)
+            if diff.wait():
+                raise ValueError("--git-changes diff failed or timed out")
+        finally:
+            timer.cancel()
+            if diff.poll() is None:
+                diff.kill()
+    if not files:
+        raise ValueError("--git-changes found no tracked text changes to open")
     return files
 
 
@@ -356,6 +447,8 @@ def main():
                          help="read one path or location per line, or use - for stdin (implies --tui)")
     sources.add_argument("--rg-json", metavar="FILE",
                          help="open rg --json matches from a file or - for stdin (implies --tui)")
+    sources.add_argument("--git-changes", action="store_true",
+                         help="open tracked text hunks relative to HEAD (implies --tui)")
     parser.add_argument("-0", "--null", action="store_true",
                         help="separate --files-from entries with NUL instead of newlines")
     utilities = parser.add_mutually_exclusive_group()
@@ -367,18 +460,21 @@ def main():
     files = []
     if args.null and args.files_from is None:
         parser.error("--null needs --files-from")
-    if input_source is not None:
+    if input_source is not None or args.git_changes:
         if (args.mode not in (None, "tui") or args.host or args.paths
                 or args.at is not None or args.doctor or args.setup_debug):
-            parser.error("--files-from and --rg-json replace path arguments and open files in this terminal")
+            parser.error("--files-from, --rg-json and --git-changes replace paths and open in this terminal")
         args.mode = "tui"
         try:
-            with nullcontext(sys.stdin.buffer) if input_source == "-" else open(input_source, "rb") as stream:
-                if args.rg_json is not None:
-                    # Keep structured positions separate from colon-suffixed path arguments.
-                    files = read_rg(stream)
-                else:
-                    args.paths = read_paths(stream, args.null)
+            if args.git_changes:
+                files = git_changes()
+            else:
+                with nullcontext(sys.stdin.buffer) if input_source == "-" else open(input_source, "rb") as stream:
+                    if args.rg_json is not None:
+                        # Keep structured positions separate from colon-suffixed path arguments.
+                        files = read_rg(stream)
+                    else:
+                        args.paths = read_paths(stream, args.null)
         except (OSError, ValueError) as error:
             parser.error(str(error))
     elif not args.paths:
@@ -443,7 +539,7 @@ def main():
         if mode in ("here", "tui"):
             if input_source == "-":
                 restore_terminal_input()
-            in_place(files, args.layout, env, search=args.rg_json is not None)
+            in_place(files, args.layout, env, search=args.rg_json is not None or args.git_changes)
         # Never lend a new window the parent's screen or title ownership.
         for key in ("JTERM_JVIDE_TUI", "JTERM_JVIDE_BACKGROUND", "VIM_TERMINAL", "VIM_SERVERNAME", "NVIM",
                     "TMUX", "TMUX_PANE", "STY", "ZELLIJ", "ZELLIJ_SESSION_NAME"):

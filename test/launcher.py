@@ -318,6 +318,148 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         paths.write_bytes(b" " * (1024 * 1024 + 1))
         self.assertIn("1 MiB", self.invoke("--rg-json", paths, ok=False))
 
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.com", *args],
+                       cwd=self.cwd, env=self.env, check=True, capture_output=True, timeout=10)
+
+    def test_git_changes_from_subdirectory_preserves_renames_and_ignores_fake_headers(self):
+        root = self.cwd
+        self.git("init", "-q")
+        lines = [f"unchanged {i}\n" for i in range(30)]
+        self.source.write_text("".join(lines))
+        self.git("add", "--", self.source.name)
+        self.git("commit", "-qm", "initial")
+        renamed = root / "-改名 \\ \" ' | $(touch BAD) #.txt:21"
+        self.git("mv", "--", self.source.name, renamed.name)
+        lines[1:1] = ["++ another.txt\n", "@@ -1 +999 @@\n", "diff --git a/fake b/fake\n"]
+        renamed.write_text("".join(lines))
+        self.git("add", "--", renamed.name)
+        lines[16] = "unstaged change\n"
+        renamed.write_text("".join(lines))
+        (root / "another.txt").touch()
+
+        # Neither a configured diff program nor a text conversion may run.
+        hook = self.bin / "external"
+        hook.write_text("#!/bin/sh\ntouch BAD\nexit 1\n")
+        hook.chmod(0o700)
+        (root / ".gitattributes").write_text("* diff=fixture\n")
+        for key, value in (("diff.fixture.textconv", "external"), ("diff.relative", "true"),
+                           ("diff.srcPrefix", "source/"), ("diff.dstPrefix", "custom/"),
+                           ("diff.interHunkContext", "99"), ("color.ui", "always")):
+            self.git("config", key, value)
+        self.env.update(JVIDE_HOST="frost", GIT_EXTERNAL_DIFF="external", GIT_DIFF_OPTS="--unified=8")
+        self.cwd = root / "sub directory"
+        self.cwd.mkdir()
+        for quote in ("true", "false"):
+            self.git("config", "core.quotePath", quote)
+            argv, cwd, env = self.invoke("--git-changes", "--tabs")
+            self.assertEqual(argv[4:], ["-p", "+call JVideOpenMatches([[2,1],[17,1]], 1)",
+                                         "--", str(renamed), str(renamed)])
+            self.assertEqual(cwd, str(self.cwd))
+            self.assertEqual(env["JTERM_VIM9_AUTO_GUI"], "0")
+            self.assertFalse((root / "BAD").exists())
+        # Relative Git environment variables are interpreted from the caller,
+        # even when the diff spans files outside the current directory.
+        self.env.update(GIT_DIR="../.git", GIT_WORK_TREE="..")
+        self.assertEqual(self.invoke("--git-changes", "--tabs")[0], argv)
+
+    def test_git_changes_deletion_anchors_and_non_text_changes(self):
+        self.git("init", "-q")
+        source = self.cwd / " a file "
+        source.write_text("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n")
+        binary = self.cwd / "binary"
+        binary.write_bytes(b"\x00old")
+        link = self.cwd / "link"
+        link.symlink_to(source.name)
+        empty = self.cwd / "empty"
+        empty.write_text("to remove\n")
+        (self.cwd / "renamed").write_text("same\n")
+        self.git("add", "--all")
+        self.git("commit", "-qm", "initial")
+        self.assertIn("no tracked text", self.invoke("--git-changes", ok=False))
+        self.source.unlink()
+        binary.write_bytes(b"\x00new")
+        link.unlink()
+        link.symlink_to(binary.name)
+        self.git("mv", "renamed", "new name")
+        (self.cwd / "untracked").write_text("ignore\n")
+        self.assertIn("no tracked text", self.invoke("--git-changes", ok=False))
+        source.write_text("2\n3\n4\n6\n7\n8\n9\n")
+        empty.write_text("")
+        self.assertEqual(self.invoke("--git-changes")[0][4:], [
+            "+call JVideOpenMatches([[1,1],[3,1],[7,1],[1,1]], 0)", "--",
+            str(source), str(source), str(source), str(empty)])
+
+    def test_git_changes_requires_git_and_accepts_unborn_worktrees(self):
+        self.env["GIT_CEILING_DIRECTORIES"] = str(self.cwd.parent)
+        self.assertIn("Git working tree", self.invoke("--git-changes", ok=False))
+        self.git("init", "-q")
+        self.assertIn("no tracked text", self.invoke("--git-changes", ok=False))
+        self.git("add", "--", self.source.name)
+        self.source.write_text("")
+        self.assertIn("no tracked text", self.invoke("--git-changes", ok=False))
+        self.source.write_text("worktree\n")
+        self.assertEqual(self.invoke("--git-changes", "--tui")[0][4:], [
+            "+call JVideOpenMatches([[1,1]], 0)", "--", str(self.source)])
+        for flags in (("--files-from", self.source), ("--rg-json", "-"), ("--null",), ("--here",),
+                      ("--host", "ember"), ("--doctor",), ("--setup-debug",), ("--workspace",),
+                      ("--terminal",), ("--at", "1:1"), ("--split",), ("more",)):
+            with self.subTest(flags=flags):
+                self.invoke("--git-changes", *flags, ok=False)
+        (self.bin / "python3").symlink_to(sys.executable)
+        self.env["PATH"] = str(self.bin)
+        self.assertIn("Git on PATH", self.invoke("--git-changes", ok=False))
+
+    def test_git_changes_refuses_partial_lists(self):
+        self.git("init", "-q")
+        many = self.cwd / "a"
+        many.write_text("".join(f"{i}\n" for i in range(10002)))
+        self.git("add", "--all")
+        self.git("commit", "-qm", "initial")
+        many.write_text("".join(f"{i}{' changed' if i % 2 else ''}\n" for i in range(10002)))
+        self.assertIn("5000", self.invoke("--git-changes", ok=False))
+        many.write_text("a valid hunk\n")
+        (self.cwd / "z\ninvalid").write_text("also changed\n")
+        self.git("add", "--all")
+        self.assertIn("one line", self.invoke("--git-changes", ok=False))
+
+    def test_git_changes_worktree_views_and_repeated_arguments_in_real_vim(self):
+        result, source = self.real_vim()
+        self.git("init", "-q")
+        self.git("add", "--", source.name)
+        self.git("commit", "-qm", "initial")
+        lines = source.read_text().splitlines(keepends=True)
+        lines[37] = "staged\n"
+        source.write_text("".join(lines))
+        self.git("add", "--", source.name)
+        lines[4:4] = ["added\n", "before staged\n"]
+        del lines[149]
+        source.write_text("".join(lines))
+        (self.home / ".vimrc.local").write_text(r"""
+set noswapfile viminfo=
+function! Record() abort
+  let views = []
+  if tabpagenr('$') > 1
+    let views = map(getwininfo(), {_, w -> [fnamemodify(bufname(w.bufnr), ':p'), getcurpos(w.winid)[1:2]]})
+  else
+    for cmd in ['', 'next', 'next']
+      execute cmd
+      call add(views, [expand('%:p'), [line('.'), col('.')]])
+    endfor
+  endif
+  call writefile([json_encode([views, g:jvide_search_hits, argc(), tabpagenr('$')])], $RESULT)
+  qall!
+endfunction
+autocmd VimEnter * ++nested call Record()
+""")
+        points = [[5, 1], [40, 1], [149, 1]]
+        for flags, tabs in (([], 1), (["--tabs"], 3)):
+            with self.subTest(flags=flags):
+                self.tty("--git-changes", *flags)
+                self.assertEqual(json.loads(result.read_text()), [
+                    [[str(source), point] for point in points], points, 3, tabs])
+                result.unlink()
+
     @unittest.skipUnless(shutil.which("rg"), "ripgrep required for the end-to-end JSON test")
     def test_rg_json_pipe_restores_keyboard_and_opens_each_multiline_hit_in_real_vim(self):
         result, other = self.real_vim()
