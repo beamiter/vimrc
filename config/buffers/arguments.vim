@@ -22,8 +22,10 @@ const ACTIONS = ['Ctrl-Q 导出到 quickfix',
   'Ctrl-V 左右分屏', 'Ctrl-X 上下分屏', 'Ctrl-T 新标签页', 'Esc    返回',
   '普通模式 [a / ]a 上一项/下一项', '普通模式 [A / ]A 跨文件']
 export const GUIDE = SELECTION + ACTIONS
-export const LOCAL_GUIDE = SELECTION + ['V 选行后 Ctrl-L 带回整段',
+const EXCERPT_ACTIONS = ['V 选行后 Ctrl-L 带回整段',
   'Ctrl-Y 复制全部标记为 Markdown', '含隐藏标记，最多 32 段、1 MiB'] + ACTIONS
+export const LOCAL_GUIDE = SELECTION + EXCERPT_ACTIONS
+export const GIT_GUIDE = SELECTION + ['H 在预览中选中整个 Git 改动块'] + EXCERPT_ACTIONS
 
 # A file may be visible at several positions (e.g. --tabs a:2 a:50).
 # The argument index belongs to the window, not the buffer. A window
@@ -65,18 +67,25 @@ export def Rows(files: list<string>): list<dict<any>>
   var rows: list<dict<any>> = []
   var pending = arglistid() == 0 ? get(g:, 'jvide_argument_points', {}) : {}
   var hits = Matches()
+  var git = get(g:, 'jvide_git_hunks', {})
   var start = empty(pending) && empty(hits) ? 0 : index(v:argv, '--') + 1
   for i in range(len(files))
     var file = files[i]
     var name = Path(file)
     var pos = get(live, string(i), get(saved, name, {}))
+    var label = printf('%s%d', i == argidx() ? '>' : ' ', i + 1)
     if (i < len(hits) || has_key(pending, string(i))) && g:JVideOriginalArgument(i, name, start)
       pos = i < len(hits) ? {point: hits[i], hit: true} : {point: pending[string(i)]}
+      if i < len(hits) && !empty(git)
+        var count = git.counts[i]
+        pos.hunk = [hits[i][0], count]
+        pos.hunk_digest = strpart(git.digests, i * 16, 16)
+        label ..= count == 0 ? ' 纯删' : printf(' %d行', count)
+      endif
     endif
     var point = get(pos, 'point', [])
-    var label = printf('%s%d', i == argidx() ? '>' : ' ', i + 1)
     add(rows, {name: name, path: Card.Display(fnamemodify(file, ':~:.')), index: i, pos: pos,
-      marked: false, digest: '', anchor: 0, note: label, at: join(point, ':'),
+      marked: false, digest: '', anchor: 0, anchor_column: 0, note: label, at: join(point, ':'),
       lnum: get(point, 0, 1), column: get(point, 1, 1)})
   endfor
   return rows
@@ -102,6 +111,7 @@ def Mark(menu: dict<any>, row: dict<any>, value: bool)
     row.at = join(point, ':')
     row.digest = ''
     row.anchor = 0
+    row.anchor_column = 0
   endif
 enddef
 
@@ -129,6 +139,7 @@ export def Pick(menu: dict<any>, row: dict<any>, lnum: number, column: number, s
   row.lnum = lnum
   row.column = column
   row.anchor = snapshot.anchor
+  row.anchor_column = snapshot.anchor_column
   row.at = row.anchor > 0 ? join(Bounds(row), '–') : printf('%d:%d', lnum, column)
   row.digest = sha256(join(snapshot.lines, "\n"))
 enddef

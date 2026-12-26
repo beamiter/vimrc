@@ -208,6 +208,11 @@ def Preview(menu: dict<any>, id: number, at: number, previous: number = 0): numb
   if menu.args
     browse.Pick = function(Pick, [menu, id, row])
     browse.anchor = row.anchor
+    browse.anchor_column = row.anchor_column
+    if has_key(row.pos, 'hunk')
+      browse.hunk = row.pos.hunk
+      browse.hunk_digest = row.pos.hunk_digest
+    endif
     browse.digest = row.digest
     browse.key = string(row.index)
     browse.quiet = previous > 0
@@ -343,7 +348,8 @@ def Show(menu: dict<any>, at: number)
   menu.controls = [['Ctrl-L', ' 预览'], ['Enter', menu.args ? ' 打开' : ' 重开'], ['^U', ' 清空']]
   if menu.args
     menu.local = g:VimrcLocalTerminal()
-    menu.help = menu.local ? Args.LOCAL_GUIDE : Args.GUIDE
+    menu.help = !menu.local ? Args.GUIDE
+      : has_key(menu.all[0].pos, 'hunk') ? Args.GIT_GUIDE : Args.LOCAL_GUIDE
     menu.marked = 0
     menu.file = ''
     menu.only_marked = false

@@ -51,6 +51,9 @@ const ADDRESS_HINTS = ['↑ 上一行  ↓ 下一行  Enter 选中  ^U 清空  F
 export def Guide(menu: dict<any>): list<string>
   if has_key(menu, 'saved')
     return menu.line ? ADDRESS_GUIDE : FIND_GUIDE
+  elseif !empty(menu.hunk_error)
+    return ['Esc    返回原位置', 'H      重试选中改动块', 'V      切换手动选行',
+      '[ ]    上个或下个文件', '/      在预览中查找', ':      定位到行和字节列']
   endif
   var extra: list<string> = []
   if has_key(menu.browse, 'Pick')
@@ -60,10 +63,13 @@ export def Guide(menu: dict<any>): list<string>
     add(extra, '[ ]    上个或下个文件')
   endif
   if menu.local_terminal
+    if !empty(get(menu.browse, 'hunk', []))
+      add(extra, 'H      选中当前 Git 改动块')
+    endif
     if menu.anchor > 0
-      extend(extra, ['y      复制选中的整行', 'j/k ↑↓ 调整选区终点', 'V/Esc  取消选区'])
+      extend(extra, ['y      复制选中的整行', 'j/k ↑↓ 调整选区终点', 'o      切换选区端点', 'V/Esc  取消选区'])
     else
-      extend(extra, ['V      从当前行开始选行', '选行后 y 复制选中的整行'])
+      extend(extra, ['V      从当前行开始选行', '选行后 y 复制选中的整行', '选行后 o 切换选区端点'])
     endif
     add(extra, menu.anchor > 0 ? 'M      复制选区 Markdown 片段' : 'M      复制本行 Markdown 片段')
     extend(extra, ['Y      复制绝对路径和行列', 'R      复制 jvide 定位命令'])
@@ -171,8 +177,11 @@ def RangeTitle(menu: dict<any>, note: string = ''): string
   elseif strwidth(label) >= width && note ==# '已复制 ' .. count
     label = '已复制' .. (last - first + 1)
   endif
-  var hints = ['y 复制 M 片段 j/k 调整 / 查找 : 定位 Y 位置 R 命令 V 取消 F1 Esc',
-    'y 复制 M 片段 j/k 调整 / 查找 : 定位 V 取消 F1 Esc', 'y 复制 M 片段 j/k 调整 V 取消 Esc',
+  var pick = has_key(menu.browse, 'Pick') ? ' ^L 带回' : ''
+  var actions = 'y 复制 M 片段 o 另一端' .. pick
+  var hints = [actions .. ' j/k 调整 / 查找 : 定位 Y 位置 R 命令 V 取消 F1 Esc',
+    actions .. ' j/k 调整 / 查找 : 定位 V 取消 F1 Esc', actions .. ' j/k 调整 V 取消 F1 Esc',
+    actions .. ' V 取消 Esc', actions .. ' F1', actions,
     'y 复制 M 片段 V 取消 Esc',
     'y 复制 V 取消', 'y 复制 Esc', 'y Esc', 'y']
   return View.MenuTitle(menu, label, width, at, hints)
@@ -195,6 +204,14 @@ enddef
 
 export def Title(menu: dict<any>, last: number): string
   var width = menu.width
+  if !empty(menu.hunk_error)
+    var note = menu.hunk_error
+    if strwidth(note) + 7 > width
+      note = get({'纯删除，无可选行': '纯删除', '有未保存的修改': '未保存', '改动块已变化': '块已变',
+        '改动块已越界': '已越界', '预览已变化': '已变化', '改动块不可用': '不可用'}, note, note)
+    endif
+    return View.MenuTitle(menu, note, width, '', ['Esc 返回  F1', 'Esc 返回', 'Esc'])
+  endif
   var range = printf('%d–%d/%d', menu.first, last, len(menu.lines))
   var browsing = has_key(menu.browse, 'Move')
   var name = (browsing ? printf('预览 %d/%d', menu.browse.at, menu.browse.count)
@@ -226,7 +243,7 @@ export def Title(menu: dict<any>, last: number): string
   endif
   menu.controls = [['Enter', ' 打开'], ['^V', ' 左右'], ['^X', ' 上下'], ['^T', ' 新页'], ['^L', ' 带回'],
     ['^O', ' 后退'], ['^R', ' 前进'], ['Y', ' 位置'], ['R', ' 命令'], ['M', ' 片段'],
-    ['V', menu.anchor > 0 ? ' 取消' : ' 选行'],
+    ['V', menu.anchor > 0 ? ' 取消' : ' 选行'], ['o', ' 另一端'], ['H', ' 选块'],
     ['c', ' 下一处'], ['C', ' 上一处'], ['e', ' 调色'], ['f', ' 格式'], ['y', ' 复制'],
     [':', ' 定位'], ['zz', ' 回看'], ['.', ' 原位'],
     ['[', ' 上个'], [']', ' 下个'], ['/', ' 查找'], ['*', ' 取词'], ['n', ' 下一处'], ['N', ' 上一处']]
@@ -313,6 +330,11 @@ export def Title(menu: dict<any>, last: number): string
   if menu.local_terminal && !menu.has_colors
     hints = [actions .. 'V 选行 M 片段 Y 位置 R 命令 ^T 新页 F1',
       actions .. 'V 选行 M 片段 Y 位置 R 命令 F1', actions .. 'Y 位置 R 命令 ^T 新页 F1'] + hints
+  endif
+  if menu.local_terminal && !empty(get(menu.browse, 'hunk', []))
+    var select = 'H 选块 ' .. pick
+    hints = [neighbors .. select .. '/ 查找 : 定位 Enter 打开 F1', neighbors .. select .. 'Enter 打开 F1',
+      '[ ] ' .. select .. 'F1', select .. 'F1', 'H 选块'] + hints
   endif
   return View.MenuTitle(menu, name .. ' ' .. position, width, range, JumpHints(menu, hints))
 enddef

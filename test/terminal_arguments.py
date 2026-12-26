@@ -449,6 +449,77 @@ autocmd VimEnter * call timer_start(25, function('Change'), {'repeat':-1})
         (home / "c.txt").write_text("1\n2\nthree\n4\n5\n")
         return [terminal_drag.ROOT / "utils/jvide", "--git-changes"]
 
+    @classmethod
+    def hunks(cls, home):
+        command = cls.changes(home)
+        (home / "a.txt").write_text("1\n  二字\n\n末行\n3\n4\n五\n")
+        (home / "b file.txt").write_text("1\n3\n4\n5\n")
+        return command + ["--path", "b file.txt", "--path", "a.txt"]
+
+    def test_git_hunks_select_original_ranges_and_round_trip_endpoints(self):
+        with self.pty.editor("forge", self.setup + self.excerpts, launch=self.hunks) as start:
+            self.pty.send(" ba")
+            menu = self.pty.wait(lambda s: len(s["args"]) == 3)
+            self.assertEqual([row.split()[1] for row in menu["args"]], ["3行", "1行", "纯删"])
+            self.pty.send("\x0c:6\rH")
+            self.pty.wait(lambda s: "选行 2–4" in s.get("peek_title", ""))
+            self.pty.send("o\t\x0c")
+            self.pty.wait(lambda s: s["args"] and s["args"][0].endswith("2–4") and not s["preview"])
+            self.pty.send("\x0co")
+            self.pty.wait(lambda s: "4:1" in s.get("peek_title", ""))
+            self.pty.send("o")
+            restored = self.pty.wait(lambda s: "2:6" in s.get("peek_title", ""))
+            self.assertEqual(restored["marked"], "字")
+            self.pty.send("]H\x0c\x19")
+            result = self.pty.wait(lambda s: "已复制 2 段" in s.get("title", ""))
+            self.assertEqual(result["copied"], (
+                "`a.txt:2-4`\n\n```\n  二字\n\n末行\n```\n\n"
+                "`a.txt:7`\n\n```\n五\n```\n"))
+            self.assertEqual(result["pending"], start["pending"])
+            self.pty.send("\x11")
+            exported = self.pty.wait(lambda s: len(s["exported"]) == 2)
+            self.assertEqual(exported["exported"], [["a.txt", 2, 1], ["a.txt", 7, 1]])
+            self.assertEqual(exported["ends"], [4, 7])
+
+    def test_git_pure_deletion_and_stale_hunk_cannot_copy_neighboring_lines(self):
+        with self.pty.editor("ember", self.setup + self.excerpts, launch=self.hunks):
+            self.pty.send(" bab file\x0cHyM\x0c")
+            rejected = self.pty.wait(lambda s: "纯删除" in s.get("peek_title", ""))
+            self.assertEqual(rejected["copied"], "original")
+            self.pty.send("Vj\x0c")
+            manual = self.pty.wait(lambda s: len(s["args"]) == 1 and s["args"][0].endswith("1–2"))
+            self.assertEqual(manual["copied"], "original")
+
+        with self.pty.editor("anvil", self.setup + self.excerpts, launch=self.changes):
+            # Same line number and file size, but different bytes since launch.
+            (self.pty.state.parent / "c.txt").write_text("1\n2\nTHREE\n4\n5\n")
+            self.pty.send(" bac.txt\x0cHM\x0c")
+            rejected = self.pty.wait(lambda s: "改动块已变化" in s.get("peek_title", ""))
+            self.assertEqual(rejected["copied"], "original")
+            self.pty.send("\x1b")
+            self.pty.wait(lambda s: s["preview"] and "改动块已变化" not in s["peek_title"])
+            self.pty.send("\x1b")
+            result = self.pty.wait(lambda s: not s["preview"])
+            self.assertNotIn("已选", result["title"])
+            self.assertEqual(result["copied"], "original")
+
+    def test_git_hunk_normalizes_bom_crlf_and_unterminated_last_line(self):
+        def launch(home):
+            command = self.changes(home)
+            (home / "a.txt").write_bytes("\ufeff甲\r\n乙\r\n丙".encode())
+            return command + ["--path", "a.txt", "--path", "c.txt", "--tabs"]
+
+        with self.pty.editor("frost", self.setup + self.excerpts, launch=launch):
+            self.pty.send(":VimrcReload\r ba\x0cHy")
+            copied = self.pty.wait(lambda s: s["copied"] != "original")
+            self.assertEqual(copied["copied"], "甲\n乙\n丙\n")
+            self.pty.send("q\x1b")
+            self.pty.wait(lambda s: not s["popups"])
+            self.pty.send(":arglocal\r ba\x0cH")
+            local = self.pty.wait(lambda s: s["listid"] > 0 and s["preview"])
+            self.assertNotIn("选行", local["peek_title"])
+            self.assertNotIn("3行", local["args"][0])
+
     def test_git_change_navigation_restores_exact_hunks_and_honors_counts(self):
         with self.pty.editor("ember", self.setup, launch=self.changes) as start:
             self.assertEqual((start["argc"], start["line"]), (5, 2))

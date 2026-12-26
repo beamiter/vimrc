@@ -233,6 +233,7 @@ Use |:JVideArgs| to return to a match after :next has visited it.
                                                       *jvide-git-changes*
 Review tracked changes from anywhere in a Git worktree. For example: >
     jvide --git-changes
+    jvide --git-changes --path src --path README.org
     jvide --git-changes --base HEAD~1
     jvide --git-changes --base origin/master --merge-base
 <
@@ -243,14 +244,32 @@ with the common ancestor of HEAD and REV, excluding changes unique to
 the upstream branch. If there is no unique common ancestor, the command
 stops. Choose a specific commit with --base instead.
 
+Use --path PATH to limit results to a file or a directory tree. Paths
+are literal, relative to the launch directory or absolute within the
+worktree. Use --path . for the current subtree and --path=-name for a
+leading dash. Repeat the option to combine paths. Git detects renames
+before filtering by destination. Overlapping paths keep each hunk once,
+in Git order. Without --path the entire worktree is included.
+
 Staged and unstaged changes are combined, so positions refer to the
 current worktree. Before the first commit, the default comparison uses
 an empty tree. A pure deletion points to the preceding line or
 line 1. Untracked and deleted files, renames without edits, binary files,
 symbolic links and submodules are skipped. Layout options still work.
-The launcher stops for empty results, patches over 64 MiB, more than
-5000 positions or a diff taking longer than 20 seconds. Filenames must
-fit on a single line. System argument limits still apply.
+The launcher stops for empty results or more than 5000 matching
+positions. The 64 MiB and 20 second limits apply to the full diff.
+Filenames must fit on a single line. System argument limits still apply.
+
+In |:JVideArgs| each Git entry shows its new line count or 纯删 for a
+pure deletion. In a direct local terminal press CTRL-L to preview, then
+H to select the added or replacement lines of the original hunk. Press
+M to copy a Markdown excerpt or CTRL-L to carry the range back to the
+list. CTRL-D alone marks only the position. See |jvide-excerpts|.
+
+H checks the imported lines against the preview and disk. It stops on
+pure deletions, unsaved edits or unverifiable text, and blocks queued
+copy and mark actions. Press Esc to dismiss the message, V to select
+manually, or [ and ] to browse. Rerun the command to refresh positions.
 
 By default, --git-changes and --rg-json suppress language server
 installation prompts so that they cannot consume review keystrokes.
@@ -436,7 +455,8 @@ Protected paths and changed previews cannot be copied.
 
 In the same local previews, press V to start a linewise selection.
 Move the other end with j/k, Up/Down, PageUp/PageDown, Home/End, a
-click, a search or a line address. The wheel only scrolls. Press y to
+click, a search or a line address. Press o to move the opposite end.
+Each end retains its byte column. The wheel only scrolls. Press y to
 copy whole lines in source order, including text outside the viewport
 and a final newline. The selection stays active until V or Esc, or when
 you switch entries. Without a selection, y copies the displayed color.

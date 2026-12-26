@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Select a destination inside a read-only preview using terminal Vim."""
 
+import hashlib
 import shlex
 import unicodedata
 import unittest
@@ -118,10 +119,11 @@ call setreg('"', 'untouched')
     def test_copy_is_unavailable_in_an_ssh_session(self):
         with self.pty.editor("ember", self.copy_setup(), SSH_CONNECTION="fixture"):
             self.open_history()
-            self.pty.send("VjyYRM\x07")
+            self.pty.send("VjoHyYRM\x07")
             guide = self.pty.wait(lambda s: "按键" in s.get("peek_title", ""))
             self.assertNotIn("Markdown", "".join(guide["preview"]))
             self.assertNotIn("选行", "".join(guide["preview"]))
+            self.assertNotIn("切换选区端点", "".join(guide["preview"]))
             self.assertNotIn("复制绝对路径", "".join(guide["preview"]))
             self.assertNotIn("复制 jvide", "".join(guide["preview"]))
             self.assertEqual(guide["copied"], "untouched")
@@ -211,8 +213,8 @@ call setreg('"', 'untouched')
         lines[83] = "\tcolor: #abc;"
         with self.pty.editor("ember", self.copy_setup(), lines=lines):
             self.open_history()
-            self.pty.send("Vj/Vy")
-            draft = self.pty.wait(lambda s: "/Vy" in s.get("peek_title", ""))
+            self.pty.send("Vj/VyoH")
+            draft = self.pty.wait(lambda s: "/VyoH" in s.get("peek_title", ""))
             self.assertEqual(draft["copied"], "untouched")
             self.pty.send("\x1b")
             self.pty.wait(lambda s: "选行 80–81" in s.get("peek_title", ""))
@@ -225,11 +227,75 @@ call setreg('"', 'untouched')
             self.pty.wait(lambda s: "--at 84:9" in s["copied"])
             self.pty.resize(24)
             self.pty.wait(lambda s: s.get("peek_panel", {}).get("core_width") == 16)
-            self.pty.send("y")
+            self.pty.send("ooy")
             copied = self.pty.wait(lambda s: "已复制 5 行" in s.get("peek_title", ""))
             self.assertEqual(copied["copied"], "\n".join(lines[79:84]) + "\n")
             self.pty.send("Vy")
             self.pty.wait(lambda s: s["copied"] == "#abc")
+
+    def test_range_swap_recalls_both_byte_columns_then_adjusts_the_other_end(self):
+        with self.pty.editor("forge", self.copy_setup()):
+            ready = self.open_history()
+            self.pty.send("oHV:125:11\r\x07")
+            guide = self.pty.wait(lambda s: "按键" in s.get("peek_title", ""))
+            self.assertIn("切换选区端点", "".join(guide["preview"]))
+            self.assertNotIn("Git 改动块", "".join(guide["preview"]))
+            self.pty.send("\x1b")
+            end = self.pty.wait(lambda s: "选行 80–125" in s.get("peek_title", ""))
+            self.assertGreater(end["peek_top"], 80)
+            self.assertEqual(end["marked"], "文")
+            self.title_click(end, "o 另一端", 3)
+            start = self.pty.wait(lambda s: "80:8" in s.get("peek_title", ""))
+            self.assertIn("选行 80–125", start["peek_title"])
+            self.assertLessEqual(start["peek_top"], 80)
+            self.assertEqual((start["marked"], start["copied"]), ("中", "untouched"))
+            self.pty.send("ko")
+            other = self.pty.wait(lambda s: "125:11" in s.get("peek_title", ""))
+            self.assertIn("选行 79–125", other["peek_title"])
+            self.assertEqual(other["marked"], "文")
+            self.pty.send("ky")
+            copied = self.pty.wait(lambda s: "已复制 46 行" in s.get("peek_title", ""))
+            self.assertEqual(copied["copied"], "\n".join(self.pty.source[78:124]) + "\n")
+            self.pty.send("\x1bo")
+            cancelled = self.pty.wait(lambda s: "选中 124:1" in s.get("peek_title", ""))
+            for key in ("loaded", "history", "name", "line", "col", "selected", "origin"):
+                self.assertEqual(cancelled[key], ready[key], key)
+
+    def test_hunk_refuses_out_of_bounds_private_or_changed_worktree(self):
+        # Exercise the preview itself with an already loaded buffer. Its
+        # unmodified flag cannot detect edits made by an external program.
+        with self.pty.editor("anvil", self.copy_setup()):
+            def preview(count=3):
+                text = "\n".join(self.pty.source[197:]) + "\n"
+                digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+                self.pty.send(":call VimrcShowTextPreview(expand('%:p'),198,1,function('getpid'),'',"
+                              f"{{'hunk':[198,{count}],'hunk_digest':'{digest}'}})\r")
+                return self.pty.wait(lambda s: "H 选块" in s.get("peek_title", ""))
+
+            def blocked(message):
+                self.pty.send("HyM\x0c")
+                result = self.pty.wait(lambda s: message in s.get("peek_title", ""))
+                self.assertEqual(result["copied"], "untouched")
+                self.assertFalse(any(row.startswith("+") for row in result["preview"]))
+
+            preview(4)
+            blocked("改动块已越界")
+            self.pty.send("\x1b\x1bA draft\x1b")
+            self.pty.wait(lambda s: s["modified"] and s["mode"] == "n" and not s["preview"])
+            preview()
+            blocked("有未保存的修改")
+            self.pty.send("\x1b\x1bu")
+            self.pty.wait(lambda s: not s["modified"] and not s["preview"])
+            preview()
+            path = self.pty.state.parent / "text"
+            path.write_bytes(path.read_bytes() + b"new line\n")
+            blocked("预览已变化")
+            path.rename(path.with_name(".private"))
+            path.symlink_to(".private")
+            blocked("改动块不可用")
+            self.pty.send("Vk")
+            manual = self.pty.wait(lambda s: "选行 197–198" in s.get("peek_title", ""))
+            self.assertEqual(manual["copied"], "untouched")
 
     def test_range_anchor_is_local_to_one_preview(self):
         with self.pty.editor("frost", self.copy_setup()):

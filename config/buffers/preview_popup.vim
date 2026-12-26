@@ -109,18 +109,29 @@ enddef
 
 def CancelRange(menu: dict<any>)
   menu.anchor = 0
+  menu.anchor_column = 0
   remove(menu, 'Cancel')
   Render(menu.id, menu)
 enddef
 
-# Both prompts temporarily own the marker, but have separate recall lists.
-def FinishInput(menu: dict<any>)
-  remove(menu, 'saved')
+def Anchor(menu: dict<any>, row: number, column: number)
+  menu.anchor = row
+  menu.anchor_column = column
+  menu.Cancel = CancelRange
+enddef
+
+def RestoreCancel(menu: dict<any>)
   if menu.anchor > 0
     menu.Cancel = CancelRange
   else
     remove(menu, 'Cancel')
   endif
+enddef
+
+# Both prompts temporarily own the marker, but have separate recall lists.
+def FinishInput(menu: dict<any>)
+  remove(menu, 'saved')
+  RestoreCancel(menu)
   menu.line = false
   menu.query_history = menu.search_history
 enddef
@@ -137,6 +148,61 @@ def Select(menu: dict<any>, row: number, column: number)
   Render(menu.id, menu)
 enddef
 
+def FirstColumn(menu: dict<any>, row: number): number
+  return max([1, match(menu.lines[row - 1], '\S') + 1])
+enddef
+
+# Git's range refers to the worktree, not the current buffer. Even an
+# unmodified buffer can lag behind a change made by another process.
+def HunkError(menu: dict<any>, first: number, count: number): string
+  if count == 0
+    return '纯删除，无可选行'
+  elseif first < 1 || count < 0 || count > len(menu.lines) - first + 1
+    return '改动块已越界'
+  elseif !g:VimrcLocalTerminal() || !Location.Readable(menu.path)
+    return '改动块不可用'
+  endif
+  var current = g:VimrcPreviewText(menu.path)
+  if current.buf > 0 && getbufvar(current.buf, '&modified')
+    return '有未保存的修改'
+  elseif current.lines !=# menu.lines
+    return '预览已变化'
+  endif
+  if current.buf > 0
+    try
+      if g:VimrcDiffFile(resolve(menu.path)).text !=# menu.lines
+        return '预览已变化'
+      endif
+    catch
+      return '改动块不可用'
+    endtry
+  endif
+  var text = join(menu.lines[first - 1 : first + count - 2], "\n") .. "\n"
+  return get(menu.browse, 'hunk_digest', '') ==# strpart(sha256(text), 0, 16) ? '' : '改动块已变化'
+enddef
+
+def DismissHunkError(menu: dict<any>)
+  menu.hunk_error = ''
+  RestoreCancel(menu)
+  Render(menu.id, menu)
+enddef
+
+def SelectHunk(menu: dict<any>)
+  if !menu.local_terminal || empty(get(menu.browse, 'hunk', []))
+    return
+  endif
+  var [first, count] = menu.browse.hunk
+  menu.hunk_error = HunkError(menu, first, count)
+  if !empty(menu.hunk_error)
+    menu.Cancel = DismissHunkError
+    Render(menu.id, menu)
+    return
+  endif
+  var last = first + count - 1
+  Anchor(menu, first, FirstColumn(menu, first))
+  Select(menu, last, FirstColumn(menu, last))
+enddef
+
 def Pick(menu: dict<any>, row: number, _: number, cell: number)
   # A double-click on padding or an ellipsis must not accept the old mark.
   menu.hit.picked = false
@@ -145,7 +211,7 @@ def Pick(menu: dict<any>, row: number, _: number, cell: number)
   endif
   var text = menu.lines[row - 1]
   var gutter = menu.hit.gutter
-  var column = cell < gutter || (empty(text) && cell == gutter) ? max([1, match(text, '\S') + 1])
+  var column = cell < gutter || (empty(text) && cell == gutter) ? FirstColumn(menu, row)
     : Card.Focus(text, row == menu.lnum ? menu.column : 1, menu.width - gutter, cell - gutter).column
   if column > 0
     Select(menu, row, column)
@@ -404,6 +470,15 @@ enddef
 def Activate(menu: dict<any>, id: number, action: string)
   if has_key(menu, 'saved')
     InputKey(menu, action)
+  elseif action ==# 'H'
+    SelectHunk(menu)
+  elseif action ==# 'o'
+    if menu.anchor > 0 && (menu.anchor != menu.lnum || menu.anchor_column != menu.column)
+      var row = menu.anchor
+      var column = menu.anchor_column
+      Anchor(menu, menu.lnum, menu.column)
+      Select(menu, row, column)
+    endif
   elseif action ==# '/' || action ==# ':'
     StartInput(menu, action ==# ':')
   elseif action ==# "\<C-O>" || action ==# "\<C-R>"
@@ -481,8 +556,7 @@ def Open(menu: dict<any>, id: number, action: string)
   endif
   if action ==# 'V'
     if menu.local_terminal && g:VimrcLocalTerminal()
-      menu.anchor = menu.lnum
-      menu.Cancel = CancelRange
+      Anchor(menu, menu.lnum, menu.column)
       menu.first = View.First(menu.lnum - 1, len(menu.lines), menu.height, menu.first - 1) + 1
       Render(id, menu)
     endif
@@ -498,6 +572,7 @@ def Open(menu: dict<any>, id: number, action: string)
       g:VimrcWarn('文件内容已变化，请重新预览')
     else
       snapshot.anchor = menu.anchor
+      snapshot.anchor_column = menu.anchor_column
       menu.browse.Pick(id, menu.lnum, menu.column, snapshot)
     endif
     return
@@ -539,13 +614,24 @@ def Handle(menu: dict<any>, id: number, event: string): bool
       Render(id, menu)
       # Never apply a queued click, copy, edit or open to the old mark.
       if index(["\<Esc>", "\<C-C>", "\<CR>", "\<kEnter>", "\<C-T>", "\<C-V>", "\<C-X>",
-          "\<C-L>", 'e', 'f', 'F', 'y', 'Y', 'R', 'V', 'M'], event) >= 0 || keytrans(event) =~# 'LeftMouse>$'
+          "\<C-L>", 'e', 'f', 'F', 'y', 'Y', 'R', 'V', 'M', 'o'], event) >= 0 || keytrans(event) =~# 'LeftMouse>$'
         return true
       endif
     endif
   endif
   if View.GuideKey(menu, id, event, Header.Guide(menu))
     return true
+  endif
+  # A queued HM, Hy or H CTRL-L must never fall through to the old mark
+  # (often the line just before a pure deletion). Allow explicit recovery.
+  if !empty(menu.hunk_error)
+    if index(["\<Esc>", "\<C-C>", 'P', 'q', '[', ']', 'H', 'V', '/', ':'], event) < 0
+      return true
+    endif
+    DismissHunkError(menu)
+    if event ==# "\<Esc>"
+      return true
+    endif
   endif
   var wheel = keytrans(event)
   var scrolling = wheel =~# 'ScrollWheel\%(Up\|Down\)>$'
@@ -566,12 +652,12 @@ def Handle(menu: dict<any>, id: number, event: string): bool
   elseif index(["\<Esc>", "\<C-C>", "\<C-L>", 'P', 'q'], key) >= 0
     popup_close(id)
   elseif index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>", "\<C-T>", "\<C-O>", "\<C-R>",
-      '.', '[', ']', '/', ':', 'n', 'N', '*', '#', 'c', 'C', 'f', 'F', 'y', 'e', 'Y', 'R', 'V', 'M'], key) >= 0
+      '.', '[', ']', '/', ':', 'n', 'N', '*', '#', 'c', 'C', 'f', 'F', 'y', 'e', 'Y', 'R', 'V', 'M', 'o', 'H'], key) >= 0
     Activate(menu, id, key)
   elseif key ==# 'J' || key ==# 'K'
       || (menu.anchor > 0 && (key ==# 'j' || key ==# 'k' || index(VERTICAL, key) >= 0))
     var row = MovedRow(menu, key)
-    Select(menu, row, max([1, match(menu.lines[row - 1], '\S') + 1]))
+    Select(menu, row, FirstColumn(menu, row))
   elseif index(["\<Left>", "\<Right>", "\<Tab>", "\<S-Tab>"], key) >= 0
     var text = menu.lines[menu.lnum - 1]
     var delta = key ==# "\<Right>" || key ==# "\<Tab>" ? 1 : -1
@@ -625,7 +711,8 @@ def g:VimrcShowTextPreview(path: string, lnum: number, column: number, Accept: f
   var menu: dict<any> = {lines: snapshot.lines, buf: buf, tick: buf > 0 ? getbufvar(buf, 'changedtick') : 0,
     name: Card.Display(fnamemodify(path, ':~:.')), label: empty(label) ? '' : label .. ' · ',
     modified: buf > 0 && getbufvar(buf, '&modified') ? ' [+]' : '',
-    path: path, lnum: row, column: col, original: [row, col], selected: false, first: 0, anchor: 0,
+    path: path, lnum: row, column: col, original: [row, col], selected: false, first: 0,
+    anchor: 0, anchor_column: 0, hunk_error: '',
     color_line: {}, color_timer: 0, chip: {}, has_colors: false,
     browse: browse, views: [], jumps: {entries: [], at: -1},
     find: {total: 0}, folded: [], query: '', caret: 0, query_history: history,
@@ -635,8 +722,9 @@ def g:VimrcShowTextPreview(path: string, lnum: number, column: number, Accept: f
     Resume(menu, browse.previous)
   elseif menu.local_terminal && get(browse, 'anchor', 0) > 0 && browse.anchor <= len(snapshot.lines)
       && get(browse, 'digest', '') ==# sha256(join(snapshot.lines, "\n"))
-    menu.anchor = browse.anchor
-    menu.Cancel = CancelRange
+    var at = get(browse, 'anchor_column', 0)
+    Anchor(menu, browse.anchor, at > 0 ? SourceColumn(snapshot.lines[browse.anchor - 1], at)
+      : FirstColumn(menu, browse.anchor))
   endif
   var id = popup_create([''], {filter: function(Handle, [menu]), zindex: 250, mapping: false,
     drag: false, wrap: false, scrollbar: false, border: [], highlight: 'Pmenu',
