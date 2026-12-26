@@ -482,7 +482,9 @@ displayed file and position to the list. The query and Tab marks stay
 intact. The selected row shows the UTF-8 byte address and the side
 preview reveals the chosen character. The row keeps this address even
 when the terminal is too narrow for a side preview. Press <F4> to resume
-there. Click the side preview title to reset, or choose another result.
+there. Press <C-r> in the file list to reset the position and scroll
+offset, even without mouse support or a visible side preview. You can
+also click the side preview title to reset, or choose another result.
 Outside the enlarged preview, <C-l> still exports the location list.
 
 For local Files, Git Files, Buffers and Recent results, <CR> prefers a

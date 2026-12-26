@@ -1952,6 +1952,9 @@ def PanelRender()
   if (s_mode ==# 'buffers' || s_expand_key) && ConfigFlag('terminal_ui', false) && s_notice ==# '' && s_error ==# ''
     help = s_mode ==# 'buffers' ? ' 回车打开  ^D 关闭' : ' 回车打开'
     var hints = s_expand_key ? [EXPAND_HINT] : []
+    if has_key(s_preview_pick, 'origin')
+      add(hints, '^R 复位')
+    endif
     extend(hints, ['^E 预览', 'Tab 标记'])
     if s_source_index >= 0
       add(hints, 'Shift+←→ 切换')
@@ -2526,6 +2529,18 @@ def PreviewReset()
   s_preview_pick = {}
 enddef
 
+# Returning from F4 also adds the address to the selected result. Clear
+# that row even if the terminal is too narrow for the preview itself.
+def RestorePreview()
+  var returned = has_key(s_preview_pick, 'origin')
+  PreviewReset()
+  if returned
+    PanelRender()
+  else
+    PreviewUpdate()
+  endif
+enddef
+
 def PreviewClose(keep_returned: bool = false)
   s_preview_slice = {}
   if !keep_returned || !has_key(s_preview_pick, 'origin')
@@ -2574,19 +2589,21 @@ def PreviewTitle(label: string, address: string, width: number, first: number,
   var extent = printf('%d–%d/%d', first, last, total)
   var compact = printf('%d/%d', first, total)
   var choices: list<string> = []
+  var mouse = exists('#SimpleFinderMouse#KeyInputPre')
+  var reset = mouse ? '点击复位' : '^R 复位'
   if s_preview_scroll != 0
     var arrow = s_preview_scroll < 0 ? '↓' : '↑'
-    if exists('#SimpleFinderMouse#KeyInputPre')
-      add(choices, '  ' .. arrow .. ' 点击复位  ' .. extent)
-      add(choices, '  ' .. arrow .. ' 复位  ' .. extent)
+    if mouse || FileSource()
+      add(choices, '  ' .. arrow .. ' ' .. reset .. '  ' .. extent)
+      add(choices, '  ' .. arrow .. (mouse ? ' 复位  ' : ' ^R  ') .. extent)
     endif
     add(choices, '  ' .. arrow .. ' ' .. extent)
     add(choices, ' ' .. arrow .. extent)
     add(choices, ' ' .. arrow .. compact)
   elseif !empty(s_preview_pick)
-    add(choices, '  点击复位  ' .. extent)
-    add(choices, '  复位')
-  elseif !empty(s_preview_slice) && exists('#SimpleFinderMouse#KeyInputPre')
+    add(choices, '  ' .. reset .. '  ' .. extent)
+    add(choices, mouse ? '  复位' : '  ^R 复位')
+  elseif !empty(s_preview_slice) && mouse
     add(choices, '  单击选字  ' .. extent)
   endif
   var extra = ''
@@ -3065,13 +3082,7 @@ export def PanelRelease(second: bool = false)
     return
   endif
   if pressed[0] == PREVIEW_HEADER
-    var returned = has_key(s_preview_pick, 'origin')
-    PreviewReset()
-    if returned
-      PanelRender()
-    else
-      PreviewUpdate()
-    endif
+    RestorePreview()
     return
   endif
   if pressed[0] == PREVIEW_CODE && !second
@@ -3499,6 +3510,15 @@ def PanelHandleKey(winid: number, key: string): bool
   if refine
     if CurrentResultSource()
       RefineResults(k)
+    endif
+    return true
+  endif
+
+  # File lists already map CTRL-R. Keep grep and result list actions
+  # separate, and support terminals without KeyInputPre or click mappings.
+  if k ==# "\<C-r>" && FileSource()
+    if s_preview_scroll != 0 || !empty(s_preview_pick)
+      RestorePreview()
     endif
     return true
   endif

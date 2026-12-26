@@ -221,10 +221,10 @@ class Expand(unittest.TestCase):
             self.pty.send("\x0c")
             picked = self.pty.wait(lambda s: "选中 2:3" in s["finder_title"])
             self.assertIn("  新文", picked["finder_rows"])
-            pos = picked["finder_pos"]
-            self.pty.mouse("down", pos["line"], pos["core_col"] + 2)
-            self.pty.mouse("up", pos["line"], pos["core_col"] + 2)
-            reset = self.pty.wait(lambda s: "选中" not in s["finder_title"])
+            # Vim 9.1 before KeyInputPre cannot click a Finder title.
+            # Exercise the same cache invalidation on every supported Vim.
+            self.pty.send("\x12")
+            reset = self.pty.wait(lambda s: "选中" not in s["finder_title"] and s["results"] == original["results"])
             self.assertEqual(reset["finder_rows"], picked["finder_rows"])
             self.pty.send(F4 + "/新\r\x0c")
             self.pty.wait(lambda s: "选中 2:3" in s["finder_title"])
@@ -233,6 +233,31 @@ class Expand(unittest.TestCase):
             unchanged = self.pty.wait(lambda s: "文件已变化" in s["finder_note"])
             self.assertEqual(unchanged["win"], original["win"])
             self.assertNotIn("选中", "".join(unchanged["results"]))
+
+    def test_reset_without_mouse_restores_scroll_and_clears_hidden_pick(self):
+        setup = self.pty.finder_setup + "\nnnoremap <2-LeftMouse> <Nop>"
+        with self.pty.editor("forge", setup):
+            self.pty.resize(140)
+            self.pty.wait(lambda s: len(s["strip"]) == 140)
+            self.pty.send(":SimpleFinderBuffers text:80:1\r")
+            menu = self.pty.wait(lambda s: "80:1" in s["finder_title"])
+            self.pty.send("\x1b[6~")
+            scrolled = self.pty.wait(lambda s: "^R 复位" in s["finder_title"])
+            self.assertNotEqual(scrolled["finder_rows"], menu["finder_rows"])
+            self.pty.send("\x12")
+            self.pty.wait(lambda s: s["finder_rows"] == menu["finder_rows"])
+            self.pty.send(F4 + ":91:11\r\x0c")
+            picked = self.pty.wait(lambda s: "选中 91:11" in s["finder_title"])
+            self.assertIn("^R 复位", picked["finder_title"])
+            self.assertNotIn("点击", picked["finder_title"])
+            self.pty.resize(54)
+            self.pty.wait(lambda s: not s["finder_pos"] and "选中" in s["results"][0])
+            self.pty.send("\x12")
+            reset = self.pty.wait(lambda s: "选中" not in s["results"][0])
+            self.assertEqual(reset["finder_query"], menu["finder_query"])
+            self.pty.send("\r")
+            opened = self.pty.wait(lambda s: s["name"] == "text" and not s["popups"])
+            self.assertEqual((opened["line"], opened["col"]), (80, 1))
 
     def test_tab_redirect_cannot_replace_or_reposition_the_source(self):
         for target, key in (("text", "\x14"), ("other", "\x0c\x14")):
