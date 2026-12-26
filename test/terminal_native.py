@@ -1038,8 +1038,10 @@ command TestReset call echoraw("\e]111\x07")
         # The plain /bin/sh ignores startup files (ENV=/dev/null).
         # Only inspect children of this fixture's own WebView host.
         host = str(pid)
+        shell = None
 
         def shell_started(_):
+            nonlocal shell
             children = subprocess.run(["ps", "--ppid", host, "-o", "pid="],
                                       text=True, capture_output=True, timeout=4)
             for pid in children.stdout.split():
@@ -1047,10 +1049,20 @@ command TestReset call echoraw("\e]111\x07")
                     proc = Path("/proc", pid)
                     if ((proc / "cwd").resolve() == (cwd or self.project)
                             and b"-i" in (proc / "cmdline").read_bytes().split(b"\0")):
+                        shell = int(pid)
                         return True
             return False
 
         self.wait("interactive shell started", shell_started, 40)
+        return shell
+
+    def close_aether_shell(self, window, shell):
+        # Closing while the last PTY is still exiting can trigger the
+        # pending-work dialog. Never confirm it on behalf of the user.
+        self.key("ctrl+d")
+        self.wait("Aether reaped the private shell", lambda _: not Path("/proc", str(shell)).exists(), 25)
+        time.sleep(1)  # Let WebKit present the exit notification.
+        self.sway(f"[con_id={window}]", "kill")
 
     def ordinary_shell(self):
         # A mapped window can still be loading its shell. In particular, an
@@ -1718,7 +1730,7 @@ class WaylandWindow(Window):
                 self.wait("open project shell window", lambda _: sibling(self.sway("-t", "get_tree")), 45)
                 other, pid = sibling(self.sway("-t", "get_tree"))
                 if self.host == "aether":
-                    self.wait_for_aether_shell(pid)
+                    second_shell = self.wait_for_aether_shell(pid)
                     time.sleep(2)
             self.sway(f"[con_id={other}]", "focus")
             self.wait("terminal lost focus", lambda s: s.get("focus") == -1, 25)
@@ -1743,11 +1755,7 @@ class WaylandWindow(Window):
         second = self.project / ".second"
         self.wait("new shell in project", lambda _: second.exists() and second.read_text().strip() == str(self.project))
         if self.host == "aether":
-            # Aether keeps the workspace open after its last PTY exits.
-            # Request a normal close on just that private Wayland surface.
-            self.key("ctrl+d")
-            time.sleep(1)
-            self.sway(f"[con_id={other}]", "kill")
+            self.close_aether_shell(other, second_shell)
         else:
             self.type("exit")
             self.key("Return")

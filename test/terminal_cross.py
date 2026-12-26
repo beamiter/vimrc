@@ -153,7 +153,7 @@ endif
         if self.transfer.paste:
             # Clipboard reads are asynchronous. Keep the shell focused and
             # the selection untouched until the host can deliver its text.
-            time.sleep(0.8)
+            time.sleep(3.3)  # The guest seat may still be binding its clipboard device.
             if self.transfer.keyboard:
                 # evdev KEY_V, with a standard US keymap.
                 subprocess.run([self.transfer.keyboard, "47", "ctrl-shift"],
@@ -290,10 +290,7 @@ endif
         self.wait("source lost focus", lambda _: self.observe(self.source_state).get("focus") == -1)
         self.quit_editor(self.target, self.test.parent, child)
         if self.target == "aether":
-            # Aether keeps the workspace open after the last PTY exits.
-            self.key("ctrl+d")
-            time.sleep(1)
-            self.sway(f"[con_id={guest}]", "kill")
+            self.close_aether_shell(guest, child)
         else:
             self.send("exit")
         self.wait("guest window closed", lambda _: [node["id"] for node in self.windows()] == [source], 30)
