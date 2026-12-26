@@ -97,7 +97,7 @@ def Render(id: number, menu: dict<any>, current: number = 1, keep: dict<any> = {
   endfor
   if menu.args && menu.marked > 0
     menu.name = printf(menu.only_marked ? '仅标记 %d' : '已选 %d', menu.marked)
-    menu.hints = Args.MARKED
+    menu.hints = menu.local ? Args.EXCERPTS : Args.MARKED
   elseif menu.args
     menu.hints = Args.HINTS
   else
@@ -107,14 +107,16 @@ def Render(id: number, menu: dict<any>, current: number = 1, keep: dict<any> = {
     if !empty(menu.file)
       menu.name = menu.marked > 0 ? '本文件 · ' .. menu.name : '本文件'
     endif
-    menu.hints = Args.SCOPED
+    menu.hints = menu.local && menu.marked > 0
+      ? ['Ctrl-L 预览  Ctrl-Y 复制  Ctrl-Q 导出  ^U 清空  F1', 'Ctrl-Y 复制  ^U 清空  F1'] + Args.SCOPED
+      : Args.SCOPED
   endif
   if empty(lines)
     menu.hints = menu.args && menu.marked > 0 ? ['Ctrl-Q 导出  Ctrl-K 位置列表  ^U 清空  F1',
       'Ctrl-Q 导出  ^U 清空  F1'] + EMPTY_HINTS : EMPTY_HINTS
     add(lines, Card.Clip('无匹配  Ctrl-U 清空', width))
   endif
-  View.MenuColors(id, [['WarningMsg', '\%(缺失 \|! \|无匹配 \)'], ['LineNr', '.*  \zs\d\+:\d\+$']])
+  View.MenuColors(id, [['WarningMsg', '\%(缺失 \|! \|无匹配 \)'], ['LineNr', '.*  \zs\d\+[:–]\d\+$']])
   var at = max([1, min([len(lines), current])])
   # An empty intersection has only a placeholder. Keep the last actual
   # occurrence across further edits, toggles and redraws until rows return.
@@ -205,6 +207,8 @@ def Preview(menu: dict<any>, id: number, at: number, previous: number = 0): numb
     ? {at: at, count: len(menu.rows), previous: previous, Move: function(Browse, [menu, id, row])} : {}
   if menu.args
     browse.Pick = function(Pick, [menu, id, row])
+    browse.anchor = row.anchor
+    browse.digest = row.digest
     browse.key = string(row.index)
     browse.quiet = previous > 0
   endif
@@ -261,6 +265,19 @@ def Activate(menu: dict<any>, id: number, action: string)
       return
     endif
     Render(id, menu, 1, row)
+  elseif action ==# 'Ctrl-Y'
+    if menu.args && menu.local && Active(menu, id, row)
+      var note = Args.CopyMarked(menu)
+      # The normal query heading may drop the notice in narrow windows.
+      # Keep caret movement, but remove click targets hidden by the notice.
+      if strwidth(note) + 12 > menu.width
+        menu.buttons = {}
+        menu.field.hits = []
+        popup_setoptions(id, {title: Card.Clip(note, menu.width)})
+      else
+        popup_setoptions(id, {title: View.MenuTitle(menu, note, menu.width, '', ['F1'], menu.prompt)})
+      endif
+    endif
   elseif action ==# 'Ctrl-Q' || action ==# 'Ctrl-K'
     if menu.args && (menu.marked > 0 || !empty(row)) && Active(menu, id, row)
       Args.Export(menu, id, row, action ==# 'Ctrl-K')
@@ -290,7 +307,7 @@ def Activate(menu: dict<any>, id: number, action: string)
 enddef
 
 const ACTIONS = {"\<C-B>": 'Ctrl-B', "\<C-K>": 'Ctrl-K',
-  "\<C-F>": 'Ctrl-F', "\<C-R>": 'Ctrl-R',
+  "\<C-F>": 'Ctrl-F', "\<C-R>": 'Ctrl-R', "\<C-Y>": 'Ctrl-Y',
   "\<C-Q>": 'Ctrl-Q', "\<CR>": 'Enter', "\<kEnter>": 'Enter', "\<C-D>": 'Ctrl-D', "\<C-U>": '^U',
   "\<C-L>": 'Ctrl-L', "\<C-V>": 'Ctrl-V', "\<C-X>": 'Ctrl-X', "\<C-T>": 'Ctrl-T'}
 
@@ -299,7 +316,7 @@ def Handle(menu: dict<any>, id: number, event: string): bool
     popup_close(id)
     return true
   endif
-  if View.GuideKey(menu, id, event, menu.args ? Args.GUIDE : GUIDE)
+  if View.GuideKey(menu, id, event, menu.help)
     return true
   endif
   var key = View.MenuKey(menu, id, event)
@@ -322,12 +339,15 @@ def Show(menu: dict<any>, at: number)
   menu.source = [win_getid(), bufnr(), b:changedtick]
   menu.prompt = '> '
   menu.Activate = Activate
+  menu.help = GUIDE
   menu.controls = [['Ctrl-L', ' 预览'], ['Enter', menu.args ? ' 打开' : ' 重开'], ['^U', ' 清空']]
   if menu.args
+    menu.local = g:VimrcLocalTerminal()
+    menu.help = menu.local ? Args.LOCAL_GUIDE : Args.GUIDE
     menu.marked = 0
     menu.file = ''
     menu.only_marked = false
-    extend(menu.controls, [['Ctrl-Q', ' 导出'], ['Ctrl-K', ' 位置列表'], ['Ctrl-D', ' 标记']])
+    extend(menu.controls, [['Ctrl-Q', ' 导出'], ['Ctrl-K', ' 位置列表'], ['Ctrl-D', ' 标记'], ['Ctrl-Y', ' 复制']])
   endif
   var id = popup_menu([''], {filter: function(Handle, [menu]), mapping: false, drag: false, wrap: false})
   setwinvar(id, menu.flag, true)

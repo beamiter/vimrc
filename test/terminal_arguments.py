@@ -112,17 +112,20 @@ set t_u7= t_RV= t_RF= t_RB=
             for key in ("pending", "origin", "line", "col", "index", "argc"):
                 self.assertEqual(result[key], start[key], key)
 
+    def click_title(self, menu, label):
+        prefix = menu["title"].split(label)[0]
+        x = menu["panel"]["col"] + 1 + sum(
+            2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in prefix)
+        for event in ("down", "up"):
+            self.pty.mouse(event, menu["panel"]["line"], x)
+
     def test_marked_title_exports_to_source_window_by_click(self):
         with self.pty.editor("forge", self.setup, launch=self.launch) as start:
             self.pty.resize(112)
             self.pty.send(" ba\x04")
             menu = self.pty.wait(lambda s: "已选 1" in s.get("title", ""))
             self.assertIn("Ctrl-K 位置列表", menu["title"])
-            prefix = menu["title"].split("位置列表")[0]
-            x = menu["panel"]["col"] + 1 + sum(
-                2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in prefix)
-            for event in ("down", "up"):
-                self.pty.mouse(event, menu["panel"]["line"], x)
+            self.click_title(menu, "位置列表")
             result = self.pty.wait(lambda s: s["local"] and not s["popups"])
             self.assertEqual([entry[1:] for entry in result["local"]], [[17, 2]])
             self.assertEqual((result["exported"], result["origin"]), ([], start["origin"]))
@@ -162,6 +165,131 @@ set t_u7= t_RV= t_RF= t_RB=
             self.pty.send("\x0c:2:3\r\x0c\x16")
             split = self.pty.wait(lambda s: s["windows"] == 2 and not s["popups"])
             self.assertEqual((split["index"], split["line"], split["col"]), (1, 2, 3))
+
+    excerpts = r"""
+let g:watch_excerpts = 1
+call setreg('"', 'original')
+"""
+
+    def test_line_ranges_round_trip_then_copy_marked_excerpts_in_argument_order(self):
+        with self.pty.editor("forge", self.setup + self.excerpts, launch=self.launch) as start:
+            # Start with the last occurrence. Select towards the start of
+            # the file, then reopen that selection to extend it by a row.
+            self.pty.send(" bafile\t\x0cVkk\x0c")
+            first = self.pty.wait(lambda s: s["args"] and s["args"][-1].endswith("20–22"))
+            self.assertEqual((first["selected"], first["copied"]), (2, "original"))
+            self.pty.send("\x0c")
+            self.pty.wait(lambda s: "选行 20–22" in s.get("peek_title", ""))
+            self.pty.send("k\x0c\x10\x0cVj\x0c")
+            both = self.pty.wait(lambda s: len(s["args"]) == 2 and s["args"][0].endswith("2–3"))
+            self.assertTrue(both["args"][1].endswith("19–22"))
+            self.pty.send("\x15other\x04-none\x19")
+            result = self.pty.wait(lambda s: "已复制 3 段" in s.get("title", ""))
+            self.assertIn("无匹配", result["args"][0])
+            name = "中文 file[3].txt"
+            self.assertEqual(result["copied"], (
+                f"`{name}:2-3`\n\n```\n中文 line 2\n中文 line 3\n```\n\n"
+                "`other:1`\n\n```\npeer\n```\n\n"
+                f"`{name}:19-22`\n\n```\n中文 line 19\n中文 line 20\n中文 line 21\n中文 line 22\n```\n"))
+            self.assertEqual(result["regtype"], "V")
+            for key in ("pending", "line", "col", "index", "exported", "local", "origin", "modified"):
+                self.assertEqual(result[key], start[key], key)
+            self.pty.send("\x15")
+            self.pty.wait(lambda s: len(s["args"]) == 4 and s["selected"] == 3)
+            self.pty.send("\x11")
+            exported = self.pty.wait(lambda s: len(s["exported"]) == 3 and not s["popups"])
+            self.assertEqual(exported["exported"], [[name, 2, 1], ["other", 1, 1], [name, 19, 1]])
+            self.assertEqual(exported["ends"], [3, 0, 22])
+            self.assertEqual((exported["qfidx"], exported["copied"]), (2, result["copied"]))
+
+    def test_range_unmark_restores_position_and_location_export_includes_unsaved_lines(self):
+        with self.pty.editor("anvil", self.setup + self.excerpts, launch=self.launch):
+            self.pty.send("A draft\x1b")
+            start = self.pty.wait(lambda s: s["modified"] and s["mode"] == "n")
+            self.pty.send(" ba\t\x0cVjj\x0c")
+            self.pty.wait(lambda s: s["args"] and s["args"][1].endswith("2–4"))
+            self.pty.send("\x04\x04\x10\x0cVk\x0c\x19")
+            copied = self.pty.wait(lambda s: "已复制 2 段" in s.get("title", ""))
+            self.assertTrue(copied["args"][1].endswith("2:4"))
+            self.assertIn(f"{self.pty.source[15]}\n{start['text']}\n", copied["copied"])
+            self.assertIn("`中文 file[3].txt:2`", copied["copied"])
+            self.pty.send("\x0b")
+            result = self.pty.wait(lambda s: len(s["local"]) == 2)
+            self.assertEqual([item[1:] for item in result["local"]], [[16, 1], [2, 4]])
+            self.assertEqual((result["localends"], result["exported"]), ([17, 0], []))
+            self.assertEqual((result["line"], result["modified"]), (17, 1))
+
+    def test_changed_range_aborts_entire_copy_and_reopens_without_stale_anchor(self):
+        with self.pty.editor("ember", self.setup + self.excerpts, launch=self.launch):
+            self.pty.send(" ba\x04\t\x0cVjj\x0c")
+            self.pty.wait(lambda s: len(s["args"]) == 4 and s["args"][1].endswith("2–4"))
+            (self.pty.state.parent / "中文 file[3].txt").write_text("changed\n" * 10)
+            self.pty.send("\x19")
+            failed = self.pty.wait(lambda s: "参数 2 已变化" in s.get("title", ""))
+            self.assertEqual(failed["copied"], "original")
+            self.pty.send("\x0c")
+            fresh = self.pty.wait(lambda s: s["preview"])
+            self.assertNotIn("选行 2–4", fresh["peek_title"])
+            self.pty.send("Vj\x0c\x19")
+            copied = self.pty.wait(lambda s: "已复制 2 段" in s.get("title", ""))
+            self.assertIn("changed\nchanged\n", copied["copied"])
+
+    def test_markdown_copy_requires_marks_and_rejects_protected_or_invalid_positions(self):
+        def launch(home):
+            (home / ".hidden").write_text("private\n")
+            return [terminal_drag.ROOT / "utils/jvide", "--tui", "text", ".hidden", "text:500:1"]
+
+        with self.pty.editor("frost", self.setup + self.excerpts, launch=launch):
+            self.pty.send(" ba\x19")
+            unmarked = self.pty.wait(lambda s: "请先按 Ctrl-D" in s.get("title", ""))
+            self.assertEqual(unmarked["copied"], "original")
+            self.pty.send("\x04\t\x04text\x19")
+            blocked = self.pty.wait(lambda s: "参数 2 不可复制" in s.get("title", ""))
+            self.assertEqual(blocked["copied"], "original")
+            self.pty.send("\x15\t\x04\t\x04\x19")
+            invalid = self.pty.wait(lambda s: "参数 3 已变化" in s.get("title", ""))
+            self.assertEqual(invalid["copied"], "original")
+
+    def test_markdown_copy_is_bounded_and_local_only(self):
+        def launch(home):
+            return [terminal_drag.ROOT / "utils/jvide", "--tui", *(["text"] * 33)]
+
+        with self.pty.editor("forge", self.setup + self.excerpts, launch=launch):
+            self.pty.send(" ba\x02\x19")
+            blocked = self.pty.wait(lambda s: "最多复制 32 段" in s.get("title", ""))
+            self.assertEqual(blocked["copied"], "original")
+        with self.pty.editor("forge", self.setup + self.excerpts, launch=self.launch, SSH_TTY="/dev/pts/4"):
+            self.pty.send(" ba\x04\x19\t")
+            remote = self.pty.wait(lambda s: s.get("selected") == 2)
+            self.assertEqual(remote["copied"], "original")
+
+    def test_markdown_limit_counts_all_excerpts_of_the_same_file(self):
+        def launch(home):
+            (home / "sample").write_text(("文" * 3000 + "\n") * 65)
+            return [terminal_drag.ROOT / "utils/jvide", "--tui", "text", "sample", "sample"]
+
+        with self.pty.editor("forge", self.setup + self.excerpts, launch=launch) as start:
+            self.pty.send(" basample\x0cV:65\r\x0c\t\x0cV:65\r\x0c\x19")
+            refused = self.pty.wait(lambda s: "超过 1 MiB" in s.get("title", ""))
+            self.assertEqual([row.split()[-1] for row in refused["args"]], ["1–65", "1–65"])
+            for key in ("copied", "regtype", "index", "line", "modified", "pending"):
+                self.assertEqual(refused[key], start[key], key)
+
+    def test_marked_copy_by_click_and_narrow_notice_keep_the_filter_editable(self):
+        with self.pty.editor("forge", self.setup + self.excerpts, launch=self.launch):
+            self.pty.send(" ba\x04")
+            menu = self.pty.wait(lambda s: "Ctrl-Y 复制" in s.get("title", ""))
+            self.click_title(menu, "复制")
+            one = self.pty.wait(lambda s: "已复制 1 段" in s.get("title", ""))
+            self.assertIn(self.pty.source[16], one["copied"])
+            self.pty.resize(24)
+            self.pty.wait(lambda s: s["panel"]["width"] <= 24)
+            self.pty.send("fle\x19")
+            narrow = self.pty.wait(lambda s: "已复制 1 段" in s.get("title", ""))
+            self.assertEqual(narrow["copied"], one["copied"])
+            self.pty.send("\x01\x1b[Ci")
+            edited = self.pty.wait(lambda s: len(s["args"]) == 2)
+            self.assertTrue(edited["args"][0].endswith("2:4"))
 
     def test_pick_in_current_argument_uses_unsaved_buffer(self):
         with self.pty.editor("ember", self.setup, launch=self.launch):

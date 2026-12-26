@@ -1,6 +1,7 @@
 vim9script
 
 import '../workbench/inspector_card.vim' as Card
+import '../core/terminal_location.vim' as Location
 
 export const HINTS = ['Ctrl-L 预览  Ctrl-D 标记  Ctrl-Q 导出  Enter 打开  F1',
   'Ctrl-L 预览  Ctrl-D 标记  Ctrl-Q 导出  F1', 'Ctrl-L 预览  Ctrl-D 标记  F1',
@@ -8,15 +9,21 @@ export const HINTS = ['Ctrl-L 预览  Ctrl-D 标记  Ctrl-Q 导出  Enter 打开
 export const MARKED = ['Ctrl-L 预览 Ctrl-D 标记 Ctrl-Q 导出 Ctrl-K 位置列表 F1',
   'Ctrl-L 预览  Ctrl-D 标记  Ctrl-Q 导出  F1', 'Ctrl-D 标记  Ctrl-Q 导出  F1',
   'Ctrl-Q 导出  F1', 'F1']
+export const EXCERPTS = ['Ctrl-L 预览 Ctrl-Y 复制 Ctrl-Q 导出 Ctrl-K 位置列表 F1',
+  'Ctrl-L 预览  Ctrl-Y 复制  Ctrl-Q 导出  F1', 'Ctrl-Y 复制  Ctrl-Q 导出  F1'] + MARKED
 export const SCOPED = ['Ctrl-L 预览  Ctrl-D 标记  Ctrl-Q 导出  ^U 清空  F1',
   'Ctrl-L 预览  Ctrl-Q 导出  ^U 清空  F1', 'Ctrl-L 预览  ^U 清空  F1', '^U 清空  F1', 'F1']
-export const GUIDE = ['输入   按路径筛选', '↑ ↓    选择参数', 'Ctrl-D 标记或取消当前项',
+const SELECTION = ['输入   按路径筛选', '↑ ↓    选择参数', 'Ctrl-D 标记或取消当前项',
   'Ctrl-F 仅看此文件或返回', 'Ctrl-R 仅看标记项或返回', 'Ctrl-U 清除全部筛选',
-  'Ctrl-B 全选或取消筛选结果', 'Ctrl-L 预览，再按一次带回并标记', 'Ctrl-Q 导出到 quickfix',
+  'Ctrl-B 全选或取消筛选结果', 'Ctrl-L 预览，再按带回并标记']
+const ACTIONS = ['Ctrl-Q 导出到 quickfix',
   'Ctrl-K 导出到位置列表', '有标记时导出所有标记项', '未标记时导出筛选结果',
   '[ ]    在预览中切换参数', 'Enter  打开第 N 项', '双击   打开第 N 项',
   'Ctrl-V 左右分屏', 'Ctrl-X 上下分屏', 'Ctrl-T 新标签页', 'Esc    返回',
   '普通模式 [a / ]a 上一项/下一项', '普通模式 [A / ]A 跨文件']
+export const GUIDE = SELECTION + ACTIONS
+export const LOCAL_GUIDE = SELECTION + ['V 选行后 Ctrl-L 带回整段',
+  'Ctrl-Y 复制全部标记为 Markdown', '含隐藏标记，最多 32 段、1 MiB'] + ACTIONS
 
 # A file may be visible at several positions (e.g. --tabs a:2 a:50).
 # The argument index belongs to the window, not the buffer. A window
@@ -69,7 +76,8 @@ export def Rows(files: list<string>): list<dict<any>>
     var point = get(pos, 'point', [])
     var label = printf('%s%d', i == argidx() ? '>' : ' ', i + 1)
     add(rows, {name: name, path: Card.Display(fnamemodify(file, ':~:.')), index: i, pos: pos,
-      marked: false, digest: '', note: label, at: join(point, ':'), lnum: get(point, 0, 1), column: get(point, 1, 1)})
+      marked: false, digest: '', anchor: 0, note: label, at: join(point, ':'),
+      lnum: get(point, 0, 1), column: get(point, 1, 1)})
   endfor
   return rows
 enddef
@@ -93,6 +101,7 @@ def Mark(menu: dict<any>, row: dict<any>, value: bool)
     row.column = get(point, 1, 1)
     row.at = join(point, ':')
     row.digest = ''
+    row.anchor = 0
   endif
 enddef
 
@@ -107,12 +116,20 @@ export def Toggle(menu: dict<any>, row: dict<any>, batch: bool)
   endfor
 enddef
 
+# Keep the moving endpoint for revisiting a preview. External consumers
+# always get the first through last line in source order.
+def Bounds(row: dict<any>): list<number>
+  var anchor = row.anchor > 0 ? row.anchor : row.lnum
+  return [min([anchor, row.lnum]), max([anchor, row.lnum])]
+enddef
+
 export def Pick(menu: dict<any>, row: dict<any>, lnum: number, column: number, snapshot: dict<any>)
   Mark(menu, row, true)
   row.width = 0
   row.lnum = lnum
   row.column = column
-  row.at = printf('%d:%d', lnum, column)
+  row.anchor = snapshot.anchor
+  row.at = row.anchor > 0 ? join(Bounds(row), '–') : printf('%d:%d', lnum, column)
   row.digest = sha256(join(snapshot.lines, "\n"))
 enddef
 
@@ -217,8 +234,59 @@ export def Move(step: number, count: number, group: bool)
   endif
 enddef
 
+def Marked(menu: dict<any>): list<dict<any>>
+  return filter(copy(menu.all), (_, row) => row.marked)
+enddef
+
+# One snapshot per distinct file, never retained in the menu. Validate the
+# whole selection before changing any register, even for hidden entries.
+export def CopyMarked(menu: dict<any>): string
+  if !g:VimrcLocalTerminal()
+    return '仅支持本地直连终端'
+  elseif menu.marked == 0
+    return '请先按 Ctrl-D 标记'
+  elseif menu.marked > 32
+    return '最多复制 32 段'
+  endif
+  var rows = Marked(menu)
+  var groups: dict<list<number>> = {}
+  for i in range(len(rows))
+    var path = rows[i].name
+    if !has_key(groups, path)
+      groups[path] = []
+    endif
+    add(groups[path], i)
+  endfor
+  var parts = repeat([''], len(rows))
+  var size = len(rows) - 1
+  for [path, indexes] in items(groups)
+    var snapshot = Location.Readable(path) ? g:VimrcPreviewText(path) : {}
+    if empty(snapshot) || !empty(snapshot.error)
+      return printf('参数 %d 不可复制', rows[indexes[0]].index + 1)
+    endif
+    var digest = ''
+    for i in indexes
+      var row = rows[i]
+      if !empty(row.digest) && empty(digest)
+        digest = sha256(join(snapshot.lines, "\n"))
+      endif
+      var [first, last] = Bounds(row)
+      if first < 1 || last > len(snapshot.lines) || (!empty(row.digest) && digest !=# row.digest)
+        return printf('参数 %d 已变化，请重新预览', row.index + 1)
+      endif
+      parts[i] = Location.Markdown(path, snapshot.lines, first, last)
+      size += strlen(parts[i])
+      if size > 1024 * 1024
+        return '复制内容超过 1 MiB'
+      endif
+    endfor
+  endfor
+  Location.CopyText(join(parts, "\n"))
+  return printf('已复制 %d 段 Markdown', len(rows))
+enddef
+
 export def Export(menu: dict<any>, id: number, selected: dict<any>, local: bool)
-  var rows = menu.marked > 0 ? filter(copy(menu.all), (_, row) => row.marked) : menu.rows
+  var rows = menu.marked > 0 ? Marked(menu) : menu.rows
   # Vim scans buffers for each distinct filename. Index large exports once,
   # leaving aliases and unknown paths to Vim's normal filename lookup.
   var buffers: dict<number> = {}
@@ -240,6 +308,12 @@ export def Export(menu: dict<any>, id: number, selected: dict<any>, local: bool)
       at = len(items) + 1
     endif
     var item: dict<any> = {lnum: row.lnum, col: row.column, text: '参数 ' .. (row.index + 1)}
+    if row.anchor > 0
+      var [first, last] = Bounds(row)
+      item.lnum = first
+      item.end_lnum = last
+      item.col = 1
+    endif
     if has_key(buffers, row.name)
       item.bufnr = buffers[row.name]
     else

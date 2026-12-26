@@ -66,6 +66,12 @@ function! Watch(timer) abort
       let s.qfidx = getqflist({'idx':0}).idx
       let s.local = map(getloclist(0), {_, item -> [bufname(item.bufnr), item.lnum, item.col]})
       let s.localidx = getloclist(0, {'idx':0}).idx
+      if exists('g:watch_excerpts')
+        let s.ends = map(getqflist(), {_, item -> item.end_lnum})
+        let s.localends = map(getloclist(0), {_, item -> item.end_lnum})
+        let s.copied = getreg('"')
+        let s.regtype = getregtype('"')
+      endif
       let s.listid = arglistid()
       let s.tabs = tabpagenr('$')
       let s.pending = get(g:, 'jvide_argument_points', {})
