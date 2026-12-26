@@ -174,9 +174,11 @@ function! TestObserve(timer) abort
     let hosts = get(filter(popup_list(), {_,id -> getwinvar(id, 'jvide_terminals', 0)}), 0, 0)
     let snap.embedded = !empty(filter(popup_list(), {_, id -> getwinvar(id, '&buftype') ==# 'terminal'}))
     let snap.resume = exists('*simpleterminal#HiddenLocal') ? simpleterminal#HiddenLocal() : 0
-    let snap.shells = exists('*simpleterminal#HiddenLocals')
-          \ ? map(simpleterminal#HiddenLocals(), {_,row -> row.bufnr}) : []
+    let shells = exists('*simpleterminal#HiddenLocals') ? simpleterminal#HiddenLocals() : []
+    let snap.shells = map(copy(shells), {_,row -> row.bufnr})
+    let snap.aliases = map(shells, {_,row -> row.alias})
     let snap.session_rows = &buftype ==# 'nofile' ? getline(1, 8) : []
+    let snap.gutter = [&l:number, &l:relativenumber, &l:signcolumn]
     let snap.focus = get(g:, 'test_focus', 0)
     let snap.hosts = hosts ? get(popup_getoptions(hosts), 'title', '') : ''
     let snap.chosen = hosts ? getbufline(winbufnr(hosts), line('.', hosts))[0] : ''
@@ -956,6 +958,7 @@ command TestReset call echoraw("\e]111\x07")
         self.finish(final)
 
     def embedded_shell(self, edited):
+        unchanged = ("tick", "win", "text", "line", "column", "modified", "gutter")
         self.type(" vT")
         self.wait("embedded shell action", lambda s: "s 内嵌" in s.get("hosts", ""))
         self.type("s")
@@ -969,7 +972,7 @@ command TestReset call echoraw("\e]111\x07")
         state = self.wait("F8 returns to source", lambda s:
                           s.get("mode") == "n" and not s["embedded"] and s["resume"] == session["buf"])
         self.capture("04-resume")
-        assert all(state[k] == edited[k] for k in ("tick", "win", "text", "line", "column", "modified"))
+        assert all(state[k] == edited[k] for k in unchanged)
         self.key("F8")
         self.wait("F8 restores terminal input", lambda s:
                   s.get("mode") == "t" and s["embedded"] and s["buf"] == session["buf"])
@@ -980,7 +983,7 @@ command TestReset call echoraw("\e]111\x07")
                   restored.exists() and restored.read_text().strip() == str(self.project))
         self.key("F8")
         back = self.wait("back to unsaved source", lambda s: s.get("mode") == "n" and not s["embedded"])
-        assert all(back[k] == edited[k] for k in ("tick", "win", "text", "line", "column", "modified"))
+        assert all(back[k] == edited[k] for k in unchanged)
         self.type(":SimpleTerminalAlias @project")
         self.key("Return")
         self.type(" vTs")
@@ -993,9 +996,11 @@ command TestReset call echoraw("\e]111\x07")
         self.key("F8")
         hidden = self.wait("two hidden sessions, newest first", lambda s: s.get("mode") == "n"
                            and s["shells"] == [second["buf"], session["buf"]])
-        assert all(hidden[k] == edited[k] for k in ("tick", "win", "text", "line", "column", "modified"))
+        assert all(hidden[k] == edited[k] for k in unchanged)
         self.type(":SimpleTerminalAlias @review")
         self.key("Return")
+        self.wait("both aliases set before opening picker", lambda s:
+                  s.get("mode") == "n" and s["aliases"] == ["@review", "@project"])
         self.capture("04-two-shells")
         self.type(" vTh")
         self.wait("session picker shows both aliases", lambda s:
@@ -1026,7 +1031,8 @@ command TestReset call echoraw("\e]111\x07")
         self.key("Return")
         closed = self.wait("clean shell exit returns to source", lambda s:
                            s.get("mode") == "n" and not s["embedded"] and s["resume"] == 0 and not s["shells"])
-        assert all(closed[k] == edited[k] for k in ("tick", "win", "text", "line", "column", "modified"))
+        assert all(closed[k] == edited[k] for k in unchanged)
+        self.checks.append("shell transitions preserve source line numbers and sign column")
 
     def wait_for_aether_shell(self, pid, cwd=None):
         # The plain /bin/sh ignores startup files (ENV=/dev/null).

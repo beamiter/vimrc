@@ -22,8 +22,12 @@ def g:VimrcCanPickTerminal(): bool
   return has('popupwin') && g:VimrcLocalTerminal() && g:VimrcLocalProjectSource(false)
 enddef
 
+def g:VimrcCanResumeTerminal(): bool
+  return !&diff && !&previewwindow && empty(win_gettype()) && g:VimrcCanPickTerminal()
+enddef
+
 def g:VimrcHasLocalSessions(): bool
-  return g:VimrcCanPickTerminal() && exists('*simpleterminal#HiddenLocals')
+  return g:VimrcCanResumeTerminal() && exists('*simpleterminal#HiddenLocals')
     && (exists(':SimpleFinderFiles') == 2 || exists('*simplefinder#Pick'))
     && !empty(simpleterminal#HiddenLocals())
 enddef

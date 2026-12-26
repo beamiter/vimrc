@@ -539,8 +539,10 @@ augroup vimrc_core
         \ nnoremap <buffer> <silent> q <Cmd>close<CR>
   autocmd FileType qf
         \ nnoremap <buffer> <silent> q <Cmd>close<CR>
-  if exists('##TerminalOpen')
-    autocmd TerminalOpen *
+  # TerminalOpen also fires for hidden jobs while the source window is
+  # current. Only change the gutter in a newly opened terminal window.
+  if exists('##TerminalWinOpen')
+    autocmd TerminalWinOpen *
           \ setlocal nonumber norelativenumber signcolumn=no
   endif
 augroup END

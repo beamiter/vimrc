@@ -87,7 +87,7 @@ def BarAction(win: number, buf: number, part: number, serial: number)
   var file_button = part == CLOSE_FILE || part == REOPEN_FILE
   if part == RESUME_SHELL || part == PICK_SHELL
     if win_getid() == win && get(g:, 'simpletabline_terminal_ui', false)
-        && get(g:, 'simpletabline_clickable', true) && g:VimrcCanPickTerminal()
+        && get(g:, 'simpletabline_clickable', true) && g:VimrcCanResumeTerminal()
       var shells = simpleterminal#HiddenLocals()
       if empty(shells) || shells[0].bufnr != serial
         return

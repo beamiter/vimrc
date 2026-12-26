@@ -35,13 +35,22 @@ class Sessions(unittest.TestCase):
     def setUp(self):
         self.launch("frost", "let g:simpleterminal_shell = '/bin/sh'", local=PROBE,
                     VIMRC_SKIP_PLUGINS="0", JTERM_JVIDE_BACKGROUND="dark")
-        self.send(b"A dirty\x1b vTs", b"[shell ")
+        self.send(b":setlocal number relativenumber signcolumn=yes\rA dirty\x1b vTs", b"[shell ")
         self.send(b"root=$$; echo root-'ready'\r", b"root-ready")
         self.send(b"echo saved-", b"[pending-input]")
         self.send(HIDE + b":SimpleTerminalAlias @root\r", b"[source:@root:1:1:]")
         self.send(b" vT\ts", b"[shell ")
         self.send(b"file=$$; echo file-'ready'\r", b"file-ready")
         self.send(HIDE + b":SimpleTerminalAlias @file\r", b"[source:@file,@root:1:1:]")
+        self.send(b":call echoraw('gutter=' .. &l:number .. &l:relativenumber .. &l:signcolumn)\r",
+                  b"gutter=11yes")
+
+    def test_session_picker_requires_a_regular_editing_window(self):
+        for option, enabled in (("diff", 0), ("nodiff", 1), ("previewwindow", 0), ("nopreviewwindow", 1)):
+            self.send(f":setlocal {option} | call echoraw('available=' .. !!VimrcHasLocalSessions())\r".encode(),
+                      f"available={enabled}".encode())
+        self.send(b":SimpleTerminalKill\r:SimpleTerminalKill\r", b"[source::1:1:]")
+        self.quit()
 
     def test_query_restore_and_exit(self):
         self.send(b" vTh", b"[picker:@file]")

@@ -2769,7 +2769,7 @@ enddef
 # F8 toggles the current session, which may also be a workspace job.
 # Only suggest it for one current local shell. Otherwise offer a picker.
 def ResumeTarget(): list<number>
-  if exists('*simpleterminal#HiddenLocals') && exists('*g:VimrcCanPickTerminal') && g:VimrcCanPickTerminal()
+  if exists('*simpleterminal#HiddenLocals') && exists('*g:VimrcCanResumeTerminal') && g:VimrcCanResumeTerminal()
     var shells = simpleterminal#HiddenLocals()
     if !empty(shells)
       return [shells[0].bufnr, len(shells) == 1 && shells[0].current ? 0 : len(shells)]

@@ -140,8 +140,8 @@ Requires Vim 9.1 with |+terminal| and |+popupwin|.
                 SimpleFinder lists the most recently visited shell first.
                 A star marks the current session. Search by #buffer, @alias
                 or launch directory. The path stays the same if you run cd
-                in the shell. Press CTRL-E to preview the full path. The
-                preview opens on demand and shows only session details.
+                in the shell. Press CTRL-E to preview session details when
+                there is room. Long paths can be clipped in narrow previews.
 
                 Enter restores the selected running shell in job mode.
                 Escape leaves all sessions hidden. If the selected shell
