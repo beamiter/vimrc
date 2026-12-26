@@ -10,6 +10,11 @@ PROBE = r"""
 function! SessionProbe(timer) abort
   if mode() ==# 't'
     call echoraw('[shell ' .. bufnr() .. ']')
+    " Vim may redraw the command in separate runs with cursor moves
+    " between them. Inspect the child terminal row before hiding it.
+    if term_getline(bufnr(), '.') =~# 'echo saved-\s*$'
+      call echoraw('[pending-input]')
+    endif
   elseif mode() ==# 'n' && &buftype ==# '' && exists('*simpleterminal#HiddenLocals')
     let rows = simpleterminal#HiddenLocals()
     let names = map(rows, {_, r -> r.alias})
@@ -32,7 +37,7 @@ class Sessions(unittest.TestCase):
                     VIMRC_SKIP_PLUGINS="0", JTERM_JVIDE_BACKGROUND="dark")
         self.send(b"A dirty\x1b vTs", b"[shell ")
         self.send(b"root=$$; echo root-'ready'\r", b"root-ready")
-        self.send(b"echo saved-", b"echo saved-")
+        self.send(b"echo saved-", b"[pending-input]")
         self.send(HIDE + b":SimpleTerminalAlias @root\r", b"[source:@root:1:1:]")
         self.send(b" vT\ts", b"[shell ")
         self.send(b"file=$$; echo file-'ready'\r", b"file-ready")
