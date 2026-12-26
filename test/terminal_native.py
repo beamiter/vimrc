@@ -2226,8 +2226,21 @@ class WaylandWindow(Window):
             delay = 4
         time.sleep(delay)
         path = self.out / f"{name}.png"
-        for _ in range(4):
+        for attempt in range(4):
             subprocess.run(["grim", str(path)], env=self.env, timeout=7, check=True)
+            if self.terminal and self.input_fixtures and self.host == "aether":
+                # Headless WebKit can present only the cursor against black
+                # between two complete frames. Never measure that partial
+                # frame as a drag endpoint or as a change in the preedit.
+                visible = float(subprocess.check_output(
+                    ["convert", str(path), "-colorspace", "Gray", "-threshold", "0",
+                     "-format", "%[fx:mean]", "info:"], env=self.env, timeout=8))
+                if visible < 0.01:
+                    if attempt == 3:
+                        raise AssertionError(f"Incomplete Wayland frame at {name}: {visible:.2%} nonblack")
+                    print(f"Waiting for complete Wayland frame at {name}: {visible:.2%} nonblack", flush=True)
+                    time.sleep(0.5)
+                    continue
             if not self.calls:
                 return
             # Every hierarchy step changes the visible picker. A duplicate
