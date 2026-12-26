@@ -7193,7 +7193,9 @@ def RequestInlayHints()
 enddef
 
 def ClearInlayHints(bnr: number, notify: bool = true): bool
-  if !bufloaded(bnr)
+  # Unloading a terminal also invalidates decorations. It may never have
+  # received an inlay hint, so removing an unknown local type raises E971.
+  if !bufloaded(bnr) || !has('textprop') || empty(prop_type_get('SimpleCCInlay', {bufnr: bnr}))
     return false
   endif
   var removed = false
@@ -7239,8 +7241,11 @@ def ApplyInlayHints(hints: list<any>, bnr: number): dict<any>
   var changed = ClearInlayHints(bnr, false)
   var applied: list<dict<any>> = []
   try
-    prop_type_add('SimpleCCInlay', {bufnr: bnr, highlight: 'SimpleCCInlayHint'})
+    if empty(prop_type_get('SimpleCCInlay', {bufnr: bnr}))
+      prop_type_add('SimpleCCInlay', {bufnr: bnr, highlight: 'SimpleCCInlayHint'})
+    endif
   catch
+    return {items: applied, changed: changed}
   endtry
   var info = getbufinfo(bnr)
   var line_count = empty(info) ? 0 : info[0].linecount

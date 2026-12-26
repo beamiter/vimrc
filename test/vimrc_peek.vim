@@ -259,7 +259,14 @@ feedkeys("\<Esc>", 'xt')
 # A local timeout leaves the core callback in place, consuming any late reply.
 g:vimrc_peek_timeout = 25
 VimrcPeek
-sleep 75m
+# Yield to the Vim timer until it actually posts the timeout. Under load a
+# single :sleep can return before the pending timer callback is dispatched.
+for _ in range(100)
+  if Lines()[1] =~# '超时'
+    break
+  endif
+  sleep 10m
+endfor
 assert_match('超时', Lines()[1])
 Reply({locations: [LOC2]})
 assert_match('超时', Lines()[1])

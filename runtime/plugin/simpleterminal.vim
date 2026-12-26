@@ -93,3 +93,4 @@ augroup SimpleTerminalRemote
 augroup END
 
 highlight default link SimpleTerminalBorder FloatBorder
+highlight default link SimpleTerminalTitle SimpleTerminalBorder

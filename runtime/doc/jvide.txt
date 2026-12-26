@@ -52,14 +52,21 @@ to see which launch mode will be used.
                         to start at the current file's directory. Press Tab
                         or click Tab in the title to switch directories.
                         Select with j/k, arrows, 1-5, mouse or wheel.
-                        Enter or double-click opens the window. F1 shows
-                        help. Esc cancels without moving the source cursor.
+                        Enter, a click on the Enter hint or a double-click
+                        opens the selected host. Missing hosts leave the
+                        picker open. With |+terminal|, s starts a local
+                        |simpleterminal| shell in Vim at the shown directory,
+                        regardless of the selected host. F8 hides or restores
+                        that shell. F1 shows help. Esc cancels the picker.
 
 With the local title-v1 offer, JTERM_JVIDE_BACKGROUND supplies the pane's
 light or dark setting at shell creation. A new shell picks up a changed
-host palette. :VimrcWorkbench shows both the offer and the current Vim
-setting. The bundled Spacemacs theme adapts the status line, tree and menu
-selection. To choose a fixed default, put one of these in ~/.vimrc.before: >
+host palette. With |v:termosc| and |TermResponseAll| the default Spacemacs
+theme also checks the pane's OSC 11 reply on startup, resume and focus
+gain. A manual theme change takes precedence. :VimrcWorkbench shows both
+the initial offer and the current Vim setting. The bundled Spacemacs theme
+adapts the status line, tree and menu selection. To choose a fixed default,
+put one of these in ~/.vimrc.before: >
     let g:vimrc_background = 'light'
     let g:vimrc_background = 'dark'
 <
@@ -77,6 +84,10 @@ An unmanaged local shell with this offer defaults to terminal Vim when
 there is no explicit route. In managed shells use --tui to bypass the
 native editor for one invocation. The offer is ignored across SSH and
 nested terminals. Set either option in ~/.vimrc.before and restart Vim.
+
+                                                  *g:jvide_terminal_theme*
+    let g:jvide_terminal_theme = 0
+        Keep the startup hint and disable JVide's background queries.
 
                                                   *g:jvide_terminal_title*
     let g:jvide_terminal_title = 0

@@ -105,8 +105,7 @@ def ValidSpec(value: any): bool
     && (!has_key(value, 'workspace') || type(value.workspace) == v:t_dict)
 enddef
 
-def LocalSpec(argument: string): dict<any>
-  var root = LocalRoot()
+def LocalSpec(argument: string, root: string = LocalRoot()): dict<any>
   return {
     command: ShellCommand(argument),
     cwd: root,
@@ -345,40 +344,82 @@ enddef
 def PopupTitle(session: dict<any>): string
   var alias: string = get(session, 'alias', '')
   var label = strtrans(get(session, 'name', 'terminal'))
-  return empty(alias) ? $' {label} ' : $' {alias} · {label} '
+  var title = empty(alias) ? $' {label} ' : $' {alias} · {label} '
+  if get(session, 'embedded', false)
+    var hint = '  F8 隐藏 '
+    var width = PopupWidth()
+    if strwidth(title .. hint) <= width
+      return title .. hint
+    endif
+    # Keep the way back visible even for long directory names. Trim
+    # whole characters from the left, including their combining marks.
+    var room = width - strwidth(' …' .. hint)
+    if room > 0
+      var tail = strcharpart(title, max([0, strchars(title, true) - room]), room, true)
+      while strwidth(tail) > room
+        tail = strcharpart(tail, 1, room, true)
+      endwhile
+      return ' …' .. tail .. hint
+    endif
+    return width >= strwidth(hint) ? hint : ' F8 '
+  endif
+  return title
 enddef
+
+def PopupWidth(): number
+  var wanted = float2nr(&columns * ClampPercent(get(g:, 'simpleterminal_width', 82), 82) / 100.0)
+  return max([1, min([&columns - 2, max([20, wanted])])])
+enddef
+
+def PopupSize(session: dict<any>): dict<any>
+  var width = PopupWidth()
+  var available = max([1, &lines - &cmdheight - 2])
+  var wanted = float2nr(available * ClampPercent(get(g:, 'simpleterminal_height', 76), 76) / 100.0)
+  var height = min([available, max([5, wanted])])
+  return {minwidth: width, maxwidth: width, minheight: height, maxheight: height,
+    title: PopupTitle(session)}
+enddef
+
+def ResizePopup()
+  if PopupAlive()
+    var idx = IndexOfBuffer(winbufnr(s_popup))
+    if idx >= 0
+      popup_setoptions(s_popup, PopupSize(s_sessions[idx]))
+    endif
+  endif
+enddef
+
+augroup simpleterminal_size
+  autocmd!
+  autocmd VimResized * call ResizePopup()
+augroup END
 
 def OpenPopup(session: dict<any>)
   if PopupAlive()
     popup_close(s_popup)
   endif
   s_popup = 0
-  var width = max([20, float2nr(&columns * ClampPercent(
-    get(g:, 'simpleterminal_width', 82), 82) / 100.0)])
-  var available_height = max([5, &lines - &cmdheight - 2])
-  var height = max([5, float2nr(available_height * ClampPercent(
-    get(g:, 'simpleterminal_height', 76), 76) / 100.0)])
-  s_popup = popup_create(session.bufnr, {
+  s_popup = popup_create(session.bufnr, extend(PopupSize(session), {
     pos: 'center',
-    minwidth: width,
-    maxwidth: width,
-    minheight: height,
-    maxheight: height,
     border: ConfFlag('simpleterminal_border', true) ? [1, 1, 1, 1] : [0, 0, 0, 0],
     borderchars: ['─', '│', '─', '│', '╭', '╮', '╯', '╰'],
-    title: PopupTitle(session),
     mapping: false,
     zindex: 250,
     highlight: 'Normal',
-    borderhighlight: ['SimpleTerminalBorder'],
-  })
+    borderhighlight: ['SimpleTerminalTitle', 'SimpleTerminalBorder', 'SimpleTerminalBorder', 'SimpleTerminalBorder'],
+  }))
   # Visiting a popup establishes recency. Pruning a dead shell or querying
   # the workbench must never count as a visit to its surviving neighbour.
   s_visit += 1
   session.visit = s_visit
   InstallTerminalMaps(s_popup)
   win_execute(s_popup, 'setlocal nonumber norelativenumber signcolumn=no')
-  win_execute(s_popup, 'startinsert')
+  # F8 and F7 leave the buffer in Terminal-Normal mode. :startinsert
+  # does not resume the job there. Change mode inside this popup only,
+  # without queueing a keystroke that might reach the source window.
+  if term_getstatus(session.bufnr) =~# 'normal'
+    win_execute(s_popup, 'normal! i')
+  endif
 enddef
 
 def RefreshTitle(session: dict<any>)
@@ -390,10 +431,9 @@ def RefreshTitle(session: dict<any>)
   endif
 enddef
 
-def Start(argument: string, local: bool): number
+def Start(spec: dict<any>, embedded: bool = false): number
   # Everything New() does, returning the new session's buffer number -- or -1
   # -- so that Run() can hand it to a caller.
-  var spec = Spec(argument, local)
   if !ValidSpec(spec)
     Warn('could not build a terminal command')
     return -1
@@ -409,6 +449,11 @@ def Start(argument: string, local: bool): number
     hidden: 1,
     term_name: 'SimpleTerminal:' .. get(spec, 'name', 'shell'),
   }
+  if embedded
+    # This shell belongs to Vim's inner PTY. A nested editor must not
+    # inherit the outer window's title, color query or native IDE route.
+    options.env = {JTERM_JVIDE_TUI: '', JTERM_JVIDE_BACKGROUND: '', JTERM_VIM9_AUTO_GUI: '0'}
+  endif
   var cwd = get(spec, 'cwd', '')
   if type(cwd) == v:t_string && !empty(cwd)
     if isdirectory(cwd)
@@ -450,6 +495,7 @@ def Start(argument: string, local: bool): number
     remote: remote,
     workspace: workspace,
     detached: false,
+    embedded: embedded,
     running: true,
     visit: 0,
     status: v:null,
@@ -462,14 +508,24 @@ enddef
 export def New(argument: string = '', local: bool = false)
   # `local` is :SimpleTerminalNew!'s bang -- a shell on this machine even while
   # a remote workspace is ready. Without it the active workspace decides.
-  Start(argument, local)
+  Start(Spec(argument, local))
+enddef
+
+# An explicit local directory from the host chooser. Never change the
+# source window's cwd or send a cd command into an existing shell.
+export def OpenLocal(directory: string): number
+  if empty(directory) || directory =~# '[[:cntrl:]]'
+    Warn('invalid local directory')
+    return -1
+  endif
+  return Start(LocalSpec('', directory), true)
 enddef
 
 export def Run(command: string): number
   # For siblings that want to run something in the workspace terminal and keep
   # a handle on it: opens the popup like :SimpleTerminalNew {command} and
   # returns the terminal's buffer number, or -1 when no terminal was started.
-  return Start(command, false)
+  return Start(Spec(command, false))
 enddef
 
 export def Hide()

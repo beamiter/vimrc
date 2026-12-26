@@ -5,6 +5,7 @@ import json
 import os
 import pty
 import shutil
+import signal
 import struct
 import subprocess
 import tempfile
@@ -25,7 +26,7 @@ with open(os.environ["LOG"], "a") as log:
 
 
 class Host(unittest.TestCase):
-    def launch(self, host, before="", **extra):
+    def launch(self, host, before="", colors=False, local="", **extra):
         temp = tempfile.TemporaryDirectory(prefix="jvide-host-")
         self.addCleanup(temp.cleanup)
         home = Path(temp.name)
@@ -45,7 +46,7 @@ class Host(unittest.TestCase):
                    VIMRC_SKIP_PLUGINS="1", VIMRC_SKIP_UPDATE_CHECK="1")
         env.update(extra)
         (home / ".vimrc.before").write_text(before + "\n")
-        (home / ".vimrc.local").write_text(r"""
+        (home / ".vimrc.local").write_text(local + r"""
 autocmd VimEnter * call echoraw('[vim-ready]')
 autocmd FocusLost * call echoraw('[focus-out]')
 autocmd FocusGained * call echoraw('[focus-in]')
@@ -57,7 +58,7 @@ autocmd FocusGained * call echoraw('[focus-in]')
         try:
             self.proc = subprocess.Popen(
                 [VIM, "-Nu", str(ROOT / ".vimrc"), "-n", "-i", "NONE",
-                 "--cmd", "set t_u7= t_RV= t_RF= t_RB=", "--", str(self.source)],
+                 "--cmd", "set t_u7= t_RV= t_RF=" + ("" if colors else " t_RB="), "--", str(self.source)],
                 env=env, cwd=home, stdin=slave, stdout=slave, stderr=slave)
         finally:
             os.close(slave)
@@ -171,6 +172,99 @@ nnoremap <Space>vT <Cmd>call echoraw('[personal-picker]')<CR>
                 self.send(b":call echoraw('bg=' .. &background .. '/' .. g:vimrc_background)\r", b"bg=dark/dark")
                 self.quit()
                 self.doCleanups()
+
+    def test_refocus_uses_pane_luminance_without_stealing_edits_or_overrides(self):
+        query = b"\x1b]11;?\x1b\\"
+        for host in HOSTS:
+            with self.subTest(host=host):
+                profile = self.jterm() if host == "aether" else {}
+                start = self.launch(host, colors=True, VIMRC_SKIP_PLUGINS="0",
+                                    JTERM_JVIDE_BACKGROUND="dark", **profile)
+                capability = self.send(b""":call echoraw('osc=' .. exists('v:termosc') .. nr2char(64) .. 'end')\r""", b"@end")
+                if b"osc=1@end" not in capability:
+                    self.assertNotIn(query, start)
+                    self.quit()
+                    self.doCleanups()
+                    continue
+                self.assertIn(query, start)
+                self.send(b"A dirty\x1b:autocmd ColorScheme spacemacs call echoraw('[applied ' .. &background .. ']')\r"
+                          b":call echoraw('[set-up]')\r", b"[set-up]")
+                for report, theme in ((b"0000/ffff/0000\x1b\\", b"light"), (b"ff/00/ff\x07", b"dark")):
+                    self.send(b"\x1b[O", b"[focus-out]")
+                    self.assertIn(query, self.send(b"\x1b[I", b"[focus-in]"))
+                    self.send(b"\x1b]11;rgb:" + report, b"[applied " + theme + b"]")
+                    self.send(b":call echoraw('kept=' .. getline(1) .. &modified .. '/' .. g:vimrc_background)\r",
+                              b"kept=initial dirty1/" + theme)
+                self.send(b":SpacemacsThemeLight\r", b"[applied light]")
+                self.send(b"\x1b[O", b"[focus-out]")
+                self.assertNotIn(query, self.send(b"\x1b[I", b"[focus-in]"))
+                self.quit()
+                self.doCleanups()
+
+    def test_late_override_and_explicit_current_theme_stop_following(self):
+        query = b"\x1b]11;?\x1b\\"
+        for command in (b"set t_RB=", b"SpacemacsThemeDark", b"set background=dark", b"unlet g:vimrc_background"):
+            with self.subTest(command=command):
+                start = self.launch("forge", colors=True, VIMRC_SKIP_PLUGINS="0",
+                                    JTERM_JVIDE_BACKGROUND="dark")
+                if query in start:
+                    self.send(b":JVideReload\r:call echoraw('[reloaded]')\r", b"[reloaded]")
+                    self.send(b"\x1b[O", b"[focus-out]")
+                    self.assertIn(query, self.send(b"\x1b[I", b"[focus-in]"))
+                self.send(b":" + command + b"\r:call echoraw('[pinned]')\r", b"[pinned]")
+                self.send(b"\x1b[O", b"[focus-out]")
+                self.assertNotIn(query, self.send(b"\x1b[I", b"[focus-in]"))
+                self.quit()
+                self.doCleanups()
+
+    def test_personal_or_nested_background_never_requests_a_focus_report(self):
+        for before, extra in [
+                ("let g:vimrc_background = 'light'", {}), ("set background=light", {}),
+                ("", {"local": "set background=light"}),
+                ("let g:spacemacs_theme_mode = 'light'", {}), ("let g:jvide_terminal_theme = 0", {}),
+                ("set t_RB=", {}), ("", {"SSH_CONNECTION": "remote"}), ("", {"TMUX": "nested"})]:
+            with self.subTest(before=before, extra=extra):
+                self.launch("forge", before, colors=True, JTERM_JVIDE_BACKGROUND="light",
+                            VIMRC_SKIP_PLUGINS="0", **extra)
+                self.send(b"\x1b[O", b"[focus-out]")
+                self.assertNotIn(b"\x1b]11;?", self.send(b"\x1b[I", b"[focus-in]"))
+                self.quit()
+                self.doCleanups()
+
+    def test_choose_an_embedded_file_shell_without_changing_the_source(self):
+        self.launch("anvil", "let g:simpleterminal_shell = '/bin/sh'", VIMRC_SKIP_PLUGINS="0",
+                    JTERM_JVIDE_BACKGROUND="dark")
+        # Vim resizes its inner PTY on a later redraw. Sample its actual
+        # width until it catches up, even on a busy software renderer.
+        self.send(b":let g:probe = timer_start(100, {_-> mode() ==# 't' ? echoraw('width=' .. "
+                  b"&columns .. '/' .. term_getsize(bufnr())[1] .. '/' .. v:errmsg .. '!') : 0}, {'repeat': -1})\r"
+                  b"A dirty\x1b vT", "项目根目录".encode())
+        self.send(b"\t", "文件目录".encode())
+        self.send(b"s", "F8 隐藏".encode())
+        result = self.log.parent / "where"
+        self.send(b'inside_pid=$$; echo "$JTERM_JVIDE_TUI:$JTERM_JVIDE_BACKGROUND:$JTERM_VIM9_AUTO_GUI" > ~/env; '
+                  b'pwd > ~/where; echo READY-EMBEDDED\r', b"READY-EMBEDDED")
+        until = time.monotonic() + 8
+        while time.monotonic() < until and not (result.exists() and result.read_text()):
+            time.sleep(.03)
+        self.assertEqual(result.read_text().strip(), str(self.source.parent))
+        self.assertEqual((self.log.parent / "env").read_text().strip(), "::0")
+        for width in (48, 105):
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, width, 0, 0))
+            os.kill(self.proc.pid, signal.SIGWINCH)
+            # A synthetic SIGWINCH during the probe callback can stay
+            # pending until the next input. Wake the empty shell line
+            # with Ctrl-U and require both outer and inner sizes.
+            self.send(b"\x15", f"width={width}/{int(width * .82)}/!".encode())
+        self.send(b"\x1b[19~:call timer_stop(g:probe) | call echoraw('source=' .. getline(1) .. &modified .. (getcwd() ==# $HOME))\r",
+                  b"source=initial dirty11")
+        self.send(b"\x1b[19~", "F8 隐藏".encode())
+        self.send(b'test "$inside_pid" = "$$" && echo RESTORED-\'SHELL\'\r', b"RESTORED-SHELL")
+        self.send(b"\x1b[19~:call echoraw('back=' .. getline(1) .. &modified)\r", b"back=initial dirty1")
+        self.send(b":SimpleTerminalKill\r:call echoraw('[killed=' .. v:errmsg .. ']')\r", b"[killed=]")
+        self.quit()
+        self.assertFalse(self.log.exists())
+        self.assertEqual(self.source.read_text(), "initial\n")
 
     def test_focus_return_refreshes_clean_files_and_keeps_unsaved_text(self):
         for name in HOSTS:

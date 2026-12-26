@@ -28,6 +28,9 @@ function! Watch(timer) abort
   let snap = {'source': [line('.'), col('.'), b:changedtick, &modified], 'picked': g:picked}
   let snap.id = win_getid()
   let snap.mode = mode()
+  if snap.mode ==# 't'
+    let snap.shell_title = popup_getoptions(win_getid()).title
+  endif
   let snap.cursor = screenpos(win_getid(), line('.'), col('.'))
   let snap.caps = [&t_ve, &t_vi, &t_SI, &t_EI]
   let snap.screen = [&lines, &columns]
@@ -160,6 +163,11 @@ class Navigation(unittest.TestCase):
         self.send("q")
         self.assertEqual(self.wait(lambda s: "report" not in s)["source"], self.origin)
 
+    def host_arguments_ready(self, snapshot):
+        # The shell creates its output file before printf writes the arguments.
+        path = self.state.parent / "opened"
+        return "kind" not in snapshot and path.exists() and len(path.read_text().splitlines()) >= 3
+
     def test_choose_a_shell_with_the_mouse_and_keep_the_edited_source(self):
         # An isolated bundle takes precedence even if the developer has
         # installed all five terminals or built them in this checkout.
@@ -187,10 +195,56 @@ class Navigation(unittest.TestCase):
         menu = self.wait(lambda s: s.get("at") == 5)
         self.assertFalse((home / "opened").exists())
         self.mouse(menu, 5)
-        result = self.wait(lambda s: "kind" not in s and (home / "opened").exists())
+        result = self.wait(self.host_arguments_ready)
         self.assertEqual(result["source"], edited)
         self.assertEqual((home / "opened").read_text().splitlines(), ["--terminal", "--", str(home / "src")])
         self.assertFalse((home / "src/new.txt").exists())
+
+    def test_click_embedded_shell_caption_and_return(self):
+        # Leave just 54 columns for a deep directory and both actions.
+        folder = self.state.parent / ("结算" * 16)
+        folder.mkdir()
+        self.send(":let &rtp = g:jvide_root .. '/runtime,' .. &rtp\r"
+                  ":let g:simpleterminal_shell = '/bin/sh'\r:runtime plugin/simpleterminal.vim\r"
+                  f":edit {folder.name}/cart.py\r")
+        original = self.wait(lambda s: s["text"] == "" and s["mode"] == "n")["source"]
+        self.send(":JVideTerminals!\r")
+        menu = self.wait(lambda s: "s 内嵌" in s.get("title", "") and "嵌" in s["border"])
+        self.assertIn("Enter", menu["title"])
+        self.assertIn("结算", menu["title"])
+        self.click_title(menu, "嵌")
+        shell = self.wait(lambda s: s["mode"] == "t")
+        self.assertIn("F8 隐藏", shell["shell_title"])
+        self.assertIn("结算", shell["shell_title"])
+        self.send("pwd > .inside\r")
+        result = folder / ".inside"
+        self.wait(lambda _: result.exists() and result.read_text().strip() == str(folder))
+        self.send("\x1b[19~")
+        back = self.wait(lambda s: s["mode"] == "n" and "kind" not in s)
+        self.assertEqual(back["source"], original)
+        self.send(":SimpleTerminalKill\r")
+
+    def test_missing_window_keeps_choice_and_clicking_enter_rechecks_program(self):
+        home = self.state.parent
+        checkout = home / "JVide"
+        (checkout / "utils").mkdir(parents=True)
+        shutil.copy2(ROOT / "utils/jvide", checkout / "utils/jvide")
+        self.resize(25, 100)
+        self.send(":let g:jvide_root = $HOME .. '/JVide'\r:let $PATH = $HOME\r vT")
+        menu = self.wait(lambda s: "Enter 新窗" in s.get("title", ""))
+        self.assertIn("未找到", menu["rows"][1])
+        self.click_title(menu, "Enter")
+        self.send("3\t")
+        kept = self.wait(lambda s: s.get("at") == 3 and "文件目录" in s["title"])
+        self.assertEqual(menu["id"], kept["id"])
+        self.assertEqual(kept["source"], self.origin)
+        (home / "python3").symlink_to(shutil.which("python3"))
+        host = home / "ember"
+        host.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/opened\"\n")
+        host.chmod(0o700)
+        self.click_title(kept, "Enter", offset=7)
+        self.wait(self.host_arguments_ready)
+        self.assertEqual((home / "opened").read_text().splitlines(), ["--terminal", "--", str(home)])
 
     def test_host_picker_palette_resize_guide_and_cancel(self):
         self.send(":VimrcActions JVideTerminals\r")

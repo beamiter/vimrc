@@ -260,6 +260,8 @@ Default('netrw_fastbrowse', 2)
 # 启用内置运行时
 # ============================================================================
 filetype plugin indent on
+# On reload both :syntax enable and :colorscheme reapply the theme.
+C.setting_colors = true
 syntax enable
 if activate
   for script in sort(readdir(C.runtime .. '/plugin', (path) => path =~# '\.vim$'))
@@ -283,13 +285,16 @@ endif
 # ============================================================================
 Default('vimrc_colorscheme', 'spacemacs')
 var offered = g:VimrcTerminalBackground()
+var follow_host = !v:vim_did_enter && !empty(offered) && plugins_ready && g:vimrc_colorscheme ==# 'spacemacs'
+  && !exists('g:vimrc_background') && !exists('g:spacemacs_theme_mode')
 if !empty(offered) && len(split(execute('verbose set background?'), "\n")) > 1
   # Respect an explicit :set background in ~/.vimrc.before or --cmd.
+  follow_host = false
   offered = &background
 endif
 Default('vimrc_background', empty(offered) ? 'dark' : offered)
-&background = g:vimrc_background
 try
+  &background = g:vimrc_background
   execute 'colorscheme ' .. fnameescape(g:vimrc_colorscheme)
 catch /^Vim\%((\a\+)\)\=:E185/
   if &background ==# 'light'
@@ -297,4 +302,14 @@ catch /^Vim\%((\a\+)\)\=:E185/
   else
     colorscheme habamax
   endif
+finally
+  unlet C.setting_colors
 endtry
+
+# Older Vim builds without the general OSC decoder use the launch hint
+# only. A user who disabled terminal background queries keeps that choice.
+if follow_host && exists('v:termosc') && exists('##TermResponseAll')
+    && has('timers') && has('reltime') && has('float') && exists('*echoraw')
+    && len(split(execute('verbose set t_RB?'), "\n")) == 1
+  execute 'source ' .. fnameescape(root .. '/config/core/terminal_theme.vim')
+endif

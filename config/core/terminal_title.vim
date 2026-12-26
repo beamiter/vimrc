@@ -76,13 +76,44 @@ var active = true
 var previous = ''
 var source = ''
 var label = ''
+var watched = 0
+var listener = 0
+var pending = -1
 
 def g:VimrcTerminalTitle(): bool
   return active && !&title && empty(&titlestring) && get(g:, 'jvide_terminal_title', true)
 enddef
 
+# An asynchronous edit can redraw a buffer after Vim has already entered
+# SafeState. Listen only to the visible clean file, and leave textlock
+# before refreshing. Recheck the active buffer and privacy at that point.
+def Later(buf: number, _timer: number)
+  pending = -1
+  if active && !v:dying && bufnr() == buf && mode() ==# 'n'
+    Refresh()
+  endif
+enddef
+
+def Schedule(buf: number, ..._changes: list<any>)
+  if active && pending < 0 && buf == bufnr() && !v:dying
+    pending = timer_start(0, function(Later, [buf]))
+  endif
+enddef
+
+def Watch(buf: number)
+  if watched == buf || !exists('*listener_add') || !has('timers')
+    return
+  endif
+  if listener > 0
+    listener_remove(listener)
+  endif
+  watched = buf
+  listener = buf > 0 ? listener_add(Schedule, buf) : 0
+enddef
+
 def Refresh()
   if !g:VimrcTerminalTitle()
+    Watch(0)
     if !empty(previous) && !&title
       echoraw(restore .. save)
     endif
@@ -94,6 +125,7 @@ def Refresh()
     source = path
     label = FileLabel(path)
   endif
+  Watch(!empty(label) && !&modified ? bufnr() : 0)
   var text = 'JVide'
   if !empty(label)
     text ..= (&modified ? ' [+] · ' : ' · ') .. label
@@ -128,6 +160,9 @@ def Start()
     augroup jvide_terminal_title
       autocmd!
       autocmd SafeState * call Refresh()
+      if has('timers')
+        autocmd BufWritePost * call Schedule(str2nr(expand('<abuf>')))
+      endif
       autocmd ShellCmdPost,VimResume * call Resume()
       autocmd OptionSet title,titlestring call YieldTitle()
     augroup END

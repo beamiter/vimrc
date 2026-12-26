@@ -282,6 +282,11 @@ For siblings and mappings; all in autoload/simpleterminal.vim.
 
 simpleterminal#New([command [, local]])
                 |:SimpleTerminalNew|; local (bool, default false) is the bang.
+simpleterminal#OpenLocal({directory}): number
+                Start a new local shell at an explicit directory. Returns
+                its terminal buffer number or -1 on failure. Used by the
+                |:JVideTerminals| picker. Does not send text to a shell or
+                change Vim's working directory.
 simpleterminal#Run({command}): number
                 Like New({command}) and returns the new terminal's buffer
                 number, or -1 when nothing was started -- for a sibling that

@@ -282,11 +282,9 @@ export def MenuTitle(menu: dict<any>, name: string, width: number, counter: stri
     var left = prefix .. hint
     if strwidth(left .. counter) + pad + 1 <= width
       # Only the hints are buttons, never "F1" or "Esc" in a search.
-      for [key, label] in [['F1', ' 帮助'], ['Esc', ' 返回'], ['Tab', ' 切换']]
-        if key ==# 'Tab' && !has_key(menu, 'Switch')
-          continue
-        endif
-        var offset = stridx(hint, key)
+      for [key, label] in [['F1', ' 帮助'], ['Esc', ' 返回']] + get(menu, 'controls', [])
+        # Match whole keys so the s in Esc is never a launch button.
+        var offset = stridx(' ' .. hint .. ' ', ' ' .. key .. ' ')
         if offset >= 0
           var start = 1 + strwidth(prefix .. strpart(hint, 0, offset))
           var text = stridx(hint, key .. label) == offset ? key .. label : key
@@ -519,8 +517,9 @@ export def GuideKey(menu: dict<any>, id: number, key: string, rows: list<string>
   var action = MenuGesture(menu, id, key)
   if action ==# 'held'
     return true
-  elseif action ==# 'Tab' && has_key(menu, 'Switch')
-    menu.Switch(menu, id)
+  elseif !empty(action) && has_key(menu, 'Activate') && has_key(menu.buttons, action)
+      && index(['Esc', 'F1'], action) < 0 && !has_key(menu, 'guide')
+    menu.Activate(menu, id, action)
     return true
   elseif action ==# 'outside' || (action ==# 'Esc' && !has_key(menu, 'guide'))
     popup_close(id)

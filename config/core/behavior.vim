@@ -501,6 +501,15 @@ def RefreshLargeFileEditing()
   ShowWhitespaceMatch()
 enddef
 
+def ResizeEditors()
+  # When a terminal popup owns input, :wincmd fails with E994 and
+  # interrupts the other resize handlers, including the terminal's.
+  if win_gettype() !=# 'popup'
+    unlet! t:vimrc_zoom
+    wincmd =
+  endif
+enddef
+
 # ============================================================================
 # 自动命令
 # ============================================================================
@@ -517,7 +526,7 @@ augroup vimrc_core
   autocmd FocusGained,BufEnter * call CheckCurrentFile()
   autocmd BufEnter * call RefreshLargeFileEditing()
   autocmd OptionSet readonly,modifiable call RefreshLargeFileEditing()
-  autocmd VimResized * unlet! t:vimrc_zoom | wincmd =
+  autocmd VimResized * call ResizeEditors()
   autocmd ColorScheme * call ApplyHighlights()
   autocmd InsertEnter * call ClearWhitespaceMatch()
   autocmd InsertLeave,BufWinEnter,WinEnter * call ShowWhitespaceMatch()

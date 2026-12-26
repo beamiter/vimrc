@@ -7,8 +7,10 @@ use Git and a built JVide daemon. --calls uses the daemon and Pyright. X11 uses 
 dbus-run-session, xdotool and ImageMagick import. Wayland uses headless
 Sway, dbus-daemon, wtype and grim. --terminal opens an ordinary shell and
 checks both vim and jvide without needing the IDE, Pyright or pytest. The
-Aether shell check uses ps. On Ember and Frost, --terminal-light exercises
-light palette handoff and the shell chooser without mouse fixtures.
+Aether shell check uses ps. On all five hosts, --terminal-light exercises
+light palette handoff and the shell chooser without mouse fixtures. On
+Wayland with a recent Vim it also uses a second window to verify focus
+and background replies from the real pane.
 Add --input-fixtures with native-pointer and
 install ImageMagick to check terminal mouse selection on Wayland.
 Combine --terminal with --wayland --input-fixtures DIR for mouse selection.
@@ -170,11 +172,16 @@ function! TestObserve(timer) abort
     let go = get(filter(popup_list(), {_,id -> getwinvar(id, 'vimrc_go', 0)}), 0, 0)
     let snap.go = go ? getbufline(winbufnr(go), 1, '$') : []
     let hosts = get(filter(popup_list(), {_,id -> getwinvar(id, 'jvide_terminals', 0)}), 0, 0)
+    let snap.embedded = !empty(filter(popup_list(), {_, id -> getwinvar(id, '&buftype') ==# 'terminal'}))
+    let snap.focus = get(g:, 'test_focus', 0)
     let snap.hosts = hosts ? get(popup_getoptions(hosts), 'title', '') : ''
     let snap.chosen = hosts ? getbufline(winbufnr(hosts), line('.', hosts))[0] : ''
     let snap.screen_column = wincol()
     let snap.terminal = {'program': $TERM_PROGRAM, 'host': VimrcTerminalHost(),
           \ 'title_offer': $JTERM_JVIDE_TUI ==# 'title-v1',
+          \ 'follow': exists('*VimrcFollowTerminalTheme') && VimrcFollowTerminalTheme(),
+          \ 'inner_shell': has('terminal'),
+          \ 'osc': exists('v:termosc') && exists('##TermResponseAll'),
           \ 'host_background': VimrcTerminalBackground(), 'background': &background,
           \ 'title_sync': exists('*VimrcTerminalTitle') && VimrcTerminalTitle(),
           \ 'focus': &esckeys && !empty(&t_fe) && !empty(&t_fd),
@@ -303,12 +310,14 @@ def child(command, env, cwd, log, **options):
                 proc.wait(timeout=4)
 
 
-def close_private_host(out, binary):
-    """The workspace host deliberately detaches from the GUI's process group."""
-    workspace = out / "state/jterm/agent-workspace"
-    lock = workspace / "run/host.lock"
-    if lock.exists():
-        stop_lease_owner(lock, workspace, binary)
+def private_workspace(stack, env, binary):
+    """Keep the detached host's socket and lease in one private directory."""
+    # Long state paths move host.lock to a separate hashed runtime path.
+    # Use a short path regardless of --output and stop the host before
+    # the temporary directory is removed, including on test failures.
+    workspace = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="jvide-ws-", dir="/tmp")))
+    env["JTERM_WORKSPACE_STATE_DIR"] = str(workspace)
+    stack.callback(stop_lease_owner, workspace / "run/host.lock", workspace, binary)
 
 
 def stop_lease_owner(lock, workspace, binary):
@@ -425,19 +434,33 @@ class Window:
             settings.parent.mkdir(mode=0o700)
             settings.write_text(json.dumps({"vim_workbench": self.embedded or self.terminal, "shared_eva": False}))
             settings.chmod(0o600)
-        if self.host == "ember":
+        if self.host == "ember" or (self.host == "frost" and self.terminal):
             # Private displays have no desktop companion coordinator to acknowledge
             # a window withdrawal. Keep that service out of this fixture.
-            config = out / "config/ember/config.toml"
+            config = out / f"config/{self.host}/config.toml"
             config.parent.mkdir(mode=0o700)
             config.write_text("eva_companion_enabled = false\nascii_organism_enabled = false\n")
             config.chmod(0o600)
         if self.terminal_light:
-            config = out / f"config/{self.host}/config.toml"
-            config.parent.mkdir(mode=0o700, exist_ok=True)
-            with config.open("a") as stream:
-                stream.write('theme = "light"\n')
+            if self.host == "aether":
+                config = out / "config/aether/appearance.json"
+                config.write_text(json.dumps({"theme": "light"}))
+            else:
+                config = out / f"config/{self.host}/config.toml"
+                config.parent.mkdir(mode=0o700, exist_ok=True)
+                with config.open("a") as stream:
+                    if self.host in ("anvil", "forge"):
+                        stream.write('eva_companion_enabled = false\njsh_update_check = "never"\n')
+                    stream.write('theme = "light"\n')
+            config.chmod(0o600)
             self.env["JTERM_JVIDE_BACKGROUND"] = "dark"
+            with (out / "home/.vimrc.local").open("a") as vimrc:
+                vimrc.write(r"""
+autocmd FocusLost * let g:test_focus = -1
+autocmd FocusGained * let g:test_focus = 1
+command TestDark call echoraw("\e]11;#202326\x07")
+command TestReset call echoraw("\e]111\x07")
+""")
         self.env.update(TEST_ROOT=str(self.project), TEST_PYTHON=sys.executable, TEST_STATE=str(self.state),
                         TEST_SETUP="1" if self.setup else "")
         self.checks = []
@@ -915,26 +938,56 @@ class Window:
         assert final["location"] == restored["location"] and final["qf"] == origin["qf"]
         self.finish(final)
 
+    def embedded_shell(self, edited):
+        self.type(" vT")
+        self.wait("embedded shell action", lambda s: "s 内嵌" in s.get("hosts", ""))
+        self.type("s")
+        session = self.wait("shell inside Vim", lambda s: s.get("embedded") and s["mode"] == "t")
+        self.type("pwd > .inside")
+        self.key("Return")
+        inner = self.project / ".inside"
+        self.wait("embedded shell in project", lambda _: inner.exists() and inner.read_text().strip() == str(self.project))
+        self.capture("04-embedded")
+        self.key("F8")
+        state = self.wait("F8 returns to source", lambda s: s.get("mode") == "n" and not s["embedded"])
+        assert all(state[k] == edited[k] for k in ("tick", "win", "text", "line", "column", "modified"))
+        self.key("F8")
+        self.wait("F8 restores terminal input", lambda s:
+                  s.get("mode") == "t" and s["embedded"] and s["buf"] == session["buf"])
+        self.type("pwd > .restored")
+        self.key("Return")
+        restored = self.project / ".restored"
+        self.wait("resumed shell accepts first command", lambda _:
+                  restored.exists() and restored.read_text().strip() == str(self.project))
+        self.key("F8")
+        back = self.wait("back to unsaved source", lambda s: s.get("mode") == "n" and not s["embedded"])
+        assert all(back[k] == edited[k] for k in ("tick", "win", "text", "line", "column", "modified"))
+        self.type(":SimpleTerminalKill")
+        self.key("Return")
+
+    def wait_for_aether_shell(self, pid):
+        # The plain /bin/sh ignores startup files (ENV=/dev/null).
+        # Only inspect children of this fixture's own WebView host.
+        host = str(pid)
+
+        def shell_started(_):
+            children = subprocess.run(["ps", "--ppid", host, "-o", "pid="],
+                                      text=True, capture_output=True, timeout=4)
+            for pid in children.stdout.split():
+                with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+                    proc = Path("/proc", pid)
+                    if ((proc / "cwd").resolve() == self.project
+                            and b"-i" in (proc / "cmdline").read_bytes().split(b"\0")):
+                        return True
+            return False
+
+        self.wait("interactive shell started", shell_started, 40)
+
     def ordinary_shell(self):
         # A mapped window can still be loading its shell. In particular, an
         # early Return cancels startup typing in Aether and clears focus.
         if self.host == "aether":
-            # The plain /bin/sh ignores startup files (ENV=/dev/null).
-            # Only inspect children of this fixture's own WebView host.
-            host = str(self.window_pid())
-
-            def shell_started(_):
-                children = subprocess.run(["ps", "--ppid", host, "-o", "pid="],
-                                          text=True, capture_output=True, timeout=4)
-                for pid in children.stdout.split():
-                    with contextlib.suppress(FileNotFoundError, ProcessLookupError):
-                        proc = Path("/proc", pid)
-                        if ((proc / "cwd").resolve() == self.project
-                                and b"-i" in (proc / "cmdline").read_bytes().split(b"\0")):
-                            return True
-                return False
-
-            self.wait("interactive shell started", shell_started, 40)
+            self.wait_for_aether_shell(self.window_pid())
             time.sleep(1)
         # Type into the actual shell to check both keyboard focus and cwd.
         ready = self.project / ".shell"
@@ -998,17 +1051,21 @@ class Window:
 
         initial = open_editor("vim test_cart.py", "vim-status")
         assert initial["line"] == 1 and not initial["modified"], initial
+        check_title = (self.terminal_light and self.env["GDK_BACKEND"] == "wayland"
+                       and initial["terminal"]["title_offer"])
+        if check_title:
+            self.wait_for_title("JVide · " + self.file.name)
         self.capture("01-terminal")
         if self.terminal_light:
             self.type(" vT")
             self.wait("current host in shell chooser", lambda s:
-                      "项目根目录" in s["hosts"] and self.host in s["chosen"].lower()
+                      "项目根目录" in s.get("hosts", "") and self.host in s["chosen"].lower()
                       and "当前" in s["chosen"] and "未找到" not in s["chosen"])
             self.capture("01-hosts")
             self.key("Tab")
-            self.wait("switch to file directory", lambda s: "文件目录" in s["hosts"])
+            self.wait("switch to file directory", lambda s: "文件目录" in s.get("hosts", ""))
             self.key("Escape")
-            self.wait("cancel without moving", lambda s: not s["hosts"] and s["line"] == 1
+            self.wait("cancel without moving", lambda s: s.get("hosts") == "" and s["line"] == 1
                       and not s["modified"] and s["win"] == initial["win"])
         if self.input_fixtures:
             # Vim's timer can run before the first software-rendered frame.
@@ -1032,8 +1089,19 @@ class Window:
         self.wait("Chinese edit", lambda s: s.get("mode") == "i" and s["modified"] and s["text"] == changed)
         self.capture("04-edit")
         self.key("Escape")
-        self.wait("return to normal", lambda s: s.get("mode") == "n" and s["text"] == changed)
+        edited = self.wait("return to normal", lambda s: s.get("mode") == "n" and s["text"] == changed)
+        if self.terminal_light:
+            if check_title:
+                self.wait_for_title("JVide [+] · " + self.file.name)
+            if edited["terminal"]["inner_shell"]:
+                self.embedded_shell(edited)
+                if check_title:
+                    self.wait_for_title("JVide [+] · " + self.file.name)
+            if self.env["GDK_BACKEND"] == "wayland" and edited["terminal"]["osc"]:
+                self.terminal_palette(edited)
         quit_editor(":wq", "vim-status", 0)
+        if check_title:
+            self.wait_for_title(None)
         assert self.file.read_text() == self.source.replace(self.source.splitlines()[4], changed)
         final = open_editor("jvide test_cart.py:4:5", "jvide-status", initial["terminal"]["pid"])
         assert (final["line"], final["column"]) == (4, 5) and not final["modified"], final
@@ -1543,6 +1611,70 @@ class WaylandWindow(Window):
                 "visual": screen(visual), "edit_cursor": [dirty["line"], dirty["column"]],
                 "preview_target": [target["line"], target["column"]], "actions": actions["palette"][:5],
                 "selection": [visual["anchor"], visual["line"]], "disk_unchanged": True}
+
+    def wait_for_title(self, expected):
+        # Verify the title exposed to the desktop, independently of Vim's
+        # own title settings. A restored shell may include the working path.
+        def matches(node):
+            if node.get("id") == self.window:
+                title = node.get("name") or ""
+                return bool(title) and (expected in title if expected else "JVide" not in title)
+            return any(matches(child) for child in node.get("nodes", []) + node.get("floating_nodes", []))
+
+        self.wait("desktop title " + (expected or "returns to shell"),
+                  lambda _: matches(self.sway("-t", "get_tree")), 25)
+
+    def terminal_palette(self, edited):
+        # Change the real pane color, then switch away and back through
+        # the compositor. Both focus events and OSC replies cross the PTY.
+        assert edited["terminal"]["follow"], edited["terminal"]
+
+        def sibling(node):
+            if node.get("pid") and node.get("visible") and node.get("app_id") and node["id"] != self.window:
+                return node["id"], node["pid"]
+            for child_node in node.get("nodes", []) + node.get("floating_nodes", []):
+                if found := sibling(child_node):
+                    return found
+            return None
+
+        other = None
+        for command, expected in (("TestDark", "dark"), ("TestReset", "light")):
+            self.type(":" + command)
+            self.key("Return")
+            self.wait(command, lambda s: s.get("mode") == "n" and s["sample"] > edited["sample"])
+            if other is None:
+                # Keep both windows mapped. An occluded renderer may receive
+                # no frame callback until the user returns to its workspace.
+                self.type(" vt")
+                self.wait("open project shell window", lambda _: sibling(self.sway("-t", "get_tree")), 45)
+                other, pid = sibling(self.sway("-t", "get_tree"))
+                if self.host == "aether":
+                    self.wait_for_aether_shell(pid)
+                    time.sleep(2)
+            self.sway(f"[con_id={other}]", "focus")
+            self.wait("terminal lost focus", lambda s: s.get("focus") == -1, 25)
+            self.focus()
+            state = self.wait(f"refocused in {expected} mode", lambda s:
+                              s.get("focus") == 1 and s["terminal"]["background"] == expected)
+            assert all(state[k] == edited[k] for k in ("tick", "win", "text", "line", "column", "modified"))
+            assert state["terminal"]["host_background"] == "light"
+            self.capture("04-" + expected)
+        self.sway(f"[con_id={other}]", "focus")
+        self.type("pwd > .second")
+        self.key("Return")
+        second = self.project / ".second"
+        self.wait("new shell in project", lambda _: second.exists() and second.read_text().strip() == str(self.project))
+        if self.host == "aether":
+            # Aether keeps the workspace open after its last PTY exits.
+            # Request a normal close on just that private Wayland surface.
+            self.key("ctrl+d")
+            time.sleep(1)
+            self.sway(f"[con_id={other}]", "kill")
+        else:
+            self.type("exit")
+            self.key("Return")
+        self.wait("close second shell", lambda _: not sibling(self.sway("-t", "get_tree")), 30)
+        self.focus()
 
     def terminal_drag(self):
         # Measure both endpoints in the real viewport. A fallback Han font
@@ -2110,7 +2242,7 @@ def wait_socket(directory, pattern, process):
 def run_wayland(args, out, env, binary):
     # Keep Unix socket names short even when the output directory is deep.
     with contextlib.ExitStack() as stack:
-        stack.callback(close_private_host, out, binary)
+        private_workspace(stack, env, binary)
         runtime = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="jvide-wl-", dir="/tmp")))
         env.update(GDK_BACKEND="wayland", WINIT_UNIX_BACKEND="wayland", XDG_SESSION_TYPE="wayland",
                    GTK_IM_MODULE="wayland", GIO_USE_VFS="local", XDG_RUNTIME_DIR=str(runtime),
@@ -2195,7 +2327,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--embedded", action="store_true", help="type vim in a managed shell")
     parser.add_argument("--terminal", action="store_true", help="open a plain shell and exercise terminal Vim and jvide")
-    parser.add_argument("--terminal-light", action="store_true", help="verify a light Ember/Frost shell and the host chooser")
+    parser.add_argument("--terminal-light", action="store_true", help="verify a light shell and the host chooser")
     parser.add_argument("--terminal-motion", action="store_true", help="test finger scrolling and held edge drag in terminal Vim")
     parser.add_argument("--terminal-splits", action="store_true", help="test hover scrolling and held edge drag across Vim splits")
     parser.add_argument("--terminal-ui", action="store_true", help="test the ordinary shell's buffer bar and navigation menus")
@@ -2219,8 +2351,8 @@ def main():
             parser.error("--terminal-explorer requires --terminal --wayland --input-fixtures DIR")
         if args.terminal_ui or args.terminal_motion or args.terminal_splits or args.terminal_ime:
             parser.error("--terminal-explorer uses its own project")
-    if args.terminal_light and (not args.terminal or args.input_fixtures or args.host not in ("ember", "frost")):
-        parser.error("--terminal-light requires --terminal on Ember or Frost without --input-fixtures")
+    if args.terminal_light and (not args.terminal or args.input_fixtures):
+        parser.error("--terminal-light requires --terminal without --input-fixtures")
     if args.terminal and any((args.launcher, args.embedded, args.shell_launcher, args.calls, args.motion,
                               args.debug, args.peek, args.setup, args.direct_actions)):
         parser.error("--terminal exercises a standalone shell without the IDE")
@@ -2314,7 +2446,7 @@ def main():
     with (contextlib.ExitStack() as cleanup, tempfile.TemporaryFile() as display,
           child(["Xvfb", "-displayfd", str(display.fileno()), "-nolisten", "tcp", "-screen", "0",
                  "1600x1000x24"], env, out, out / "display.log", pass_fds=(display.fileno(),)) as server):
-        cleanup.callback(close_private_host, out, binary)
+        private_workspace(cleanup, env, binary)
         for _ in range(100):
             number = os.pread(display.fileno(), 24, 0).strip()
             if number.isdigit():

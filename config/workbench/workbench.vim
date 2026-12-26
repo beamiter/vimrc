@@ -1010,7 +1010,8 @@ def EditorReport(native: bool): list<string>
       add(rows, 'Project shell: :JVideTerminal [host]  ·  ! for file directory  ·  Space vT to choose')
       var offered = g:VimrcTerminalBackground()
       add(rows, 'Background: ' .. &background .. '  ·  Host at shell startup: '
-        .. (empty(offered) ? 'unspecified' : offered))
+        .. (empty(offered) ? 'unspecified' : offered)
+        .. (exists('*g:VimrcFollowTerminalTheme') && g:VimrcFollowTerminalTheme() ? '  ·  Refresh on focus' : ''))
     endif
     if argc() > 1
       add(rows, printf('Arguments: %d files  ·  :args   :next   :previous', argc()))

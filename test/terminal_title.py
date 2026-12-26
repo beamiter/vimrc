@@ -71,6 +71,17 @@ class TerminalTitle(unittest.TestCase):
                 self.assertEqual(output.count(tty.LEAVE), 3)
                 self.assertNotIn(b"\x1b[21t", output)
 
+    def test_async_edits_update_the_idle_window_without_a_keystroke(self):
+        clean, dirty = title("cart.py"), title("cart.py", True)
+        # Let CursorHold pass first. A callback that redraws a long-idle
+        # window need not produce another SafeState or TextChanged event.
+        steps = [(b"", title()), (b":set updatetime=100 | edit cart.py\r", clean),
+                 (b":call timer_start(1200, {_-> execute(\"call setline(1, 'updated') | redraw\")})\r", dirty),
+                 (b":call timer_start(1200, {_-> execute('silent write')})\r", clean)]
+        _, _, output = self.launch("forge", steps=steps, JTERM_JVIDE_TUI="title-v1")
+        self.assertEqual(TITLE_EVENTS.findall(output),
+                         [SAVE, SAVE, title(), clean, dirty, clean, RESTORE, RESTORE])
+
     def test_hidden_remote_and_unsafe_names_release_the_previous_label(self):
         steps = [(b"", title())]
         events = [SAVE, SAVE, title()]

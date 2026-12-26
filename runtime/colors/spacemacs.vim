@@ -208,6 +208,8 @@ if TERMINAL
   # Match the selected file tab. Vim's default popup selection can have
   # very little contrast against the light menu background.
   HL('PopupSelected', P.accent, P.active, {ctermfg: P.ct_accent, ctermbg: P.ct_active, bold: OPT_BOLD})
+  HL('SimpleTerminalTitle', P.blue, P.bg_alt, {ctermfg: P.ct_blue, ctermbg: P.ct_bg_alt, bold: OPT_BOLD})
+  HL('SimpleTerminalBorder', P.gutter, P.bg_alt, {ctermfg: P.ct_gutter, ctermbg: P.ct_bg_alt})
   if !exists('g:simpletree_dir_guifg') && !exists('g:simpletree_dir_ctermfg')
     Link('SimpleTreeDirColor', 'Directory')
   endif

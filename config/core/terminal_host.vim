@@ -43,7 +43,7 @@ enddef
 
 # The working directory is the only project data a new shell needs. Never
 # send buffer contents or construct an Ex or shell command from a filename.
-def Launch(name: string, directory: bool, expected: string = '')
+def Launch(name: string, directory: bool, expected: string = '', embedded: bool = false)
   var path = Destination(directory)
   if empty(path)
     return
@@ -51,13 +51,17 @@ def Launch(name: string, directory: bool, expected: string = '')
     g:VimrcWarn('目标目录已变化，请重新选择终端')
     return
   endif
+  if !isdirectory(path) || path =~# '[[:cntrl:]]'
+    g:VimrcWarn('当前目录不存在或名称含控制字符')
+    return
+  endif
+  if embedded
+    simpleterminal#OpenLocal(path)
+    return
+  endif
   var host = tolower(empty(name) ? g:VimrcTerminalHost() : name)
   if index(HOSTS, host) < 0
     g:VimrcWarn('请指定宿主 ' .. join(HOSTS, ' / '))
-    return
-  endif
-  if !isdirectory(path) || path =~# '[[:cntrl:]]'
-    g:VimrcWarn('当前目录不存在或名称含控制字符')
     return
   endif
   var cli = g:jvide_root .. '/utils/jvide'
@@ -86,6 +90,8 @@ def Origin(host: string): string
   return executable(host) ? 'PATH' : ''
 enddef
 
+const ROW_COLORS = [['Title', '[1-5]'], ['MoreMsg', '.*\zs当前'],
+    ['Comment', '.*\zs\%(PATH\|本地\%(构建\)\?\|未找到\|缺失\)$']]
 const GUIDE = ['↑↓ j/k 移动', '1–5    选中宿主', 'Tab    项目根目录 / 文件目录',
   'Enter  新开终端窗口', '双击   新开终端窗口', '滚轮   移动', 'Esc    取消', 'F1     返回']
 
@@ -93,15 +99,21 @@ def Render(id: number, menu: dict<any>, current: number)
   if View.ShowGuide(menu, id, current)
     return
   endif
-  var width = max([1, min([68, &columns - 5])])
+  var width = max([1, min([76, &columns - 5])])
   menu.width = width
   menu.step = 0
   menu.pressed = ''
   var label = menu.directory ? '文件目录' : '项目根目录'
   var path = Card.Display(fnamemodify(menu.path, ':~'))
+  # A long directory must not push both launch actions off a split
+  # window. Reserve the compact controls, spacing and the 1/5 counter.
+  var compact = 'Tab  Enter  s 内嵌'
+  var room = menu.embedded ? width - strwidth(label .. compact) - 9 : width - 30
   menu.name = width < 22 ? (menu.directory ? '文件' : '项目')
-    : width < 36 ? label : label .. ' ' .. Card.Clip(path, min([20, width - 30]), true)
-  menu.hints = ['Tab 切换  Enter 打开  F1  Esc', 'Tab 切换  Enter  F1', 'Tab 切换  F1', 'Tab 切换', 'Tab']
+    : room < 4 ? label : label .. ' ' .. Card.Clip(path, min([20, room]), true)
+  menu.hints = menu.embedded
+    ? ['Tab 切换  Enter 新窗  s 内嵌  F1  Esc', 'Tab 切换  Enter 新窗  s 内嵌', compact, 'Tab  s 内嵌', 'Tab  F1', 'Tab']
+    : ['Tab 切换  Enter 新窗  F1  Esc', 'Tab 切换  Enter  F1', 'Tab 切换  F1', 'Tab 切换', 'Tab']
   var lines: list<string> = []
   for [i, host] in items(HOSTS)
     var here = host ==# menu.host
@@ -120,8 +132,7 @@ def Render(id: number, menu: dict<any>, current: number)
     endif
     add(lines, View.Aligned(left, origin, width))
   endfor
-  View.MenuColors(id, [['Title', '[1-5]'], ['MoreMsg', '.*\zs当前'],
-    ['Comment', '.*\zs\%(PATH\|本地\%(构建\)\?\|未找到\|缺失\)$']])
+  View.MenuColors(id, ROW_COLORS)
   View.MenuList(menu, id, lines, current, max([1, &lines - 5]))
 enddef
 
@@ -136,8 +147,27 @@ def SwitchDirectory(menu: dict<any>, id: number)
   endif
 enddef
 
+def Activate(menu: dict<any>, id: number, action: string)
+  if action ==# 'Tab'
+    SwitchDirectory(menu, id)
+    return
+  endif
+  var host = HOSTS[line('.', id) - 1]
+  if action ==# 'Enter' && empty(Origin(host))
+    # Keep both the chosen directory and the other available hosts.
+    g:VimrcWarn('未找到 ' .. host .. '，请选择其他宿主或用 jvide --doctor 检查路径')
+    return
+  endif
+  popup_close(id)
+  if menu.source !=# [win_getid(), bufnr(), expand('%:p')]
+    g:VimrcWarn('来源窗口已变化，请重新选择终端')
+  else
+    Launch(host, menu.directory, menu.path, action ==# 's')
+  endif
+enddef
+
 def HandleKey(menu: dict<any>, id: number, event: string): bool
-  if View.GuideKey(menu, id, event, GUIDE)
+  if View.GuideKey(menu, id, event, menu.help)
     return true
   endif
   if index(["\<Tab>", "\<S-Tab>", "\<Left>", "\<Right>"], event) >= 0
@@ -149,16 +179,10 @@ def HandleKey(menu: dict<any>, id: number, event: string): bool
     popup_close(id)
   elseif key =~# '^[1-5]$'
     Render(id, menu, str2nr(key))
+  elseif key ==# 's' && menu.embedded
+    Activate(menu, id, 's')
   elseif key ==# "\<CR>" || key ==# "\<kEnter>"
-    var host = HOSTS[line('.', id) - 1]
-    popup_close(id)
-    if menu.source !=# [win_getid(), bufnr(), expand('%:p')]
-      g:VimrcWarn('来源窗口已变化，请重新选择终端')
-    elseif empty(Origin(host))
-      g:VimrcWarn('未找到 ' .. host .. '，请用 jvide --doctor 检查宿主路径')
-    else
-      Launch(host, menu.directory, menu.path)
-    endif
+    Activate(menu, id, 'Enter')
   endif
   return true
 enddef
@@ -186,7 +210,15 @@ def Pick(directory: bool)
   var host = tolower(g:VimrcTerminalHost())
   var menu: dict<any> = {host: host, directory: directory, path: path, query: '',
     source: [win_getid(), bufnr(), expand('%:p')], rows: mapnew(HOSTS, (_, name) => Origin(name))}
-  menu.Switch = SwitchDirectory
+  menu.Activate = Activate
+  menu.controls = [['Tab', ' 切换'], ['Enter', ' 新窗']]
+  menu.embedded = has('terminal') && exists(':SimpleTerminalNew') == 2 && g:VimrcLocalTerminal()
+  menu.help = copy(GUIDE)
+  if menu.embedded
+    add(menu.controls, ['s', ' 内嵌'])
+    insert(menu.help, 's      在 Vim 内新建本地 shell', 4)
+    insert(menu.help, 'F8     隐藏或恢复内嵌终端', 5)
+  endif
   var id = popup_menu([''], {
     filter: function(HandleKey, [menu]), mapping: false, drag: false, wrap: false,
   })

@@ -487,6 +487,7 @@ g:SimpleCCTabExpansionProvider	simplecc.txt	/*g:SimpleCCTabExpansionProvider*
 g:SimpleTerminalSpecProvider	simpleterminal.txt	/*g:SimpleTerminalSpecProvider*
 g:jvide_daemon_path	jvide.txt	/*g:jvide_daemon_path*
 g:jvide_terminal_focus	jvide.txt	/*g:jvide_terminal_focus*
+g:jvide_terminal_theme	jvide.txt	/*g:jvide_terminal_theme*
 g:jvide_terminal_title	jvide.txt	/*g:jvide_terminal_title*
 g:jvide_terminal_views	simpleline.txt	/*g:jvide_terminal_views*
 g:simplecc_auto_complete	simplecc.txt	/*g:simplecc_auto_complete*
