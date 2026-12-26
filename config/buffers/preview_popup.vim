@@ -1,5 +1,6 @@
 vim9script
 
+import '../core/terminal_location.vim' as Location
 import '../workbench/picker_view.vim' as View
 import '../workbench/inspector_card.vim' as Card
 import './preview_search.vim' as Search
@@ -410,9 +411,34 @@ def Activate(menu: dict<any>, id: number, action: string)
   endif
 enddef
 
+# A location belongs to the preview, even when the editor underneath is
+# a tree or a Finder buffer. Recheck the snapshot without loading a file.
+def CopyPosition(menu: dict<any>, command: bool): string
+  if !g:VimrcLocalTerminal() || !Location.Readable(menu.path)
+    return '位置不可复制'
+  endif
+  var current = g:VimrcPreviewText(menu.path)
+  if current.lines !=# menu.lines
+    return '预览已变化'
+  endif
+  Location.Copy(menu.path, menu.lnum, menu.column, command)
+  if !empty(menu.chip)
+    menu.chip.copied = false
+  endif
+  if command && current.buf > 0 && getbufvar(current.buf, '&modified')
+    return '已复制命令 · 磁盘版'
+  endif
+  return command ? '已复制命令' : '已复制位置'
+enddef
+
 def Open(menu: dict<any>, id: number, action: string)
   if menu.find.total == 0 && !empty(get(menu.find, 'query', ''))
     g:VimrcInfo('无匹配，请重新查找或按 . 复位')
+    return
+  endif
+  if action ==# 'Y' || action ==# 'R'
+    var note = CopyPosition(menu, action ==# 'R')
+    popup_setoptions(id, {title: Header.CopyNotice(menu, note)})
     return
   endif
   if action ==# "\<C-L>" && has_key(menu.browse, 'Pick')
@@ -461,7 +487,7 @@ def Handle(menu: dict<any>, id: number, event: string): bool
       Render(id, menu)
       # Never apply a queued click, copy, edit or open to the old mark.
       if index(["\<Esc>", "\<C-C>", "\<CR>", "\<kEnter>", "\<C-T>", "\<C-V>", "\<C-X>",
-          "\<C-L>", 'e', 'f', 'F', 'y'], event) >= 0 || keytrans(event) =~# 'LeftMouse>$'
+          "\<C-L>", 'e', 'f', 'F', 'y', 'Y', 'R'], event) >= 0 || keytrans(event) =~# 'LeftMouse>$'
         return true
       endif
     endif
@@ -486,7 +512,7 @@ def Handle(menu: dict<any>, id: number, event: string): bool
   elseif index(["\<Esc>", "\<C-C>", "\<C-L>", 'P', 'q'], key) >= 0
     popup_close(id)
   elseif index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>", "\<C-T>", "\<C-O>", "\<C-R>",
-      '.', '[', ']', '/', ':', 'n', 'N', '*', '#', 'c', 'C', 'f', 'F', 'y', 'e'], key) >= 0
+      '.', '[', ']', '/', ':', 'n', 'N', '*', '#', 'c', 'C', 'f', 'F', 'y', 'e', 'Y', 'R'], key) >= 0
     Activate(menu, id, key)
   elseif key ==# 'J' || key ==# 'K'
     var row = min([len(menu.lines), max([1, menu.lnum + (key ==# 'J' ? 1 : -1)])])
@@ -548,7 +574,7 @@ def g:VimrcShowTextPreview(path: string, lnum: number, column: number, Accept: f
     color_line: {}, color_timer: 0, chip: {}, has_colors: false,
     browse: browse, views: [], jumps: {entries: [], at: -1},
     find: {total: 0}, folded: [], query: '', caret: 0, query_history: history,
-    line: false, align: false, search_history: history, address_history: [],
+    local_terminal: g:VimrcLocalTerminal(), line: false, align: false, search_history: history, address_history: [],
     title_keys: Header.TITLE_KEYS, Activate: Activate, Accept: Accept}
   if get(browse, 'previous', 0) > 0
     Resume(menu, browse.previous)

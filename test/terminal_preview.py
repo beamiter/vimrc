@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Select a destination inside a read-only preview using terminal Vim."""
 
+import shlex
 import unicodedata
 import unittest
 
@@ -38,6 +39,88 @@ class Preview(unittest.TestCase):
         for delta in motion:
             self.pty.mouse("drag", frame["line"], x + delta)
         self.pty.mouse("up", frame["line"], x)
+
+    def copy_setup(self):
+        # Observe the same register as color yanks, including on headless Vim.
+        return self.pty.file_setup + """
+let g:watch_preview_colors = 1
+call setreg('"', 'untouched')
+"""
+
+    def test_copy_buttons_and_jump_history_leave_the_editor_and_picker_alone(self):
+        for host in ("anvil", "forge", "ember", "frost", "aether-kitty"):
+            with self.subTest(host=host), self.pty.editor(host, self.copy_setup()):
+                self.open_history(edit=True)
+                self.pty.resize(116)
+                ready = self.pty.wait(lambda s: "Y 位置" in s.get("peek_title", ""))
+                self.title_click(ready, "Y 位置", 2)
+                raw = self.pty.wait(lambda s: "已复制位置" in s.get("peek_title", ""))
+                path = self.pty.state.parent / "text"
+                self.assertEqual(raw["copied"], f"{path}:80:8")
+                self.title_click(raw, "R 命令", 2)
+                command = self.pty.wait(lambda s: "已复制命令" in s.get("peek_title", ""))
+                self.assertEqual(shlex.split(command["copied"]), ["jvide", "--tui", "--at", "80:8", "--", str(path)])
+                self.pty.send("\x07")
+                guide = self.pty.wait(lambda s: "按键" in s.get("peek_title", ""))
+                self.assertIn("复制绝对路径和行列", "".join(guide["preview"]))
+                self.assertIn("复制 jvide 定位命令", "".join(guide["preview"]))
+                self.pty.send("\x1b:92:9\rjjY")
+                chosen = self.pty.wait(lambda s: s["copied"] == f"{path}:92:8")
+                self.assertEqual((chosen["marked"], chosen["peek_top"]), ("中", 87))
+                self.pty.send("\x0f")
+                back = self.pty.wait(lambda s: s.get("peek_title") == ready["peek_title"])
+                for key in ("loaded", "preview", "peek_top", "marked", "origin", "history",
+                            "modified", "name", "text", "line", "col", "closed", "selected"):
+                    self.assertEqual(back[key], ready[key], key)
+                self.assertFalse(back["loaded"])
+                self.pty.send("\x12R")
+                again = self.pty.wait(lambda s: "--at 92:8" in s["copied"])
+                self.assertEqual(again["preview"], chosen["preview"])
+
+    def test_copy_quoted_literal_path_search_and_original_color(self):
+        with self.pty.editor("anvil", self.copy_setup()):
+            name = "it's 中文 [a] $(touch BAD) | test:42"
+            path = self.pty.state.parent / name
+            path.write_text("a\n中文 #abc\n")
+            self.pty.send(f':execute "edit " .. fnameescape("{name}")\r bd')
+            self.pty.wait(lambda s: s["history"] == 1 and s["name"] == "text")
+            self.pty.send(" bh\x0c/YR")
+            draft = self.pty.wait(lambda s: "/YR" in s.get("peek_title", ""))
+            self.assertEqual(draft["copied"], "untouched")
+            self.pty.send("\x15文\rR")
+            command = self.pty.wait(lambda s: "已复制命令" in s.get("peek_title", ""))
+            self.assertEqual(command["copied"], f"jvide --tui --at 2:4 -- {shlex.quote(str(path))}")
+            self.pty.send("cy")
+            self.pty.wait(lambda s: s["copied"] == "#abc")
+            self.pty.send("Y")
+            location = self.pty.wait(lambda s: s["copied"] == f"{path}:2:8")
+            self.assertEqual((location["history"], location["marked"]), (1, "#"))
+            self.assertFalse((path.parent / "BAD").exists())
+
+    def test_copy_revalidates_snapshot_and_rejects_newly_private_links(self):
+        with self.pty.editor("forge", self.copy_setup()):
+            self.open_history()
+            path = self.pty.state.parent / "text"
+            previous = path.read_bytes()
+            path.write_text("changed\n")
+            self.pty.send("Y")
+            stale = self.pty.wait(lambda s: "预览已变化" in s.get("peek_title", ""))
+            self.assertEqual(stale["copied"], "untouched")
+            path.unlink()
+            path.with_name(".private").write_bytes(previous)
+            path.symlink_to(".private")
+            self.pty.send("R")
+            blocked = self.pty.wait(lambda s: "位置不可复制" in s.get("peek_title", ""))
+            self.assertEqual((blocked["copied"], blocked["loaded"], blocked["history"]), ("untouched", 0, 1))
+
+    def test_copy_is_unavailable_in_an_ssh_session(self):
+        with self.pty.editor("ember", self.copy_setup(), SSH_CONNECTION="fixture"):
+            self.open_history()
+            self.pty.send("YR\x07")
+            guide = self.pty.wait(lambda s: "按键" in s.get("peek_title", ""))
+            self.assertNotIn("复制绝对路径", "".join(guide["preview"]))
+            self.assertNotIn("复制 jvide", "".join(guide["preview"]))
+            self.assertEqual(guide["copied"], "untouched")
 
     def test_title_ignores_same_cell_motion_but_cancels_a_drag_that_returns(self):
         with self.pty.editor("ember", self.pty.file_setup):

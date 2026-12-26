@@ -1,5 +1,6 @@
 vim9script
 
+import './terminal_location.vim' as Location
 import '../workbench/picker_view.vim' as View
 import '../workbench/inspector_card.vim' as Card
 
@@ -33,15 +34,8 @@ def g:VimrcHasLocalSessions(): bool
 enddef
 
 def g:VimrcCanCopyLocation(): bool
-  if !g:VimrcLocalTerminal() || !g:VimrcLocalProjectSource() || (exists('+key') && !empty(&key))
-    return false
-  endif
-  var path = expand('%:p')
-  if !g:VimrcTerminalPath(path) || !filereadable(path)
-    return false
-  endif
-  var target = resolve(path)
-  return getftype(target) ==# 'file' && (path ==# target || g:VimrcTerminalPath(target))
+  return g:VimrcLocalTerminal() && g:VimrcLocalProjectSource() && (!exists('+key') || empty(&key))
+    && Location.Readable(expand('%:p'))
 enddef
 
 # An explicit yank, independent of launching a window. No text, clipboard
@@ -51,21 +45,12 @@ def CopyLocation()
     g:VimrcWarn('只可复制非敏感的本地磁盘文件位置')
     return
   endif
-  # Produce one POSIX shell argument even if 'shell' is set to csh or fish.
-  var path = join(split(expand('%:p'), "'", true), "'\"'\"'")
-  var command = printf("jvide --tui --at %d:%d -- '%s'", line('.'), col('.'), path)
+  var outcome = Location.Copy(expand('%:p'), line('.'), col('.'), true)
   var message = '定位命令已复制到寄存器'
-  if exists('*simpleclipboard#CopyText') || exists(':SimpleCopyYank') == 2
-    if simpleclipboard#CopyText(command)
-      var outcome = simpleclipboard#LastCopy().outcome
-      if outcome ==# 'success'
-        message = '定位命令已复制到剪贴板'
-      elseif index(['pending', 'queued'], outcome) >= 0
-        message ..= '，剪贴板写入中'
-      endif
-    endif
-  else
-    setreg('"', command, 'v')
+  if outcome ==# 'success'
+    message = '定位命令已复制到剪贴板'
+  elseif index(['pending', 'queued'], outcome) >= 0
+    message ..= '，剪贴板写入中'
   endif
   if &columns >= 64
     g:VimrcInfo(message .. (&modified ? '，仅打开磁盘版本' : ''))
