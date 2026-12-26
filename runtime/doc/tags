@@ -529,6 +529,7 @@ g:simplecc_max_restarts	simplecc.txt	/*g:simplecc_max_restarts*
 g:simplecc_native_completion	simplecc.txt	/*g:simplecc_native_completion*
 g:simplecc_native_options	simplecc.txt	/*g:simplecc_native_options*
 g:simplecc_no_default_maps	simplecc.txt	/*g:simplecc_no_default_maps*
+g:simplecc_prompt_install	simplecc.txt	/*g:simplecc_prompt_install*
 g:simplecc_pull_diagnostics	simplecc.txt	/*g:simplecc_pull_diagnostics*
 g:simplecc_python_lsp_path	simplecc.txt	/*g:simplecc_python_lsp_path*
 g:simplecc_python_path	simplecc.txt	/*g:simplecc_python_path*
@@ -831,6 +832,8 @@ jvide	jvide.txt	/*jvide*
 jvide-color-mouse	jvide.txt	/*jvide-color-mouse*
 jvide-colors	jvide.txt	/*jvide-colors*
 jvide-daemon	jvide.txt	/*jvide-daemon*
+jvide-excerpts	jvide.txt	/*jvide-excerpts*
+jvide-git-changes	jvide.txt	/*jvide-git-changes*
 jvide-terminal	jvide.txt	/*jvide-terminal*
 jvide-terminal-preview	jvide.txt	/*jvide-terminal-preview*
 jvide-terminal-preview-colors	jvide.txt	/*jvide-terminal-preview-colors*

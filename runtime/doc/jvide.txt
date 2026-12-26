@@ -230,18 +230,32 @@ Input is limited to 1 MiB per event, 64 MiB total and 5000 locations.
 System argument limits still apply. Layout options work as below.
 Use |:JVideArgs| to return to a match after :next has visited it.
 
-To review tracked changes from anywhere in a Git worktree, run: >
+                                                      *jvide-git-changes*
+Review tracked changes from anywhere in a Git worktree. For example: >
     jvide --git-changes
+    jvide --git-changes --base HEAD~1
+    jvide --git-changes --base origin/master --merge-base
 <
-Each text hunk against HEAD becomes an argument at its starting line.
+Each text hunk becomes an argument at its starting line. The default
+base is HEAD. Use --base REV to compare the worktree with a single
+commit, branch or tag available locally. Add --merge-base to compare
+with the common ancestor of HEAD and REV, excluding changes unique to
+the upstream branch. If there is no unique common ancestor, the command
+stops. Choose a specific commit with --base instead.
+
 Staged and unstaged changes are combined, so positions refer to the
-current worktree. Before the first commit, Git compares tracked files
-against an empty tree. A pure deletion points to the preceding line or
+current worktree. Before the first commit, the default comparison uses
+an empty tree. A pure deletion points to the preceding line or
 line 1. Untracked and deleted files, renames without edits, binary files,
 symbolic links and submodules are skipped. Layout options still work.
 The launcher stops for empty results, patches over 64 MiB, more than
 5000 positions or a diff taking longer than 20 seconds. Filenames must
 fit on a single line. System argument limits still apply.
+
+By default, --git-changes and --rg-json suppress language server
+installation prompts so that they cannot consume review keystrokes.
+Use |:SimpleCCInstall| to install later. Explicit settings for
+|g:simplecc_prompt_install| and |g:simplecc_auto_install| still apply.
 
                                            *:JVideArgNext* *:JVideArgPrev*
 In a terminal Vim editor window, ]a and [a move forward and back through
@@ -280,10 +294,16 @@ list. Unmarking restores the original position. If the file changes,
 choose a fresh preview position or unmark the entry before exporting.
 Esc in the list discards the marks.
 
+In a direct local terminal on the five hosts, use V in a preview to
+select whole lines. CTRL-L carries the range back to the list. Preview
+the same entry directly to adjust its selection if the file is unchanged.
+Use CTRL-Y in the list to copy marked excerpts. See |jvide-excerpts|.
+
 CTRL-Q creates a quickfix list. CTRL-K creates a location list for the
 original window. Both export all marked entries, even those hidden by
 the filter. With no marks, they export the filtered entries. Order and
-duplicates are preserved. The current entry stays selected if included.
+duplicates are preserved. Line ranges start at column 1 and include
+the last selected line. The current entry stays selected if included.
 The argument list stays intact. See |:arglocal|, |:cnext| and |:lnext|.
 
 To show several views at once, specify a layout: >
@@ -420,6 +440,22 @@ click, a search or a line address. The wheel only scrolls. Press y to
 copy whole lines in source order, including text outside the viewport
 and a final newline. The selection stays active until V or Esc, or when
 you switch entries. Without a selection, y copies the displayed color.
+
+                                                         *jvide-excerpts*
+Press M in a direct local preview to copy the selected lines or current
+line as a Markdown code block. The heading includes only the filename
+and line numbers. The fence adapts to backticks in the source. Common
+file extensions supply the language. Unsaved text is included.
+
+To collect several excerpts, open |:JVideArgs| and press CTRL-L to
+preview a file. Use Vjj to select three lines, then CTRL-L to mark the
+range. Repeat on another entry. In the list, press CTRL-Y to copy all
+marked excerpts in argument order, including hidden marks. An ordinary
+mark copies one line. The list remains open. With no marks, a protected
+file, a stale preview or an invalid line, the register stays unchanged.
+Limit the selection to 32 excerpts and the combined Markdown to 1 MiB.
+The unnamed register receives the full result even if the system
+clipboard cannot accept it. See |g:simpleclipboard_osc52_limit|.
 
 Type / in the preview to find literal text in its snapshot. Lowercase
 queries ignore case. An uppercase letter makes the query case-sensitive.

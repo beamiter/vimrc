@@ -625,6 +625,14 @@ g:simplecc_sign_hint             string  default: 'H>'
 g:simplecc_auto_install          number  default: 0
         Install missing managed servers without prompting.
 
+                                              *g:simplecc_prompt_install*
+g:simplecc_prompt_install        number  default: 1
+        Set to 0 to skip interactive installation prompts for missing
+        servers. |:SimpleCCInstall| remains available. This option has
+        no effect when |g:simplecc_auto_install| is enabled.
+        JVide defaults to 0 in --git-changes and --rg-json sessions.
+        Set this option explicitly to 1 to keep prompts in those sessions.
+
                                                *g:simplecc_inlay_hints*
 g:simplecc_inlay_hints           number  default: 1
         Enable inlay hints.
