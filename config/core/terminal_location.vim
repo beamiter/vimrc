@@ -20,12 +20,17 @@ export def Copy(path: string, row: number, column: number, command: bool): strin
   var point = printf('%d:%d', row, column)
   var value = command ? printf("jvide --tui --at %s -- '%s'", point, join(split(path, "'", true), "'\"'\"'"))
     : path .. ':' .. point
+  return CopyText(value)
+enddef
+
+# Both paths infer a linewise register from a final newline.
+export def CopyText(value: string): string
   if exists('*simpleclipboard#CopyText') || exists(':SimpleCopyYank') == 2
     if simpleclipboard#CopyText(value)
       return simpleclipboard#LastCopy().outcome
     endif
   else
-    setreg('"', value, 'v')
+    setreg('"', value)
   endif
   return 'register'
 enddef

@@ -116,11 +116,117 @@ call setreg('"', 'untouched')
     def test_copy_is_unavailable_in_an_ssh_session(self):
         with self.pty.editor("ember", self.copy_setup(), SSH_CONNECTION="fixture"):
             self.open_history()
-            self.pty.send("YR\x07")
+            self.pty.send("VjyYR\x07")
             guide = self.pty.wait(lambda s: "按键" in s.get("peek_title", ""))
+            self.assertNotIn("选行", "".join(guide["preview"]))
             self.assertNotIn("复制绝对路径", "".join(guide["preview"]))
             self.assertNotIn("复制 jvide", "".join(guide["preview"]))
             self.assertEqual(guide["copied"], "untouched")
+
+    def test_range_reverse_click_copies_full_lines_then_escape_cancels(self):
+        lines = [f"{i:03d} aaa中文" for i in range(1, 201)]
+        lines[77:79] = ["\t中e\u0301文" * 50 + "  ", ""]
+        with self.pty.editor("forge", self.copy_setup(), lines=lines):
+            self.open_history(edit=True)
+            self.pty.resize(116)
+            ready = self.pty.wait(lambda s: "V 选行" in s.get("peek_title", ""))
+            self.title_click(ready, "V 选行", 3)
+            first = self.pty.wait(lambda s: "选行 80–80" in s.get("peek_title", ""))
+            self.click(first, 78, 2)
+            selected = self.pty.wait(lambda s: "选行 78–80" in s.get("peek_title", ""))
+            self.assertEqual(selected["copied"], "untouched")
+            self.assertEqual([line[:5] for line in selected["preview"] if line.startswith("+")],
+                             ["+  79", "+  80"])
+            self.title_click(selected, "y 复制", 3)
+            copied = self.pty.wait(lambda s: "已复制 3 行" in s.get("peek_title", ""))
+            self.assertEqual(copied["copied"], "\n".join(lines[77:80]) + "\n")
+            self.assertEqual(copied["preview"], selected["preview"])
+            self.pty.send("\x1b")
+            cancelled = self.pty.wait(lambda s: "选中 78:2" in s.get("peek_title", ""))
+            self.assertFalse(any(row.startswith("+") for row in cancelled["preview"]))
+            for key in ("loaded", "history", "modified", "name", "line", "col", "text", "selected", "origin"):
+                self.assertEqual(cancelled[key], ready[key], key)
+            self.pty.send("\x1b")
+            self.pty.wait(lambda s: s["closed"] and not s["preview"])
+            self.pty.send("\x1b:let @z = getregtype('\"')\r")
+            self.pty.wait(lambda s: s["yank"] == "V")
+
+    def test_range_search_resize_and_color_yank_have_separate_targets(self):
+        lines = [f"{i:03d} aaa中文" for i in range(1, 201)]
+        lines[83] = "\tcolor: #abc;"
+        with self.pty.editor("ember", self.copy_setup(), lines=lines):
+            self.open_history()
+            self.pty.send("Vj/Vy")
+            draft = self.pty.wait(lambda s: "/Vy" in s.get("peek_title", ""))
+            self.assertEqual(draft["copied"], "untouched")
+            self.pty.send("\x1b")
+            self.pty.wait(lambda s: "选行 80–81" in s.get("peek_title", ""))
+            self.pty.send("/#abc\r\x07")
+            help_page = self.pty.wait(lambda s: "按键" in s.get("peek_title", ""))
+            self.assertIn("复制选中的整行", "".join(help_page["preview"]))
+            self.pty.send("\x1bY")
+            self.pty.wait(lambda s: s["copied"].endswith("text:84:9"))
+            self.pty.send("R")
+            self.pty.wait(lambda s: "--at 84:9" in s["copied"])
+            self.pty.resize(24)
+            self.pty.wait(lambda s: s.get("peek_panel", {}).get("core_width") == 16)
+            self.pty.send("y")
+            copied = self.pty.wait(lambda s: "已复制 5 行" in s.get("peek_title", ""))
+            self.assertEqual(copied["copied"], "\n".join(lines[79:84]) + "\n")
+            self.pty.send("Vy")
+            self.pty.wait(lambda s: s["copied"] == "#abc")
+
+    def test_range_anchor_is_local_to_one_preview(self):
+        with self.pty.editor("frost", self.copy_setup()):
+            self.pty.send(":arglocal text other\r80G07l ba\x0c")
+            self.pty.wait(lambda s: "预览 1/2" in s.get("peek_title", ""))
+            self.pty.send("V:90\r")
+            self.pty.wait(lambda s: "选行 80–90" in s.get("peek_title", ""))
+            self.pty.send("]y")
+            self.pty.wait(lambda s: "预览 2/2" in s.get("peek_title", ""))
+            self.pty.send("[y")
+            back = self.pty.wait(lambda s: "选中 90:1" in s.get("peek_title", ""))
+            self.assertEqual(back["copied"], "untouched")
+            self.pty.send("Vky")
+            self.pty.wait(lambda s: s["copied"] == "\n".join(self.pty.source[88:90]) + "\n")
+
+    def test_range_paging_copies_unsaved_lines_beyond_the_viewport(self):
+        with self.pty.editor("aether-kitty", self.copy_setup()):
+            self.pty.send(":arglocal text other\r80GA draft\x1b")
+            start = self.pty.wait(lambda s: s["modified"] and s["mode"] == "n")
+            self.pty.send(" ba\x0cV")
+            first = self.pty.wait(lambda s: "选行 80–80" in s.get("peek_title", ""))
+            self.assertIn("[+]", first["peek_title"])
+            self.pty.send("\x1b[6~")
+            end = 79 + len(first["preview"])
+            self.pty.wait(lambda s: f"选行 80–{end}" in s.get("peek_title", ""))
+            self.pty.send("\x1bOF\x1bOAy")  # End, Up, copy through line 199.
+            copied = self.pty.wait(lambda s: "已复制 120 行" in s.get("peek_title", ""))
+            self.assertEqual(copied["copied"], "\n".join([start["text"], *self.pty.source[80:199]]) + "\n")
+            self.assertGreater(copied["peek_top"], 80)
+            for key in ("line", "col", "text", "modified", "name", "origin"):
+                self.assertEqual(copied[key], start[key], key)
+
+    def test_range_rechecks_source_before_yank_and_open_even_without_moving(self):
+        with self.pty.editor("anvil", self.copy_setup()):
+            self.open_history()
+            self.pty.send("V")
+            self.pty.wait(lambda s: "选行 80–80" in s.get("peek_title", ""))
+            path = self.pty.state.parent / "text"
+            source = path.read_bytes()
+            path.unlink()
+            path.with_name(".private").write_bytes(source)
+            path.symlink_to(".private")
+            self.pty.send("y")
+            self.pty.wait(lambda s: "选区不可复制" in s.get("peek_title", ""))
+            path.unlink()
+            path.write_bytes(source + b"extra line\n")
+            self.pty.send("y")
+            self.pty.wait(lambda s: "预览已变化" in s.get("peek_title", ""))
+            self.pty.send("\r")
+            blocked = self.pty.wait(lambda s: not s["preview"])
+            self.assertEqual((blocked["copied"], blocked["loaded"], blocked["name"], blocked["history"]),
+                             ("untouched", 0, "other", 1))
 
     def test_title_ignores_same_cell_motion_but_cancels_a_drag_that_returns(self):
         with self.pty.editor("ember", self.pty.file_setup):

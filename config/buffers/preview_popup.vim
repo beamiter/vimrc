@@ -51,13 +51,17 @@ def Render(id: number, menu: dict<any>, current: number = 1)
   var swatches: list<dict<any>> = []
   var colors = Colors.Enabled(menu)
   var buf = menu.buf > 0 && getbufvar(menu.buf, 'changedtick', -1) == menu.tick ? menu.buf : 0
+  var start = min([menu.anchor, menu.lnum])
+  var stop = max([menu.anchor, menu.lnum])
   for n in range(menu.first, last)
     var target = n == menu.lnum
-    var prefix = printf('%s %*d │ ', target ? '>' : ' ', digits, n)
+    var selected = menu.anchor > 0 && n >= start && n <= stop
+    var marker = target ? '>' : selected ? '+' : ' '
+    var prefix = printf('%s %*d │ ', marker, digits, n)
     # Leave room for a wide glyph and clipped text on both sides, even
     # with five-digit line numbers in a narrow vertical split.
     if menu.width - strwidth(prefix) < 4
-      prefix = (target ? '>' : ' ') .. (menu.width >= digits + 6 ? printf('%*d ', digits, n) : '')
+      prefix = marker .. (menu.width >= digits + 6 ? printf('%*d ', digits, n) : '')
     endif
     gutter = strwidth(prefix)
     var room = menu.width - gutter
@@ -86,6 +90,10 @@ def Render(id: number, menu: dict<any>, current: number = 1)
     else
       add(rows, View.SourceLine(n, prefix, text, room, buf))
     endif
+    if selected
+      rows[-1].text = View.Pad(rows[-1].text, menu.width)
+      View.Mark(rows[-1], 'Visual')
+    endif
     if menu.find.total > 0 && menu.find.ends[n] > menu.find.ends[n - 1]
       Highlight(rows[-1], prefix, text, room, menu.find, target ? menu.column : 0)
     endif
@@ -99,10 +107,20 @@ def Render(id: number, menu: dict<any>, current: number = 1)
   setwinvar(id, 'vimrc_preview_first', menu.first)
 enddef
 
+def CancelRange(menu: dict<any>)
+  menu.anchor = 0
+  remove(menu, 'Cancel')
+  Render(menu.id, menu)
+enddef
+
 # Both prompts temporarily own the marker, but have separate recall lists.
 def FinishInput(menu: dict<any>)
   remove(menu, 'saved')
-  remove(menu, 'Cancel')
+  if menu.anchor > 0
+    menu.Cancel = CancelRange
+  else
+    remove(menu, 'Cancel')
+  endif
   menu.line = false
   menu.query_history = menu.search_history
 enddef
@@ -185,18 +203,22 @@ def ShowAddress(menu: dict<any>)
   Render(menu.id, menu)
 enddef
 
-def MoveAddress(menu: dict<any>, key: string)
-  var row = menu.lnum
+const VERTICAL = ["\<Down>", "\<C-N>", "\<Up>", "\<C-P>", "\<PageDown>", "\<PageUp>", "\<Home>", "\<End>"]
+
+def MovedRow(menu: dict<any>, key: string): number
   var last = len(menu.lines)
+  if key ==# "\<Home>" || key ==# "\<End>"
+    return key ==# "\<Home>" ? 1 : last
+  endif
+  var step = key ==# "\<PageDown>" || key ==# "\<PageUp>" ? max([1, menu.height - 1]) : 1
+  var down = index(['j', 'J', "\<Down>", "\<C-N>", "\<PageDown>"], key) >= 0
+  return max([1, min([last, menu.lnum + (down ? step : -step)])])
+enddef
+
+def MoveAddress(menu: dict<any>, key: string)
+  var row = MovedRow(menu, key)
   # Keep the desired column across shorter lines.
   var column = get(menu.address, 1, menu.column)
-  if key ==# "\<Home>" || key ==# "\<End>"
-    row = key ==# "\<Home>" ? 1 : last
-  else
-    var step = key ==# "\<PageDown>" || key ==# "\<PageUp>" ? max([1, menu.height - 1]) : 1
-    var down = index(["\<Down>", "\<C-N>", "\<PageDown>"], key) >= 0
-    row = max([1, min([last, row + (down ? step : -step)])])
-  endif
   menu.query = string(row) .. (column > 1 ? ':' .. column : '')
   menu.caret = strlen(menu.query)
   menu.history_index = 0
@@ -299,7 +321,7 @@ def InputKey(menu: dict<any>, key: string)
       CancelInput(menu)
     endif
   elseif menu.line
-    if index(["\<Down>", "\<C-N>", "\<Up>", "\<C-P>", "\<PageDown>", "\<PageUp>", "\<Home>", "\<End>"], key) >= 0
+    if index(VERTICAL, key) >= 0
       MoveAddress(menu, key)
     elseif View.RecallQuery(menu, key) || View.EditQuery(menu, key, true)
       ShowAddress(menu)
@@ -386,7 +408,12 @@ def Activate(menu: dict<any>, id: number, action: string)
     StartInput(menu, action ==# ':')
   elseif action ==# "\<C-O>" || action ==# "\<C-R>"
     if Jumps.Move(menu, action ==# "\<C-O>" ? -1 : 1)
-      Render(id, menu)
+      # A search miss restored from the trail has no valid endpoint.
+      if menu.anchor > 0 && menu.find.total == 0 && !empty(get(menu.find, 'query', ''))
+        CancelRange(menu)
+      else
+        Render(id, menu)
+      endif
     endif
   elseif action ==# 'zz' || action ==# 'zt' || action ==# 'zb'
     menu.first = action ==# 'zz' ? 0 : action ==# 'zt' ? menu.lnum : max([1, menu.lnum - menu.height + 1])
@@ -397,7 +424,7 @@ def Activate(menu: dict<any>, id: number, action: string)
     FindWord(menu, action ==# '*' ? 1 : -1)
   elseif action ==# 'c' || action ==# 'C'
     FindColor(menu, {direction: action ==# 'c' ? 1 : -1, row: menu.lnum, step: 0})
-  elseif action ==# 'f' || action ==# 'F' || action ==# 'y'
+  elseif action ==# 'f' || action ==# 'F' || (action ==# 'y' && menu.anchor == 0)
     if Colors.Inspect(menu, action)
       menu.first = View.First(menu.lnum - 1, len(menu.lines), menu.height, menu.first - 1) + 1
       Render(id, menu)
@@ -411,20 +438,27 @@ def Activate(menu: dict<any>, id: number, action: string)
   endif
 enddef
 
-# A location belongs to the preview, even when the editor underneath is
-# a tree or a Finder buffer. Recheck the snapshot without loading a file.
-def CopyPosition(menu: dict<any>, command: bool): string
+# Recheck the preview, even when the editor underneath is a tree or
+# Finder buffer. Copy whole source lines, never clipped popup rows.
+def Copy(menu: dict<any>, action: string): string
   if !g:VimrcLocalTerminal() || !Location.Readable(menu.path)
-    return '位置不可复制'
+    return action ==# 'y' ? '选区不可复制' : '位置不可复制'
   endif
   var current = g:VimrcPreviewText(menu.path)
   if current.lines !=# menu.lines
     return '预览已变化'
   endif
-  Location.Copy(menu.path, menu.lnum, menu.column, command)
   if !empty(menu.chip)
     menu.chip.copied = false
   endif
+  if action ==# 'y'
+    var first = min([menu.anchor, menu.lnum])
+    var last = max([menu.anchor, menu.lnum])
+    Location.CopyText(join(menu.lines[first - 1 : last - 1], "\n") .. "\n")
+    return printf('已复制 %d 行', last - first + 1)
+  endif
+  var command = action ==# 'R'
+  Location.Copy(menu.path, menu.lnum, menu.column, command)
   if command && current.buf > 0 && getbufvar(current.buf, '&modified')
     return '已复制命令 · 磁盘版'
   endif
@@ -432,12 +466,23 @@ def CopyPosition(menu: dict<any>, command: bool): string
 enddef
 
 def Open(menu: dict<any>, id: number, action: string)
-  if menu.find.total == 0 && !empty(get(menu.find, 'query', ''))
+  if action ==# 'V' && menu.anchor > 0
+    CancelRange(menu)
+    return
+  elseif menu.find.total == 0 && !empty(get(menu.find, 'query', ''))
     g:VimrcInfo('无匹配，请重新查找或按 . 复位')
     return
   endif
-  if action ==# 'Y' || action ==# 'R'
-    var note = CopyPosition(menu, action ==# 'R')
+  if action ==# 'V'
+    if menu.local_terminal && g:VimrcLocalTerminal()
+      menu.anchor = menu.lnum
+      menu.Cancel = CancelRange
+      menu.first = View.First(menu.lnum - 1, len(menu.lines), menu.height, menu.first - 1) + 1
+      Render(id, menu)
+    endif
+    return
+  elseif action ==# 'Y' || action ==# 'R' || action ==# 'y'
+    var note = Copy(menu, action)
     popup_setoptions(id, {title: Header.CopyNotice(menu, note)})
     return
   endif
@@ -467,7 +512,7 @@ def Open(menu: dict<any>, id: number, action: string)
   if !empty(current.error)
     # Plain Enter must not create an empty buffer for a vanished file.
     g:VimrcWarn(current.error)
-  elseif !edit_color && !menu.selected && empty(split)
+  elseif !edit_color && !menu.selected && menu.anchor == 0 && empty(split)
     # An ordinary Enter still reuses a newer live view.
     menu.Accept()
   elseif current.lines !=# menu.lines
@@ -487,7 +532,7 @@ def Handle(menu: dict<any>, id: number, event: string): bool
       Render(id, menu)
       # Never apply a queued click, copy, edit or open to the old mark.
       if index(["\<Esc>", "\<C-C>", "\<CR>", "\<kEnter>", "\<C-T>", "\<C-V>", "\<C-X>",
-          "\<C-L>", 'e', 'f', 'F', 'y', 'Y', 'R'], event) >= 0 || keytrans(event) =~# 'LeftMouse>$'
+          "\<C-L>", 'e', 'f', 'F', 'y', 'Y', 'R', 'V'], event) >= 0 || keytrans(event) =~# 'LeftMouse>$'
         return true
       endif
     endif
@@ -509,13 +554,16 @@ def Handle(menu: dict<any>, id: number, event: string): bool
     menu.align = true
   elseif key ==# "\<C-L>" && has_key(menu.browse, 'Pick')
     Open(menu, id, key)
+  elseif key ==# "\<Esc>" && menu.anchor > 0
+    CancelRange(menu)
   elseif index(["\<Esc>", "\<C-C>", "\<C-L>", 'P', 'q'], key) >= 0
     popup_close(id)
   elseif index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>", "\<C-T>", "\<C-O>", "\<C-R>",
-      '.', '[', ']', '/', ':', 'n', 'N', '*', '#', 'c', 'C', 'f', 'F', 'y', 'e', 'Y', 'R'], key) >= 0
+      '.', '[', ']', '/', ':', 'n', 'N', '*', '#', 'c', 'C', 'f', 'F', 'y', 'e', 'Y', 'R', 'V'], key) >= 0
     Activate(menu, id, key)
   elseif key ==# 'J' || key ==# 'K'
-    var row = min([len(menu.lines), max([1, menu.lnum + (key ==# 'J' ? 1 : -1)])])
+      || (menu.anchor > 0 && (key ==# 'j' || key ==# 'k' || index(VERTICAL, key) >= 0))
+    var row = MovedRow(menu, key)
     Select(menu, row, max([1, match(menu.lines[row - 1], '\S') + 1]))
   elseif index(["\<Left>", "\<Right>", "\<Tab>", "\<S-Tab>"], key) >= 0
     var text = menu.lines[menu.lnum - 1]
@@ -570,7 +618,7 @@ def g:VimrcShowTextPreview(path: string, lnum: number, column: number, Accept: f
   var menu: dict<any> = {lines: snapshot.lines, buf: buf, tick: buf > 0 ? getbufvar(buf, 'changedtick') : 0,
     name: Card.Display(fnamemodify(path, ':~:.')), label: empty(label) ? '' : label .. ' · ',
     modified: buf > 0 && getbufvar(buf, '&modified') ? ' [+]' : '',
-    path: path, lnum: row, column: col, original: [row, col], selected: false, first: 0,
+    path: path, lnum: row, column: col, original: [row, col], selected: false, first: 0, anchor: 0,
     color_line: {}, color_timer: 0, chip: {}, has_colors: false,
     browse: browse, views: [], jumps: {entries: [], at: -1},
     find: {total: 0}, folded: [], query: '', caret: 0, query_history: history,
@@ -589,6 +637,7 @@ def g:VimrcShowTextPreview(path: string, lnum: number, column: number, Accept: f
     if has('textprop')
       prop_type_add('JVidePickerIncSearch', {bufnr: winbufnr(id), highlight: 'IncSearch', priority: 30})
       prop_type_add('JVidePickerSearch', {bufnr: winbufnr(id), highlight: 'Search', priority: 15})
+      prop_type_add('JVidePickerVisual', {bufnr: winbufnr(id), highlight: 'Visual', priority: 12})
     endif
     Render(id, menu)
   catch

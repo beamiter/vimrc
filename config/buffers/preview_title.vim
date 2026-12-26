@@ -32,8 +32,7 @@ const GUIDE = ['单击   选择源码字符', '行号   选择首个非空字符
   '*/#    取词查找下一处或上一处',
   ':      定位到行和字节列', 'zz     回看选中行', 'zt/zb  选中行置顶或置底',
   'Enter  打开', 'Ctrl-T 新标签页', 'Ctrl-V 左右分屏', 'Ctrl-X 上下分屏', 'J/K    选下一行或上一行',
-  '← →    逐字选择', '.      恢复原位置', 'j/k    向下或向上滚动', '滚轮   滚动一行',
-  'PgUp/Dn 翻页', 'Home/End 首尾', 'Esc    返回列表', 'F1     返回预览']
+  '← →    逐字选择', '.      恢复原位置', '滚轮   滚动一行', 'PgUp/Dn 翻页', 'Home/End 首尾']
 const FIND_GUIDE = ['输入   按字面查找', '大写   区分大小写', '↑ ↓    上一处或下一处', 'Ctrl-U 清空查找',
   'Enter  选中并继续预览', 'Esc    取消查找', 'F1     返回查找']
 const FIND_HINTS = ['↑ 上一处  ↓ 下一处  Enter 选中  ^U 清空  F1  Esc 返回',
@@ -61,12 +60,22 @@ export def Guide(menu: dict<any>): list<string>
     add(extra, '[ ]    上个或下个文件')
   endif
   if menu.local_terminal
+    if menu.anchor > 0
+      extend(extra, ['y      复制选中的整行', 'j/k ↑↓ 调整选区终点', 'V/Esc  取消选区'])
+    else
+      extend(extra, ['V      从当前行开始选行', '选行后 y 复制选中的整行'])
+    endif
     extend(extra, ['Y      复制绝对路径和行列', 'R      复制 jvide 定位命令'])
   endif
   if menu.has_colors || !empty(menu.chip)
-    extend(extra, ['c/C    下一个或上一个颜色', 'f/F    切换颜色格式', 'y      复制显示的颜色', 'e      打开文件并调色'])
+    extend(extra, ['c/C    下一个或上一个颜色', 'f/F    切换颜色格式'])
+    if menu.anchor == 0
+      add(extra, 'y      复制显示的颜色')
+    endif
+    add(extra, 'e      打开文件并调色')
   endif
-  return extra + GUIDE
+  var navigation = menu.anchor > 0 ? [] : ['j/k    向下或向上滚动', 'Esc    返回列表']
+  return extra + GUIDE + navigation + ['F1     返回预览']
 enddef
 
 def AddressTitle(menu: dict<any>, location: string): string
@@ -137,9 +146,42 @@ def JumpHints(menu: dict<any>, hints: list<string>): list<string>
   return options
 enddef
 
+# The anchor belongs only to this popup. Keep the moving endpoint visible
+# in the title even when the user scrolls away from the selected lines.
+def RangeTitle(menu: dict<any>, note: string = ''): string
+  var width = menu.width
+  var first = min([menu.anchor, menu.lnum])
+  var last = max([menu.anchor, menu.lnum])
+  var count = printf('%d 行', last - first + 1)
+  var span = printf('%d–%d', first, last)
+  var label = empty(note) ? '选行 ' .. span .. ' · ' .. count : note .. ' ' .. span
+  var at = printf('%d:%d', menu.lnum, menu.column)
+  if width >= 72
+    label = Card.Clip(menu.name, min([16, width - 60]), true) .. menu.modified .. ' ' .. label
+  endif
+  if strwidth(label .. at) + 15 > width
+    at = ''
+  endif
+  if strwidth(label) + 8 > width
+    label = empty(note) ? 'V ' .. count : note
+  endif
+  if empty(note) && strwidth(label) + 5 > width
+    label = 'V' .. (last - first + 1)
+  elseif strwidth(label) >= width && note ==# '已复制 ' .. count
+    label = '已复制' .. (last - first + 1)
+  endif
+  var hints = ['y 复制 j/k 调整 / 查找 : 定位 Y 位置 R 命令 V 取消 F1 Esc',
+    'y 复制 j/k 调整 / 查找 : 定位 V 取消 F1 Esc', 'y 复制 j/k 调整 V 取消 Esc',
+    'y 复制 V 取消', 'y 复制 Esc', 'y Esc', 'y']
+  return View.MenuTitle(menu, label, width, at, hints)
+enddef
+
 # Replace the title, never a buffer row. Refresh the button hit map with
 # it, and let the next normal redraw restore the preview's usual actions.
 export def CopyNotice(menu: dict<any>, note: string): string
+  if menu.anchor > 0
+    return RangeTitle(menu, note)
+  endif
   var location = printf('%d:%d', menu.lnum, menu.column)
   var pick = has_key(menu.browse, 'Pick') ? ' ^L 带回' : ''
   var hints = menu.local_terminal
@@ -180,10 +222,13 @@ export def Title(menu: dict<any>, last: number): string
     return View.MenuTitle(menu, '查找 ' .. file .. location, width, counter, hints, '/')
   endif
   menu.controls = [['Enter', ' 打开'], ['^V', ' 左右'], ['^X', ' 上下'], ['^T', ' 新页'], ['^L', ' 带回'],
-    ['^O', ' 后退'], ['^R', ' 前进'], ['Y', ' 位置'], ['R', ' 命令'],
+    ['^O', ' 后退'], ['^R', ' 前进'], ['Y', ' 位置'], ['R', ' 命令'], ['V', menu.anchor > 0 ? ' 取消' : ' 选行'],
     ['c', ' 下一处'], ['C', ' 上一处'], ['e', ' 调色'], ['f', ' 格式'], ['y', ' 复制'],
     [':', ' 定位'], ['zz', ' 回看'], ['.', ' 原位'],
     ['[', ' 上个'], [']', ' 下个'], ['/', ' 查找'], ['*', ' 取词'], ['n', ' 下一处'], ['N', ' 上一处']]
+  if menu.anchor > 0
+    return RangeTitle(menu)
+  endif
   var away = menu.lnum < menu.first || menu.lnum > last
   if away && (find.total > 0 || empty(term))
     var side = menu.lnum < menu.first ? '↑ ' : '↓ '
@@ -262,7 +307,7 @@ export def Title(menu: dict<any>, last: number): string
       '/ 查找 c 颜色 Enter 打开'] + hints
   endif
   if menu.local_terminal && !menu.has_colors
-    hints = [actions .. 'Y 位置 R 命令 ^T 新页 F1'] + hints
+    hints = [actions .. 'V 选行 Y 位置 R 命令 ^T 新页 F1', actions .. 'Y 位置 R 命令 ^T 新页 F1'] + hints
   endif
   return View.MenuTitle(menu, name .. ' ' .. position, width, range, JumpHints(menu, hints))
 enddef
