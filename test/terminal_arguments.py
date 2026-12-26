@@ -431,19 +431,19 @@ autocmd VimEnter * call timer_start(25, function('Change'), {'repeat':-1})
             self.assertEqual((last["listid"], last["pending"]), (other["listid"], other["pending"]))
 
     @staticmethod
-    def changes(home):
+    def git(home, *args):
         # Keep the fixture independent of inherited worktree and index paths.
         env = {"HOME": str(home), "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
+        subprocess.run(["git", *args], env=env, check=True, cwd=home, capture_output=True, timeout=10)
 
-        def git(*args):
-            subprocess.run(["git", *args], env=env, check=True, cwd=home, capture_output=True, timeout=10)
-
-        git("init", "-q")
+    @classmethod
+    def changes(cls, home):
+        cls.git(home, "init", "-q")
         for name in ("a.txt", "b file.txt", "c.txt"):
             (home / name).write_text("1\n2\n3\n4\n5\n")
-        git("add", "--", "a.txt", "b file.txt", "c.txt")
-        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org",
-            "commit", "--no-gpg-sign", "-qm", "base")
+        cls.git(home, "add", "--", "a.txt", "b file.txt", "c.txt")
+        cls.git(home, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.org",
+                "commit", "--no-gpg-sign", "-qm", "base")
         (home / "a.txt").write_text("1\n二\n3\n4\n五\n")
         (home / "b file.txt").write_text("one\n2\n3\nfour\n5\n")
         (home / "c.txt").write_text("1\n2\nthree\n4\n5\n")
@@ -455,6 +455,129 @@ autocmd VimEnter * call timer_start(25, function('Change'), {'repeat':-1})
         (home / "a.txt").write_text("1\n  二字\n\n末行\n3\n4\n五\n")
         (home / "b file.txt").write_text("1\n3\n4\n5\n")
         return command + ["--path", "b file.txt", "--path", "a.txt"]
+
+    def test_git_batch_selects_whole_hunks_skips_deletions_and_preserves_manual_ranges(self):
+        with self.pty.editor("forge", self.setup + self.excerpts, launch=self.hunks) as start:
+            self.pty.send(" ba\x02")
+            menu = self.pty.wait(lambda s: "已选 3" in s.get("title", ""))
+            self.assertIn("Ctrl-S 选块", menu["title"])
+            self.click_title(menu, "选块")
+            selected = self.pty.wait(lambda s: "跳过 1" in s.get("title", ""))
+            self.assertEqual([r.split()[-1] for r in selected["args"]], ["2–4", "7–7", "1:1"])
+            self.assertFalse(selected["args"][2].startswith("*"))
+            self.assertEqual(selected["copied"], "original")
+            self.pty.send("\x0c")
+            first = self.pty.wait(lambda s: "选行 2–4" in s.get("peek_title", ""))
+            self.assertIn("2:3", first["peek_title"])
+            self.pty.send("+\x0c\x13\x19")
+            result = self.pty.wait(lambda s: "已复制 2 段" in s.get("title", ""))
+            self.assertIn("1–5", result["args"][0])
+            self.assertIn("1\n  二字\n\n末行\n3\n", result["copied"])
+            self.assertNotIn("b file", result["copied"])
+            self.pty.send("\t\x0b")
+            exported = self.pty.wait(lambda s: len(s["local"]) == 2)
+            self.assertEqual(exported["local"], [["a.txt", 1, 1], ["a.txt", 7, 1]])
+            self.assertEqual((exported["localends"], exported["localidx"]), ([5, 7], 2))
+            for key in ("exported", "pending", "origin", "line", "index"):
+                self.assertEqual(exported[key], start[key])
+
+    def test_git_batch_is_atomic_with_hidden_marks_and_changed_hunks(self):
+        with self.pty.editor("anvil", self.setup + self.excerpts, launch=self.changes):
+            self.pty.send(" ba\x06\x13")
+            focused = self.pty.wait(lambda s: len(s["args"]) == 2 and s["args"][1].endswith("5–5"))
+            self.assertEqual(focused["selected"], 1)
+            self.pty.send("\x15")
+            initial = self.pty.wait(lambda s: len(s["args"]) == 5)
+            path = self.pty.state.parent / "c.txt"
+            path.write_text("1\n2\nTHREE\n4\n5\n")
+            self.pty.send("\x13\x19\x11\x0b")
+            failed = self.pty.wait(lambda s: "参数 5 改动块已变化" in s.get("title", ""))
+            for key in ("args", "pending", "copied", "local", "exported"):
+                self.assertEqual(failed[key], initial[key])
+            self.pty.send("\x1b")
+            self.pty.wait(lambda s: "已选 2" in s.get("title", ""))
+            self.pty.send("b file\x13\x11")
+            exported = self.pty.wait(lambda s: len(s["exported"]) == 4)
+            self.assertEqual(exported["ends"], [2, 5, 1, 4])
+            self.assertEqual((exported["qfidx"], exported["copied"]), (3, "original"))
+
+    def test_git_batch_rechecks_loaded_files_and_handles_only_deletions(self):
+        with self.pty.editor("frost", self.setup + self.excerpts, launch=self.hunks):
+            self.pty.send(" bab file\x13\x11\x19")
+            failed = self.pty.wait(lambda s: "纯删除，无可选行" in s.get("title", ""))
+            self.assertEqual((failed["copied"], failed["exported"]), ("original", []))
+            self.pty.send("\x15\x13")
+            self.pty.wait(lambda s: "已选 2" in s.get("title", ""))
+            (self.pty.state.parent / "a.txt").write_text("changed on disk\n")
+            self.pty.send("\x11\x19")
+            stale = self.pty.wait(lambda s: "不可复制" in s.get("title", ""))
+            self.assertEqual((stale["copied"], stale["exported"]), ("original", []))
+
+    def test_git_batch_failure_survives_idle_clicks_and_redraw_until_dismissed(self):
+        with self.pty.editor("ember", self.setup + self.excerpts, launch=self.hunks):
+            self.pty.send(":set updatetime=60\r bab file\x04\x13")
+            blocked = self.pty.wait(lambda s: "纯删除，无可选行" in s.get("title", ""))
+            self.pty.pump(.2)
+            self.click_title(blocked, "纯删除")
+            self.pty.resize(29)
+            self.pty.wait(lambda s: s["panel"]["width"] <= 29)
+            self.pty.send("\x01")
+            self.pty.pump(.08)
+            narrow = self.pty.wait(lambda s: s["panel"]["width"] <= 29)
+            self.assertIn("纯删除", narrow["title"])
+            self.pty.resize(105)
+            self.pty.send("\x19\x0b\x11\x07")
+            help_menu = self.pty.wait(lambda s: "按键" in s.get("title", ""))
+            self.assertEqual((help_menu["copied"], help_menu["local"], help_menu["exported"]),
+                             ("original", [], []))
+            self.pty.send("\x1b")
+            self.pty.wait(lambda s: "纯删除，无可选行" in s.get("title", ""))
+            self.pty.send("\x1b")
+            self.pty.wait(lambda s: "已选 1" in s.get("title", ""))
+            self.pty.send("\x15\x13\x11")
+            exported = self.pty.wait(lambda s: len(s["exported"]) == 2 and not s["popups"])
+            self.assertEqual(exported["ends"], [4, 7])
+
+    def test_git_batch_bounds_distinct_paths_and_uses_unstaged_filtered_hunks(self):
+        def launch(home):
+            files = [home / f"sample-{n:02d}" for n in range(34)]
+            for path in files:
+                path.write_text("staged\nold\n")
+            self.git(home, "init", "-q")
+            self.git(home, "add", "--", *files)
+            for path in files:
+                path.write_text("staged\nnew\nlast\n")
+            return [terminal_drag.ROOT / "utils/jvide", "--git-changes", "--unstaged", "--exclude-path", files[-1]]
+
+        with self.pty.editor("ember", self.setup + self.excerpts, launch=launch) as start:
+            self.assertEqual(start["argc"], 33)
+            self.pty.send(" ba\x13\x11")
+            blocked = self.pty.wait(lambda s: "最多选 32 个文件" in s.get("title", ""))
+            self.assertFalse(any(r.startswith("*") for r in blocked["args"]))
+            self.pty.send("sample-3\x13\x19")
+            copied = self.pty.wait(lambda s: "已复制 3 段" in s.get("title", ""))
+            self.assertEqual(copied["copied"].count("new\nlast\n"), 3)
+            self.assertNotIn("staged", copied["copied"])
+            self.assertNotIn("sample-33", copied["copied"])
+
+    def test_git_batch_at_the_location_limit_preserves_every_range(self):
+        # Passing the whole menu through Vim9 type checks once per hunk
+        # can make an otherwise linear selection stall on older Vim.
+        def launch(home):
+            path = home / "series.txt"
+            self.git(home, "init", "-q")
+            path.write_text("".join(f"{i}\nold\n" for i in range(5000)))
+            self.git(home, "add", "--", path)
+            path.write_text("".join(f"{i}\nnew\ncontinued\n" for i in range(5000)))
+            return [terminal_drag.ROOT / "utils/jvide", "--git-changes", "--unstaged"]
+
+        with self.pty.editor("forge", self.setup + self.excerpts, launch=launch) as start:
+            self.assertEqual(start["argc"], 5000)
+            self.pty.send(" ba\x13\x11")
+            result = self.pty.wait(lambda s: len(s["exported"]) == 5000 and not s["popups"])
+            self.assertEqual(result["ends"], list(range(3, 15001, 3)))
+            self.assertEqual(result["exported"], [["series.txt", i, 1] for i in range(2, 15000, 3)])
+            self.assertEqual((result["line"], result["pending"]), (start["line"], start["pending"]))
 
     def test_git_hunks_select_original_ranges_and_round_trip_endpoints(self):
         with self.pty.editor("forge", self.setup + self.excerpts, launch=self.hunks) as start:
