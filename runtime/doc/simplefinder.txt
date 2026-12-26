@@ -592,8 +592,22 @@ With g:simplefinder_terminal_ui enabled, JVide keeps the splits intact and
 adds the file to the history for :VimrcReopenBuffer. Wait for a pending
 remote write to finish before closing the buffer.
 
+For a loaded local file, a position like `70:4` after a space shows where
+<CR> will resume reading. The first number is the line and the second is
+the one-based byte column. The picker uses the cursor of the destination
+split, or JVide's saved view in the original window for a hidden file.
+The position is omitted when that view has expired. [+] means unsaved
+changes. The preview highlights the line and character in the live text.
+On a long line, a leading ellipsis keeps that character in view.
+
+Type a suffix such as `:6:1` to choose another location. Only an explicit
+address changes the position exported to a quickfix or location list.
+When opening Buffers with the preview enabled, the terminal panel shrinks
+as needed to leave 30 text columns for the preview on an 80-column screen.
+
 If a buffer is renamed, unlisted or edited while the panel is open, the old
-row cannot be opened, deleted or exported. Press <Esc> and use
+row cannot be opened, deleted or exported. A refresh also dismisses its
+outdated preview. Press <Esc> and use
 |:SimpleFinderResume| to refresh. A modified buffer can still be opened.
 
 ==============================================================================

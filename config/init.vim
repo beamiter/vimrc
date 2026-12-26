@@ -132,6 +132,8 @@ Load('system/health.vim')
 
 Load('buffers/buffers.vim')
 if g:VimrcDirectTerminal() && has('popupwin')
+  Load('buffers/preview_text.vim')
+  Load('buffers/preview_popup.vim')
   Load('buffers/closed_files.vim')
 endif
 Load('buffers/save.vim')

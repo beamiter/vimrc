@@ -78,6 +78,48 @@ var checkout = Find('checkout.py')
 cursor(checkout, 1)
 assert_match('选中 src/checkout.py', simpletree#StatusLine())
 
+# The standalone tree delegates the actual snapshot and popup to JVide.
+# Select a visible file in the other editor without opening it or changing
+# the target editor. A later Enter cannot open a different/stale row.
+def g:VimrcShowTextPreview(path: string, lnum: number, column: number, Accept: func,
+    label: string = ''): number
+  g:tree_preview = [path, lnum, column, label]
+  g:AcceptTreePreview = Accept
+  return 1
+enddef
+def g:VimrcSavedBufferView(win: number, buf: number): dict<number>
+  g:tree_lookup = [win, buf]
+  return {lnum: 7, col: 2}
+enddef
+
+assert_match('P 预览', simpletree#StatusLine())
+var before_preview = winsaveview()
+var editors = winlayout()
+feedkeys('P', 'xt')
+assert_equal([PEER, 12, 3, '目录树'], g:tree_preview)
+assert_equal(before_preview, winsaveview())
+assert_equal(editors, winlayout())
+assert_equal(tree, win_getid())
+assert_equal(source, t:simpletree_target_winid)
+assert_match('选中 src/checkout.py', simpletree#StatusLine())
+cursor(Find('部署'), 1)
+g:AcceptTreePreview()
+assert_equal(tree, win_getid())
+feedkeys('P', 'xt')
+assert_equal([LONG, 1, 1, '目录树'], g:tree_preview)
+assert_false(bufloaded(LONG))
+cursor(Find('cart.py'), 1)
+feedkeys('P', 'xt')
+assert_equal([CART, 4, 5, '目录树'], g:tree_preview)
+assert_equal('unsaved', getbufline(winbufnr(source), 1)[0])
+g:AcceptTreePreview()
+assert_equal([source, 4, 5], [win_getid(), line('.'), col('.')])
+win_gotoid(tree)
+cursor(checkout, 1)
+g:simpletree_popup_preview = 0
+assert_notmatch('P 预览', simpletree#StatusLine())
+g:simpletree_popup_preview = 1
+
 # Observe the rendered tree before the prompt returns.
 g:previews = []
 def SavePreview()
@@ -229,6 +271,12 @@ assert_equal([[peer, LONG]], g:restored_views)
 assert_equal([peer, 9, 2], [win_getid(), line('.'), col('.')])
 win_gotoid(tree)
 AwaitFile(LONG)
+cursor(Find('checkout.py'), 1)
+feedkeys('P', 'xt')
+assert_equal([PEER, 7, 3, '目录树'], g:tree_preview)
+assert_equal([peer, bufnr(PEER)], g:tree_lookup)
+assert_equal([9, 2], getcurpos(peer)[1 : 2])
+cursor(Find('部署'), 1)
 simpletree#OnOpenSplit()
 assert_equal(4, winnr('$'))
 assert_equal([[peer, LONG]], g:restored_views)

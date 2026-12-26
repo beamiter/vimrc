@@ -518,26 +518,31 @@ def ChooseTargetWindowId(cands: list<dict<any>>): number
   return cands[sel - 1].winid
 enddef
 
+# The preview and Enter must refer to the same visible split. Looking up
+# that split must never prompt for a destination or change the target.
+def VisibleEditor(cands: list<dict<any>>, preferred: number, file: string): number
+  var visible = 0
+  for w in cands
+    if !empty(win_gettype(w.winid)) || getwinvar(w.winid, '&previewwindow')
+        || getwinvar(w.winid, '&diff') || getbufvar(w.bufnr, '&buftype') !=# ''
+      continue
+    endif
+    if get(getbufinfo(w.bufnr), 0, {})->get('name', '') ==# file
+      visible = w.winid
+      if visible == preferred
+        break
+      endif
+    endif
+  endfor
+  return visible
+enddef
+
 # VS Code 式复用最近活动的编辑器组。只有第一次无法判断目标时才询问。
 def ResolveTargetWindow(file: string = ''): number
   var cands = CandidateWindows()
   var preferred = TargetWindow()
   if !empty(file) && TerminalUI()
-    # Like the terminal tabline, keep an already visible file in its own
-    # editor, including that view's scroll position and unsaved changes.
-    var visible = 0
-    for w in cands
-      if !empty(win_gettype(w.winid)) || getwinvar(w.winid, '&previewwindow')
-          || getwinvar(w.winid, '&diff') || getbufvar(w.bufnr, '&buftype') !=# ''
-        continue
-      endif
-      if get(getbufinfo(w.bufnr), 0, {})->get('name', '') ==# file
-        visible = w.winid
-        if visible == preferred
-          break
-        endif
-      endif
-    endfor
+    var visible = VisibleEditor(cands, preferred, file)
     if visible != 0
       return visible
     endif
@@ -7403,9 +7408,51 @@ export def OnRevealActive(path: string = '')
   RevealLocalTarget(target, explicit)
 enddef
 
+def UsePreviewPopup(): bool
+  return TerminalUI() && !has('gui_running') && has('popupwin')
+    && exists('*g:VimrcShowTextPreview') && ConfFlag('simpletree_popup_preview', true)
+enddef
+
+def PreviewPosition(path: string): list<number>
+  var target = TargetWindow()
+  var visible = VisibleEditor(CandidateWindows(), target, path)
+  if visible > 0
+    return getcurpos(visible)[1 : 2]
+  endif
+  if target > 0 && exists('*g:VimrcSavedBufferView')
+    for info in getbufinfo({bufloaded: 1})
+      if info.name ==# path
+        var view = g:VimrcSavedBufferView(target, info.bufnr)
+        if !empty(view)
+          return [view.lnum, view.col + 1]
+        endif
+        break
+      endif
+    endfor
+  endif
+  return [1, 1]
+enddef
+
+def AcceptPreview(tree: number, generation: number, path: string)
+  # A filesystem event can replace the row while the popup has focus.
+  if win_getid() == tree && tree == TreeWin() && s_session_generation == generation
+      && ExternalSelectedPath() ==# path && getftype(resolve(path)) ==# 'file'
+    OpenFile(path)
+  else
+    echo '[SimpleTree] 文件或选中项已变化，请重新预览'
+  endif
+enddef
+
 export def OnPreview()
   var node = CursorNode()
   if !IsActionableNode(node) || node.is_dir
+    return
+  endif
+  if UsePreviewPopup() && win_getid() == TreeWin()
+    ClosePath()
+    var at = PreviewPosition(node.path)
+    g:VimrcShowTextPreview(node.path, at[0], at[1],
+      function(AcceptPreview, [win_getid(), s_session_generation, node.path]), '目录树')
     return
   endif
   var target_win = ResolveTargetWindow()
@@ -8213,6 +8260,10 @@ def TerminalStatus(width: number, flags: list<string>): string
     if strdisplaywidth(prefix .. hint) + 8 > width
       hint = ' K'
     endif
+  elseif IsActionableNode(node) && !node.is_dir && UsePreviewPopup()
+      && maparg('P', 'n') ==# '<Cmd>call simpletree#OnPreview()<CR>'
+      && strdisplaywidth(prefix .. path .. '  P 预览') <= width
+    hint = '  P 预览'
   endif
   # Prefer a readable relative path over repeating the default lock state.
   # Explicit filters, marks and sorting remain visible even in a split.

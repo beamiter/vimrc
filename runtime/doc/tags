@@ -769,6 +769,7 @@ g:simpletree_open_on_create	simpletree.txt	/*g:simpletree_open_on_create*
 g:simpletree_page	simpletree.txt	/*g:simpletree_page*
 g:simpletree_persist_state	simpletree.txt	/*g:simpletree_persist_state*
 g:simpletree_persist_width	simpletree.txt	/*g:simpletree_persist_width*
+g:simpletree_popup_preview	simpletree.txt	/*g:simpletree_popup_preview*
 g:simpletree_responsive_width	simpletree.txt	/*g:simpletree_responsive_width*
 g:simpletree_restore_last_root	simpletree.txt	/*g:simpletree_restore_last_root*
 g:simpletree_root_locked	simpletree.txt	/*g:simpletree_root_locked*
@@ -818,6 +819,7 @@ g:simplewhichkey_width	simplewhichkey.txt	/*g:simplewhichkey_width*
 jvide	jvide.txt	/*jvide*
 jvide-daemon	jvide.txt	/*jvide-daemon*
 jvide-terminal	jvide.txt	/*jvide-terminal*
+jvide-terminal-preview	jvide.txt	/*jvide-terminal-preview*
 jvide.txt	jvide.txt	/*jvide.txt*
 lines	simpleline.txt	/*lines*
 look	simplemarkdown.txt	/*look*

@@ -3,8 +3,10 @@ vim9script
 import '../workbench/picker_view.vim' as View
 import '../workbench/inspector_card.vim' as Card
 
-const HINTS = ['Enter 重开  Ctrl-D 移除记录  F1 帮助  Esc 返回', 'Enter 重开  F1  Esc', 'F1  Esc', 'Esc']
+const HINTS = ['Ctrl-L 预览  Enter 重开  Ctrl-D 移除记录  F1 帮助  Esc 返回',
+  'Ctrl-L 预览  Enter 重开  F1  Esc', 'Ctrl-L 预览  F1  Esc', 'F1  Esc', 'Esc']
 const GUIDE = ['输入   按路径筛选', '↑ ↓    选择文件', 'Enter  重开选中文件', '双击   重开选中文件',
+  'Ctrl-L 预览关闭位置', 'Ctrl-V 左右分屏重开', 'Ctrl-X 上下分屏重开',
   'Ctrl-D 仅移除记录', 'Ctrl-U 清空筛选', 'Esc    返回']
 
 def Editor(): bool
@@ -15,10 +17,12 @@ enddef
 def Describe(entry: dict<any>, loaded: dict<bool>): dict<any>
   var remote = entry.name =~# '^remote://'
   var path = Card.Display(remote ? entry.name : fnamemodify(entry.name, ':~:.'))
-  var missing = !remote && !has_key(loaded, entry.name) && !filereadable(entry.name)
+  var missing = !remote && !has_key(loaded, entry.name)
+    && (getftype(resolve(entry.name)) !=# 'file' || !filereadable(entry.name))
   var note = missing ? '缺失' : remote ? '远程' : get(loaded, entry.name, false) ? '已打开' : ''
   var at = printf('%d:%d', entry.view.lnum, entry.view.col + 1)
-  return {path: path, serial: entry.serial, missing: missing, note: note, at: at}
+  return {path: path, name: entry.name, serial: entry.serial, missing: missing, note: note, at: at,
+    lnum: entry.view.lnum, column: entry.view.col + 1}
 enddef
 
 # Retain both ends so src/account.txt and tests/account.txt stay distinct.
@@ -69,8 +73,61 @@ def Render(id: number, menu: dict<any>, current: number = 1)
   View.MenuList(menu, id, lines, at, max([1, min([12, &lines - 5])]))
 enddef
 
+def Current(menu: dict<any>): bool
+  return Editor() && menu.source == [win_getid(), bufnr(), b:changedtick]
+enddef
+
+def Reopen(menu: dict<any>, id: number, row: dict<any>, split: string = '')
+  # A preview may have stayed open through a refresh or a change of focus.
+  if !getwinvar(id, 'vimrc_closed_files', false) || !Current(menu)
+      || get(menu.rows, line('.', id) - 1, {}) != row
+    return
+  endif
+  try
+    g:VimrcReopenBuffer(row.serial, split)
+    popup_close(id)
+  catch /^Vim\%((\a\+)\)\=:E36:/
+    g:VimrcWarn('没有足够空间分屏')
+  catch
+    g:VimrcWarn(row.missing ? '文件已不存在，可按 Ctrl-D 移除记录' : v:exception)
+  finally
+    redrawtabline
+  endtry
+enddef
+
+def Activate(menu: dict<any>, id: number, action: string)
+  var at = line('.', id)
+  var row = get(menu.rows, at - 1, {})
+  if empty(row)
+    return
+  endif
+  if action ==# 'Ctrl-L'
+    if indexof(g:vimrc_closed_buffers, (_, entry) => entry.serial == row.serial) < 0
+      g:VimrcWarn('关闭记录已变化，请重新打开历史')
+      return
+    endif
+    g:VimrcShowTextPreview(row.name, row.lnum, row.column,
+      function(Reopen, [menu, id, row]), '最近关闭')
+  elseif action ==# 'Ctrl-D'
+    # Only the keyboard can forget a record. The hint is not a button.
+    filter(g:vimrc_closed_buffers, (_, entry) => entry.serial != row.serial)
+    filter(menu.all, (_, entry) => entry.serial != row.serial)
+    if empty(menu.all)
+      popup_close(id)
+    else
+      Render(id, menu, at)
+    endif
+    redrawtabline
+  else
+    Reopen(menu, id, row, get({'Ctrl-V': 'vsplit', 'Ctrl-X': 'split'}, action, ''))
+  endif
+enddef
+
+const ACTIONS = {"\<CR>": 'Enter', "\<kEnter>": 'Enter', "\<C-D>": 'Ctrl-D',
+  "\<C-L>": 'Ctrl-L', "\<C-V>": 'Ctrl-V', "\<C-X>": 'Ctrl-X'}
+
 def Handle(menu: dict<any>, id: number, event: string): bool
-  if !Editor() || menu.source != [win_getid(), bufnr(), b:changedtick]
+  if !Current(menu)
     popup_close(id)
     return true
   endif
@@ -82,33 +139,8 @@ def Handle(menu: dict<any>, id: number, event: string): bool
     return true
   elseif key ==# "\<Esc>" || key ==# "\<C-C>"
     popup_close(id)
-  elseif index(["\<CR>", "\<kEnter>", "\<C-D>"], key) >= 0
-    var at = line('.', id)
-    var row = get(menu.rows, at - 1, {})
-    if empty(row)
-      return true
-    endif
-    if key ==# "\<C-D>"
-      # Never delete a buffer or a file. A delayed callback can change the
-      # stack, so remove only the record associated with the selected row.
-      filter(g:vimrc_closed_buffers, (_, entry) => entry.serial != row.serial)
-      filter(menu.all, (_, entry) => entry.serial != row.serial)
-      if empty(menu.all)
-        popup_close(id)
-      else
-        Render(id, menu, at)
-      endif
-      redrawtabline
-    else
-      try
-        g:VimrcReopenBuffer(row.serial)
-        popup_close(id)
-      catch
-        g:VimrcWarn(row.missing ? '文件已不存在，可按 Ctrl-D 移除记录' : v:exception)
-      finally
-        redrawtabline
-      endtry
-    endif
+  elseif has_key(ACTIONS, key)
+    Activate(menu, id, ACTIONS[key])
   elseif View.EditQuery(menu, key)
     Render(id, menu)
   endif
@@ -128,7 +160,8 @@ def Open()
     loaded[info.name] = !!info.listed
   endfor
   var menu = {all: mapnew(g:vimrc_closed_buffers, (_, entry) => Describe(entry, loaded)),
-    source: [win_getid(), bufnr(), b:changedtick], query: '', prompt: '> ', hints: HINTS}
+    source: [win_getid(), bufnr(), b:changedtick], query: '', prompt: '> ', hints: HINTS,
+    Activate: Activate, controls: [['Ctrl-L', ' 预览'], ['Enter', ' 重开']]}
   var id = popup_menu([''], {filter: function(Handle, [menu]), mapping: false, drag: false, wrap: false})
   setwinvar(id, 'vimrc_closed_files', true)
   View.SetupMenu(id, menu, function(Render, [id, menu]))

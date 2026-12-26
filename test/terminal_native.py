@@ -19,8 +19,8 @@ Add --terminal-splits to scroll an inactive split and drag past its bottom edge.
 Add --terminal-ime to check preedit, candidate positioning and commit.
 Use --terminal-ui separately with --terminal --wayland --input-fixtures DIR
 to exercise two same-named files, the buffer bar and both navigation menus.
-Use --terminal-explorer instead to browse SimpleTree, close and reopen a
-file, then edit and click a line preview from the status line. Both UI scenarios
+Use --terminal-explorer instead to browse SimpleTree, compare previews from
+the tree, open buffers and closed files, and click a line preview. Both UI scenarios
 require Vim with has('statusline_click'). The explorer also requires
 the built JVide daemon for directory scans.
 For --input-fixtures, supply the directory
@@ -240,6 +240,13 @@ function! TestObserve(timer) abort
       let snap.cart_listed = buflisted('src/cart.py')
       let closed = get(filter(popup_list(), {_,id -> getwinvar(id, 'vimrc_closed_files', 0)}), 0, 0)
       let snap.recent = closed ? getbufline(winbufnr(closed), 1, '$') : []
+      let peek = get(filter(popup_list(), {_,id -> getwinvar(id, 'vimrc_text_preview', 0)}), 0, 0)
+      let snap.peek_rows = peek ? getbufline(winbufnr(peek), 1, '$') : []
+      let snap.peek_title = peek ? popup_getoptions(peek).title : ''
+      let finder = get(filter(popup_list(), {_,id -> index(get(popup_getoptions(id), 'borderhighlight', []), 'SFinderBorder') >= 0}), 0, 0)
+      let snap.finder_title = finder ? popup_getoptions(finder).title : ''
+      let snap.finder_rows = finder ? getbufline(winbufnr(finder), 1, '$') : []
+      let snap.finder_marks = finder ? getmatches(finder) : []
       let snap.history_count = len(g:vimrc_closed_buffers)
       let snap.top = win_screenpos(winnr())[0]
       let snap.bottom = &lines - 1
@@ -1462,6 +1469,12 @@ class WaylandWindow(Window):
         self.type("4G5|")
         editor = self.wait("restore editor cursor", lambda s:
                            s.get("path") == source and (s["line"], s["column"]) == (4, 5))
+        if self.host == "aether":
+            # Wait for WebKit to present the restored grid before reporting
+            # the first click. Vim acknowledges 4G5| ahead of the redraw.
+            self.capture("explorer-restored-grid")
+            _, painted, _ = self.paint_band("explorer-restored-grid", "343e4c", 240)
+            assert abs(painted - start) < pitch / 2, (painted, start)
 
         def click(s, label, area="strip", double=False, hold=.08):
             if area == "tree":
@@ -1515,6 +1528,16 @@ class WaylandWindow(Window):
                              s.get("win") == sidebar["id"] and "checkout.py" in s["text"]
                              and s["panes"][1] == pane and "checkout.py" not in row(s["strip"]))
         self.capture("02-selected")
+        self.type("P")
+        peek = self.wait("preview checkout without opening a split", lambda s:
+                         "checkout.py" in s.get("peek_title", "")
+                         and any("def checkout(" in line for line in s["peek_rows"])
+                         and s["win"] == sidebar["id"] and s["panes"] == selected["panes"])
+        self.capture("02-peek")
+        self.key("Escape")
+        self.wait("return to the selected tree row", lambda s:
+                  not s.get("peek_rows") and s.get("win") == sidebar["id"]
+                  and s["panes"] == selected["panes"] and "checkout.py" in s["text"])
         click(selected, "checkout.py", "tree", double=True)
         opened = self.wait("double click opens file in same pane", lambda s:
                            s.get("win") == pane["id"] and s["path"] == target and s["windows"] == 2
@@ -1603,6 +1626,25 @@ class WaylandWindow(Window):
                   not s.get("go") and s["path"] == source and (s["line"], s["column"]) == (14, 7))
         self.type(":badd tests/cart.py")
         self.key("Return")
+        same = self.wait("distinguish both cart paths in the bar", lambda s:
+                         s.get("path") == source and source in row(s["strip"]) and "tests/cart.py" in row(s["strip"]))
+        self.capture("12-names")
+        self.type(":buffer src/checkout.py")
+        self.key("Return")
+        self.wait("switch to checkout before opening the buffer list", lambda s:
+                  s.get("path") == target and s["win"] == pane["id"])
+        self.type(" bbsrc/cart")
+        finder = self.wait("buffer preview follows the saved byte column", lambda s:
+                           "src/cart.py 14:7" in s.get("finder_title", "")
+                           and any("def total(" in line for line in s["finder_rows"]))
+        line = next(i for i, value in enumerate(finder["finder_rows"], 1) if "def total(" in value)
+        marks = {mark["group"]: mark.get("pos1") for mark in finder["finder_marks"]}
+        assert marks["SFinderPreviewLine"] == [line] and marks["SFinderMatch"] == [line, 7, 1], marks
+        self.capture("12-buffers")
+        self.key("Return")
+        self.wait("return to the previewed buffer and column", lambda s:
+                  not s.get("finder_title") and s.get("path") == source and s["win"] == pane["id"]
+                  and (s["line"], s["column"]) == (14, 7) and s["windows"] == 1)
         self.type(" bd")
         self.wait("close the source at its new position", lambda s:
                   s.get("history_count") == 1 and not s["cart_listed"] and s["path"] == target)
@@ -1627,6 +1669,16 @@ class WaylandWindow(Window):
         self.wait("filter closed files without switching", lambda s:
                   s.get("recent") == recent["recent"][1:] and s["path"] == "tests/cart.py")
         self.capture("14-filter")
+        self.key("ctrl+l")
+        older = self.wait("preview a closed file without consuming history", lambda s:
+                          "14:7" in s.get("peek_title", "") and s["path"] == "tests/cart.py"
+                          and any("def total(" in line for line in s["peek_rows"])
+                          and not s["cart_listed"] and s["history_count"] == 2)
+        self.capture("14-peek")
+        self.key("Escape")
+        self.wait("restore the closed files filter after preview", lambda s:
+                  not s.get("peek_rows") and s.get("recent") == recent["recent"][1:]
+                  and s["path"] == "tests/cart.py" and s["history_count"] == 2)
         self.key("Return")
         self.wait("reopen the older file at its exact position", lambda s:
                   not s.get("recent") and s["path"] == source and s["win"] == pane["id"]
@@ -1639,6 +1691,8 @@ class WaylandWindow(Window):
                 "history": [clean(row(s["strip"])) for s in (expanded, closed, reopened)],
                 "queries": [clean(s["go_title"].strip()) for s in (editing, preview, selected, recalled)],
                 "tree_search": clean(searching["status"].strip()), "closed_files": recent["recent"],
+                "same_names": clean(row(same["strip"])), "buffer_marks": marks,
+                "preview_titles": [clean(peek["peek_title"]), clean(finder["finder_title"]), clean(older["peek_title"])],
                 "from": f'{reopened["line"]}:{reopened["column"]}',
                 "to": [jumped["line"], jumped["column"]], "disk_unchanged": True}
 

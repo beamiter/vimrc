@@ -152,7 +152,7 @@ export def SetupMenu(id: number, menu: dict<any>, Callback: func, preview: bool 
   win_execute(id, 'noautocmd setlocal scrolloff=0')
   setwinvar(id, 'VimrcMenuResize', Callback)
   setwinvar(id, 'VimrcMenuTty', g:VimrcDirectTerminal())
-  if getwinvar(id, 'VimrcMenuTty', false)
+  if getwinvar(id, 'VimrcMenuTty', false) && has_key(menu, 'query')
     menu.caret = strchars(menu.query, true)
   endif
   if preview

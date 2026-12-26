@@ -38,10 +38,13 @@ def RememberView()
   w:jvide_buffer_views = views
 enddef
 
-def SavedView(number: number): dict<number>
-  for item in get(w:, 'jvide_buffer_views', [])
+def g:VimrcSavedBufferView(win: number, number: number): dict<number>
+  if !terminal_views || !get(g:, 'jvide_terminal_views', true) || win_id2win(win) == 0
+    return {}
+  endif
+  for item in getwinvar(win, 'jvide_buffer_views', [])
     if item.buf == number && item.tick == getbufvar(number, 'changedtick', -1)
-      return item.view
+      return copy(item.view)
     endif
   endfor
   return {}
@@ -49,7 +52,7 @@ enddef
 
 def g:VimrcRestoreBufferView()
   if TrackView()
-    var view = SavedView(bufnr())
+    var view = g:VimrcSavedBufferView(win_getid(), bufnr())
     if !empty(view)
       winrestview(view)
     endif
@@ -96,7 +99,7 @@ def g:VimrcCloseBuffer(number: number = 0)
     var position = getcurpos(windows[0])
     entry.view = {lnum: position[1], col: position[2] - 1}
   elseif terminal_views && get(g:, 'jvide_terminal_views', true)
-    var saved = SavedView(target)
+    var saved = g:VimrcSavedBufferView(origin, target)
     if !empty(saved)
       entry.view = saved
     endif
@@ -130,7 +133,7 @@ enddef
 
 # A popup row is identified by its serial. A newer close or a pending
 # remote read may have changed the order while the menu was visible.
-def g:VimrcReopenBuffer(serial: number = 0)
+def g:VimrcReopenBuffer(serial: number = 0, split: string = '')
   if !g:VimrcCanReopenBuffer()
     throw 'No recently closed file'
   endif
@@ -139,6 +142,10 @@ def g:VimrcReopenBuffer(serial: number = 0)
     throw 'This entry is no longer in the closed file history'
   endif
   var entry = g:vimrc_closed_buffers[index]
+  if !empty(split) && (index(['vsplit', 'split'], split) < 0 || !terminal_views
+      || entry.name =~# '^remote://' || &diff || &scrollbind || &cursorbind || &previewwindow)
+    throw '请在普通编辑窗口中分屏重开本地文件'
+  endif
   if entry.name =~# '^remote://'
     # Arm before :edit so both synchronous and asynchronous transports can
     # acknowledge success. A failed/no-op BufReadCmd must not consume history.
@@ -165,11 +172,15 @@ def g:VimrcReopenBuffer(serial: number = 0)
       break
     endif
   endfor
-  if target == 0 && !filereadable(entry.name)
+  if target == 0 && (getftype(resolve(entry.name)) !=# 'file' || !filereadable(entry.name))
     throw 'The closed file is no longer available on disk'
   endif
   var live = terminal_views && target > 0 && buflisted(target)
-  if !live
+  if !empty(split)
+    # A deliberate split shows the historical position independently of
+    # the current cursor in any other view of this same live buffer.
+    execute 'rightbelow ' .. split .. ' ' .. fnameescape(entry.name)
+  elseif !live
     execute 'edit ' .. fnameescape(entry.name)
   elseif bufnr() != target
     var windows = filter(win_findbuf(target), (_, id) => win_id2win(id) > 0
@@ -186,7 +197,7 @@ def g:VimrcReopenBuffer(serial: number = 0)
   if getbufinfo(bufnr())[0].name !=# entry.name
     throw 'The editor did not open the requested file'
   endif
-  if !live
+  if !live || !empty(split)
     winrestview(entry.view)
   endif
   filter(g:vimrc_closed_buffers, (_, closed) => closed.serial != entry.serial)

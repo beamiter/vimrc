@@ -290,8 +290,12 @@ g:simpletabline_cyan_cterm            TabLineSel foreground, fallback '14'
 
 JVide's five terminal profiles default to 'unique'. Each filename gains only
 the parent directories needed to distinguish it from other open buffers.
-When the row overflows, a long label is shortened in the middle. The profiles
-also enable padding, ASCII indexes and single-space separators.
+When the row overflows, a long label is shortened in the middle. The plain
+terminal bar allows for the width of two labels including their indexes
+and modified marks when space permits. If the middle cut would hide what
+distinguishes two long names, the bar skips their shared prefix first.
+For example, …draft_report.py and …final_report.py can stay side by side.
+The profiles also enable padding, ASCII indexes and single-space separators.
 
 In plain Vim on these hosts, JVide enables both terminal_ui options and
 sets g:simpleline_nerdfont to 0 and g:simpleline_filename_mode to 'rel'.

@@ -187,6 +187,28 @@ saved line and byte column numbers when space permits. If another ordinary
 split in this tab already shows the file, its live view takes precedence.
 CTRL-D forgets the selected record and leaves files and buffers untouched.
 Esc dismisses the list. Space bR still reopens the latest file directly.
+CTRL-L or the 预览 button previews the saved position. Esc restores your
+filter and selection. From the list, CTRL-V opens a vertical split and
+CTRL-X a horizontal split. These local splits show the historical position
+independently of any existing editor showing newer changes to the file.
+
+                                                     *jvide-terminal-preview*
+Press P on a file in the tree or CTRL-L in |:VimrcClosedFiles|. The popup
+shows the current text, including unsaved edits in a loaded buffer. It
+marks the original line and UTF-8 byte column. Scroll with the wheel,
+j/k, arrows or PageUp/PageDown. Press . to return to the marked line.
+Enter opens the file. Esc returns to the previous selection. F1 shows
+the keys. No window or buffer is opened for the file until you confirm.
+
+These two previews accept local UTF-8 text up to 1 MiB, 20000 lines and
+16 KiB per line. They skip hidden paths, common key files, Vim-encrypted
+data, binary files and remote projections. To use Vim's preview window
+for the tree instead, see |g:simpletree_popup_preview|.
+
+Space bb shows the live position of an open buffer or the last position
+saved in the source split. CTRL-E toggles the preview. The highlighted
+character follows the saved byte column even on a long line. A location
+typed in the query takes precedence. See |g:simplefinder_terminal_ui|.
 
 The numbers next to ‹ and › count hidden files. Click one to visit the
 nearest hidden file on that side. With space to spare the bar also offers

@@ -1587,7 +1587,10 @@ enddef
 
 def EnsurePanel()
   var width = ConfigNumber('panel_width', 50)
-  width = min([max([width, 24]), max([&columns - 10, 24])])
+  # A 52-column panel otherwise suppresses the preview completely on an
+  # 80-column terminal. Reserve its 30 text cells and the border/gutters.
+  var room = s_mode ==# 'buffers' && s_preview_on && ConfigFlag('terminal_ui', false) ? 35 : 10
+  width = min([max([width, 24]), max([&columns - room, 24])])
 
   if s_panel_bufnr <= 0 || !bufexists(s_panel_bufnr)
     s_panel_bufnr = bufadd('SimpleFinder')
@@ -1940,7 +1943,18 @@ def PanelRender()
   elseif s_mode ==# 'buffers'
     help = " \u23ce open  \u21e5 mark  ^f edit  ^d bdelete  ^q qf  ^l loc  esc"
   endif
-  if s_source_index >= 0 && s_notice ==# '' && s_error ==# ''
+  if s_mode ==# 'buffers' && ConfigFlag('terminal_ui', false) && s_notice ==# '' && s_error ==# ''
+    help = ' 回车打开  ^D 关闭'
+    var hints = ['^E 预览', 'Tab 标记']
+    if s_source_index >= 0
+      add(hints, 'Shift+←→ 切换')
+    endif
+    for hint in hints + ['Esc 返回']
+      if strdisplaywidth(help .. '  ' .. hint) <= width
+        help ..= '  ' .. hint
+      endif
+    endfor
+  elseif s_source_index >= 0 && s_notice ==# '' && s_error ==# ''
     help = ' Shift+←/→ source ' .. help
   endif
   add(lines, TruncDisplay(help, width))
@@ -2008,7 +2022,18 @@ def FileRow(marker: string, item: dict<any>, width: number, clip: dict<number>):
   if s_mode ==# 'buffers'
     tail ..= get(item, 'modified', 0) ? ' [+]' : ''
     tail ..= get(item, 'remote', false) ? ' [remote]' : ''
+    var view = BufferView(item)
+    if !empty(view)
+      var at = printf(' %d:%d', view.lnum, view.col)
+      if strdisplaywidth(marker .. '…' .. at .. tail) + 8 <= width
+        tail = at .. tail
+      endif
+    endif
   endif
+  return FitFileRow(marker, path, tail, width, clip)
+enddef
+
+def FitFileRow(marker: string, path: string, tail: string, width: number, clip: dict<number>): string
   var line = marker .. path .. tail
   if strdisplaywidth(line) <= width
     return line
@@ -2525,6 +2550,29 @@ def PreviewScroll(delta: number)
   PreviewUpdate()
 enddef
 
+# A nowrap popup always starts at column one. If the target is off screen,
+# show context just on that row and remap the highlight into the excerpt.
+# The title, source text, cursor and exported positions stay unchanged.
+def FocusBufferRow(lines: list<string>, row: number, col: number, width: number): number
+  var text = lines[row]
+  if text ==# '' || col <= 1
+    return col
+  endif
+  var index = charidx(text, min([col, strlen(text)]) - 1)
+  if index < width && strdisplaywidth(strcharpart(text, 0, index + 1, true)) <= width
+    return col
+  endif
+  var first = byteidx(text, max([0, index - width / 2]))
+  var at = byteidx(text, index)
+  var before = strpart(text, first, at - first)
+  var glyph = matchstr(text, '.', at)
+  while !empty(before) && strdisplaywidth('…' .. before .. glyph) > width
+    before = strcharpart(before, 1, strlen(before), true)
+  endwhile
+  lines[row] = '…' .. before .. strpart(text, at)
+  return strlen('…' .. before) + 1
+enddef
+
 def PreviewUpdate()
   var panel_info = s_panel_winid == 0 ? [] : getwininfo(s_panel_winid)
   if !s_preview_on || empty(panel_info)
@@ -2546,9 +2594,15 @@ def PreviewUpdate()
     return
   endif
   var item = Located(s_items[s_cursor_idx])
-  if IsLocalList() && !s_list_hooks.Validate(item)
+  if (IsLocalList() && !s_list_hooks.Validate(item)) || (s_mode ==# 'buffers' && !BufferRowCurrent(item))
     PreviewClose()
     return
+  endif
+  # Keep inferred addresses out of marks, exports and AcceptItem. In
+  # particular, supplying lnum there would bypass split reuse on <CR>.
+  var view = s_mode ==# 'buffers' ? BufferView(item) : {}
+  if !empty(view)
+    item = extendnew(item, view)
   endif
   var supplied = s_mode ==# 'list' && type(get(item, 'preview_lines', 0)) == v:t_list
     && !empty(item.preview_lines)
@@ -2678,6 +2732,13 @@ def PreviewUpdate()
   endif
   var title = ' ' .. TruncDisplay(label,
     max([1, width - 4 - strlen(s_file_target.suffix)])) .. s_file_target.suffix .. ' '
+  if !empty(view)
+    var at = printf(' %d:%d', view.lnum, view.col) .. (item.modified ? ' [+]' : '')
+    title = ' ' .. FitFileRow('', label, at, width - 4, {}) .. ' '
+    if hl_line > 0
+      item.col = FocusBufferRow(lines, hl_line - 1, view.col, width)
+    endif
+  endif
   if s_preview_winid <= 0 || empty(popup_getpos(s_preview_winid))
     s_preview_winid = popup_create(lines, {
       line: 2,
@@ -6628,6 +6689,40 @@ def EditorSplit(id: number): bool
     && !getwinvar(id, '&diff') && !getwinvar(id, '&cursorbind') && !getwinvar(id, '&scrollbind')
 enddef
 
+# Resolve the same visible window for the preview and for a normal open.
+# Two splits of the same file can have completely different cursor rows.
+def EditorFor(target: number): number
+  if target == s_source_bufnr
+    return s_source_winid
+  endif
+  for id in win_findbuf(target)
+    if EditorSplit(id)
+      return id
+    endif
+  endfor
+  return 0
+enddef
+
+def BufferView(item: dict<any>): dict<number>
+  if s_file_target.lnum > 0 || item.remote || !ConfigFlag('terminal_ui', false)
+      || !LocalTextBuffer(item.bufnr) || !LocalSourceOwner() || !EditorSplit(s_source_winid)
+      || !BufferRowCurrent(item)
+    return {}
+  endif
+  var id = EditorFor(item.bufnr)
+  if id > 0
+    var pos = getcurpos(id)
+    return {lnum: pos[1], col: pos[2]}
+  endif
+  if exists('*g:VimrcSavedBufferView')
+    var view = g:VimrcSavedBufferView(s_source_winid, item.bufnr)
+    if !empty(view)
+      return {lnum: view.lnum, col: view.col + 1}
+    endif
+  endif
+  return {}
+enddef
+
 # An unqualified file pick follows the terminal file bar. Leave live views
 # alone and only restore a saved view after actually replacing a buffer.
 def SwitchBuffer(target: number, located: bool)
@@ -6635,12 +6730,11 @@ def SwitchBuffer(target: number, located: bool)
     && win_getid() == s_source_winid && LocalSourceOwner() && EditorSplit(s_source_winid)
     && LocalTextBuffer(target)
   if reuse
-    for id in win_findbuf(target)
-      if EditorSplit(id)
-        win_gotoid(id)
-        return
-      endif
-    endfor
+    var id = EditorFor(target)
+    if id > 0
+      win_gotoid(id)
+      return
+    endif
   endif
   execute 'buffer ' .. target
   if reuse && win_getid() == s_source_winid && bufnr() == target && exists('*g:VimrcRestoreBufferView')

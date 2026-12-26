@@ -57,6 +57,21 @@ function! Watch(timer) abort
     let s.history = len(g:vimrc_closed_buffers)
     let panel = get(filter(popup_list(), {_, id -> getwinvar(id, 'vimrc_closed_files', 0)}), 0, 0)
     let s.closed = panel ? getbufline(winbufnr(panel), 1, '$') : []
+    let peek = get(filter(popup_list(), {_, id -> getwinvar(id, 'vimrc_text_preview', 0)}), 0, 0)
+    let s.preview = peek ? getbufline(winbufnr(peek), 1, '$') : []
+    if peek
+      let s.peek_top = getwinvar(peek, 'vimrc_preview_first', 0)
+      let s.peek_title = popup_getoptions(peek).title
+      let s.peek_panel = popup_getpos(peek)
+      let s.marked = ''
+      for i in range(1, len(s.preview))
+        for mark in prop_list(i, {'bufnr': winbufnr(peek)})
+          if mark.type ==# 'JVidePickerIncSearch'
+            let s.marked = strpart(s.preview[i - 1], mark.col - 1, mark.length)
+          endif
+        endfor
+      endfor
+    endif
     if panel
       let s.selected = line('.', panel)
       let s.title = popup_getoptions(panel).title
@@ -618,6 +633,58 @@ set mousetime=1000
             self.send("\r")
             actual = self.wait(lambda s: s["name"] == "位置.txt" and not s["closed"])
             self.assertEqual((actual["col"], actual["text"], actual["history"]), (4, "中文", 0))
+
+    def test_closed_files_preview_keeps_query_focus_and_exact_byte(self):
+        for host in ("anvil", "forge", "ember", "frost", "aether-kitty"):
+            with self.subTest(host=host), self.editor(host, self.file_setup) as editor:
+                self.send(":badd other\r80G07l bd")
+                source = self.wait(lambda s: s["name"] == "other" and s["history"] == 1)
+                self.send(" bhtex")
+                menu = self.wait(lambda s: "tex" in s.get("title", ""))
+                self.assertIn("Ctrl-L 预览", menu["title"])
+                self.send("\x0c")
+                peek = self.wait(lambda s: "80:8" in s.get("peek_title", ""))
+                self.assertEqual(peek["marked"], "中")
+                self.assertTrue(any("080 aaa中文" in row for row in peek["preview"]))
+                self.send("j")
+                lower = self.wait(lambda s: s.get("peek_top") == peek["peek_top"] + 1)
+                for key in ("origin", "windows", "top", "line", "col", "name", "history", "text"):
+                    self.assertEqual(lower[key], source[key], key)
+                self.send(".")
+                self.wait(lambda s: s.get("peek_top") == peek["peek_top"])
+                self.send("\x1b")
+                restored = self.wait(lambda s: not s["preview"] and s["closed"])
+                for key in ("title", "selected", "closed", "history", "origin"):
+                    self.assertEqual(restored[key], menu[key], key)
+                # The hint is a button. Clicking the Chinese part must not
+                # change the query or move the underlying editor cursor.
+                frame = restored["panel"]
+                cell = frame["col"] + 1 + sum(2 if ord(c) > 127 and c != "▏" else 1
+                                             for c in restored["title"].split("预览")[0])
+                self.mouse("down", frame["line"], cell)
+                self.mouse("up", frame["line"], cell)
+                self.wait(lambda s: "80:8" in s.get("peek_title", ""))
+                self.send("\r")
+                accepted = self.wait(lambda s: s["name"] == "text" and not s["popups"])
+                self.assertEqual((accepted["origin"], accepted["line"], accepted["col"], accepted["history"]),
+                                 (editor["origin"], 80, 8, 0))
+
+    def test_closed_files_split_keeps_unsaved_source(self):
+        for key, vertical in (("\x16", True), ("\x18", False)):
+            with self.subTest(vertical=vertical), self.editor("Frost", self.file_setup):
+                self.send(":badd other\r80G07l bd")
+                self.wait(lambda s: s["name"] == "other")
+                self.send("A draft\x1b")
+                source = self.wait(lambda s: s["mode"] == "n" and s["modified"])
+                self.send(" bh" + key)
+                split = self.wait(lambda s: s["name"] == "text" and s["windows"] == 2 and not s["closed"])
+                self.assertEqual((split["line"], split["col"], split["history"]), (80, 8, 0))
+                self.assertEqual(split["peers"][0][0], source["origin"])
+                self.assertEqual(split["left"] > 1, vertical)
+                self.send("\x17w")
+                back = self.wait(lambda s: s["origin"] == source["origin"])
+                for field in ("line", "col", "text", "modified", "name"):
+                    self.assertEqual(back[field], source[field], field)
 
     def test_closed_files_keep_parent_names_visible_on_resize(self):
         with self.editor("Aether", self.file_setup):

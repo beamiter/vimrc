@@ -309,7 +309,8 @@ D       Delete, preferring the system trash when available.  With marks set,
         unmarks them when the selection is already fully marked.
 gm      Mark every visible node sharing the cursor node's parent directory.
 gM      Clear all marks.  Also available as |:SimpleTreeMarkClear|.
-P       Preview while keeping tree focus.
+P       Preview while keeping tree focus. In JVide's ordinary terminal
+        mode, see |g:simpletree_popup_preview|.
 K       Show the full name and parent directory without opening the file
         or overwriting a register. Press K again, change rows or leave the
         tree to dismiss it.
@@ -495,6 +496,24 @@ g:simpletree_live_find
         starts |simpletree-filter|, which can also find unopened paths.
         Esc keeps the previous filter intact. CTRL-U then Enter clears it.
         Set g:simpletree_live_find to 0 to use the original prompts.
+
+                                         *g:simpletree_popup_preview*
+g:simpletree_popup_preview
+        Boolean, default 1 with |g:simpletree_terminal_ui| in JVide.
+        P opens a read-only popup over the current layout. It shows unsaved
+        text from an open buffer and marks the position of its editor in
+        this tab, or the position saved in the target split. Without a
+        known position, the preview starts at line 1.
+
+        Use j/k, the arrow keys, the wheel or PageUp/PageDown to scroll.
+        Press . to return to the marked line. Enter opens the file using
+        the usual tree action. Scrolling the preview does not reposition
+        an existing editor. Press Esc, P, CTRL-L or q to dismiss it.
+
+        Previews are limited to small local UTF-8 text files. Hidden paths,
+        common key files, encrypted buffers and remote projections are
+        skipped. Set g:simpletree_popup_preview to 0 for the original Vim
+        preview window. Standalone SimpleTree retains that behavior.
 
                                              *g:simpletree_width*
 g:simpletree_width

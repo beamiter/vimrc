@@ -2347,6 +2347,42 @@ def CountHidden(): bool
       && TabConfString('simpletabline_ellipsis', ' … ') ==# ' … '
 enddef
 
+# Comparing lexical neighbours suffices to find each longest shared prefix.
+# Sort a scratch list on cache misses, leaving buffer and click order intact.
+def SharedStarts(names: list<string>): dict<number>
+  var starts: dict<number> = {}
+  var prev = ''
+  var chars: list<string> = []
+  for name in sort(names)
+    var next = split(name, '\zs')
+    var i = 0
+    while i < len(chars) && i < len(next) && chars[i] ==# next[i]
+      i += 1
+    endwhile
+    if i > 0
+      starts[prev] = max([i, get(starts, prev, 0)])
+      starts[name] = i
+    endif
+    chars = next
+    prev = name
+  endfor
+  return starts
+enddef
+
+def FitTabName(name: string, limit: number, common: number): string
+  if common > 0 && limit >= 6
+    # A centre ellipsis can discard the *only* difference, e.g. the draft
+    # or final in report_..._draft_integration.py. Skip shared leading text
+    # only when the difference would fall inside that ellipsis.
+    var rest = strpart(name, byteidx(name, common))
+    if strwidth(rest) > limit / 2 && strwidth(name) - strwidth(rest) >= (limit - 1) / 2
+      var hint = strwidth('…') == 1 ? '…' : '~'
+      return hint .. jvide#display#Elide(rest, limit - 1)
+    endif
+  endif
+  return jvide#display#Elide(name, limit)
+enddef
+
 def ComputeVisible(
     all: list<dict<any>>,
     curbn: number,
@@ -2423,23 +2459,42 @@ def ComputeVisible(
   if s_tab_name_mode ==# 'unique' && DisplayWidth(all_idx) > cols
     # Preserve the index, file extension and modified flag. Ordinary names
     # stay whole; leave space for neighbours when one label dominates.
+    var terminal = TabConfBool('simpletabline_terminal_ui', false)
+    var clipped: list<string> = []
+    var edges = powerline ? 2 * strwidth(s_sep_l) : 0
+    # Two half-screen filenames plus their keys and spacing never fit.
+    # Budget the complete pair, including possible overflow indicators.
+    var others = len(all) - 2
+    var pair = (cols - sep_w - edges - HiddenWidth(others, true) - HiddenWidth(others - 1, false)) / 2
+    for idx in all_idx
+      var b = all[idx]
+      var cells = strwidth(VisibleText(b.tab_label))
+      var padding = (index_capacity > 0 ? indexed_widths[idx] : widths[idx]) - cells
+      var reserved = padding + edges + HiddenWidth(idx, true) + HiddenWidth(len(all) - 1 - idx, false)
+      var limit = min([max([24, cols / 2]), max([1, cols - reserved])])
+      if terminal && len(all) > 1 && pair - padding >= 16
+        limit = min([limit, pair - padding])
+      endif
+      b.tab_limit = limit
+      b.tab_cells = cells
+      if terminal && cells > limit
+        clipped->add(b.tab_label)
+      endif
+    endfor
+    var starts = len(clipped) > 1 ? SharedStarts(clipped) : {}
     var seen: dict<bool> = {}
     for idx in all_idx
       var b = all[idx]
       var name = b.tab_label
-      var cells = strwidth(VisibleText(name))
-      var reserved = (index_capacity > 0 ? indexed_widths[idx] : widths[idx]) - cells
-        + HiddenWidth(idx, true) + HiddenWidth(len(all) - 1 - idx, false)
-        + (powerline ? 2 * strwidth(s_sep_l) : 0)
-      var limit = min([max([24, cols / 2]), max([1, cols - reserved])])
-      var label = jvide#display#Elide(name, limit)
+      var limit = b.tab_limit
+      var label = FitTabName(name, limit, get(starts, name, 0))
       if has_key(seen, label)
         # Two distinct paths can differ only in the omitted middle.
         label = jvide#display#Elide('#' .. b.bufnr .. ' ' .. name, limit)
       endif
       seen[label] = true
       b.tab_label = label
-      var saved = cells - strwidth(label)
+      var saved = b.tab_cells - strwidth(label)
       widths[idx] -= saved
       indexed_widths[idx] -= saved
     endfor

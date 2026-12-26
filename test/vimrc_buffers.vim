@@ -78,6 +78,38 @@ assert_equal([2, 4], [line('.'), col('.')])
 execute 'source ' .. fnameescape(g:vimrc_root .. '/config/buffers/buffers.vim')
 assert_equal(2, exists(':VimrcCloseBuffer'))
 assert_equal(2, exists(':VimrcReopenBuffer'))
+
+# A direct terminal uses this reader from both the tree and closed files.
+execute 'source ' .. fnameescape(g:vimrc_root .. '/config/buffers/preview_text.vim')
+var path = root .. '/first.txt'
+var other = root .. '/草稿[1].txt'
+var state = [bufnr('$'), bufnr('#'), winlayout(), winsaveview(), getjumplist()]
+writefile(["\ufeff你\ufeff好\r", "second\r"], other)
+assert_equal({lines: ["你\ufeff好", 'second'], buf: 0, error: ''}, g:VimrcPreviewText(other))
+assert_equal(state, [bufnr('$'), bufnr('#'), winlayout(), winsaveview(), getjumplist()])
+setline(2, '尚未保存')
+assert_equal(['first', '尚未保存'], g:VimrcPreviewText(path).lines)
+assert_equal(['first', 'position here'], readfile(path))
+b:vimrc_remote_deferred = {pending: 1}
+assert_equal([], g:VimrcPreviewText(path).lines)
+unlet b:vimrc_remote_deferred
+g:vimrc_remote_workspace = {host: 'test'}
+assert_equal([], g:VimrcPreviewText(other).lines)
+unlet g:vimrc_remote_workspace
+for name in ['.hidden', 'id_ed25519', 'credentials', 'private.pem']
+  writefile(['private'], root .. '/' .. name)
+  assert_equal([], g:VimrcPreviewText(root .. '/' .. name).lines)
+endfor
+for item in [['VimCrypt~03!'], ["\xff"], ["has\nnul"], [repeat('x', 16385)],
+    repeat(['a'], 20001), repeat([repeat('y', 1024)], 1025)]
+  writefile(item, other, 'b')
+  var rejected = g:VimrcPreviewText(other)
+  assert_false(empty(rejected.error))
+  assert_equal([], rejected.lines)
+endfor
+assert_equal([], g:VimrcPreviewText('remote://server/file.txt').lines)
+assert_equal([], g:VimrcPreviewText(root .. '/absent.txt').lines)
+assert_true(&modified)
 if !empty(v:errors)
   writefile(v:errors, '/dev/stderr')
   cquit 1

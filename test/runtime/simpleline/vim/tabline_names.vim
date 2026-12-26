@@ -56,6 +56,51 @@ assert_equal("e\u0301…界", jvide#display#Elide("e\u0301xxxx界", 4))
 for width in range(1, 12)
   assert_true(strdisplaywidth(jvide#display#Elide('目录/代码/数据处理.py', width)) <= width)
 endfor
+
+# Long labels used to swallow both distinct parent names, then leave enough
+# room for one label only. Reverse lexical order to detect reordered targets.
+:%bwipeout!
+g:simpletabline_terminal_ui = 1
+edit customer-confirmation-xyz-production/src/client/checkout/cart.py
+var xyz = bufnr()
+setline(1, 'unsaved')
+edit customer-confirmation-abc-production/src/client/checkout/cart.py
+var abc = bufnr()
+for width in [48, 57, 72, 80, 120]
+  &columns = width
+  var labels = Labels()
+  assert_match('1 .*xyz.*cart.py + .*2 .*abc.*cart.py', labels)
+  assert_notmatch('#\d\|‹\|›', labels)
+  assert_true(strwidth(labels) <= width, labels)
+endfor
+if has('statusline_click')
+  assert_match('%' .. xyz .. '\[simpleline#TablineClick\].*xyz', simpleline#Tabline())
+  assert_equal(1, simpleline#TablineClick({button: 'l', minwid: xyz}))
+  assert_equal([xyz, true], [bufnr(), &modified])
+endif
+set columns=180
+assert_match('customer-confirmation-xyz-production/src/client/checkout/cart.py +', Labels())
+simpleline#BufferJump(2)
+assert_equal(abc, bufnr())
+set columns=28
+assert_match('abc.*cart.py', Labels())
+assert_true(strwidth(Labels()) <= &columns)
+simpleline#BufferJump(1)
+assert_equal(abc, bufnr())
+
+:%bwipeout!
+for name in ["e\u0301", "e\u0300"]
+  execute 'edit ' .. fnameescape('报表每日例行检查进度-' .. name .. '100%_完整测试版本.py')
+endfor
+set columns=52
+assert_match("1 …e\u0301100%.*\\.py .*2 …e\u0300100%.*\\.py", Labels())
+assert_match('100%%', simpleline#Tabline())
+set ambiwidth=double
+assert_match("1 [~]e\u0301100%.*\\.py .*2 [~]e\u0300100%.*\\.py", Labels())
+for width in range(18, 96)
+  &columns = width
+  assert_true(strwidth(Labels()) <= width, string(width) .. ' ' .. Labels())
+endfor
 if !empty(v:errors)
   writefile(v:errors, ROOT .. '/tests/tabline-names-errors.log')
   cquit 1
