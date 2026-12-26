@@ -9,6 +9,10 @@ endif
 g:jvide_root = fnamemodify(resolve(expand('<sfile>:p')), ':h')
 g:vimrc_root = g:jvide_root
 
+# Consume the launcher's fixed-width Git checksums before starting any jobs.
+var hunk_digests = $JVIDE_HUNK_DIGESTS
+unlet! $JVIDE_HUNK_DIGESTS
+
 # The launcher selects this checkout for one editor. Do not force that
 # choice into nested tools, git editors or plugin subprocesses.
 if !empty($JTERM_VIM9_VIMRC) && resolve($JTERM_VIM9_VIMRC) ==# resolve(expand('<sfile>:p'))
@@ -90,7 +94,7 @@ def LocateArgument()
   var path = fnamemodify(argv(i), ':p')
   if !g:JVideOriginalArgument(i, path, start)
     g:jvide_argument_points = {}
-    unlet! g:jvide_search_hits
+    unlet! g:jvide_search_hits g:jvide_git_hunks
   elseif expand('%:p') ==# path && has_key(g:jvide_argument_points, string(i))
     var [row, column] = remove(g:jvide_argument_points, string(i))
     cursor(row, column)
@@ -117,9 +121,16 @@ def g:JVideOpenArguments(points: dict<list<number>>)
 enddef
 
 # A search result has a fixed address in the picker, even after :next
-# has consumed its one-time startup point. Keep only numeric coordinates.
-def g:JVideOpenMatches(hits: list<list<number>>, layout: number)
+# has consumed its one-time startup point. Git also supplies the line
+# counts and checksums needed to verify a hunk before selecting it.
+def g:JVideOpenMatches(hits: list<list<number>>, layout: number, counts: list<number> = [])
   g:jvide_search_hits = hits
+  unlet! g:jvide_git_hunks
+  if !empty(counts) && len(counts) == len(hits) && strlen(hunk_digests) == 16 * len(hits)
+      && hunk_digests !~# '[^0-9a-f]'
+    g:jvide_git_hunks = {counts: counts, digests: hunk_digests}
+  endif
+  hunk_digests = ''
   # A delayed install prompt can otherwise consume review keystrokes.
   # Explicit installation preferences still apply, as does :SimpleCCInstall.
   if !exists('g:simplecc_prompt_install')

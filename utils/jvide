@@ -14,6 +14,7 @@
     jvide --git-changes
     jvide --git-changes --base HEAD~1
     jvide --git-changes --base origin/master --merge-base
+    jvide --git-changes --path src --path 'tests/case[1].py'
     jvide --host anvil --terminal .
     jvide --host frost .
     jvide --host forge --workspace .
@@ -39,17 +40,21 @@ including staged edits. Deletions point to a surviving adjacent line.
 The default base is HEAD, or the empty tree before the first commit.
 Use --base REV for a commit, branch or tag. Add --merge-base to start
 at the common ancestor of HEAD and REV. Both compare to the worktree.
-Limit Git diffs to 64 MiB, 5000 locations and 20 seconds.
+Repeat --path to select literal files or directories from the current
+directory, including absolute paths inside the worktree. Use --path=-name
+for a leading dash. Paths select the new names after rename detection.
+Limit Git diffs to 64 MiB and 20 seconds, with 5000 selected locations.
 In terminal Vim, ]a and [a revisit imported positions. Use ]A and [A
 to move between groups of consecutive arguments for the same file.
-In supported local previews, use V to select lines and M to copy
-Markdown. CTRL-L returns the range to :JVideArgs, where CTRL-Y
-copies all marked excerpts in argument order.
+In supported local previews, use H to select a Git hunk, V to select
+lines and M to copy Markdown. CTRL-L returns the range to :JVideArgs,
+where CTRL-Y copies all marked excerpts in argument order.
 """
 import argparse
 import base64
 import codecs
 import errno
+import hashlib
 import json
 import os
 import re
@@ -200,41 +205,89 @@ def read_rg(stream):
     return files
 
 
-def git_hunks(stream, root):
-    # --no-prefix gives the destination relative to the worktree root.
-    # Git C-quotes unusual bytes and appends a tab to headers with spaces.
-    files = []
-    path = None
+def git_paths(root, values):
+    paths = set()
+    for value in values:
+        path, _ = location(value, literal=True)
+        try:
+            # Check symlink targets too, but match the literal worktree name.
+            path.resolve().relative_to(root)
+            paths.add(Path(os.path.abspath(path)).relative_to(root))
+        except (ValueError, RuntimeError) as error:
+            raise ValueError("--path must stay inside the Git working tree") from error
+    return paths
+
+
+def git_lines(stream):
     remaining = 64 * 1024 * 1024
     while line := stream.readline(remaining + 1):
         remaining -= len(line)
         if remaining < 0:
             raise ValueError("--git-changes diff exceeds 64 MiB")
+        yield line
+
+
+def git_digest(lines, row, count):
+    # Hash just the new lines, as Vim sees them. A missing final newline
+    # gets the same LF delimiter as every other line.
+    digest = hashlib.sha256()
+    while count:
+        line = next(lines, b"")
+        if line.startswith((b"-", b"\\")):  # Old text or a no-newline marker.
+            continue
+        if not line.startswith(b">"):
+            raise ValueError("Incomplete Git hunk")
+        text = line[1:].removesuffix(b"\n").removesuffix(b"\r")
+        if row == 1:
+            text = text.removeprefix(codecs.BOM_UTF8)
+        digest.update(text)
+        digest.update(b"\n")
+        row += 1
+        count -= 1
+    return digest.hexdigest()[:16]
+
+
+def git_hunks(stream, root, paths):
+    # Filter destination names after rename detection. A pathspec for the
+    # new name alone would make a moved file look like a full addition.
+    files, counts, digests = [], [], []
+    path = None
+    lines = git_lines(stream)
+    for line in lines:
         if line.startswith(b"diff --git "):
             path = None
         elif line.startswith(b"+++ "):
+            # Git C-quotes unusual bytes and adds a tab for names with spaces.
             name = line[4:].removesuffix(b"\n").removesuffix(b"\t")
             if name == b"/dev/null":
                 path = None
                 continue
             if name.startswith(b'"'):
                 name = codecs.escape_decode(name[1:-1])[0]
-            relative, _ = location(os.fsdecode(name), literal=True)
+            relative = Path(os.fsdecode(name))
             if relative.is_absolute() or ".." in relative.parts:
                 raise ValueError("Unexpected path in Git diff")
-            path = root / relative
+            if paths and relative not in paths and paths.isdisjoint(relative.parents):
+                path = None
+                continue
+            path, _ = location(str(root / relative), literal=True)
             if path.is_symlink() or not path.is_file():
                 path = None
         elif path and line.startswith(b"@@ "):
-            hunk = re.match(rb"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
+            hunk = re.match(rb"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
             if not hunk:
                 raise ValueError("Unexpected Git hunk header")
             if len(files) >= 5000:
                 raise ValueError("--git-changes found more than 5000 locations")
             # Like SimpleGit, anchor pure deletions on the preceding line.
-            row = position(hunk[1].decode() if hunk[1] != b"0" else "1")
+            row = max(1, int(hunk[1]))
+            count = int(hunk[2] or 1)
+            if row + max(count, 1) - 1 > 2147483647:
+                raise ValueError("Git hunk exceeds Vim's line range")
             files.append((path, (row, 1)))
-    return files
+            counts.append(count)
+            digests.append(git_digest(lines, row, count))
+    return files, counts, "".join(digests)
 
 
 def git_base(git, revision, merge):
@@ -261,7 +314,7 @@ def git_base(git, revision, merge):
     return ancestors[0]
 
 
-def git_changes(revision, merge):
+def git_changes(revision, merge, paths):
     git = shutil.which("git")
     if not git:
         raise ValueError("--git-changes needs Git on PATH")
@@ -269,6 +322,7 @@ def git_changes(revision, merge):
     try:
         top = subprocess.check_output([git, "rev-parse", "--show-toplevel"], timeout=10)
         root, _ = location(os.fsdecode(top.removesuffix(b"\n")), literal=True)
+        selected = git_paths(root, paths)
         base = git_base(git, revision, merge)
     except subprocess.TimeoutExpired as error:
         raise ValueError("--git-changes timed out resolving the comparison base") from error
@@ -287,7 +341,7 @@ def git_changes(revision, merge):
         timer = Timer(20, diff.kill)
         timer.start()
         try:
-            files = git_hunks(diff.stdout, root)
+            files, counts, digests = git_hunks(diff.stdout, root, selected)
             if diff.wait():
                 raise ValueError("--git-changes diff failed or timed out")
         finally:
@@ -296,7 +350,7 @@ def git_changes(revision, merge):
                 diff.kill()
     if not files:
         raise ValueError("--git-changes found no tracked text changes to open")
-    return files
+    return files, counts, digests
 
 
 def restore_terminal_input():
@@ -349,7 +403,7 @@ def terminal_environment(env):
     env["JTERM_VIM9_AUTO_GUI"] = "0"
 
 
-def in_place(files, layout, env, *, search=False):
+def in_place(files, layout, env, *, search=False, counts=None):
     vim = shutil.which("vim")
     if not vim:
         raise ValueError("Install Vim 9.1 or newer")
@@ -357,12 +411,13 @@ def in_place(files, layout, env, *, search=False):
     args = [vim, "-N", "-u", str(VIMRC)]
     # Only validated integers enter Ex commands. Paths stay after --.
     path, at = files[0]
-    if search:
+    if search or counts is not None:
         if layout:
             args.append(layout)
         # A compact list of numeric pairs fits even for 5,000 matches.
         hits = json.dumps([point for _, point in files], separators=(",", ":"))
-        args.append(f"+call JVideOpenMatches({hits}, {int(bool(layout))})")
+        extra = "" if counts is None else ", " + json.dumps(counts, separators=(",", ":"))
+        args.append(f"+call JVideOpenMatches({hits}, {int(bool(layout))}{extra})")
     elif layout:
         positions = [point or (0, 0) for _, point in files]
         args.extend([layout, f"+call JVideOpenLayout({json.dumps(positions)})"])
@@ -478,6 +533,8 @@ def main():
                         help="compare --git-changes against one commit, branch or tag")
     parser.add_argument("--merge-base", action="store_true",
                         help="compare --git-changes against the common ancestor of HEAD and --base REV")
+    parser.add_argument("--path", dest="git_paths", action="append", default=[], metavar="PATH",
+                        help="limit --git-changes to a literal file or directory (repeatable)")
     parser.add_argument("-0", "--null", action="store_true",
                         help="separate --files-from entries with NUL instead of newlines")
     utilities = parser.add_mutually_exclusive_group()
@@ -485,8 +542,8 @@ def main():
     utilities.add_argument("--setup-debug", action="store_true", help="install debugpy in JVide's target directory")
     parser.add_argument("paths", nargs="*", metavar="path")
     args = parser.parse_args()
-    if (args.base or args.merge_base) and not args.git_changes:
-        parser.error("--base and --merge-base require --git-changes")
+    if (args.base or args.merge_base or args.git_paths) and not args.git_changes:
+        parser.error("--base, --merge-base and --path require --git-changes")
     if args.merge_base and not args.base:
         parser.error("--merge-base requires --base REV")
     revision = args.base[0] if args.base else None
@@ -495,6 +552,9 @@ def main():
         parser.error("--base expects a single commit, branch or tag")
     input_source = args.rg_json if args.rg_json is not None else args.files_from
     files = []
+    counts = None
+    env = os.environ.copy()
+    env.pop("JVIDE_HUNK_DIGESTS", None)
     if args.null and args.files_from is None:
         parser.error("--null needs --files-from")
     if input_source is not None or args.git_changes:
@@ -504,7 +564,7 @@ def main():
         args.mode = "tui"
         try:
             if args.git_changes:
-                files = git_changes(revision, args.merge_base)
+                files, counts, env["JVIDE_HUNK_DIGESTS"] = git_changes(revision, args.merge_base, args.git_paths)
             else:
                 with nullcontext(sys.stdin.buffer) if input_source == "-" else open(input_source, "rb") as stream:
                     if args.rg_json is not None:
@@ -529,7 +589,6 @@ def main():
         args.mode = "tui"
     if args.host and args.mode in ("here", "tui"):
         parser.error(f"--host cannot be combined with --{args.mode}")
-    env = os.environ.copy()
     hinted = env.get("TERM_PROGRAM", "").lower().removesuffix("-kitty")
     mode = launch_mode(args, env, hinted)
     if len(args.paths) > 1 and mode != "tui":
@@ -576,7 +635,7 @@ def main():
         if mode in ("here", "tui"):
             if input_source == "-":
                 restore_terminal_input()
-            in_place(files, args.layout, env, search=args.rg_json is not None or args.git_changes)
+            in_place(files, args.layout, env, search=args.rg_json is not None, counts=counts)
         # Never lend a new window the parent's screen or title ownership.
         for key in ("JTERM_JVIDE_TUI", "JTERM_JVIDE_BACKGROUND", "VIM_TERMINAL", "VIM_SERVERNAME", "NVIM",
                     "TMUX", "TMUX_PANE", "STY", "ZELLIJ", "ZELLIJ_SESSION_NAME"):

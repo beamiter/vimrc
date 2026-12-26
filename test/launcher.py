@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the real launcher with isolated argv probes and Vim."""
 import base64
+import hashlib
 import json
 import os
 import pty
@@ -45,7 +46,7 @@ class Launcher(unittest.TestCase):
         path.write_text("""#!/usr/bin/env python3
 import os, sys, json
 env = {k:os.getenv(k) for k in ('JTERM_VIM9_VIMRC','VIMINIT','JVIDE_OPEN_AT')}
-env.update((k,v) for k,v in os.environ.items() if k.startswith(('JTERM_VIM9_', 'JTERM_JVIDE_')))
+env.update((k,v) for k,v in os.environ.items() if k.startswith(('JTERM_VIM9_', 'JTERM_JVIDE_', 'JVIDE_HUNK_DIGESTS')))
 print(json.dumps([sys.argv, os.getcwd(), env]))
 """)
         path.chmod(0o700)
@@ -269,6 +270,7 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         self.invoke("--files-from", paths, "-0", ok=False)
 
     def test_rg_json_preserves_order_literal_names_and_inverted_lines(self):
+        self.env["JVIDE_HUNK_DIGESTS"] = "stale"
         paths = self.home / "matches.jsonl"
         literal = self.cwd / "+quit:2"
         literal.write_text("中文 x\n")
@@ -284,6 +286,7 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
                                      for row in (match, inverted, match)))
         self.env.update(JVIDE_HOST="frost", JTERM_VIM9_ADDR="old")
         argv, _, env = self.invoke("--rg-json", paths, "--tabs")
+        self.assertNotIn("JVIDE_HUNK_DIGESTS", env)
         self.assertEqual(argv[4:], ["-p", "+call JVideOpenMatches([[1,8],[1,1],[1,8]], 1)", "--",
                                     str(literal), str(self.source), str(literal)])
         self.assertEqual(env["JTERM_VIM9_AUTO_GUI"], "0")
@@ -354,7 +357,7 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         for quote in ("true", "false"):
             self.git("config", "core.quotePath", quote)
             argv, cwd, env = self.invoke("--git-changes", "--tabs")
-            self.assertEqual(argv[4:], ["-p", "+call JVideOpenMatches([[2,1],[17,1]], 1)",
+            self.assertEqual(argv[4:], ["-p", "+call JVideOpenMatches([[2,1],[17,1]], 1, [3,1])",
                                          "--", str(renamed), str(renamed)])
             self.assertEqual(cwd, str(self.cwd))
             self.assertEqual(env["JTERM_VIM9_AUTO_GUI"], "0")
@@ -363,6 +366,8 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         # even when the diff spans files outside the current directory.
         self.env.update(GIT_DIR="../.git", GIT_WORK_TREE="..")
         self.assertEqual(self.invoke("--git-changes", "--tabs")[0], argv)
+        self.assertEqual(self.invoke("--git-changes", "--tabs", "--path", "../" + renamed.name)[0], argv)
+        self.assertIn("no tracked text", self.invoke("--git-changes", "--path", self.source, ok=False))
 
     def test_git_changes_deletion_anchors_and_non_text_changes(self):
         self.git("init", "-q")
@@ -387,9 +392,11 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         self.assertIn("no tracked text", self.invoke("--git-changes", ok=False))
         source.write_text("2\n3\n4\n6\n7\n8\n9\n")
         empty.write_text("")
-        self.assertEqual(self.invoke("--git-changes")[0][4:], [
-            "+call JVideOpenMatches([[1,1],[3,1],[7,1],[1,1]], 0)", "--",
+        argv, _, env = self.invoke("--git-changes")
+        self.assertEqual(argv[4:], [
+            "+call JVideOpenMatches([[1,1],[3,1],[7,1],[1,1]], 0, [0,0,0,0])", "--",
             str(source), str(source), str(source), str(empty)])
+        self.assertEqual(env["JVIDE_HUNK_DIGESTS"], hashlib.sha256(b"").hexdigest()[:16] * 4)
 
     def test_git_changes_requires_git_and_accepts_unborn_worktrees(self):
         self.env["GIT_CEILING_DIRECTORIES"] = str(self.cwd.parent)
@@ -401,7 +408,7 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         self.assertIn("no tracked text", self.invoke("--git-changes", ok=False))
         self.source.write_text("worktree\n")
         self.assertEqual(self.invoke("--git-changes", "--tui")[0][4:], [
-            "+call JVideOpenMatches([[1,1]], 0)", "--", str(self.source)])
+            "+call JVideOpenMatches([[1,1]], 0, [1])", "--", str(self.source)])
         for flags in (("--files-from", self.source), ("--rg-json", "-"), ("--null",), ("--here",),
                       ("--host", "ember"), ("--doctor",), ("--setup-debug",), ("--workspace",),
                       ("--terminal",), ("--at", "1:1"), ("--split",), ("more",)):
@@ -419,10 +426,69 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         self.git("commit", "-qm", "initial")
         many.write_text("".join(f"{i}{' changed' if i % 2 else ''}\n" for i in range(10002)))
         self.assertIn("5000", self.invoke("--git-changes", ok=False))
+        self.source.write_text("one\nonly this\n")
+        self.assertEqual(self.invoke("--git-changes", "--path", self.source)[0][5:], ["--", str(self.source)])
         many.write_text("a valid hunk\n")
         (self.cwd / "z\ninvalid").write_text("also changed\n")
         self.git("add", "--all")
         self.assertIn("one line", self.invoke("--git-changes", ok=False))
+        self.assertEqual(self.invoke("--git-changes", "--path", many)[0][5:], ["--", str(many)])
+
+    def test_git_paths_are_literal_relative_to_the_caller_and_keep_git_order(self):
+        root = self.cwd
+        self.git("init", "-q")
+        names = ["keeper", "x[1]", "x1", "*", ":(glob)*", "--staged", ":!keeper", "子目录/文 件:2"]
+        files = [root / "src" / name for name in names]
+        sibling = root / "src2/other"
+        for file in [*files, sibling]:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("old\n")
+        self.git("add", "--all")
+        self.git("commit", "-qm", "initial")
+        for file in [*files, sibling]:
+            file.write_text("changed\n")
+        self.git("config", "diff.relative", "true")
+        self.cwd = root / "src"
+        self.env.update(GIT_DIR="../.git", GIT_WORK_TREE="..")
+        for name in names:
+            with self.subTest(name=name):
+                argv, cwd, _ = self.invoke("--git-changes", "--path=" + name)
+                self.assertEqual(argv[5:], ["--", str(self.cwd / name)])
+                self.assertEqual(cwd, str(self.cwd))
+        # Duplicates, nested scopes and argument order must not multiply hunks.
+        argv, _, _ = self.invoke("--git-changes", "--path", "../src2", "--path", files[-1],
+                                 "--path", "子目录", "--path", "keeper", "--path", sibling)
+        self.assertEqual(argv[5:], ["--", str(files[0]), str(files[-1]), str(sibling)])
+        self.assertEqual(self.invoke("--git-changes", "--path", ".")[0][6:], sorted(map(str, files)))
+        self.assertEqual(self.invoke("--git-changes", "--path", root)[0], self.invoke("--git-changes")[0])
+        self.assertIn("no tracked text", self.invoke("--git-changes", "--path", "*.txt", ok=False))
+
+    def test_git_paths_reject_escapes_and_other_launch_modes(self):
+        self.git("init", "-q")
+        self.git("add", "--all")
+        (self.cwd / "outside").symlink_to(self.home)
+        for value in ("", "../sibling", self.home, "outside", "outside/file", "line\nbreak"):
+            with self.subTest(value=value):
+                self.invoke("--git-changes", "--path", ".", "--path", value, ok=False)
+        self.env["JVIDE_HUNK_DIGESTS"] = "stale"
+        for flags in (("--tui",), ("--here",), ("--host", "forge"), ("--files-from", self.source)):
+            with self.subTest(flags=flags):
+                self.assertIn("require --git-changes", self.invoke(*flags, "--path", ".", ok=False))
+                self.assertNotIn("JVIDE_HUNK_DIGESTS", self.invoke(*flags)[2])
+
+    def test_git_hunk_digests_use_vim_lines_and_preserve_interior_bom(self):
+        self.git("init", "-q")
+        self.source.write_bytes(b"old one\r\nold two\r\nsame\r\nold end")
+        self.git("add", "--all")
+        self.git("commit", "-qm", "initial")
+        self.source.write_bytes("\ufeff中文\r\n\r\n  新\t \r\nsame\r\n\ufeff终".encode())
+        self.env["JVIDE_HUNK_DIGESTS"] = "stale"
+        argv, _, env = self.invoke("--git-changes", "--path", self.source)
+        self.assertEqual(argv[4:], ["+call JVideOpenMatches([[1,1],[5,1]], 0, [3,1])",
+                                    "--", str(self.source), str(self.source)])
+        expected = "".join(hashlib.sha256(text.encode()).hexdigest()[:16]
+                           for text in ("中文\n\n  新\t \n", "\ufeff终\n"))
+        self.assertEqual(env["JVIDE_HUNK_DIGESTS"], expected)
 
     def test_git_changes_resolves_a_commit_or_branch_fork_in_real_vim(self):
         result, source = self.real_vim()
@@ -461,7 +527,8 @@ autocmd VimEnter * call Record()
         for flags, rows in (([], [5, 39]), (["--base", "HEAD~1"], [5, 11, 39]),
                             (["--base", "target"], [5, 11, 39, 151]),
                             (["--base=release"], [5, 11, 39, 151]),
-                            (["--base", "target", "--merge-base"], [5, 11, 39])):
+                            (["--base", "target", "--merge-base"], [5, 11, 39]),
+                            (["--base", "target", "--merge-base", "--path", "../" + source.name], [5, 11, 39])):
             with self.subTest(flags=flags):
                 self.tty("--git-changes", "--tabs", *flags)
                 points = [[row, 1] for row in rows]
@@ -564,17 +631,21 @@ function! Record() abort
       call add(views, [expand('%:p'), [line('.'), col('.')]])
     endfor
   endif
-  call writefile([json_encode([views, g:jvide_search_hits, argc(), tabpagenr('$')])], $RESULT)
+  let meta = [get(g:, 'jvide_git_hunks', {}), exists('$JVIDE_HUNK_DIGESTS')]
+  call writefile([json_encode([views, g:jvide_search_hits, argc(), tabpagenr('$')]), json_encode(meta)], $RESULT)
   qall!
 endfunction
 autocmd VimEnter * ++nested call Record()
 """)
         points = [[5, 1], [40, 1], [149, 1]]
+        digests = "".join(hashlib.sha256(text).hexdigest()[:16]
+                          for text in (b"added\nbefore staged\n", b"staged\n", b""))
         for flags, tabs in (([], 1), (["--tabs"], 3)):
             with self.subTest(flags=flags):
                 self.tty("--git-changes", *flags)
-                self.assertEqual(json.loads(result.read_text()), [
-                    [[str(source), point] for point in points], points, 3, tabs])
+                state, meta = map(json.loads, result.read_text().splitlines())
+                self.assertEqual(state, [[[str(source), point] for point in points], points, 3, tabs])
+                self.assertEqual(meta, [{"counts": [2, 1, 0], "digests": digests}, 0])
                 result.unlink()
 
     @unittest.skipUnless(shutil.which("rg"), "ripgrep required for the end-to-end JSON test")
