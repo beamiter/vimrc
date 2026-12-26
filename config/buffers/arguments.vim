@@ -8,11 +8,15 @@ export const HINTS = ['Ctrl-L 预览  Ctrl-D 标记  Ctrl-Q 导出  Enter 打开
 export const MARKED = ['Ctrl-L 预览 Ctrl-D 标记 Ctrl-Q 导出 Ctrl-K 位置列表 F1',
   'Ctrl-L 预览  Ctrl-D 标记  Ctrl-Q 导出  F1', 'Ctrl-D 标记  Ctrl-Q 导出  F1',
   'Ctrl-Q 导出  F1', 'F1']
+export const SCOPED = ['Ctrl-L 预览  Ctrl-D 标记  Ctrl-Q 导出  ^U 清空  F1',
+  'Ctrl-L 预览  Ctrl-Q 导出  ^U 清空  F1', 'Ctrl-L 预览  ^U 清空  F1', '^U 清空  F1', 'F1']
 export const GUIDE = ['输入   按路径筛选', '↑ ↓    选择参数', 'Ctrl-D 标记或取消当前项',
+  'Ctrl-F 仅看此文件或返回', 'Ctrl-R 仅看标记项或返回', 'Ctrl-U 清除全部筛选',
   'Ctrl-B 全选或取消筛选结果', 'Ctrl-L 预览，再按一次带回并标记', 'Ctrl-Q 导出到 quickfix',
   'Ctrl-K 导出到位置列表', '有标记时导出所有标记项', '未标记时导出筛选结果',
   '[ ]    在预览中切换参数', 'Enter  打开第 N 项', '双击   打开第 N 项',
-  'Ctrl-V 左右分屏', 'Ctrl-X 上下分屏', 'Ctrl-T 新标签页', 'Ctrl-U 清空筛选', 'Esc    返回']
+  'Ctrl-V 左右分屏', 'Ctrl-X 上下分屏', 'Ctrl-T 新标签页', 'Esc    返回',
+  '普通模式 [a / ]a 上一项/下一项', '普通模式 [A / ]A 跨文件']
 
 # A file may be visible at several positions (e.g. --tabs a:2 a:50).
 # The argument index belongs to the window, not the buffer. A window
@@ -32,6 +36,15 @@ def LivePositions(): dict<dict<any>>
   return positions
 enddef
 
+def Path(file: string): string
+  return file =~# '^\a[[:alnum:]+.-]*://' ? file : fnamemodify(file, ':p')
+enddef
+
+# Only original global arguments may reuse positions from the launcher.
+def Matches(): list<list<number>>
+  return arglistid() == 0 ? get(g:, 'jvide_search_hits', []) : []
+enddef
+
 # Index loaded buffers once. Never open a file just to populate this list.
 export def Rows(files: list<string>): list<dict<any>>
   var live = LivePositions()
@@ -44,11 +57,11 @@ export def Rows(files: list<string>): list<dict<any>>
   endfor
   var rows: list<dict<any>> = []
   var pending = arglistid() == 0 ? get(g:, 'jvide_argument_points', {}) : {}
-  var hits = arglistid() == 0 ? get(g:, 'jvide_search_hits', []) : []
+  var hits = Matches()
   var start = empty(pending) && empty(hits) ? 0 : index(v:argv, '--') + 1
   for i in range(len(files))
     var file = files[i]
-    var name = file =~# '^\a[[:alnum:]+.-]*://' ? file : fnamemodify(file, ':p')
+    var name = Path(file)
     var pos = get(live, string(i), get(saved, name, {}))
     if (i < len(hits) || has_key(pending, string(i))) && g:JVideOriginalArgument(i, name, start)
       pos = i < len(hits) ? {point: hits[i], hit: true} : {point: pending[string(i)]}
@@ -129,6 +142,11 @@ export def Visit(row: dict<any>, split: string, from_preview: bool): bool
     return false
   endif
   var exact = !empty(row.digest) || get(row.pos, 'hit', false)
+  if get(row.pos, 'hit', false) && !filereadable(row.name)
+      && indexof(getbufinfo({bufloaded: 1}), (_, info) => info.name ==# row.name) == -1
+    g:VimrcWarn('文件已不存在或不可读，请刷新结果')
+    return false
+  endif
   if empty(split) && argidx() == row.index && expand('%:p') ==# row.name
     if !from_preview && exact
       normal! m'
@@ -152,6 +170,51 @@ export def Visit(row: dict<any>, split: string, from_preview: bool): bool
     normal! zvzz
   endif
   return true
+enddef
+
+# Resolve the whole count before leaving the editor. Each contiguous run
+# of one file is a group, even when that path occurs again farther on.
+def GroupTarget(at: number, step: number, count: number): number
+  var files = argv()
+  var i = at
+  var remaining = count
+  while remaining > 0
+    var name = files[i]
+    while i >= 0 && i < len(files) && files[i] ==# name
+      i += step
+    endwhile
+    if i < 0 || i >= len(files)
+      return -1
+    endif
+    remaining -= 1
+  endwhile
+  while step < 0 && i > 0 && files[i - 1] ==# files[i]
+    i -= 1
+  endwhile
+  return i
+enddef
+
+# Do not build the popup or enumerate loaded buffers for a single jump.
+export def Move(step: number, count: number, group: bool)
+  var at = argidx()
+  if count < 1 || at < 0 || at >= argc()
+    g:VimrcWarn('请选择有效的参数和跳转次数')
+    return
+  endif
+  var i = group ? GroupTarget(at, step, count) : at + step * count
+  if i < 0 || i >= argc()
+    g:VimrcInfo(step > 0 ? '已超出参数列表末尾' : '已超出参数列表开头')
+    return
+  endif
+  var name = Path(argv(i))
+  var hits = Matches()
+  var hit = i < len(hits) && g:JVideOriginalArgument(i, name, index(v:argv, '--') + 1)
+  var point = hit ? hits[i] : [1, 1]
+  if Visit({name: name, index: i, pos: {hit: hit}, digest: '', lnum: point[0], column: point[1]}, '', false)
+    # Clear :argument's file message before showing progress on a single command line.
+    redraw
+    g:VimrcInfo(printf('参数 %d/%d', i + 1, argc()))
+  endif
 enddef
 
 export def Export(menu: dict<any>, id: number, selected: dict<any>, local: bool)

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the argument list and preview handoff in an interactive Vim."""
 
+import os
 import shutil
 import subprocess
 import unicodedata
@@ -237,6 +238,128 @@ autocmd VimEnter * call timer_start(25, function('Change'), {'repeat':-1})
             self.pty.send("\x11")
             result = self.pty.wait(lambda s: len(s["exported"]) == 2 and not s["popups"])
             self.assertEqual([item[1:] for item in result["exported"]], [[2, 4], [22, 4]])
+
+    def test_focus_file_and_review_marks_keep_the_selected_occurrence(self):
+        with self.pty.editor("forge", self.setup, launch=self.launch) as start:
+            self.pty.send(" ba\x04\t\x06")
+            focused = self.pty.wait(lambda s: len(s["args"]) == 2 and "本文件" in s["title"])
+            self.assertEqual([r.split()[-1] for r in focused["args"]], ["2:4", "22:4"])
+            self.pty.send("\t\x04\x12")
+            marked = self.pty.wait(lambda s: len(s["args"]) == 1 and "仅标记" in s["title"])
+            self.assertTrue(marked["args"][0].endswith("22:4"))
+            self.pty.send("\x06")
+            both = self.pty.wait(lambda s: len(s["args"]) == 2 and s["selected"] == 2)
+            self.assertTrue(all(row.startswith("*") for row in both["args"]))
+            self.pty.send("\x04")
+            one = self.pty.wait(lambda s: len(s["args"]) == 1 and "仅标记 1" in s["title"])
+            self.assertIn("text", one["args"][0])
+            self.pty.send("\x04")
+            reset = self.pty.wait(lambda s: len(s["args"]) == 4 and "参数列表" in s["title"])
+            self.assertEqual((reset["selected"], reset["pending"]), (1, start["pending"]))
+            self.assertFalse(any(row.startswith("*") for row in reset["args"]))
+
+    def test_clear_combined_filters_and_restore_position_after_preview(self):
+        with self.pty.editor("anvil", self.setup, launch=self.launch):
+            self.pty.send(" ba\t\x06\x02\x12file\x0c]")
+            self.pty.wait(lambda s: "预览 2/2" in s.get("peek_title", ""))
+            self.pty.send(":13:4\r\x0c\x15")
+            full = self.pty.wait(lambda s: len(s["args"]) == 4 and not s["preview"])
+            self.assertEqual(full["selected"], 4)
+            self.assertIn("已选 2", full["title"])
+            self.pty.send("\x0b")
+            result = self.pty.wait(lambda s: len(s["local"]) == 2)
+            self.assertEqual([item[1:] for item in result["local"]], [[2, 4], [13, 4]])
+            self.assertEqual(result["localidx"], 2)
+
+    def test_clear_scopes_with_empty_query_or_no_visible_marks(self):
+        with self.pty.editor("frost", self.setup, launch=self.launch):
+            self.pty.send(" ba\x04\t\x06\t\x12")
+            empty = self.pty.wait(lambda s: s["args"] and "无匹配" in s["args"][0])
+            self.assertIn("仅标记 1", empty["title"])
+            self.pty.send("\x12")
+            restored = self.pty.wait(lambda s: len(s["args"]) == 2 and s["selected"] == 2)
+            self.assertTrue(restored["args"][1].endswith("22:4"))
+            self.pty.send("\x12\x15")
+            reset = self.pty.wait(lambda s: len(s["args"]) == 4)
+            self.assertTrue(reset["args"][0].startswith("*"))
+            self.assertEqual(reset["selected"], 4)
+            self.assertIn("已选 1", reset["title"])
+
+    def test_argument_shortcuts_respect_personal_mappings_and_local_lists(self):
+        def launch(home):
+            (home / ".vimrc.before").write_text("nnoremap ]a 23G\nnnoremap [AX 31G\n")
+            return self.launch(home)
+
+        with self.pty.editor("forge", self.setup, launch=launch):
+            self.pty.send("]a")
+            self.pty.wait(lambda s: s["line"] == 23 and s["index"] == 0)
+            self.pty.send("[AX")
+            self.pty.wait(lambda s: s["line"] == 31 and s["index"] == 0)
+            self.pty.send(":arglocal text other text\r:JVideArgNext\r")
+            other = self.pty.wait(lambda s: s["name"] == "other" and s["index"] == 1)
+            self.pty.send("]A")
+            last = self.pty.wait(lambda s: s["name"] == "text" and s["index"] == 2)
+            self.assertGreater(last["listid"], 0)
+            self.assertEqual((last["listid"], last["pending"]), (other["listid"], other["pending"]))
+
+    @staticmethod
+    def changes(home):
+        # Keep the fixture independent of inherited worktree and index paths.
+        env = {"HOME": str(home), "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
+
+        def git(*args):
+            subprocess.run(["git", *args], env=env, check=True, cwd=home, capture_output=True, timeout=10)
+
+        git("init", "-q")
+        for name in ("a.txt", "b file.txt", "c.txt"):
+            (home / name).write_text("1\n2\n3\n4\n5\n")
+        git("add", "--", "a.txt", "b file.txt", "c.txt")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org",
+            "commit", "--no-gpg-sign", "-qm", "base")
+        (home / "a.txt").write_text("1\n二\n3\n4\n五\n")
+        (home / "b file.txt").write_text("one\n2\n3\nfour\n5\n")
+        (home / "c.txt").write_text("1\n2\nthree\n4\n5\n")
+        return [terminal_drag.ROOT / "utils/jvide", "--git-changes"]
+
+    def test_git_change_navigation_restores_exact_hunks_and_honors_counts(self):
+        with self.pty.editor("ember", self.setup, launch=self.changes) as start:
+            self.assertEqual((start["argc"], start["line"]), (5, 2))
+            self.pty.send("]a")
+            second = self.pty.wait(lambda s: s["index"] == 1 and s["line"] == 5)
+            self.assertEqual(second["mode"], "n")
+            self.pty.send(" ba")
+            current = self.pty.wait(lambda s: len(s["args"]) == 5)
+            self.assertEqual(current["selected"], 2)
+            self.pty.send("\x1b")
+            self.pty.wait(lambda s: not s["popups"])
+            self.pty.send("2]a")
+            other = self.pty.wait(lambda s: s["index"] == 3 and s["line"] == 4)
+            self.assertEqual(other["mode"], "n")
+            self.pty.send("]A")
+            self.pty.wait(lambda s: s["index"] == 4 and s["line"] == 3)
+            self.pty.send("[A")
+            back = self.pty.wait(lambda s: s["index"] == 2 and s["line"] == 1)
+            self.assertEqual(back["name"], "b file.txt")
+            self.pty.send("[a")
+            self.pty.wait(lambda s: s["index"] == 1 and s["line"] == 5)
+            self.pty.send("2]A")
+            self.pty.wait(lambda s: s["index"] == 4 and s["line"] == 3)
+            self.pty.send(":2JVideArgPrev!\r")
+            first = self.pty.wait(lambda s: s["index"] == 0 and s["line"] == 2)
+            self.assertEqual((first["origin"], first["exported"], first["local"]), (start["origin"], [], []))
+            self.pty.send("7]a ba")
+            menu = self.pty.wait(lambda s: len(s["args"]) == 5)
+            self.assertEqual((menu["index"], menu["selected"]), (0, 1))
+            self.assertEqual([row.split()[-1] for row in menu["args"]], ["2:1", "5:1", "1:1", "4:1", "3:1"])
+
+    def test_missing_hunk_file_does_not_create_an_empty_buffer_or_consume_address(self):
+        with self.pty.editor("anvil", self.setup, launch=self.changes) as start:
+            (self.pty.state.parent / "b file.txt").unlink()
+            self.pty.send("]A ba")
+            unchanged = self.pty.wait(lambda s: len(s["args"]) == 5)
+            self.assertEqual((unchanged["index"], unchanged["name"], unchanged["pending"]),
+                             (0, "a.txt", start["pending"]))
+            self.assertFalse((self.pty.state.parent / "b file.txt").exists())
 
     def test_new_preview_choice_supersedes_stale_carried_position(self):
         with self.pty.editor("forge", self.setup, launch=self.launch):

@@ -62,7 +62,7 @@ def Label(row: dict<any>, width: number): string
   return prefix .. View.Pad(FitPath(row.path, room), room) .. '  ' .. row.at
 enddef
 
-def Render(id: number, menu: dict<any>, current: number = 1)
+def Render(id: number, menu: dict<any>, current: number = 1, keep: dict<any> = {})
   menu.pressed = ''
   if View.ShowGuide(menu, id, current)
     return
@@ -71,7 +71,18 @@ def Render(id: number, menu: dict<any>, current: number = 1)
   menu.width = width
   menu.name = menu.args ? '参数列表' : width >= 34 ? '最近关闭' : '重开'
   menu.step = 0
+  var previous = get(get(menu, 'rows', []), line('.', id) - 1, {})
   menu.rows = copy(menu.all)
+  if menu.args
+    if !empty(menu.file)
+      filter(menu.rows, (_, row) => row.name ==# menu.file)
+    endif
+    if menu.marked == 0
+      menu.only_marked = false
+    elseif menu.only_marked
+      filter(menu.rows, (_, row) => row.marked)
+    endif
+  endif
   for word in split(tolower(menu.query))
     filter(menu.rows, (_, row) => stridx(row.folded, word) >= 0)
   endfor
@@ -85,12 +96,18 @@ def Render(id: number, menu: dict<any>, current: number = 1)
     add(lines, row.label)
   endfor
   if menu.args && menu.marked > 0
-    menu.name = printf('已选 %d', menu.marked)
+    menu.name = printf(menu.only_marked ? '仅标记 %d' : '已选 %d', menu.marked)
     menu.hints = Args.MARKED
   elseif menu.args
     menu.hints = Args.HINTS
   else
     menu.hints = empty(menu.query) ? HINTS : FILTER_HINTS
+  endif
+  if menu.args && (!empty(menu.file) || menu.only_marked)
+    if !empty(menu.file)
+      menu.name = menu.marked > 0 ? '本文件 · ' .. menu.name : '本文件'
+    endif
+    menu.hints = Args.SCOPED
   endif
   if empty(lines)
     menu.hints = menu.args && menu.marked > 0 ? ['Ctrl-Q 导出  Ctrl-K 位置列表  ^U 清空  F1',
@@ -99,6 +116,19 @@ def Render(id: number, menu: dict<any>, current: number = 1)
   endif
   View.MenuColors(id, [['WarningMsg', '\%(缺失 \|! \|无匹配 \)'], ['LineNr', '.*  \zs\d\+:\d\+$']])
   var at = max([1, min([len(lines), current])])
+  # An empty intersection has only a placeholder. Keep the last actual
+  # occurrence across further edits, toggles and redraws until rows return.
+  var anchor = keep
+  if menu.args && empty(menu.rows) && !empty(previous)
+    menu.hidden = previous
+  elseif !empty(menu.rows) && has_key(menu, 'hidden')
+    anchor = remove(menu, 'hidden')
+  endif
+  if !empty(anchor) && !empty(menu.rows)
+    # When a row disappears, prefer the next surviving occurrence.
+    var next = indexof(menu.rows, (_, row) => row.index >= anchor.index)
+    at = next < 0 ? len(menu.rows) : next + 1
+  endif
   View.MenuList(menu, id, lines, at, max([1, min([12, &lines - 5])]))
 enddef
 
@@ -209,10 +239,28 @@ def Activate(menu: dict<any>, id: number, action: string)
   var row = get(menu.rows, at - 1, {})
   if action ==# '^U'
     # Clearing the filter should leave the last previewed file selected.
+    var scoped = menu.args && (!empty(menu.file) || menu.only_marked)
+    if menu.args
+      menu.file = ''
+      menu.only_marked = false
+    endif
     var selected = empty(row) ? 1 : index(menu.all, row) + 1
-    if View.EditQuery(menu, "\<C-U>")
+    if View.EditQuery(menu, "\<C-U>") || scoped
       Render(id, menu, selected)
     endif
+  elseif action ==# 'Ctrl-F' || action ==# 'Ctrl-R'
+    if !menu.args
+      return
+    endif
+    if action ==# 'Ctrl-F'
+      menu.file = empty(menu.file) ? get(row, 'name', '') : ''
+    elseif menu.marked > 0
+      menu.only_marked = !menu.only_marked
+    else
+      g:VimrcInfo('请先按 Ctrl-D 标记参数')
+      return
+    endif
+    Render(id, menu, 1, row)
   elseif action ==# 'Ctrl-Q' || action ==# 'Ctrl-K'
     if menu.args && (menu.marked > 0 || !empty(row)) && Active(menu, id, row)
       Args.Export(menu, id, row, action ==# 'Ctrl-K')
@@ -224,7 +272,7 @@ def Activate(menu: dict<any>, id: number, action: string)
   elseif action ==# 'Ctrl-B' || (menu.args && action ==# 'Ctrl-D')
     if menu.args
       Args.Toggle(menu, row, action ==# 'Ctrl-B')
-      Render(id, menu, at)
+      Render(id, menu, at, menu.only_marked ? row : {})
     endif
   elseif action ==# 'Ctrl-D'
     # Only the keyboard can forget a record. The hint is not a button.
@@ -242,6 +290,7 @@ def Activate(menu: dict<any>, id: number, action: string)
 enddef
 
 const ACTIONS = {"\<C-B>": 'Ctrl-B', "\<C-K>": 'Ctrl-K',
+  "\<C-F>": 'Ctrl-F', "\<C-R>": 'Ctrl-R',
   "\<C-Q>": 'Ctrl-Q', "\<CR>": 'Enter', "\<kEnter>": 'Enter', "\<C-D>": 'Ctrl-D', "\<C-U>": '^U',
   "\<C-L>": 'Ctrl-L', "\<C-V>": 'Ctrl-V', "\<C-X>": 'Ctrl-X', "\<C-T>": 'Ctrl-T'}
 
@@ -276,12 +325,26 @@ def Show(menu: dict<any>, at: number)
   menu.controls = [['Ctrl-L', ' 预览'], ['Enter', menu.args ? ' 打开' : ' 重开'], ['^U', ' 清空']]
   if menu.args
     menu.marked = 0
+    menu.file = ''
+    menu.only_marked = false
     extend(menu.controls, [['Ctrl-Q', ' 导出'], ['Ctrl-K', ' 位置列表'], ['Ctrl-D', ' 标记']])
   endif
   var id = popup_menu([''], {filter: function(Handle, [menu]), mapping: false, drag: false, wrap: false})
   setwinvar(id, menu.flag, true)
   View.SetupMenu(id, menu, function(Render, [id, menu]))
   Render(id, menu, at)
+enddef
+
+def Navigate(step: number, count: number, group: bool)
+  if !Editor()
+    g:VimrcWarn('请在普通编辑窗切换参数')
+    return
+  endif
+  try
+    Args.Move(step, count, group)
+  catch
+    g:VimrcWarn(v:exception)
+  endtry
 enddef
 
 def Arguments(query: string)
@@ -318,3 +381,14 @@ endif
 if exists(':JVideArgs') != 2
   command -nargs=* JVideArgs call Arguments(<q-args>)
 endif
+for [suffix, step, key] in [['Next', '1', ']'], ['Prev', '-1', '[']]
+  var command = 'JVideArg' .. suffix
+  if exists(':' .. command) != 2
+    execute 'command -bang -count=1 ' .. command .. ' call Navigate(' .. step .. ', <count>, <bang>0 ? true : false)'
+    for [letter, bang] in [['a', ''], ['A', '!']]
+      if empty(mapcheck(key .. letter, 'n'))
+        execute 'nnoremap <silent> ' .. key .. letter .. ' <Cmd>execute v:count1 .. "' .. command .. bang .. '"<CR>'
+      endif
+    endfor
+  endif
+endfor
