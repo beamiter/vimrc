@@ -181,10 +181,44 @@ if exists('##KeyInputPre') && exists('*test_setmouse')
     assert_equal(title, popup_getoptions(id).title)
     assert_equal(results, getline(1, '$'))
     assert_false(bufloaded('scroll.txt'))
+
+    # At either side of the screen, the second cell of 文 must map to
+    # byte four. A drag, query edit or intervening redraw cancels a pick.
+    var row = index(start, '中文 034')
+    assert_true(row >= 0)
+    test_setmouse(pos.core_line + row, pos.core_col + 3)
+    feedkeys("\<LeftMouse>\<LeftDrag>\<LeftRelease>", 'xt')
+    assert_equal(title, popup_getoptions(id).title)
+    feedkeys("\<LeftMouse>", 'xt')
+    simplefinder#Reflow()
+    feedkeys("\<LeftRelease>", 'xt')
+    assert_equal(title, popup_getoptions(id).title)
+    feedkeys("\<LeftMouse>\<LeftRelease>", 'xt')
+    assert_match('选中 34:4', popup_getoptions(id).title)
+    assert_equal(start, getbufline(winbufnr(id), 1, '$'))
+    assert_equal(results, getline(1, '$'))
+    assert_false(bufloaded('scroll.txt'))
+    feedkeys("\<BS>2", 'xt')
+    assert_match('scroll.txt:33:2', popup_getoptions(id).title)
+    assert_notmatch('选中', popup_getoptions(id).title)
     feedkeys("\<C-e>", 'xt')
     assert_equal([], popup_list())
     feedkeys("\<Esc>", 'xt')
   endfor
+  # An explicit destination in a recent file opens in the requested
+  # split. The previous unsaved editor for that file keeps its own view.
+  SimpleFinderRecent 邻居
+  redraw!
+  var preview = popup_list()[0]
+  var where = popup_getpos(preview)
+  test_setmouse(where.core_line + 3, where.core_col + 2)
+  feedkeys("\<LeftMouse>\<LeftRelease>", 'xt')
+  assert_match('选中 4:4', popup_getoptions(preview).title)
+  feedkeys("\<C-x>", 'xt')
+  assert_equal([shared, 4, 4], [bufnr(), line('.'), col('.')])
+  assert_equal([7, 4], getcurpos(peer)[1 : 2])
+  close
+  win_gotoid(owner)
   g:simplefinder_preview = 0
   for n in range(1, 51)
     execute printf('badd row%02d', n)

@@ -231,7 +231,8 @@ Space bb or Space fj followed by % opens the buffer list. Use the wheel
 over the list to change selection or over the preview to read more lines
 without changing the target. Click the preview title to return to the
 initial view. Once the results settle, click a row to select it or
-double-click to open. CTRL-D closes a saved
+double-click to open. Click a character in the local preview to choose
+its exact position or double-click it to open. CTRL-D closes a saved
 file and preserves the split layout. Untargeted file picks reuse a
 visible editor in this tab page. See |g:simplefinder_terminal_ui|.
 
@@ -251,9 +252,13 @@ split in this tab already shows the file, its live view takes precedence.
 CTRL-D forgets the selected record and leaves files and buffers untouched.
 Esc dismisses the list. Space bR still reopens the latest file directly.
 CTRL-L or the 预览 button previews the saved position. Esc restores your
-filter and selection. From the list, CTRL-V opens a vertical split and
-CTRL-X a horizontal split. These local splits show the historical position
-independently of any existing editor showing newer changes to the file.
+filter and selection. With multiple results, [ and ] cycle through the
+filtered files inside the preview. Click the corresponding title buttons
+when visible. Esc returns to the file you last previewed. CTRL-U clears
+the filter while keeping the selected file. From the list, CTRL-V opens
+a vertical split and CTRL-X a horizontal split. These local splits show
+the historical position independently of any existing editor showing
+newer changes to the file.
 
                                                      *jvide-terminal-preview*
 Press P on a file in the tree or CTRL-L in |:VimrcClosedFiles|. The popup
@@ -270,6 +275,16 @@ or split, changed text requires a fresh preview. Plain Enter without a
 selection keeps the usual behavior when the file is already visible.
 Esc returns to the previous selection. F1 shows the keys. No editor
 window or buffer is opened for the file until you confirm.
+
+Type / in either preview to find literal text in its snapshot. Lowercase
+queries ignore case. An uppercase letter makes the query case-sensitive.
+The title shows the byte position and match count. Up/Down or CTRL-P/N
+step through matches, wrapping at the ends. CTRL-U clears the input.
+Use CTRL-R/Y to browse confirmed queries within this preview. Esc while
+typing restores the earlier selection, scroll position and search.
+Enter accepts a match and stays in the preview. Use n/N for next/previous,
+then Enter to open the chosen position. An unmatched query stays editable.
+This search leaves the editor's |@/| and search history untouched.
 
 These two previews accept local UTF-8 text up to 1 MiB, 20000 lines and
 16 KiB per line. They skip hidden paths, common key files, Vim-encrypted

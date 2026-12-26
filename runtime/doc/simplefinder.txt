@@ -441,7 +441,17 @@ keeping your query, selection and editor cursor in place. When the preview
 is longer than the window, its title shows the visible line range and total
 where space permits. An arrow points back toward the initial view. Click
 the title to restore that view. This also works after PageUp or PageDown.
-Opening the result still uses the original match or saved position.
+Scrolling alone keeps the original match or saved position.
+
+In local Files, Git Files, Buffers and Recent previews, click a source
+character to choose the exact line and UTF-8 byte column. The title shows
+选中 and the address. Scroll to read around it, then double-click a
+character or press <CR> to open. <C-v>, <C-x> and <C-t> use the chosen
+position in a split or tab. Click the title to restore the original
+position. Editing the query, changing results or hiding the preview also
+clears the choice. Marks and list exports keep their original addresses.
+This requires the click mappings above and a local text buffer or a disk
+preview up to 2 MiB. If the text changes, select a fresh position.
 
 For local Files, Git Files, Buffers and Recent results, <CR> prefers a
 regular split showing that file in this tab. Switching to a hidden file

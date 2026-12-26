@@ -592,7 +592,10 @@ export def GuideKey(menu: dict<any>, id: number, key: string, rows: list<string>
   if !empty(action)
     title_click = true
   endif
-  if action ==# 'outside' || (action ==# 'Esc' && !has_key(menu, 'guide'))
+  if action ==# 'Esc' && !has_key(menu, 'guide') && has_key(menu, 'Cancel')
+    menu.Cancel(menu)
+    return true
+  elseif action ==# 'outside' || (action ==# 'Esc' && !has_key(menu, 'guide'))
     popup_close(id)
     return true
   endif

@@ -1425,6 +1425,7 @@ def RememberSourceView()
 enddef
 
 def ResetResultCursor()
+  s_preview_pick = {}
   s_cursor_idx = 0
   s_scroll_off = 0
   s_source_missing = false
@@ -1547,7 +1548,7 @@ def PanelOpen(mode: string, initial_query: string = '', keep_options: bool = fal
     s_error = s_glob_error
   endif
   s_preview_key = ''
-  s_preview_scroll = 0
+  PreviewReset()
   s_local_search_root = ''
   if !cycling
     s_source_views = {}
@@ -1589,7 +1590,8 @@ def EnsurePanel()
   var width = ConfigNumber('panel_width', 50)
   # A 52-column panel otherwise suppresses the preview completely on an
   # 80-column terminal. Reserve its 30 text cells and the border/gutters.
-  var room = s_mode ==# 'buffers' && s_preview_on && ConfigFlag('terminal_ui', false) ? 35 : 10
+  var local_files = FileSource() && empty(s_remote_workspace)
+  var room = (s_mode ==# 'buffers' || local_files) && s_preview_on && ConfigFlag('terminal_ui', false) ? 35 : 10
   width = min([max([width, 24]), max([&columns - room, 24])])
 
   if s_panel_bufnr <= 0 || !bufexists(s_panel_bufnr)
@@ -2158,7 +2160,7 @@ def PanelMoveCursor(old_idx: number, new_idx: number, redraw_footer: bool)
   endif
   # A preview scrolled with <PageDown> is scrolled relative to the match being
   # looked at, so selecting another result starts it over.
-  s_preview_scroll = 0
+  PreviewReset()
 
   var height = s_eff_height
   var max_items = height - 4
@@ -2279,6 +2281,10 @@ enddef
 
 var s_preview_scroll: number = 0   # extra lines scrolled past the match line
 var s_preview_bounds = [0, 0]      # valid offsets for this slice, including zero
+# The displayed slice and the optional destination are local to this result.
+# Neither is written into the query, marks, history or quickfix exports.
+var s_preview_slice: dict<any> = {}
+var s_preview_pick: dict<any> = {}
 var s_preview_frame = 0           # popup_settext may leave changedtick unchanged
 var s_preview_syntax: string = ''  # what the popup window is currently set to
 var s_preview_key: string = ''     # what the popup currently shows; '' = nothing drawn
@@ -2474,30 +2480,6 @@ def RemotePreview(path: string): dict<any>
   return {ready: false, lines: ['── loading remote preview… ──']}
 enddef
 
-# What the preview should show, and where it should come from.
-#
-# A buffer with unsaved edits is the authority on its own content: previewing
-# the file on disk showed text that no longer matched the result — in `lines`
-# mode the item text comes from getline(), so after five inserted lines the
-# highlighted preview line did not contain the match at all.
-def PreviewSlice(path: string, buf: number, start: number, count: number): list<string>
-  if buf > 0 && bufloaded(buf)
-    return getbufline(buf, start, start + count - 1)
-  endif
-  var all = CachedFileLines(path)
-  if len(all) < start
-    return []
-  endif
-  return all[start - 1 : start + count - 2]
-enddef
-
-def PreviewLineCount(path: string, buf: number): number
-  if buf > 0 && bufloaded(buf)
-    return getbufinfo(buf)[0].linecount
-  endif
-  return len(CachedFileLines(path))
-enddef
-
 # Extension -> filetype for files that are not open in a buffer.  Vim's own
 # filetype detection needs a buffer to run against, and creating one per
 # preview would fire autocommands for a file the user only pointed at.
@@ -2529,7 +2511,14 @@ def PreviewFiletype(path: string, buf: number): string
   return get(s_preview_filetypes, tolower(fnamemodify(inspect_path, ':e')), '')
 enddef
 
+def PreviewReset()
+  s_preview_scroll = 0
+  s_preview_pick = {}
+enddef
+
 def PreviewClose()
+  s_preview_slice = {}
+  s_preview_pick = {}
   if s_preview_winid > 0
     try
       popup_close(s_preview_winid)
@@ -2582,6 +2571,11 @@ def PreviewTitle(label: string, address: string, width: number, first: number,
     add(choices, '  ' .. arrow .. ' ' .. extent)
     add(choices, ' ' .. arrow .. extent)
     add(choices, ' ' .. arrow .. compact)
+  elseif !empty(s_preview_pick)
+    add(choices, '  点击复位  ' .. extent)
+    add(choices, '  复位')
+  elseif !empty(s_preview_slice)
+    add(choices, '  单击选字  ' .. extent)
   endif
   var extra = ''
   for hint in choices + ['  ' .. extent, '  ' .. compact]
@@ -2614,6 +2608,25 @@ def FocusBufferRow(lines: list<string>, row: number, col: number, width: number)
   endwhile
   lines[row] = '…' .. before .. strpart(text, at)
   return strlen('…' .. before) + 1
+enddef
+
+def FocusPreview(lines: list<string>, line: number, focus: dict<any>, width: number): number
+  var text = lines[line - 1]
+  if empty(text)
+    return 1
+  endif
+  # A typed address may fall inside a multibyte character or past EOL.
+  var col = byteidx(text, charidx(text, min([focus.col, strlen(text)]) - 1)) + 1
+  # Keep a clipped excerpt stable while picking another character in it,
+  # so a second press still hits that character. Recenter on resize.
+  var anchor = get(focus, 'width', 0) == width ? focus.anchor : col
+  var offset = anchor - FocusBufferRow(lines, line - 1, anchor, width)
+  if !empty(s_preview_slice) && lines[line - 1] !=# text
+    s_preview_slice.clipped = line
+    s_preview_slice.offset = offset
+    s_preview_slice.anchor = anchor
+  endif
+  return col - offset
 enddef
 
 def PreviewUpdate()
@@ -2691,17 +2704,22 @@ def PreviewUpdate()
   endif
   var height = max([5, s_eff_height - 2])
 
+  if !empty(s_preview_pick) && s_preview_pick.path !=# path
+    PreviewReset()
+  endif
   var lnum = get(item, 'lnum', 0)
   # Repainting an identical popup is the common case while typing (the cursor
   # stays pinned on the first result): same target, same line, same geometry,
   # same scroll.  Skip the stats, the slice and the popup calls in that case.
-  var preview_key = join([path, lnum, s_file_target.suffix, string(DisplaySpans(item)), supplied ? ItemIdentity(item) : '',
+  var preview_key = join([path, lnum, get(s_preview_pick, 'lnum', 0), get(s_preview_pick, 'col', 0),
+    s_file_target.suffix, string(DisplaySpans(item)), supplied ? ItemIdentity(item) : '',
     buf, buf > 0 ? getbufvar(buf, 'changedtick', 0) : 0, width, height, len(s_items), ''], "\n")
   if preview_key .. s_preview_scroll ==# s_preview_key && s_preview_winid > 0
       && !empty(popup_getpos(s_preview_winid))
     return
   endif
   s_preview_bounds = [0, 0]
+  s_preview_slice = {}
   var lines: list<string> = []
   var hl_line = 0
   var syntax = ''
@@ -2724,8 +2742,7 @@ def PreviewUpdate()
     lines = preview.lines
     if get(preview, 'ready', false)
       total = len(lines)
-      lnum = min([lnum, total])
-      first = PreviewFirst(lnum, total, height)
+      first = PreviewFirst(min([lnum, total]), total, height)
       lines = lines[first - 1 : first + height - 2]
       syntax = PreviewFiletype(path, 0)
     endif
@@ -2733,18 +2750,31 @@ def PreviewUpdate()
     lines = ['── file too large to preview ──']
     s_preview_scroll = 0
   else
-    total = PreviewLineCount(path, buf)
-    lnum = min([lnum, total])
-    first = PreviewFirst(lnum, total, height)
-    lines = PreviewSlice(path, buf, first, height)
+    # Keep a reference to exactly the disk snapshot we displayed. For
+    # loaded files use the live changedtick, including unsaved edits.
+    var disk = buf > 0 ? [] : CachedFileLines(path)
+    total = buf > 0 ? getbufinfo(buf)[0].linecount : len(disk)
+    first = PreviewFirst(min([lnum, total]), total, height)
+    lines = buf > 0 ? getbufline(buf, first, first + height - 1)
+      : disk[first - 1 : first + height - 2]
     if empty(lines)
       lines = ['── empty file ──']
     else
       syntax = PreviewFiletype(path, buf)
+      if FileSource() && !remote_path && !empty(path) && empty(s_remote_workspace)
+          && ConfigFlag('terminal_ui', false) && exists('#SimpleFinderMouse#KeyInputPre')
+          && LocalSourceOwner() && EditorSplit(s_source_winid)
+          && (buf > 0 ? LocalTextBuffer(buf) && BufferPath(buf) ==# path
+            : fsize <= 2097152 && stridx(disk[0], 'VimCrypt~') != 0)
+        s_preview_slice = {path: path, buf: buf, disk: disk, size: fsize,
+          tick: buf > 0 ? getbufvar(buf, 'changedtick') : 0,
+          first: first, width: width, rows: copy(lines), clipped: 0, offset: 0}
+      endif
     endif
   endif
-  if !supplied && lnum >= first && lnum <= total && lnum < first + len(lines)
-    hl_line = lnum - first + 1
+  var target = get(s_preview_pick, 'lnum', min([lnum, total]))
+  if !supplied && target >= first && target <= total && target < first + len(lines)
+    hl_line = target - first + 1
   endif
   # Resizing the panel can clamp the requested offset to a new boundary.
   s_preview_key = preview_key .. s_preview_scroll
@@ -2758,14 +2788,18 @@ def PreviewUpdate()
     endif
   endif
   var address = s_file_target.suffix
-  if !empty(view)
-    address = printf(' %d:%d', view.lnum, view.col) .. (item.modified ? ' [+]' : '')
-    if hl_line > 0
-      item.col = FocusBufferRow(lines, hl_line - 1, view.col, width)
-    endif
+  var focus = empty(s_preview_pick) ? view : s_preview_pick
+  if !empty(focus)
+    address = (empty(s_preview_pick) ? ' ' : ' 选中 ') .. printf('%d:%d', focus.lnum, focus.col)
+      .. (get(item, 'modified', false) ? ' [+]' : '')
+  elseif !empty(s_preview_slice) && s_file_target.lnum > 0
+    focus = s_file_target
+  endif
+  if !empty(focus) && hl_line > 0
+    item = extendnew(item, {col: FocusPreview(lines, hl_line, focus, width)})
   endif
   var title = ''
-  if total > height && ConfigFlag('terminal_ui', false)
+  if (total > height || !empty(s_preview_pick)) && ConfigFlag('terminal_ui', false)
     title = PreviewTitle(label, address, width, first, first + len(lines) - 1, total)
   elseif !empty(view)
     title = ' ' .. FitFileRow('', label, address, width - 4, {}) .. ' '
@@ -2848,6 +2882,7 @@ enddef
 var s_press: list<number> = []
 var s_click: list<number> = []
 const PREVIEW_HEADER = -1
+const PREVIEW_CODE = -2
 
 def PanelHit(): list<number>
   var point = getmousepos()
@@ -2855,13 +2890,34 @@ def PanelHit(): list<number>
       || s_panel_tick != getbufvar(s_panel_bufnr, 'changedtick')
     return []
   endif
-  if point.winid == s_preview_winid && s_preview_winid > 0 && s_preview_scroll != 0
+  if point.winid == s_preview_winid && s_preview_winid > 0
     var pos = popup_getpos(s_preview_winid)
-    if !empty(pos) && point.screenrow == pos.line && point.screencol >= pos.core_col
-        && point.screencol < pos.core_col + pos.core_width
+    if empty(pos) || point.screencol < pos.core_col || point.screencol >= pos.core_col + pos.core_width
+      return []
+    endif
+    if point.screenrow == pos.line && (s_preview_scroll != 0 || !empty(s_preview_pick))
       return [PREVIEW_HEADER, point.screenrow, point.screencol, s_panel_tick, s_preview_frame]
     endif
-    return []
+    var slice = s_preview_slice
+    if empty(slice) || point.line <= 0 || point.line > len(slice.rows) || point.column <= 0
+        || point.screenrow != pos.core_line + point.line - pos.firstline
+      return []
+    endif
+    # Vim resolves tabs, both cells of a wide glyph, and combining
+    # characters to the same one-based byte column as the source.
+    var clipped = point.line == slice.clipped
+    var col = point.column + (clipped ? slice.offset : 0)
+    var row = slice.rows[point.line - 1]
+    if (clipped && point.column <= strlen('…')) || col > strlen(row) || stridx(row, "\n") >= 0
+      return []
+    endif
+    # The last cell shows '>' instead of half a wide glyph. Keep the
+    # right half of a fully visible glyph and a literal '>' clickable.
+    if point.screencol == pos.core_col + pos.core_width - 1 && point.coladd == 0
+        && strwidth(matchstr(row, '.', col - 1)) > 1
+      return []
+    endif
+    return [PREVIEW_CODE, point.screenrow, point.screencol, s_panel_tick, s_preview_frame, point.line, col]
   endif
   var idx = s_scroll_off + point.line - 4
   if point.winid != s_panel_winid || point.line < 4 || point.line > len(s_panel_snapshot) - 1
@@ -2913,8 +2969,28 @@ export def PanelRelease(second: bool = false)
     return
   endif
   if pressed[0] == PREVIEW_HEADER
-    s_preview_scroll = 0
+    PreviewReset()
     PreviewUpdate()
+    return
+  endif
+  if pressed[0] == PREVIEW_CODE && !second
+    var slice = s_preview_slice
+    var row = pressed[5]
+    s_preview_pick = {path: slice.path, buf: slice.buf, tick: slice.tick,
+      size: slice.size, disk: slice.disk,
+      lnum: slice.first + row - 1, col: pressed[6], width: slice.width,
+      anchor: row == slice.clipped ? slice.anchor : pressed[6]}
+    s_source_missing = false
+    if s_notice ==# ''
+      PreviewUpdate()
+    else
+      s_notice = ''
+      PanelRender()
+    endif
+    var hit = PanelHit()
+    if !empty(hit) && hit[0] == PREVIEW_CODE && hit[5 :] == pressed[5 :]
+      s_click = hit
+    endif
     return
   endif
   if second
@@ -2934,7 +3010,9 @@ enddef
 # Treat the second press as another native single press, so it cannot
 # select a word or activate an item before the corresponding release.
 export def SecondClick(down: bool): string
-  if getmousepos().winid != s_panel_winid || !ConfigFlag('terminal_ui', false) || !g:VimrcFinderClicks()
+  var id = getmousepos().winid
+  if (id != s_panel_winid && (s_preview_winid <= 0 || id != s_preview_winid || empty(s_preview_slice)))
+      || !ConfigFlag('terminal_ui', false) || !g:VimrcFinderClicks()
     return down ? "\<2-LeftMouse>" : "\<2-LeftRelease>"
   endif
   if down
@@ -3241,7 +3319,7 @@ def PanelHandleKey(winid: number, key: string): bool
       ToggleMark(s_cursor_idx)
       if s_cursor_idx < len(s_items) - 1
         s_cursor_idx += 1
-        s_preview_scroll = 0
+        PreviewReset()
       endif
       PanelRender()
     endif
@@ -3252,7 +3330,7 @@ def PanelHandleKey(winid: number, key: string): bool
       ToggleMark(s_cursor_idx)
       if s_cursor_idx > 0
         s_cursor_idx -= 1
-        s_preview_scroll = 0
+        PreviewReset()
       endif
       PanelRender()
     endif
@@ -3432,7 +3510,7 @@ enddef
 def QueryChanged(before: dict<any>)
   s_pending_key = ''
   s_source_views = {}
-  s_preview_scroll = 0
+  PreviewReset()
   if FileSource() && before.query ==# s_file_target.query
       && CurrentFileOnly(before) == CurrentFileOnly(s_file_target)
     PanelRender()
@@ -6798,6 +6876,33 @@ def SwitchBuffer(target: number, located: bool)
   endif
 enddef
 
+def PreviewPickCurrent(pick: dict<any>, item: dict<any>): bool
+  if !LocalSourceOwner() || !EditorSplit(s_source_winid) || !FileSource()
+      || !empty(s_remote_workspace) || fnamemodify(ResolvePath(item), ':p') !=# pick.path
+      || LoadedBufferFor(pick.path) != pick.buf
+    return false
+  endif
+  if pick.buf > 0
+    return LocalTextBuffer(pick.buf) && getbufvar(pick.buf, 'changedtick') == pick.tick
+  endif
+  # A same-size rewrite can leave the coarse disk-cache stamp intact.
+  try
+    return PreviewDiskFile(pick.path) && getfsize(pick.path) == pick.size
+      && readfile(pick.path) ==# pick.disk
+  catch
+    return false
+  endtry
+enddef
+
+def PreviewOpened(pick: dict<any>): bool
+  if expand('%:p') !=# pick.path || !LocalTextBuffer(bufnr())
+    return false
+  endif
+  # A BufEnter hook may change context while leaving the picked line intact.
+  return pick.buf > 0 ? bufnr() == pick.buf && b:changedtick == pick.tick
+    : line('$') == len(pick.disk) && getline(1, '$') ==# pick.disk
+enddef
+
 def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = [])
   if empty(chosen) && (len(s_items) == 0 || s_cursor_idx >= len(s_items))
     return
@@ -6806,6 +6911,19 @@ def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = 
   var from_buffers = s_mode ==# 'buffers'
   if !CurrentResultSource() || !PickLocationValid(item)
     return
+  endif
+
+  var pick = empty(chosen) ? s_preview_pick : {}
+  if !empty(pick)
+    if !PreviewPickCurrent(pick, item)
+      PreviewReset()
+      s_preview_key = ''
+      s_preview_cache = []
+      s_notice = '文件已变化，请重新预览'
+      PanelRender()
+      return
+    endif
+    item = extendnew(item, {lnum: pick.lnum, col: pick.col})
   endif
 
   # Help tags open with :help instead of :edit.
@@ -6840,7 +6958,8 @@ def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = 
   endif
 
   # Restoring focus can run a BufEnter hook that invalidates this row.
-  if from_buffers && !BufferRowCurrent(item)
+  if (from_buffers && !BufferRowCurrent(item)) || (!empty(pick)
+      && (win_getid() != s_source_winid || !PreviewPickCurrent(pick, item)))
     echohl WarningMsg | echomsg 'simplefinder: Buffer changed. Reopen the picker.' | echohl None
     return
   endif
@@ -6880,6 +6999,10 @@ def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = 
     execute mode .. ' ' .. fnameescape(path)
   endif
 
+  if !empty(pick) && !PreviewOpened(pick)
+    echohl WarningMsg | echomsg 'simplefinder: 文件已变化，未移动光标' | echohl None
+    return
+  endif
   CancelRemoteResultJump()
   if lnum > 0
     if !empty(remote) && bufname() ==# path

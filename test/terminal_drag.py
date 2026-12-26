@@ -90,6 +90,8 @@ function! Watch(timer) abort
     let s.finder_title = id ? popup_getoptions(id).title : ''
     let s.finder_rows = id ? getbufline(winbufnr(id), 1, '$') : []
     let s.finder_query = empty(s.results) ? '' : getline(2)
+    let s.finder_marks = id ? getmatches(id) : []
+    let s.finder_note = empty(s.results) ? '' : getline('$')
   endif
   call writefile([json_encode(s)], 'state.tmp')
   call rename('state.tmp', 'state.json')
@@ -630,6 +632,141 @@ set mousetime=40
                 self.assertEqual((source["origin"], source["line"], source["col"]),
                                  (initial["origin"], 80, 11))
                 self.assertTrue(source["modified"] and source["text"].startswith("改080"))
+
+    finder_setup = file_setup + """
+runtime plugin/simplefinder.vim
+let g:watch_finder = 1
+let g:simplefinder_preview = 1
+"""
+
+    def test_finder_preview_select_scroll_reset_and_split(self):
+        for host in ("Anvil", "Forge-kitty", "Ember", "Frost", "Aether-kitty"):
+            with self.subTest(host=host), self.editor(host, self.finder_setup) as initial:
+                if not initial["key_input"]:
+                    self.skipTest("Finder preview clicks require KeyInputPre")
+                self.send("80G0i改\x1b08l:SimpleFinderBuffers text\r")
+                menu = self.wait(lambda s: "80:11 [+]" in s["finder_title"])
+                pos = menu["finder_pos"]
+                offset = menu["finder_rows"].index(self.source[80])
+                y = pos["core_line"] + offset
+                x = pos["core_col"] + 10  # Right cell of 文 in “081 aaa中文”.
+                self.mouse("down", y, x)
+                self.mouse("up", y, x)
+                picked = self.wait(lambda s: "选中 81:11" in s["finder_title"])
+                self.assertTrue(any(m.get("pos1") == [offset + 1, 11, 3] for m in picked["finder_marks"]))
+                self.send(f"\x1b[<65;{x};{y}M")
+                down = self.wait(lambda s: s["finder_rows"] and s["finder_rows"][0] == menu["finder_rows"][1])
+                self.assertIn("选中 81:11", down["finder_title"])
+                self.mouse("down", pos["line"], x)
+                self.mouse("up", pos["line"], x)
+                reset = self.wait(lambda s: s["finder_title"] == menu["finder_title"])
+                self.assertEqual(reset["finder_rows"], menu["finder_rows"])
+                for state in (picked, down, reset):
+                    for key in ("win", "peers", "finder_query", "results", "line", "col"):
+                        self.assertEqual(state[key], menu[key], key)
+                self.mouse("down", y, x)
+                self.mouse("up", y, x)
+                self.wait(lambda s: "选中 81:11" in s["finder_title"])
+                self.send("\x16")
+                split = self.wait(lambda s: not s["results"] and s["windows"] == 2)
+                self.assertEqual((split["name"], split["line"], split["col"]), ("text", 81, 11))
+                self.assertTrue(split["modified"])
+                self.assertEqual(split["peers"][0][0], initial["origin"])
+                self.assertEqual(split["peers"][0][-1], [80, 11])
+
+    def test_finder_preview_clipped_line_click_and_combining_double_click(self):
+        lines = [f"{i:03d} text" for i in range(1, 101)]
+        lines[79] = "a" * 180 + "中文"
+        lines[80] = "\t中e\u0301文"
+        lines[81] = "a" * 31 + "中文"
+        lines[82] = "a" * 30 + "中"
+        with self.editor("Ember", self.finder_setup, lines=lines) as initial:
+            if not initial["key_input"]:
+                self.skipTest("Finder preview clicks require KeyInputPre")
+            self.send(":SimpleFinderFiles :80:184\r")
+            menu = self.wait(lambda s: "80:184" in s["finder_title"])
+            pos = menu["finder_pos"]
+            offset = next(i for i, line in enumerate(menu["finder_rows"]) if line.startswith("…"))
+            y = pos["core_line"] + offset
+            x = pos["core_col"]
+            edge = x + pos["core_width"] - 1
+            self.assertEqual(pos["core_width"], 32)
+            self.mouse("down", y + 2, edge)  # Vim's truncation marker.
+            self.mouse("up", y + 2, edge)
+            self.pump(.1)
+            self.assertEqual(json.loads(self.state.read_text())["finder_title"], menu["finder_title"])
+            self.mouse("down", y, x)  # A clipped prefix is not a source character.
+            self.mouse("up", y, x)
+            self.pump(.1)
+            self.assertEqual(json.loads(self.state.read_text())["finder_title"], menu["finder_title"])
+            cell = x + menu["finder_rows"][offset].index("中")
+            self.mouse("down", y, cell)
+            self.mouse("up", y, cell)
+            picked = self.wait(lambda s: "选中 80:181" in s["finder_title"])
+            self.assertEqual(picked["finder_rows"], menu["finder_rows"])
+            self.mouse("down", y + 1, x + 20)  # Empty space on the right.
+            self.mouse("up", y + 1, x + 20)
+            self.pump(.1)
+            self.assertEqual(json.loads(self.state.read_text())["finder_title"], picked["finder_title"])
+            self.mouse("down", y + 3, edge)  # Right half of the final 中.
+            self.mouse("up", y + 3, edge)
+            self.wait(lambda s: "选中 83:31" in s["finder_title"])
+            for _ in range(2):
+                self.mouse("down", y + 1, x + 10)  # Tab, then 中, then é.
+                self.mouse("up", y + 1, x + 10)
+            opened = self.wait(lambda s: not s["results"])
+            self.assertEqual((opened["line"], opened["col"]), (81, 5))
+
+    def test_finder_preview_disk_rewrite_does_not_open_an_old_position(self):
+        with self.editor("Anvil", self.finder_setup) as initial:
+            if not initial["key_input"]:
+                self.skipTest("Finder preview clicks require KeyInputPre")
+            self.send(":badd other\r:SimpleFinderBuffers other\r")
+            menu = self.wait(lambda s: s["finder_rows"] == ["peer"])
+            pos = menu["finder_pos"]
+            x, y = pos["core_col"] + 2, pos["core_line"]
+            self.mouse("down", y, x)
+            self.mouse("up", y, x)
+            self.wait(lambda s: "选中 1:3" in s["finder_title"])
+            path = self.state.parent / "other"
+            stamp = path.stat()
+            path.write_text("zero\n")
+            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.send("\r")
+            stale = self.wait(lambda s: "重新预览" in s["finder_note"])
+            self.assertEqual(stale["win"], menu["win"])
+            self.assertEqual(stale["finder_rows"], ["zero"])
+            self.assertNotIn("选中", stale["finder_title"])
+            self.mouse("down", y, x - 1)
+            self.mouse("up", y, x - 1)
+            self.wait(lambda s: "选中 1:2" in s["finder_title"])
+            self.send("\r")
+            opened = self.wait(lambda s: s["name"] == "other")
+            self.assertEqual((opened["origin"], opened["text"], opened["col"]), (initial["origin"], "zero", 2))
+
+    def test_finder_preview_rechecks_context_across_enter_hooks(self):
+        setup = self.finder_setup + "call writefile(['first', '  call()'], 'other')\n"
+        for expected, hook in (
+            ("text", "BufEnter text ++once call writefile(['later', '  call()'], 'other')"),
+            ("other", "BufWinEnter other ++once call setline(1, 'later')"),
+        ):
+            config = setup + "autocmd BufEnter SimpleFinder autocmd " + hook
+            with self.subTest(target=expected), self.editor("Frost", config) as initial:
+                if not initial["key_input"]:
+                    self.skipTest("Finder preview clicks require KeyInputPre")
+                self.send(":badd other\r:SimpleFinderBuffers other\r")
+                menu = self.wait(lambda s: s["finder_rows"] == ["first", "  call()"])
+                pos = menu["finder_pos"]
+                for action in ("down", "up"):
+                    self.mouse(action, pos["core_line"] + 1, pos["core_col"] + 3)
+                self.wait(lambda s: "选中 2:4" in s["finder_title"])
+                self.send("\r")
+                end = self.wait(lambda s: not s["results"])
+                self.assertEqual((end["name"], end["line"], end["col"]), (expected, 1, 1))
+                if expected == "text":
+                    self.assertEqual((self.state.parent / "other").read_text(), "later\n  call()\n")
+                else:
+                    self.assertEqual((end["text"], end["modified"]), ("later", 1))
 
     def test_finder_preview_respects_user_mouse_mappings(self):
         setup = self.file_setup + """

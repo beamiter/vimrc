@@ -37,6 +37,73 @@ class Preview(unittest.TestCase):
         fcntl.ioctl(self.pty.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 20, width, 0, 0))
         os.kill(self.pty.vim.pid, signal.SIGWINCH)
 
+    def title_click(self, state, label, offset=0):
+        title = state["peek_title"]
+        self.assertIn(label, title)
+        frame = state["peek_panel"]
+        x = frame["col"] + 1 + offset + sum(
+            2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in title.split(label)[0])
+        self.pty.mouse("down", frame["line"], x)
+        self.pty.mouse("up", frame["line"], x)
+
+    def test_preview_search_finds_literal_text_and_opens_only_on_confirmation(self):
+        lines = [f"{i:03d} aaa中文" for i in range(1, 201)]
+        lines[79] += " Item[0] + item[0]"
+        lines[80] = "  中ITEM[0]"
+        for host in ("anvil", "forge", "ember", "frost", "aether-kitty"):
+            with self.subTest(host=host), self.pty.editor(host, self.pty.file_setup, lines=lines):
+                source = self.open_history(edit=True)
+                self.pty.send("/item[0]")
+                first = self.pty.wait(lambda s: "1/3" in s.get("peek_title", "") and s.get("marked") == "Item[0]")
+                self.assertIn("80:15", first["peek_title"])
+                self.pty.send("\rn")
+                self.pty.wait(lambda s: "选中 80:25" in s.get("peek_title", "") and s.get("marked") == "item[0]")
+                self.pty.send("nnN")
+                third = self.pty.wait(lambda s: "选中 81:6" in s.get("peek_title", "") and s.get("marked") == "ITEM[0]")
+                self.pty.send("/Missing\r")
+                failed = self.pty.wait(lambda s: "无匹配" in s.get("peek_title", ""))
+                self.assertEqual(failed["marked"], "")
+                self.assertNotIn("Enter", failed["peek_title"])
+                self.pty.send("\x1b")
+                restored = self.pty.wait(lambda s: s.get("peek_title") == third["peek_title"])
+                for key in ("line", "col", "windows", "name", "origin", "modified", "text", "history"):
+                    self.assertEqual(restored[key], source[key], key)
+                self.assertEqual(restored["preview"], third["preview"])
+                self.pty.send("\x16")
+                opened = self.pty.wait(lambda s: s["name"] == "text" and s["windows"] == 2 and not s["popups"])
+                self.assertEqual((opened["line"], opened["col"], opened["history"]), (81, 6, 0))
+
+    def test_search_title_caret_history_help_and_cancel(self):
+        with self.pty.editor("forge", self.pty.file_setup):
+            self.open_history()
+            self.resize(116)
+            ready = self.pty.wait(lambda s: s.get("peek_panel", {}).get("core_width") == 104)
+            self.title_click(ready, "/ 查找", 3)
+            self.pty.wait(lambda s: "/▏" in s.get("peek_title", ""))
+            self.pty.send("中错文")
+            failed = self.pty.wait(lambda s: "无匹配" in s.get("peek_title", ""))
+            self.title_click(failed, "中错文", 1)
+            self.pty.wait(lambda s: "中▏错文" in s.get("peek_title", ""))
+            self.pty.send("\x1b[3~")
+            found = self.pty.wait(lambda s: s.get("marked") == "中文" and "80/200" in s.get("peek_title", ""))
+            self.assertIn("text", found["peek_title"])
+            self.title_click(found, "↓ 下一处", 3)
+            following = self.pty.wait(lambda s: "81/200" in s.get("peek_title", ""))
+            self.pty.send("\x07")
+            self.pty.wait(lambda s: "按键" in s.get("peek_title", ""))
+            self.pty.send("\x1b")
+            back = self.pty.wait(lambda s: s.get("peek_title") == following["peek_title"])
+            self.title_click(back, "Enter 选中", 7)
+            accepted = self.pty.wait(lambda s: "选中 81:8" in s.get("peek_title", ""))
+            self.pty.send("/draft\x12")
+            self.pty.wait(lambda s: "/中文▏" in s.get("peek_title", ""))
+            self.pty.send("\x19")
+            draft = self.pty.wait(lambda s: "/draft▏" in s.get("peek_title", ""))
+            self.title_click(draft, "Esc 返回", 5)
+            self.pty.wait(lambda s: s.get("peek_title") == accepted["peek_title"])
+            self.pty.send(".")
+            self.pty.wait(lambda s: s["peek_title"] == ready["peek_title"])
+
     def double_click_title(self, before, label, after, prefix="peek_"):
         def cell(state, field, key):
             title = state[field + "title"]
@@ -146,6 +213,19 @@ class Preview(unittest.TestCase):
                 self.assertEqual(back[key], original[key], key)
             self.pty.send("\x0c")
             self.pty.wait(lambda s: any("changed on disk" in row for row in s["preview"]))
+
+    def test_open_hook_changing_other_lines_invalidates_search_destination(self):
+        setup = self.pty.file_setup + """
+autocmd BufEnter text if filereadable('armed') | call setline(1, 'new header') | endif
+"""
+        with self.pty.editor("anvil", setup):
+            self.open_history()
+            self.pty.send("/081\r")
+            self.pty.wait(lambda s: "选中 81:1" in s.get("peek_title", ""))
+            (self.pty.state.parent / "armed").touch()
+            self.pty.send("\r")
+            changed = self.pty.wait(lambda s: s["name"] == "text" and s["modified"] and not s["popups"])
+            self.assertEqual((changed["line"], changed["col"]), (80, 8))
 
     def test_padding_and_clipped_cells_cannot_confirm_a_selection(self):
         lines = [f"{i:03d} aaa中文" for i in range(1, 201)]

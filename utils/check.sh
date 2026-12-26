@@ -77,6 +77,7 @@ if command -v python3 >/dev/null 2>&1; then
     VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_scroll.py"
     VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_drag.py"
     VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_preview.py"
+    VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_recent.py"
     VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_colors.py"
   fi
 fi
@@ -126,7 +127,7 @@ for suite in editing colors color_card picker_mouse workflow search replace_scan
     call_request call_target call_view calls \
     peek_request peek_target peek_export peek_text peek_view peek peek_flow peek_checked peek_replace \
     tasks task_results test_discovery test_runs \
-    inspector inspector_card file_items test_index debug save save_ack buffers zoom batch_save remote_reopen; do
+    inspector inspector_card preview_search file_items test_index debug save save_ack buffers zoom batch_save remote_reopen; do
   mkdir -p "$tmp/$suite-home" "$tmp/$suite-state"
   if HOME="$tmp/$suite-home" \
     XDG_STATE_HOME="$tmp/$suite-state" \
