@@ -3,7 +3,12 @@ vim9script
 set nomore
 
 const ROOT = g:vimrc_root
-execute 'edit ' .. fnameescape(ROOT .. '/.vimrc')
+# Exercise editing actions on a writable copy, including when JVide is
+# installed read-only. Keep the original basename for filetype detection.
+const FIXTURE = tempname() .. '/.vimrc'
+mkdir(fnamemodify(FIXTURE, ':h'), 'p')
+writefile(readfile(ROOT .. '/.vimrc', 'b'), FIXTURE, 'b')
+execute 'edit ' .. fnameescape(FIXTURE)
 assert_equal('NONE', &viminfofile)
 
 # Ex mode does not emit VimEnter automatically; reproduce normal startup.
@@ -230,7 +235,7 @@ var first_start_style = get(b:, 'simplestartify_style', '')
 assert_true(index(g:simplestartify_styles, first_start_style) >= 0)
 SimpleStartifyNextStyle
 assert_notequal(first_start_style, get(b:, 'simplestartify_style', ''))
-execute 'edit ' .. fnameescape(ROOT .. '/.vimrc')
+execute 'edit ' .. fnameescape(FIXTURE)
 
 # Explicit SimpleCC mappings must not inherit the upstream trailing-space bug.
 assert_equal(
@@ -307,7 +312,7 @@ cursor(1, strlen(getline(1)) + 1)
 assert_equal(repeat("\<BS>", 6) .. 'α', simplecc#SelectTabKey(),
       'SimpleEdit Unicode expansion was not composed into SimpleCC Tab')
 setlocal virtualedit=block
-execute 'edit ' .. fnameescape(ROOT .. '/.vimrc')
+execute 'edit ' .. fnameescape(FIXTURE)
 
 # All migrated mappings point at simple* implementations.
 assert_match('simplecomment', maparg('<Space>cc', 'n'))
@@ -327,7 +332,7 @@ assert_equal('vimrcinspector', &filetype)
 assert_match('Inspector', &l:statusline)
 assert_false(&modifiable)
 VimrcInspector
-assert_equal(ROOT .. '/.vimrc', expand('%:p'))
+assert_equal(FIXTURE, expand('%:p'))
 
 execute 'SimpleTree ' .. fnameescape(ROOT)
 sleep 100m
@@ -385,6 +390,7 @@ assert_false(has_key(g:simplewhichkey_map.j, 'b'))
 assert_equal('custom', g:simplewhichkey_map.s.T)
 assert_equal('next-bookmark', g:simplewhichkey_map.j.n)
 
+delete(fnamemodify(FIXTURE, ':h'), 'rf')
 if !empty(v:errors)
   writefile(v:errors, '/dev/stderr')
   cquit 1

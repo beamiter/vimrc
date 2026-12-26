@@ -218,13 +218,25 @@ g:vimrc_update_status = {behind: 3}
 assert_match('3$', g:VimrcUpdateStatusline())
 g:vimrc_update_status = {}
 
-# The synchronous Git helper must use systemlist()'s string-command API.  An
-# untracked marker makes :VimrcUpdate stop before its networked pull while
-# still exercising `git status` through that helper.
-var update_marker = ROOT .. '/.vimrc-update-smoke-' .. getpid()
-writefile(['smoke'], update_marker)
-add(temp_files, update_marker)
-assert_match('有未提交改动', execute('VimrcUpdate'))
+# Exercise both source archives and dirty checkouts without touching the
+# user's configuration or giving :VimrcUpdate a remote to pull from.
+unlet! $GIT_DIR $GIT_WORK_TREE $GIT_INDEX_FILE $GIT_COMMON_DIR $GIT_OBJECT_DIRECTORY
+unlet! $GIT_ALTERNATE_OBJECT_DIRECTORIES $GIT_CONFIG_COUNT $GIT_CONFIG_PARAMETERS
+$GIT_CONFIG_NOSYSTEM = '1'
+$GIT_CONFIG_GLOBAL = '/dev/null'
+var update_root = tempname() .. ' config'
+mkdir(update_root, 'p')
+try
+  g:vimrc_context.root = update_root
+  assert_match('配置目录不是 git 仓库', execute('VimrcUpdate'))
+  system('git init --template= -q ' .. shellescape(update_root))
+  assert_equal(0, v:shell_error)
+  writefile(['smoke'], update_root .. '/untracked')
+  assert_match('有未提交改动', execute('VimrcUpdate'))
+finally
+  g:vimrc_context.root = ROOT
+  delete(update_root, 'rf')
+endtry
 
 # Reloading must be idempotent: no duplicate commands, functions or autocmds.
 var wildignore_once = &wildignore
