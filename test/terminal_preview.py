@@ -119,11 +119,12 @@ call setreg('"', 'untouched')
     def test_copy_is_unavailable_in_an_ssh_session(self):
         with self.pty.editor("ember", self.copy_setup(), SSH_CONNECTION="fixture"):
             self.open_history()
-            self.pty.send("VjoHyYRM\x07")
+            self.pty.send("V+j-oHyYRM\x07")
             guide = self.pty.wait(lambda s: "按键" in s.get("peek_title", ""))
             self.assertNotIn("Markdown", "".join(guide["preview"]))
             self.assertNotIn("选行", "".join(guide["preview"]))
             self.assertNotIn("切换选区端点", "".join(guide["preview"]))
+            self.assertNotIn("扩选", "".join(guide["preview"]))
             self.assertNotIn("复制绝对路径", "".join(guide["preview"]))
             self.assertNotIn("复制 jvide", "".join(guide["preview"]))
             self.assertEqual(guide["copied"], "untouched")
@@ -261,32 +262,93 @@ call setreg('"', 'untouched')
             for key in ("loaded", "history", "name", "line", "col", "selected", "origin"):
                 self.assertEqual(cancelled[key], ready[key], key)
 
+    def test_range_context_clips_at_first_line_and_recovers_both_columns_after_swap(self):
+        with self.pty.editor("forge", self.copy_setup()):
+            self.open_history()
+            self.pty.resize(116)
+            self.pty.send("+-:3:11\rV:1:8\r\x07")
+            guide = self.pty.wait(lambda s: "按键" in s.get("peek_title", ""))
+            self.assertIn("两端各扩一行", "".join(guide["preview"]))
+            self.assertIn("至少保留一行", "".join(guide["preview"]))
+            self.pty.send("\x1b")
+            initial = self.pty.wait(lambda s: "选行 1–3" in s.get("peek_title", ""))
+            self.title_click(initial, "+ 扩选", 3)
+            wider = self.pty.wait(lambda s: "选行 1–4" in s.get("peek_title", ""))
+            self.assertEqual((wider["marked"], wider["copied"]), ("中", "untouched"))
+            self.pty.send("+o/+-")
+            self.pty.wait(lambda s: "/+-" in s.get("peek_title", ""))
+            self.pty.send("\x1b:+1\x1by")
+            copied = self.pty.wait(lambda s: "已复制 5 行" in s.get("peek_title", ""))
+            self.assertEqual(copied["copied"], "\n".join(self.pty.source[:5]) + "\n")
+            self.title_click(copied, "- 收窄", 3)
+            self.pty.wait(lambda s: "选行 1–4" in s.get("peek_title", ""))
+            self.pty.send("-")
+            end = self.pty.wait(lambda s: "选行 1–3" in s.get("peek_title", ""))
+            self.assertIn("3:11", end["peek_title"])
+            self.assertEqual(end["marked"], "文")
+            self.pty.send("o")
+            start = self.pty.wait(lambda s: "1:8" in s.get("peek_title", ""))
+            self.assertEqual(start["marked"], "中")
+            self.assertEqual(start["preview"], initial["preview"])
+
+    def test_range_context_restarts_after_manual_motion_and_keeps_last_active_line(self):
+        with self.pty.editor("ember", self.copy_setup()):
+            self.open_history()
+            self.pty.send(":198:8\rV:200:11\r++")
+            self.pty.wait(lambda s: "选行 196–200" in s.get("peek_title", ""))
+            self.pty.send("--")
+            restored = self.pty.wait(lambda s: "选行 198–200" in s.get("peek_title", ""))
+            self.assertIn("200:11", restored["peek_title"])
+            self.pty.send("+k-")
+            self.pty.wait(lambda s: "选行 198–198" in s.get("peek_title", ""))
+            self.pty.send(":199:11\r--o")
+            single = self.pty.wait(lambda s: "选行 199–199" in s.get("peek_title", ""))
+            self.assertIn("199:11", single["peek_title"])
+            self.pty.resize(24)
+            self.pty.wait(lambda s: s.get("peek_panel", {}).get("core_width") == 16)
+            self.pty.send("+y")
+            copied = self.pty.wait(lambda s: "已复制 3 行" in s.get("peek_title", ""))
+            self.assertEqual(copied["copied"], "\n".join(self.pty.source[-3:]) + "\n")
+            self.pty.send("o-Y")
+            self.pty.wait(lambda s: s["copied"].endswith("text:199:11"))
+
+    def show_hunk(self, count=3):
+        text = "\n".join(self.pty.source[197:]) + "\n"
+        digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+        self.pty.send(":call VimrcShowTextPreview(expand('%:p'),198,1,function('getpid'),'',"
+                      f"{{'hunk':[198,{count}],'hunk_digest':'{digest}'}})\r")
+        return self.pty.wait(lambda s: "H 选块" in s.get("peek_title", ""))
+
+    def test_hunk_resets_context_even_if_manual_expansion_matches_imported_range(self):
+        with self.pty.editor("frost", self.copy_setup()):
+            self.show_hunk()
+            self.pty.send(":199\rVj+H-")
+            self.pty.wait(lambda s: "选行 199–199" in s.get("peek_title", ""))
+            self.pty.send("H+")
+            self.pty.wait(lambda s: "选行 197–200" in s.get("peek_title", ""))
+            self.pty.send("-y")
+            result = self.pty.wait(lambda s: "已复制 3 行" in s.get("peek_title", ""))
+            self.assertEqual(result["copied"], "\n".join(self.pty.source[-3:]) + "\n")
+
     def test_hunk_refuses_out_of_bounds_private_or_changed_worktree(self):
         # Exercise the preview itself with an already loaded buffer. Its
         # unmodified flag cannot detect edits made by an external program.
         with self.pty.editor("anvil", self.copy_setup()):
-            def preview(count=3):
-                text = "\n".join(self.pty.source[197:]) + "\n"
-                digest = hashlib.sha256(text.encode()).hexdigest()[:16]
-                self.pty.send(":call VimrcShowTextPreview(expand('%:p'),198,1,function('getpid'),'',"
-                              f"{{'hunk':[198,{count}],'hunk_digest':'{digest}'}})\r")
-                return self.pty.wait(lambda s: "H 选块" in s.get("peek_title", ""))
-
             def blocked(message):
                 self.pty.send("HyM\x0c")
                 result = self.pty.wait(lambda s: message in s.get("peek_title", ""))
                 self.assertEqual(result["copied"], "untouched")
                 self.assertFalse(any(row.startswith("+") for row in result["preview"]))
 
-            preview(4)
+            self.show_hunk(4)
             blocked("改动块已越界")
             self.pty.send("\x1b\x1bA draft\x1b")
             self.pty.wait(lambda s: s["modified"] and s["mode"] == "n" and not s["preview"])
-            preview()
+            self.show_hunk()
             blocked("有未保存的修改")
             self.pty.send("\x1b\x1bu")
             self.pty.wait(lambda s: not s["modified"] and not s["preview"])
-            preview()
+            self.show_hunk()
             path = self.pty.state.parent / "text"
             path.write_bytes(path.read_bytes() + b"new line\n")
             blocked("预览已变化")

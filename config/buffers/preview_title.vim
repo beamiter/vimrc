@@ -67,9 +67,11 @@ export def Guide(menu: dict<any>): list<string>
       add(extra, 'H      选中当前 Git 改动块')
     endif
     if menu.anchor > 0
-      extend(extra, ['y      复制选中的整行', 'j/k ↑↓ 调整选区终点', 'o      切换选区端点', 'V/Esc  取消选区'])
+      extend(extra, ['y      复制选中的整行', 'j/k ↑↓ 调整选区终点', 'o      切换选区端点',
+        '+      两端各扩一行', '-      两端收窄，至少保留一行', 'V/Esc  取消选区'])
     else
-      extend(extra, ['V      从当前行开始选行', '选行后 y 复制选中的整行', '选行后 o 切换选区端点'])
+      extend(extra, ['V      从当前行开始选行', '选行后 y 复制选中的整行', '选行后 o 切换选区端点',
+        '选行后 +/- 扩选或收窄'])
     endif
     add(extra, menu.anchor > 0 ? 'M      复制选区 Markdown 片段' : 'M      复制本行 Markdown 片段')
     extend(extra, ['Y      复制绝对路径和行列', 'R      复制 jvide 定位命令'])
@@ -179,8 +181,10 @@ def RangeTitle(menu: dict<any>, note: string = ''): string
   endif
   var pick = has_key(menu.browse, 'Pick') ? ' ^L 带回' : ''
   var actions = 'y 复制 M 片段 o 另一端' .. pick
-  var hints = [actions .. ' j/k 调整 / 查找 : 定位 Y 位置 R 命令 V 取消 F1 Esc',
-    actions .. ' j/k 调整 / 查找 : 定位 V 取消 F1 Esc', actions .. ' j/k 调整 V 取消 F1 Esc',
+  var adjust = actions .. ' + 扩选 - 收窄'
+  var hints = [adjust .. ' / 查找 : 定位 Y 位置 R 命令 V 取消 F1 Esc',
+    adjust .. ' j/k 调整 / 查找 : 定位 V 取消 F1 Esc', adjust .. ' j/k 调整 V 取消 F1 Esc',
+    adjust .. ' V 取消 F1', adjust .. ' F1', adjust, actions .. ' + - F1',
     actions .. ' V 取消 Esc', actions .. ' F1', actions,
     'y 复制 M 片段 V 取消 Esc',
     'y 复制 V 取消', 'y 复制 Esc', 'y Esc', 'y']
@@ -243,7 +247,7 @@ export def Title(menu: dict<any>, last: number): string
   endif
   menu.controls = [['Enter', ' 打开'], ['^V', ' 左右'], ['^X', ' 上下'], ['^T', ' 新页'], ['^L', ' 带回'],
     ['^O', ' 后退'], ['^R', ' 前进'], ['Y', ' 位置'], ['R', ' 命令'], ['M', ' 片段'],
-    ['V', menu.anchor > 0 ? ' 取消' : ' 选行'], ['o', ' 另一端'], ['H', ' 选块'],
+    ['V', menu.anchor > 0 ? ' 取消' : ' 选行'], ['o', ' 另一端'], ['H', ' 选块'], ['+', ' 扩选'], ['-', ' 收窄'],
     ['c', ' 下一处'], ['C', ' 上一处'], ['e', ' 调色'], ['f', ' 格式'], ['y', ' 复制'],
     [':', ' 定位'], ['zz', ' 回看'], ['.', ' 原位'],
     ['[', ' 上个'], [']', ' 下个'], ['/', ' 查找'], ['*', ' 取词'], ['n', ' 下一处'], ['N', ' 上一处']]

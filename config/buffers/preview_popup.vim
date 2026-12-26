@@ -7,6 +7,7 @@ import './preview_search.vim' as Search
 import './preview_jumps.vim' as Jumps
 import './preview_title.vim' as Header
 import './preview_colors.vim' as Colors
+import './git_hunk.vim' as GitHunk
 
 # Highlight the other hits in visible source only. Never search a gutter,
 # clipped suffix or the spaces used to paint the rest of the active row.
@@ -30,12 +31,23 @@ def Highlight(row: dict<any>, prefix: string, text: string, room: number, find: 
   endfor
 enddef
 
+def Endpoints(menu: dict<any>): list<list<number>>
+  var fixed = [menu.anchor, menu.anchor_column]
+  var active = [menu.lnum, menu.column]
+  return menu.anchor <= menu.lnum ? [fixed, active] : [active, fixed]
+enddef
+
 # Scrolling moves only the viewport. Keep the destination and the
 # original position separate so browsing never commits a jump.
 def Render(id: number, menu: dict<any>, current: number = 1)
   menu.pressed = ''
   if View.ShowGuide(menu, id, current)
     return
+  endif
+  # A committed move starts a new range. Swapping ends, scrolling and
+  # cancelling a live search or address leave the same two endpoints.
+  if !empty(menu.growth) && !has_key(menu, 'saved') && Endpoints(menu) != menu.growth.ends
+    menu.growth = {}
   endif
   View.MenuColors(id, [])
   menu.width = View.Width(104)
@@ -152,33 +164,48 @@ def FirstColumn(menu: dict<any>, row: number): number
   return max([1, match(menu.lines[row - 1], '\S') + 1])
 enddef
 
-# Git's range refers to the worktree, not the current buffer. Even an
-# unmodified buffer can lag behind a change made by another process.
+# Recompute from the original ends so a clipped side stays put on '-'
+# and an exact byte column survives a round trip, even after 'o'.
+def ResizeRange(menu: dict<any>, expand: bool)
+  if menu.anchor == 0
+    return
+  endif
+  var base = empty(menu.growth) ? Endpoints(menu) : menu.growth.base
+  var depth = get(menu.growth, 'depth', 0) + (expand ? 1 : -1)
+  if depth > max([base[0][0] - 1, len(menu.lines) - base[1][0]])
+    return
+  endif
+  var first = max([1, base[0][0] - depth])
+  var last = min([len(menu.lines), base[1][0] + depth])
+  if first > last
+    # There is no single center line in a two-line range. Keep the
+    # active end, including its column. A single line is already minimal.
+    if menu.anchor != menu.lnum
+      Anchor(menu, menu.lnum, menu.column)
+      Render(menu.id, menu)
+    endif
+    return
+  endif
+  var low = first == base[0][0] ? base[0] : [first, FirstColumn(menu, first)]
+  var high = last == base[1][0] ? base[1] : [last, FirstColumn(menu, last)]
+  menu.growth = depth > 0 ? {base: base, depth: depth, ends: [low, high]} : {}
+  var reversed = menu.anchor > menu.lnum
+  var fixed = reversed ? high : low
+  var active = reversed ? low : high
+  Anchor(menu, fixed[0], fixed[1])
+  Select(menu, active[0], active[1])
+enddef
+
 def HunkError(menu: dict<any>, first: number, count: number): string
-  if count == 0
-    return '纯删除，无可选行'
-  elseif first < 1 || count < 0 || count > len(menu.lines) - first + 1
-    return '改动块已越界'
-  elseif !g:VimrcLocalTerminal() || !Location.Readable(menu.path)
-    return '改动块不可用'
+  if count > 0
+    var current = GitHunk.Read(menu.path)
+    if !empty(current.error)
+      return current.error
+    elseif current.lines !=# menu.lines
+      return '预览已变化'
+    endif
   endif
-  var current = g:VimrcPreviewText(menu.path)
-  if current.buf > 0 && getbufvar(current.buf, '&modified')
-    return '有未保存的修改'
-  elseif current.lines !=# menu.lines
-    return '预览已变化'
-  endif
-  if current.buf > 0
-    try
-      if g:VimrcDiffFile(resolve(menu.path)).text !=# menu.lines
-        return '预览已变化'
-      endif
-    catch
-      return '改动块不可用'
-    endtry
-  endif
-  var text = join(menu.lines[first - 1 : first + count - 2], "\n") .. "\n"
-  return get(menu.browse, 'hunk_digest', '') ==# strpart(sha256(text), 0, 16) ? '' : '改动块已变化'
+  return GitHunk.Check(menu.lines, first, count, get(menu.browse, 'hunk_digest', ''))
 enddef
 
 def DismissHunkError(menu: dict<any>)
@@ -199,6 +226,7 @@ def SelectHunk(menu: dict<any>)
     return
   endif
   var last = first + count - 1
+  menu.growth = {}
   Anchor(menu, first, FirstColumn(menu, first))
   Select(menu, last, FirstColumn(menu, last))
 enddef
@@ -472,6 +500,8 @@ def Activate(menu: dict<any>, id: number, action: string)
     InputKey(menu, action)
   elseif action ==# 'H'
     SelectHunk(menu)
+  elseif action ==# '+' || action ==# '-'
+    ResizeRange(menu, action ==# '+')
   elseif action ==# 'o'
     if menu.anchor > 0 && (menu.anchor != menu.lnum || menu.anchor_column != menu.column)
       var row = menu.anchor
@@ -614,7 +644,7 @@ def Handle(menu: dict<any>, id: number, event: string): bool
       Render(id, menu)
       # Never apply a queued click, copy, edit or open to the old mark.
       if index(["\<Esc>", "\<C-C>", "\<CR>", "\<kEnter>", "\<C-T>", "\<C-V>", "\<C-X>",
-          "\<C-L>", 'e', 'f', 'F', 'y', 'Y', 'R', 'V', 'M', 'o'], event) >= 0 || keytrans(event) =~# 'LeftMouse>$'
+          "\<C-L>", 'e', 'f', 'F', 'y', 'Y', 'R', 'V', 'M', 'o', '+', '-'], event) >= 0 || keytrans(event) =~# 'LeftMouse>$'
         return true
       endif
     endif
@@ -652,7 +682,8 @@ def Handle(menu: dict<any>, id: number, event: string): bool
   elseif index(["\<Esc>", "\<C-C>", "\<C-L>", 'P', 'q'], key) >= 0
     popup_close(id)
   elseif index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>", "\<C-T>", "\<C-O>", "\<C-R>",
-      '.', '[', ']', '/', ':', 'n', 'N', '*', '#', 'c', 'C', 'f', 'F', 'y', 'e', 'Y', 'R', 'V', 'M', 'o', 'H'], key) >= 0
+      '.', '[', ']', '/', ':', 'n', 'N', '*', '#', 'c', 'C', 'f', 'F', 'y', 'e', 'Y', 'R', 'V', 'M', 'o', 'H',
+      '+', '-'], key) >= 0
     Activate(menu, id, key)
   elseif key ==# 'J' || key ==# 'K'
       || (menu.anchor > 0 && (key ==# 'j' || key ==# 'k' || index(VERTICAL, key) >= 0))
@@ -712,7 +743,7 @@ def g:VimrcShowTextPreview(path: string, lnum: number, column: number, Accept: f
     name: Card.Display(fnamemodify(path, ':~:.')), label: empty(label) ? '' : label .. ' · ',
     modified: buf > 0 && getbufvar(buf, '&modified') ? ' [+]' : '',
     path: path, lnum: row, column: col, original: [row, col], selected: false, first: 0,
-    anchor: 0, anchor_column: 0, hunk_error: '',
+    anchor: 0, anchor_column: 0, growth: {}, hunk_error: '',
     color_line: {}, color_timer: 0, chip: {}, has_colors: false,
     browse: browse, views: [], jumps: {entries: [], at: -1},
     find: {total: 0}, folded: [], query: '', caret: 0, query_history: history,
