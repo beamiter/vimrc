@@ -47,6 +47,9 @@ enddef
 
 def Label(row: dict<any>, width: number): string
   var prefix = empty(row.note) ? '' : row.note .. ' '
+  if get(row, 'marked', false)
+    prefix = '*' .. prefix
+  endif
   var tail = strwidth(row.at) + 2
   var room = width - tail - strwidth(prefix)
   if has_key(row, 'index') && room < 8
@@ -81,8 +84,17 @@ def Render(id: number, menu: dict<any>, current: number = 1)
     endif
     add(lines, row.label)
   endfor
-  menu.hints = empty(lines) ? EMPTY_HINTS : menu.args ? Args.HINTS : empty(menu.query) ? HINTS : FILTER_HINTS
+  if menu.args && menu.marked > 0
+    menu.name = printf('已选 %d', menu.marked)
+    menu.hints = Args.MARKED
+  elseif menu.args
+    menu.hints = Args.HINTS
+  else
+    menu.hints = empty(menu.query) ? HINTS : FILTER_HINTS
+  endif
   if empty(lines)
+    menu.hints = menu.args && menu.marked > 0 ? ['Ctrl-Q 导出  Ctrl-K 位置列表  ^U 清空  F1',
+      'Ctrl-Q 导出  ^U 清空  F1'] + EMPTY_HINTS : EMPTY_HINTS
     add(lines, Card.Clip('无匹配  Ctrl-U 清空', width))
   endif
   View.MenuColors(id, [['WarningMsg', '\%(缺失 \|! \|无匹配 \)'], ['LineNr', '.*  \zs\d\+:\d\+$']])
@@ -118,7 +130,7 @@ def Visit(menu: dict<any>, id: number, row: dict<any>, split: string = '', Place
   endif
   try
     if menu.args
-      if !Args.Visit(row, split)
+      if !Args.Visit(row, split, Place != null_function)
         return
       endif
     else
@@ -143,6 +155,16 @@ def Visit(menu: dict<any>, id: number, row: dict<any>, split: string = '', Place
   endtry
 enddef
 
+def Pick(menu: dict<any>, id: number, row: dict<any>, preview: number,
+    lnum: number, column: number, snapshot: dict<any>)
+  if !getwinvar(preview, 'vimrc_text_preview', false) || !Active(menu, id, row)
+    return
+  endif
+  Args.Pick(menu, row, lnum, column, snapshot)
+  popup_close(preview)
+  Render(id, menu, line('.', id))
+enddef
+
 def Preview(menu: dict<any>, id: number, at: number, previous: number = 0): number
   var row = menu.rows[at - 1]
   if !(menu.args && previous > 0) && !Available(menu, row)
@@ -152,6 +174,7 @@ def Preview(menu: dict<any>, id: number, at: number, previous: number = 0): numb
   var browse: dict<any> = len(menu.rows) > 1
     ? {at: at, count: len(menu.rows), previous: previous, Move: function(Browse, [menu, id, row])} : {}
   if menu.args
+    browse.Pick = function(Pick, [menu, id, row])
     browse.key = string(row.index)
     browse.quiet = previous > 0
   endif
@@ -190,19 +213,20 @@ def Activate(menu: dict<any>, id: number, action: string)
     if View.EditQuery(menu, "\<C-U>")
       Render(id, menu, selected)
     endif
+  elseif action ==# 'Ctrl-Q' || action ==# 'Ctrl-K'
+    if menu.args && (menu.marked > 0 || !empty(row)) && Active(menu, id, row)
+      Args.Export(menu, id, row, action ==# 'Ctrl-K')
+    endif
   elseif empty(row)
     return
   elseif action ==# 'Ctrl-L'
     Preview(menu, id, at)
-  elseif action ==# 'Ctrl-Q'
-    if menu.args && Active(menu, id, row)
-      popup_close(id)
-      Args.Export(menu, at)
+  elseif action ==# 'Ctrl-B' || (menu.args && action ==# 'Ctrl-D')
+    if menu.args
+      Args.Toggle(menu, row, action ==# 'Ctrl-B')
+      Render(id, menu, at)
     endif
   elseif action ==# 'Ctrl-D'
-    if menu.args
-      return
-    endif
     # Only the keyboard can forget a record. The hint is not a button.
     filter(g:vimrc_closed_buffers, (_, entry) => entry.serial != row.serial)
     filter(menu.all, (_, entry) => entry.serial != row.serial)
@@ -217,7 +241,8 @@ def Activate(menu: dict<any>, id: number, action: string)
   endif
 enddef
 
-const ACTIONS = {"\<C-Q>": 'Ctrl-Q', "\<CR>": 'Enter', "\<kEnter>": 'Enter', "\<C-D>": 'Ctrl-D', "\<C-U>": '^U',
+const ACTIONS = {"\<C-B>": 'Ctrl-B', "\<C-K>": 'Ctrl-K',
+  "\<C-Q>": 'Ctrl-Q', "\<CR>": 'Enter', "\<kEnter>": 'Enter', "\<C-D>": 'Ctrl-D', "\<C-U>": '^U',
   "\<C-L>": 'Ctrl-L', "\<C-V>": 'Ctrl-V', "\<C-X>": 'Ctrl-X', "\<C-T>": 'Ctrl-T'}
 
 def Handle(menu: dict<any>, id: number, event: string): bool
@@ -250,7 +275,8 @@ def Show(menu: dict<any>, at: number)
   menu.Activate = Activate
   menu.controls = [['Ctrl-L', ' 预览'], ['Enter', menu.args ? ' 打开' : ' 重开'], ['^U', ' 清空']]
   if menu.args
-    add(menu.controls, ['Ctrl-Q', ' 导出'])
+    menu.marked = 0
+    extend(menu.controls, [['Ctrl-Q', ' 导出'], ['Ctrl-K', ' 位置列表'], ['Ctrl-D', ' 标记']])
   endif
   var id = popup_menu([''], {filter: function(Handle, [menu]), mapping: false, drag: false, wrap: false})
   setwinvar(id, menu.flag, true)

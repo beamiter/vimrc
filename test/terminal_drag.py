@@ -64,6 +64,8 @@ function! Watch(timer) abort
       let s.argc = argc()
       let s.exported = map(getqflist(), {_, item -> [bufname(item.bufnr), item.lnum, item.col]})
       let s.qfidx = getqflist({'idx':0}).idx
+      let s.local = map(getloclist(0), {_, item -> [bufname(item.bufnr), item.lnum, item.col]})
+      let s.localidx = getloclist(0, {'idx':0}).idx
       let s.listid = arglistid()
       let s.tabs = tabpagenr('$')
       let s.pending = get(g:, 'jvide_argument_points', {})

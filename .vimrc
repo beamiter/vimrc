@@ -78,6 +78,7 @@ def LocateArgument()
   var path = fnamemodify(argv(i), ':p')
   if !g:JVideOriginalArgument(i, path, start)
     g:jvide_argument_points = {}
+    unlet! g:jvide_search_hits
   elseif expand('%:p') ==# path && has_key(g:jvide_argument_points, string(i))
     var [row, column] = remove(g:jvide_argument_points, string(i))
     cursor(row, column)
@@ -101,6 +102,21 @@ def g:JVideOpenArguments(points: dict<list<number>>)
     autocmd BufWinEnter * call LocateArgument()
   augroup END
   LocateArgument()
+enddef
+
+# A search result has a fixed address in the picker, even after :next
+# has consumed its one-time startup point. Keep only numeric coordinates.
+def g:JVideOpenMatches(hits: list<list<number>>, layout: number)
+  g:jvide_search_hits = hits
+  if layout
+    g:JVideOpenLayout(hits)
+  else
+    var points: dict<list<number>> = {}
+    for i in range(len(hits))
+      points[string(i)] = hits[i]
+    endfor
+    g:JVideOpenArguments(points)
+  endif
 enddef
 
 # Apply a structured startup position after restoring the normal Vim marks.

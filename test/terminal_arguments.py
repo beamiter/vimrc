@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Exercise the argument list and preview handoff in an interactive Vim."""
 
+import shutil
+import subprocess
+import unicodedata
 import unittest
 
 import terminal_drag
@@ -70,6 +73,84 @@ set t_u7= t_RV= t_RF= t_RB=
             self.assertEqual((result["qfidx"], result["pending"]), (2, start["pending"]))
             self.assertEqual(result["exported"][0][0], result["exported"][1][0])
 
+    def test_marks_survive_filter_changes_and_export_in_argument_order(self):
+        with self.pty.editor("anvil", self.setup, launch=self.launch) as start:
+            # Mark the two occurrences of the same file, drop one and add
+            # a file under another filter, then export only marked entries.
+            self.pty.send(" bafile\x02")
+            both = self.pty.wait(lambda s: "已选 2" in s.get("title", ""))
+            self.assertTrue(all(row.startswith("*") for row in both["args"]))
+            self.pty.send("\x04\x15text\x04")
+            self.pty.wait(lambda s: len(s["args"]) == 1 and "已选 2" in s["title"])
+            self.pty.send("\x15file\t\x0b")
+            result = self.pty.wait(lambda s: len(s["local"]) == 2 and not s["popups"])
+            self.assertEqual([item[1:] for item in result["local"]], [[17, 2], [22, 4]])
+            self.assertEqual((result["localidx"], result["exported"]), (2, []))
+            for key in ("pending", "origin", "line", "col", "index", "argc"):
+                self.assertEqual(result[key], start[key], key)
+
+    def test_marked_title_exports_to_source_window_by_click(self):
+        with self.pty.editor("forge", self.setup, launch=self.launch) as start:
+            self.pty.resize(112)
+            self.pty.send(" ba\x04")
+            menu = self.pty.wait(lambda s: "已选 1" in s.get("title", ""))
+            self.assertIn("Ctrl-K 位置列表", menu["title"])
+            prefix = menu["title"].split("位置列表")[0]
+            x = menu["panel"]["col"] + 1 + sum(
+                2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in prefix)
+            for event in ("down", "up"):
+                self.pty.mouse(event, menu["panel"]["line"], x)
+            result = self.pty.wait(lambda s: s["local"] and not s["popups"])
+            self.assertEqual([entry[1:] for entry in result["local"]], [[17, 2]])
+            self.assertEqual((result["exported"], result["origin"]), ([], start["origin"]))
+
+    def test_pick_positions_per_occurrence_then_export_or_discard(self):
+        with self.pty.editor("forge", self.setup, launch=self.launch) as start:
+            self.pty.send(" bafile\x0c:5:4\r\x0c")
+            first = self.pty.wait(lambda s: "已选 1" in s.get("title", "") and not s["preview"])
+            self.assertTrue(first["args"][0].endswith("5:4"))
+            self.pty.send("\x0c]")
+            self.pty.wait(lambda s: "预览 2/2" in s.get("peek_title", ""))
+            self.pty.send(":18:4\r\x0c")
+            second = self.pty.wait(lambda s: "已选 2" in s.get("title", "") and not s["preview"])
+            self.assertEqual(second["selected"], 2)
+            self.assertTrue(second["args"][1].endswith("18:4"))
+            self.pty.send("\x11")
+            result = self.pty.wait(lambda s: len(s["exported"]) == 2 and not s["popups"])
+            self.assertEqual([item[1:] for item in result["exported"]], [[5, 4], [18, 4]])
+            self.assertEqual((result["qfidx"], result["pending"]), (2, start["pending"]))
+            self.pty.send(":cclose\r bafile")
+            fresh = self.pty.wait(lambda s: len(s["args"]) == 2)
+            self.assertTrue(fresh["args"][0].endswith("2:4"))
+            self.assertTrue(fresh["args"][1].endswith("22:4"))
+            self.assertNotIn("已选", fresh["title"])
+
+    def test_stale_pick_leaves_lists_intact_until_unmarked(self):
+        with self.pty.editor("frost", self.setup, launch=self.launch):
+            self.pty.send(" bafile\x0c:14:4\r\x0c")
+            self.pty.wait(lambda s: "已选 1" in s.get("title", "") and not s["preview"])
+            (self.pty.state.parent / "中文 file[3].txt").write_text("other\ncontent\n")
+            self.pty.send("\x11\x0b\r\t")
+            blocked = self.pty.wait(lambda s: s.get("selected") == 2)
+            self.assertEqual((blocked["index"], blocked["exported"], blocked["local"]), (0, [], []))
+            self.pty.send("\x10\x04")
+            reset = self.pty.wait(lambda s: s["args"] and "已选" not in s["title"])
+            self.assertTrue(reset["args"][0].endswith("2:4"))
+            self.pty.send("\x0c:2:3\r\x0c\x16")
+            split = self.pty.wait(lambda s: s["windows"] == 2 and not s["popups"])
+            self.assertEqual((split["index"], split["line"], split["col"]), (1, 2, 3))
+
+    def test_pick_in_current_argument_uses_unsaved_buffer(self):
+        with self.pty.editor("ember", self.setup, launch=self.launch):
+            self.pty.send("A draft\x1b")
+            self.pty.wait(lambda s: s["modified"] and s["mode"] == "n")
+            self.pty.send(" ba\x0c/draft\r\x0c")
+            pick = self.pty.wait(lambda s: "已选 1" in s.get("title", "") and not s["preview"])
+            self.pty.send("\r")
+            result = self.pty.wait(lambda s: not s["popups"])
+            self.assertEqual((result["line"], result["col"]), (17, len(pick["text"].encode()) - 4))
+            self.assertTrue(result["modified"])
+
     def test_preview_overrides_pending_first_line_on_repeated_argument(self):
         def launch(home):
             return [terminal_drag.ROOT / "utils/jvide", "--tui", "text:37:2", "text:1:1"]
@@ -126,6 +207,44 @@ autocmd VimEnter * call timer_start(25, function('Change'), {'repeat':-1})
             self.pty.send("[")
             self.pty.wait(lambda s: "预览 1/4" in s.get("peek_title", ""))
             self.assertFalse((self.pty.state.parent / "missing").exists())
+
+    def test_hidden_marks_export_even_when_there_are_no_visible_rows(self):
+        with self.pty.editor("anvil", self.setup, launch=self.launch):
+            self.pty.send(" bafile\x02-none")
+            self.pty.wait(lambda s: "已选 2" in s.get("title", "") and "无匹配" in s["args"][0])
+            self.pty.send("\x11")
+            result = self.pty.wait(lambda s: len(s["exported"]) == 2 and not s["popups"])
+            self.assertEqual([item[1:] for item in result["exported"]], [[2, 4], [22, 4]])
+
+    def test_new_preview_choice_supersedes_stale_carried_position(self):
+        with self.pty.editor("forge", self.setup, launch=self.launch):
+            self.pty.send(" bafile\x0c:5:4\r\x0c")
+            self.pty.wait(lambda s: "已选 1" in s.get("title", "") and not s["preview"])
+            (self.pty.state.parent / "中文 file[3].txt").write_text("changed\ncontent\n")
+            self.pty.send("\x0c:2:2\r\r")
+            result = self.pty.wait(lambda s: not s["popups"])
+            self.assertEqual((result["index"], result["line"], result["col"]), (1, 2, 2))
+
+    @unittest.skipUnless(shutil.which("rg"), "ripgrep required to generate the fixture")
+    def test_rg_hits_survive_native_visits_and_do_not_leak_into_local_lists(self):
+        def launch(home):
+            (home / "hits.txt").write_text("head\nα user and user\nend\nuser\n")
+            matches = subprocess.check_output(["rg", "--no-config", "--json", "user", "hits.txt"],
+                                              cwd=home, timeout=10)
+            (home / "hits.json").write_bytes(matches)
+            return [terminal_drag.ROOT / "utils/jvide", "--rg-json", "hits.json"]
+
+        with self.pty.editor("forge", self.setup, launch=launch):
+            self.pty.send(":next\r:next\r ba")
+            menu = self.pty.wait(lambda s: len(s["args"]) == 3)
+            self.assertEqual(menu["pending"], {})
+            self.assertEqual([row.split()[-1] for row in menu["args"]], ["2:4", "2:13", "4:1"])
+            self.pty.send("\x10\r")
+            hit = self.pty.wait(lambda s: not s["popups"] and s["index"] == 1)
+            self.assertEqual((hit["line"], hit["col"]), (2, 13))
+            self.pty.send(":arglocal\r ba")
+            local = self.pty.wait(lambda s: len(s["args"]) == 3 and s["listid"] > 0)
+            self.assertFalse(local["args"][0].endswith("2:4"))
 
     def test_local_list_split_and_tab(self):
         with self.pty.editor("xterm", self.setup):

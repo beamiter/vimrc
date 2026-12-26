@@ -10,6 +10,7 @@
     jvide --tabs README.org src/app.py
     jvide --tabs --files-from locations.txt
     git diff --name-only --diff-filter=ACMR -z | jvide -0 --files-from -
+    rg --json 'TODO|FIXME' src | jvide --rg-json -
     jvide --host anvil --terminal .
     jvide --host frost .
     jvide --host forge --workspace .
@@ -26,8 +27,13 @@ File lists use the same locations relative to the current directory.
 Empty records are skipped. Spaces and duplicate paths are preserved.
 Use :JVideArgs to filter the list and CTRL-L to preview a location.
 Even with --null each path must fit on one line.
+Ripgrep JSON opens one argument per match, including repeats on a line.
+Paths are literal and must exist. Keep the search and Vim in the same
+directory. Use UTF-8 text, with line numbers enabled.
+Limit JSON to 1 MiB per event, 64 MiB total and 5000 locations.
 """
 import argparse
+import base64
 import errno
 import json
 import os
@@ -35,6 +41,7 @@ import shutil
 import subprocess
 import sys
 import venv
+from contextlib import nullcontext
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,15 +89,11 @@ def location(value, literal):
     return path, None
 
 
-def read_paths(source, null):
+def read_paths(stream, null):
     # Bound even an endless pipe. The expanded arguments may still hit
     # execve's limit, e.g. when many short names share a long directory.
     limit = os.sysconf("SC_ARG_MAX")
-    if source == "-":
-        data = sys.stdin.buffer.read(limit + 1)
-    else:
-        with open(source, "rb") as stream:
-            data = stream.read(limit + 1)
+    data = stream.read(limit + 1)
     if len(data) > limit:
         raise ValueError("File list too large, select fewer paths")
     if not null and b"\0" in data:
@@ -102,6 +105,84 @@ def read_paths(source, null):
     return paths
 
 
+def rg_bytes(field):
+    # Ripgrep uses base64 instead of text for non-UTF-8 paths or lines.
+    if isinstance(field, dict):
+        if isinstance(field.get("text"), str) and "bytes" not in field:
+            return field["text"].encode()
+        if isinstance(field.get("bytes"), str) and "text" not in field:
+            return base64.b64decode(field["bytes"], validate=True)
+    raise ValueError("Expected a ripgrep text or bytes field")
+
+
+def rg_positions(data):
+    row, spans = data["line_number"], data["submatches"]
+    if type(row) is not int or not 1 <= row <= 2147483647:
+        raise ValueError("Expected a positive line number, use rg --line-number")
+    if not isinstance(spans, list):
+        raise ValueError("Expected a submatch list")
+    lines = rg_bytes(data["lines"])
+    if "bytes" in data["lines"]:
+        lines.decode("utf-8")  # Vim may transcode invalid UTF-8, shifting byte columns.
+    if not spans:  # Inverted searches (rg -v) select the line as a whole.
+        yield row, 1
+        return
+    # Offsets are relative to the complete multiline event, in bytes.
+    # Scan each prefix only once even for thousands of hits on one line.
+    previous = previous_end = line_start = 0
+    for span in spans:
+        start, end = span["start"], span["end"]
+        if (type(start) is not int or type(end) is not int
+                or not previous_end <= start <= end <= len(lines)
+                or (start < len(lines) and lines[start] & 0xc0 == 0x80)
+                or lines[start:end] != rg_bytes(span["match"])):
+            raise ValueError("Invalid ripgrep submatch offsets or text")
+        breaks = lines.count(b"\n", previous, start)
+        if breaks:
+            row += breaks
+            if row > 2147483647:
+                raise ValueError("Line number exceeds Vim's range")
+            line_start = lines.rindex(b"\n", previous, start) + 1
+        yield row, start - line_start + 1
+        previous, previous_end = start, end
+
+
+def read_rg(stream):
+    # Bound verbose context separately from the arguments retained for Vim.
+    files = []
+    remaining = 64 * 1024 * 1024
+    record_limit = 1024 * 1024
+    for number, record in enumerate(iter(lambda: stream.readline(record_limit + 1), b""), 1):
+        remaining -= len(record)
+        if len(record) > record_limit or remaining < 0:
+            raise ValueError("--rg-json input exceeds 1 MiB per event or 64 MiB total")
+        if not record.strip():
+            continue
+        try:
+            event = json.loads(record.decode("utf-8"))
+            kind, data = event["type"], event["data"]
+            if not isinstance(data, dict) or kind not in ("match", "begin", "end", "context", "summary"):
+                raise ValueError("Expected an rg --json event")
+            if kind != "match":
+                continue
+            path, _ = location(os.fsdecode(rg_bytes(data["path"])), literal=True)
+            if not path.is_file():
+                raise ValueError("Match requires an existing file relative to the working directory")
+            for point in rg_positions(data):
+                if len(files) >= 5000:
+                    raise ValueError("More than 5000 locations, narrow the search")
+                files.append((path, point))
+        except (KeyError, TypeError, RecursionError) as error:
+            raise ValueError(f"--rg-json line {number}: invalid ripgrep event") from error
+        except OSError as error:
+            raise ValueError(f"--rg-json line {number}: {error.strerror}") from error
+        except ValueError as error:
+            raise ValueError(f"--rg-json line {number}: {error}") from error
+    if not files:
+        raise ValueError("--rg-json found no matches")
+    return files
+
+
 def restore_terminal_input():
     # Vim must receive keystrokes instead of EOF from the drained pipe.
     if not sys.stdin.isatty():
@@ -110,7 +191,7 @@ def restore_terminal_input():
             with open(terminal, "rb", buffering=0) as tty:
                 os.dup2(tty.fileno(), sys.stdin.fileno())
         except OSError as error:
-            raise ValueError("--files-from - needs an interactive terminal for Vim") from error
+            raise ValueError("Reading stdin needs an interactive terminal for Vim") from error
 
 
 def local_tui(env, hinted):
@@ -152,7 +233,7 @@ def terminal_environment(env):
     env["JTERM_VIM9_AUTO_GUI"] = "0"
 
 
-def in_place(files, layout, env):
+def in_place(files, layout, env, *, search=False):
     vim = shutil.which("vim")
     if not vim:
         raise ValueError("Install Vim 9.1 or newer")
@@ -160,7 +241,13 @@ def in_place(files, layout, env):
     args = [vim, "-N", "-u", str(VIMRC)]
     # Only validated integers enter Ex commands. Paths stay after --.
     path, at = files[0]
-    if layout:
+    if search:
+        if layout:
+            args.append(layout)
+        # A compact list of numeric pairs fits even for 5,000 matches.
+        hits = json.dumps([point for _, point in files], separators=(",", ":"))
+        args.append(f"+call JVideOpenMatches({hits}, {int(bool(layout))})")
+    elif layout:
         positions = [point or (0, 0) for _, point in files]
         args.extend([layout, f"+call JVideOpenLayout({json.dumps(positions)})"])
     elif len(files) > 1:
@@ -264,8 +351,11 @@ def main():
                             help=f"open two or more files {where} in this terminal (implies --tui)")
     parser.add_argument("--literal", action="store_true", help="treat a location suffix as part of the filename")
     parser.add_argument("--at", metavar="LINE:BYTE", help="open one existing literal file at this position (implies --tui)")
-    parser.add_argument("--files-from", metavar="FILE",
-                        help="read one path or location per line, or use - for stdin (implies --tui)")
+    sources = parser.add_mutually_exclusive_group()
+    sources.add_argument("--files-from", metavar="FILE",
+                         help="read one path or location per line, or use - for stdin (implies --tui)")
+    sources.add_argument("--rg-json", metavar="FILE",
+                         help="open rg --json matches from a file or - for stdin (implies --tui)")
     parser.add_argument("-0", "--null", action="store_true",
                         help="separate --files-from entries with NUL instead of newlines")
     utilities = parser.add_mutually_exclusive_group()
@@ -273,17 +363,24 @@ def main():
     utilities.add_argument("--setup-debug", action="store_true", help="install debugpy in JVide's target directory")
     parser.add_argument("paths", nargs="*", metavar="path")
     args = parser.parse_args()
-    if args.files_from is not None:
+    input_source = args.rg_json if args.rg_json is not None else args.files_from
+    files = []
+    if args.null and args.files_from is None:
+        parser.error("--null needs --files-from")
+    if input_source is not None:
         if (args.mode not in (None, "tui") or args.host or args.paths
                 or args.at is not None or args.doctor or args.setup_debug):
-            parser.error("--files-from replaces path arguments and opens files in this terminal")
+            parser.error("--files-from and --rg-json replace path arguments and open files in this terminal")
         args.mode = "tui"
         try:
-            args.paths = read_paths(args.files_from, args.null)
+            with nullcontext(sys.stdin.buffer) if input_source == "-" else open(input_source, "rb") as stream:
+                if args.rg_json is not None:
+                    # Keep structured positions separate from colon-suffixed path arguments.
+                    files = read_rg(stream)
+                else:
+                    args.paths = read_paths(stream, args.null)
         except (OSError, ValueError) as error:
             parser.error(str(error))
-    elif args.null:
-        parser.error("--null needs --files-from")
     elif not args.paths:
         args.paths = ["."]
     if args.at is not None:
@@ -294,7 +391,7 @@ def main():
     if args.layout:
         if args.mode not in (None, "tui") or args.host:
             parser.error("File layouts open in this terminal and can only be combined with --tui")
-        if len(args.paths) < 2:
+        if len(files or args.paths) < 2:
             parser.error("A file layout needs at least two paths")
         args.mode = "tui"
     if args.host and args.mode in ("here", "tui"):
@@ -322,7 +419,6 @@ def main():
     if mode != "terminal" and not VIMRC.is_file():
         parser.error(f"JVide checkout missing at {ROOT}")
     try:
-        files = []
         for index, value in enumerate(args.paths, 1):
             try:
                 path, at = location(value, args.literal)
@@ -345,9 +441,9 @@ def main():
         if mode in ("tui", "terminal"):
             terminal_environment(env)
         if mode in ("here", "tui"):
-            if args.files_from == "-":
+            if input_source == "-":
                 restore_terminal_input()
-            in_place(files, args.layout, env)
+            in_place(files, args.layout, env, search=args.rg_json is not None)
         # Never lend a new window the parent's screen or title ownership.
         for key in ("JTERM_JVIDE_TUI", "JTERM_JVIDE_BACKGROUND", "VIM_TERMINAL", "VIM_SERVERNAME", "NVIM",
                     "TMUX", "TMUX_PANE", "STY", "ZELLIJ", "ZELLIJ_SESSION_NAME"):

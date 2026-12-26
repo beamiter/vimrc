@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real launcher with isolated argv probes and Vim."""
+import base64
 import json
 import os
 import pty
@@ -267,6 +268,79 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         paths.write_text("a\nb\0")
         self.invoke("--files-from", paths, "-0", ok=False)
 
+    def test_rg_json_preserves_order_literal_names_and_inverted_lines(self):
+        paths = self.home / "matches.jsonl"
+        literal = self.cwd / "+quit:2"
+        literal.write_text("中文 x\n")
+        (self.cwd / "+quit:2:1:8").touch()
+        match = {"path": {"text": literal.name}, "line_number": 1, "lines": {"text": "中文 x\n"},
+                 "submatches": [{"match": {"text": "x"}, "start": 7, "end": 8}]}
+        inverted = {"path": {"bytes": base64.b64encode(os.fsencode(self.source.name)).decode()},
+                    "lines": {"text": "one\n"}, "line_number": 1, "submatches": []}
+        paths.write_text(json.dumps({"type": "match", "data": match}))
+        self.assertEqual(self.invoke("--rg-json", paths)[0][4:],
+                         ["+call JVideOpenMatches([[1,8]], 0)", "--", str(literal)])
+        paths.write_text("\r\n".join(json.dumps({"type": "match", "data": row})
+                                     for row in (match, inverted, match)))
+        self.env.update(JVIDE_HOST="frost", JTERM_VIM9_ADDR="old")
+        argv, _, env = self.invoke("--rg-json", paths, "--tabs")
+        self.assertEqual(argv[4:], ["-p", "+call JVideOpenMatches([[1,8],[1,1],[1,8]], 1)", "--",
+                                    str(literal), str(self.source), str(literal)])
+        self.assertEqual(env["JTERM_VIM9_AUTO_GUI"], "0")
+        self.assertNotIn("JTERM_VIM9_ADDR", env)
+        for flags in (("--files-from", paths), ("--null",), ("--here",), ("--host", "ember"),
+                      ("--doctor",), ("--at", "1:1"), ("more",)):
+            with self.subTest(flags=flags):
+                self.invoke("--rg-json", paths, *flags, ok=False)
+
+    def test_rg_json_checks_every_event_before_launching(self):
+        paths = self.cwd / "matches.jsonl"
+        paths.write_text('{"type":"summary","data":{}}\n')
+        self.assertIn("no matches", self.invoke("--rg-json", paths, ok=False))
+        span = {"start": 0, "end": 3, "match": {"text": "one"}}
+        data = {"path": {"text": self.source.name}, "line_number": 1, "lines": {"text": "one\n"},
+                "submatches": [span]}
+        good = json.dumps({"type": "match", "data": data}) + "\n"
+        for invalid in ({"line_number": None}, {"line_number": True}, {"line_number": 2147483648},
+                        {"path": {"text": "gone"}}, {"path": {"text": "."}}, {"path": {"text": "a\nb"}},
+                        {"lines": {"bytes": "!!!!"}}, {"submatches": None}, {"submatches": [None]},
+                        {"submatches": [dict(span, start=-1)]}, {"submatches": [dict(span, end=9)]},
+                        {"submatches": [span, span]}, {"lines": {"bytes": "/w=="}},
+                        {"lines": {"text": "中"}, "submatches": [{"start": 1, "end": 1, "match": {"text": ""}}]},
+                        {"submatches": [dict(span, start=False)]}, {"submatches": [dict(span, end=1)]}):
+            with self.subTest(invalid=invalid):
+                paths.write_text(good + json.dumps({"type": "match", "data": {**data, **invalid}}))
+                self.assertIn("line 2", self.invoke("--rg-json", paths, ok=False))
+        paths.write_text(good + '{"type":"match"')
+        self.assertIn("line 2", self.invoke("--rg-json", paths, ok=False))
+        paths.write_text(good * 5001)
+        self.assertIn("5000", self.invoke("--rg-json", paths, ok=False))
+        paths.write_bytes(b" " * (1024 * 1024 + 1))
+        self.assertIn("1 MiB", self.invoke("--rg-json", paths, ok=False))
+
+    @unittest.skipUnless(shutil.which("rg"), "ripgrep required for the end-to-end JSON test")
+    def test_rg_json_pipe_restores_keyboard_and_opens_each_multiline_hit_in_real_vim(self):
+        result, other = self.real_vim()
+        other.write_text("context\n编 A汉\n文 x汉 x汉\nlast\n")
+        payload = subprocess.check_output(["rg", "--no-config", "--json", "-U", "-C1",
+                                           r"A汉\n文|x汉", other.name], cwd=self.cwd, timeout=10)
+        (self.home / ".vimrc.local").write_text(r"""
+set noswapfile viminfo=
+function! Record() abort
+  let states = []
+  for cmd in ['', 'next', 'next']
+    execute cmd
+    call add(states, [expand('%:p'), line('.'), col('.')])
+  endfor
+  call writefile([json_encode([has('ttyin'), argc(), states])], $RESULT)
+  qall!
+endfunction
+autocmd VimEnter * ++nested call Record()
+""")
+        self.tty("--rg-json", "-", payload=payload)
+        self.assertEqual(json.loads(result.read_text()), [1, 3, [
+            [str(other), 2, 5], [str(other), 3, 5], [str(other), 3, 10]]])
+
     def real_vim(self):
         target = shutil.which(os.getenv("VIM9_TEST_VIM") or "vim")
         (self.bin / "vim").unlink()
@@ -348,17 +422,36 @@ autocmd VimEnter * ++nested call Record()
 set noswapfile viminfo=
 function! Record() abort
   let views = map(getwininfo(), {_, w -> [fnamemodify(bufname(w.bufnr), ':p'), getcurpos(w.winid)[1:2]]})
-  call writefile([json_encode([winlayout()[0], tabpagenr('$'), argidx(), views, argc(), execute('messages')])], $RESULT)
+  let hits = get(g:, 'jvide_search_hits', [])
+  call writefile([json_encode([winlayout()[0], tabpagenr('$'), argidx(), views, argc(), hits, execute('messages')])], $RESULT)
   qall!
 endfunction
 autocmd VimEnter * call Record()
 """)
+        # Use the same three locations for positional paths and structured
+        # search hits. Two independent views of "other" share one buffer.
+        views = [[str(other), [20, 4]], [str(self.source), [2, 4]], [str(other), [150, 1]]]
+        points = [point for _, point in views]
+        hits = []
+        for path, line, term in ((other, 20, "文"), (self.source, 2, "文"), (other, 150, "中")):
+            text = path.read_text().splitlines(keepends=True)[line - 1]
+            start = text.encode().index(term.encode())
+            span = {"start": start, "end": start + len(term.encode()), "match": {"text": term}}
+            hits.append(json.dumps({"type": "match", "data": {
+                "path": {"text": path.name}, "line_number": line,
+                "lines": {"text": text}, "submatches": [span]}}))
+        payload = "\n".join(hits).encode()
         for flag, layout, tabs in (("--vsplit", "row", 1), ("--split", "col", 1), ("--tabs", "leaf", 3)):
-            with self.subTest(layout=flag):
+            with self.subTest(layout=flag, source="paths"):
                 self.tty(flag, other.name + ":20:4", self.source.name + ":2:4", other.name + ":150")
                 state = json.loads(result.read_text())
-                self.assertEqual(state[:-1], [layout, tabs, 0, [
-                    [str(other), [20, 4]], [str(self.source), [2, 4]], [str(other), [150, 1]]], 3])
+                self.assertEqual(state[:-1], [layout, tabs, 0, views, 3, []])
+                self.assertNotIn("已显示", state[-1])
+                result.unlink()
+            with self.subTest(layout=flag, source="rg-json"):
+                self.tty(flag, "--rg-json", "-", payload=payload)
+                state = json.loads(result.read_text())
+                self.assertEqual(state[:-1], [layout, tabs, 0, views, 3, points])
                 self.assertNotIn("已显示", state[-1])
                 result.unlink()
         with (self.home / ".vimrc.local").open("a") as profile:
@@ -366,6 +459,11 @@ autocmd VimEnter * call Record()
         self.tty("--tabs", other.name + ":20", self.source.name, other.name + ":150")
         state = json.loads(result.read_text())
         self.assertEqual((state[1], state[4]), (2, 3))
+        self.assertIn("已显示 2/3", state[-1])
+        result.unlink()
+        self.tty("--tabs", "--rg-json", "-", payload=payload)
+        state = json.loads(result.read_text())
+        self.assertEqual(state[:-1], ["leaf", 2, 0, views[:2], 3, points])
         self.assertIn("已显示 2/3", state[-1])
 
     def test_doctor_reports_the_selected_route_without_starting_it(self):
