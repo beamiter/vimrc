@@ -176,6 +176,18 @@ When there is room, click × next to the active file to close it (Space bd)
 or 重开 to reopen the last file (Space bR). Press and release in the same
 cell. Drag away to cancel. See |g:simpletabline_file_buttons|.
 
+                                                     *:VimrcClosedFiles*
+In a direct terminal with popup support, use Space bh or :VimrcClosedFiles
+in a regular editor to browse up to 20 files closed through JVide. You can
+also search for 最近关闭 in the actions menu. The 历史 button appears beside
+重开 when there are at least two entries and space permits. Type parts of
+a path, separated by spaces, in any order.
+Click to select. Enter or double-click reopens the file. The list shows
+saved line and byte column numbers when space permits. If another ordinary
+split in this tab already shows the file, its live view takes precedence.
+CTRL-D forgets the selected record and leaves files and buffers untouched.
+Esc dismisses the list. Space bR still reopens the latest file directly.
+
 The numbers next to ‹ and › count hidden files. Click one to visit the
 nearest hidden file on that side. With space to spare the bar also offers
 Quick Open (Space fj) and actions (Space vA). Clicks on the bar require
@@ -189,6 +201,11 @@ Enter or double-click to open it. In this tab page a visible editor
 for that file keeps its own cursor position. When space permits, click
 定位 to reveal the current file or 刷新 to refresh the tree. See
 |g:simpletree_terminal_ui| for root selection and mouse requirements.
+
+In the tree, type / and part of a name to preview matches. CTRL-G and
+CTRL-T move to the next and previous match. Enter keeps the selection,
+Esc restores the initial view. F applies a filter only after Enter.
+See |g:simpletree_live_find|.
 
 In Normal mode, click a path in a split's status line to focus that
 file in the tree. Click the line and column to open |:VimrcGoLine| in
@@ -272,6 +289,12 @@ Try typing 13:5 in |:VimrcGoLine|, pressing Left three times, then Del and
   CTRL-Left / CTRL-Right       Move by word or by line and column field
   Backspace / Del              Delete before or after the insertion point
   CTRL-W / CTRL-U              Delete the previous word or clear the query
+  CTRL-R / CTRL-Y              Recall an older or newer confirmed query
+
+The actions menu and line preview each remember up to 20 distinct nonempty
+queries in this Vim session. Going forward past the newest one restores
+the draft, its insertion point and the selected action. CTRL-Up and
+CTRL-Down also work if your terminal forwards them to Vim.
 
 These editing keys apply in direct terminal sessions on the five hosts.
 Click either half of a double-width character to place the insertion point

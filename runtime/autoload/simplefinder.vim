@@ -2768,6 +2768,9 @@ enddef
 # Observe the first press before Vim changes windows. Native selection,
 # dragging and release remain available for copying text from the panel.
 def MouseKey()
+  if v:char ==# "\<CursorHold>"
+    return
+  endif
   if get(v:event, 'typed', false) && v:char ==# "\<LeftMouse>"
     s_pending_key = ''
     s_click = []

@@ -17,6 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VIM = os.getenv("VIM9_TEST_VIM") or shutil.which("vim")
+CTRL_UP, CTRL_DOWN = "\x1b[1;5A", "\x1b[1;5B"
 # Inspect the actual scrolled popup in this PTY. The source window must never
 # be used as a proxy for popup geometry or receive a click during filtering.
 WATCH = r"""
@@ -391,6 +392,87 @@ class Navigation(unittest.TestCase):
         self.assertEqual((end["at"], end["rows"]), (selected["at"], selected["rows"]))
         self.send("\r")
         self.assertEqual(self.wait(lambda s: s.get("picked") == "lines")["source"], self.origin)
+
+    def test_action_history_restores_draft_caret_and_selection(self):
+        self.send(" vA查文件\r")
+        self.wait(lambda s: s["picked"] == "files")
+        self.send(" vA没有这个动作\r")
+        self.wait(lambda s: "无匹配" in "".join(s.get("rows", [])))
+        self.send("\x1b")
+        self.wait(lambda s: "kind" not in s)
+        self.send(" vAfinder\x1bOB\x1bOD")
+        draft = self.wait(lambda s: "finde▏r" in s.get("title", "") and s["at"] == 2)
+        self.send(CTRL_UP)
+        recalled = self.wait(lambda s: "查文件▏" in s.get("title", ""))
+        self.assertIn("历史 1/1", recalled["title"])
+        self.assertIn("SimpleFinderFiles", recalled["rows"][0])
+        self.send("\x07")
+        guide = self.wait(lambda s: "按键" in s.get("title", ""))
+        self.assertIn("Ctrl-R/Y 翻历史", guide["rows"])
+        self.assertIn("Ctrl-↑↓ 同上", guide["rows"])
+        self.send("\x1b")
+        self.wait(lambda s: s.get("title") == recalled["title"])
+        self.resize(10, 20)
+        small = self.wait(lambda s: s["screen"] == [10, 20] and s.get("title_width", 100) <= 15)
+        self.assertIn("查文件▏", small["title"])
+        self.resize(15, 54)
+        self.wait(lambda s: s.get("title") == recalled["title"])
+        self.send("\x19")  # Ctrl-Y returns to the draft even without modified arrows
+        restored = self.wait(lambda s: s.get("title") == draft["title"])
+        self.assertEqual((restored["at"], restored["rows"]), (draft["at"], draft["rows"]))
+        self.send("\x12")
+        self.wait(lambda s: s.get("title") == recalled["title"])
+        self.send(CTRL_DOWN)
+        self.wait(lambda s: s.get("title") == draft["title"] and s["at"] == 2)
+        self.send("\r")
+        self.assertEqual(self.wait(lambda s: s["picked"] == "lines")["source"], self.origin)
+
+    def test_history_resolves_relative_lines_again_and_keeps_edits(self):
+        self.send(" vA查文件\r")
+        self.wait(lambda s: s["picked"] == "files")
+        self.send(" fj:+9:4\r")
+        origin = self.wait(lambda s: s["source"][:2] == [10, 4])
+        self.send(":VimrcGoLine\r99\r")
+        self.wait(lambda s: "行号" in "".join(s.get("rows", [])))
+        self.send("\x1b")
+        self.wait(lambda s: "kind" not in s)
+        self.send(":VimrcGoLine\r17:4\x1bOD")
+        draft = self.wait(lambda s: ":17:▏4" in s.get("title", ""))
+        self.send(CTRL_UP)
+        recalled = self.wait(lambda s: ":+9:4▏" in s.get("title", ""))
+        self.assertIn("历史 1/1", recalled["title"])
+        self.assertIn("19/40", recalled["title"])
+        self.assertEqual(recalled["source"], origin["source"])
+        self.send(CTRL_DOWN)
+        self.wait(lambda s: s.get("title") == draft["title"])
+        self.send(CTRL_UP + "\x1bOB")  # move the preview and start a new draft
+        moved = self.wait(lambda s: ":20:4▏" in s.get("title", ""))
+        self.assertNotIn("历史", moved["title"])
+        self.send(CTRL_UP)
+        self.wait(lambda s: s.get("title") == recalled["title"])
+        self.send(CTRL_DOWN + "\r")
+        self.wait(lambda s: s["source"][:2] == [20, 4])
+        self.send(":VimrcGoLine\r9\x12")  # Ctrl-R recalls the last jump
+        self.wait(lambda s: "历史 1/2  :20:4▏" in s.get("title", ""))
+        self.send("\x19")
+        self.wait(lambda s: ":9▏" in s.get("title", ""))
+
+    def test_line_history_limit_deduplication_and_indirect_session(self):
+        self.send("".join(f" fj:{i}\r" for i in range(1, 22)))
+        self.wait(lambda s: s["source"][0] == 21)
+        self.send(" fj:9\r")
+        self.wait(lambda s: s["source"][0] == 9)
+        self.send(" fj:" + CTRL_UP)
+        self.wait(lambda s: "历史 1/20  :9▏" in s.get("title", ""))
+        self.send(CTRL_UP * 20)
+        oldest = self.wait(lambda s: "历史 20/20" in s.get("title", ""))
+        self.assertIn(":2▏", oldest["title"])
+        self.send("\x1b")
+        self.wait(lambda s: "kind" not in s)
+        self.send(":let $TMUX='indirect'\r fj:3" + CTRL_UP + "4")
+        indirect = self.wait(lambda s: ":34" in s.get("title", ""))
+        self.assertNotIn("历史", indirect["title"])
+        self.assertNotIn("▏", indirect["title"])
 
     def test_wide_query_clicks_and_combining_marks(self):
         self.send(" vA查文错件")

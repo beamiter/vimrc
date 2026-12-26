@@ -54,6 +54,7 @@ const CLOSE_FILE = 3
 const REOPEN_FILE = 4
 const RESUME_SHELL = 5
 const PICK_SHELL = 6
+const PICK_CLOSED = 7
 
 def g:VimrcResumePress(info: dict<any>, choose: bool = false): number
   return BarPress(info, win_getid(), choose ? PICK_SHELL : RESUME_SHELL, info.minwid)
@@ -70,12 +71,13 @@ def g:VimrcFileButtons(editor: number): bool
       && get(g:, 'simpletabline_file_buttons', true) && OwnsRelease()
 enddef
 
-def g:VimrcFilePress(info: dict<any>, editor: number, reopen: bool): number
+def g:VimrcFilePress(info: dict<any>, editor: number, reopen: bool, history: bool = false): number
   if !g:VimrcFileButtons(editor)
       || (!reopen && info.minwid != winbufnr(editor))
     return 0
   endif
-  return BarPress(info, editor, reopen ? REOPEN_FILE : CLOSE_FILE, info.minwid)
+  var part = !reopen ? CLOSE_FILE : history ? PICK_CLOSED : REOPEN_FILE
+  return BarPress(info, editor, part, info.minwid)
 enddef
 
 def BarAction(win: number, buf: number, part: number, serial: number)
@@ -84,7 +86,7 @@ def BarAction(win: number, buf: number, part: number, serial: number)
       || !empty(popup_list())
     return
   endif
-  var file_button = part == CLOSE_FILE || part == REOPEN_FILE
+  var file_button = part == CLOSE_FILE || part == REOPEN_FILE || part == PICK_CLOSED
   if part == RESUME_SHELL || part == PICK_SHELL
     if win_getid() == win && get(g:, 'simpletabline_terminal_ui', false)
         && get(g:, 'simpletabline_clickable', true) && g:VimrcCanResumeTerminal()
@@ -101,7 +103,7 @@ def BarAction(win: number, buf: number, part: number, serial: number)
     return
   elseif file_button
     if !g:VimrcFileButtons(win) || (part == CLOSE_FILE && getbufvar(buf, '&modified'))
-        || (part == REOPEN_FILE && get(get(g:vimrc_closed_buffers, 0, {}), 'serial', 0) != serial)
+        || (part != CLOSE_FILE && get(get(g:vimrc_closed_buffers, 0, {}), 'serial', 0) != serial)
       return
     endif
   elseif !get(g:, 'simpleline_clickable', true) || !get(g:, 'simpleline_terminal_ui', false)
@@ -114,6 +116,8 @@ def BarAction(win: number, buf: number, part: number, serial: number)
     try
       if part == CLOSE_FILE
         g:VimrcCloseBuffer(buf)
+      elseif part == PICK_CLOSED
+        execute 'VimrcClosedFiles'
       else
         g:VimrcReopenBuffer()
       endif
@@ -148,7 +152,9 @@ enddef
 def Keyboard()
   # A typed prefix (g, f, a count) can leave Visual mode and the mouse
   # position unchanged. Ignore the mapping result and our own normal! keys.
-  if get(v:event, 'typed', false) && v:char !=# "\<LeftDrag>" && v:char !=# "\<LeftRelease>"
+  # Vim also marks CursorHold as typed when the button outlasts 'updatetime'.
+  if get(v:event, 'typed', false) && v:char !=# "\<CursorHold>"
+      && v:char !=# "\<LeftDrag>" && v:char !=# "\<LeftRelease>"
     Stop()
   endif
 enddef

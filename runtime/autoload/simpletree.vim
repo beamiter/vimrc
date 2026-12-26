@@ -233,6 +233,7 @@ var s_filter_ancestors: dict<bool> = {}  # 匹配路径到根之间的每一级�
 var s_filter_search_id: number = 0
 var s_filter_pending: bool = false
 var s_filter_truncated: bool = false
+var s_filter_focus: dict<any> = {}
 
 # 跳转式查找
 var s_find_query: string = ''
@@ -3064,6 +3065,7 @@ def CancelFilterSearch()
 enddef
 
 def ClearFilterHits()
+  s_filter_focus = {}
   CancelGitFilter()
   CancelFilterSearch()
   s_filter_hits = {}
@@ -3182,7 +3184,153 @@ export def ClearFilter()
   endif
 enddef
 
+# A preview is local to the tree owning input(). Scan its row index, never
+# re-run the daemon search or change a committed filter while typing.
+var s_prompt: dict<any> = {}
+
+def PromptActive(): bool
+  return !empty(s_prompt) && s_prompt.win == win_getid() && s_bufnr == bufnr()
+      && s_prompt.session == s_session_generation && s_prompt.root ==# s_root
+enddef
+
+def RestorePrompt()
+  var view = copy(s_prompt.view)
+  # A filesystem notification can insert rows while the prompt is open.
+  if get(get(s_line_index, view.lnum - 1, {}), 'path', '') !=# s_prompt.path
+    var row = PathLine(s_prompt.path)
+    if row > 0
+      view.topline = max([1, view.topline + row - view.lnum])
+      view.lnum = row
+    endif
+  endif
+  winrestview(view)
+enddef
+
+def ClearPromptMatch()
+  if s_prompt.match > 0
+    silent! matchdelete(s_prompt.match, s_prompt.win)
+    s_prompt.match = 0
+  endif
+enddef
+
+def PreviewName(step: number = 0)
+  if getcmdtype() !=# '@' || !PromptActive()
+    return
+  endif
+  var needle = tolower(getcmdline())
+  var state = s_prompt
+  ClearPromptMatch()
+  if state.gen != s_line_index_gen || state.needle !=# needle
+    # As a query grows, only the previous matches can still qualify.
+    var narrow = state.gen == s_line_index_gen && state.needle !=# ''
+        && stridx(needle, state.needle) == 0
+    var rows: list<number> = []
+    if needle !=# ''
+      rows = narrow ? state.rows : range(1, len(s_line_index))
+      filter(rows, (_, row) => stridx(tolower(get(s_line_index[row - 1], 'name', '')), needle) >= 0)
+    endif
+    state.gen = s_line_index_gen
+    state.needle = needle
+    state.rows = rows
+    var anchor = PathLine(state.path)
+    state.at = 0
+    for i in range(len(rows))
+      if rows[i] > anchor || (state.filtering && rows[i] == anchor)
+        state.at = i
+        break
+      endif
+    endfor
+  endif
+  var count = len(state.rows)
+  if count == 0
+    RestorePrompt()
+  else
+    state.at = (state.at + step + count) % count
+    var row = state.rows[state.at]
+    cursor(row, 1)
+    # A name elided in a narrow sidebar still matches its full index entry.
+    var hit = matchstrpos(getline(row), '\c\V' .. escape(needle, '\'))
+    if hit[1] >= 0 && hit[2] > hit[1]
+      state.match = matchaddpos('IncSearch', [[row, hit[1] + 1, hit[2] - hit[1]]])
+    endif
+  endif
+  redrawstatus
+  redraw
+enddef
+
+# Keep timers from legacy plugins working while Vim waits for input.
+# An unqualified function('Callback') otherwise resolves in this Vim9 script.
+function ReadName(prompt, text)
+  return inputdialog(a:prompt, a:text, "\<Esc>")
+endfunction
+
+def LiveNamePrompt(filtering: bool)
+  if !empty(s_prompt)
+    return
+  endif
+  var keys: list<string> = []
+  var query = "\<Esc>"
+  s_prompt = {win: win_getid(), root: s_root, session: s_session_generation,
+    path: ExternalSelectedPath(), view: winsaveview(), filtering: filtering,
+    needle: '', gen: -1, rows: [], at: 0, match: 0, keys: keys}
+  try
+    augroup SimpleTreePrompt
+      autocmd!
+      autocmd CmdlineChanged @ call PreviewName()
+    augroup END
+    for [key, step] in [['<C-G>', '1'], ['<C-T>', '-1']]
+      if empty(mapcheck(key, 'c'))
+        execute 'cnoremap <silent> <buffer> ' .. key .. ' <ScriptCmd>PreviewName(' .. step .. ')<CR>'
+        add(keys, key)
+      endif
+    endfor
+    redrawstatus
+    query = ReadName(filtering ? '过滤 / ' : '查找 / ', filtering ? s_filter_query : '')
+    if !PromptActive()
+      return
+    endif
+  finally
+    autocmd! SimpleTreePrompt
+    for key in keys
+      if bufnr() == s_bufnr && maparg(key, 'c') =~# '^<ScriptCmd>PreviewName('
+        execute 'cunmap <buffer> ' .. key
+      endif
+    endfor
+    ClearPromptMatch()
+    if PromptActive() && (query ==# "\<Esc>" || query ==# '' || empty(s_prompt.rows))
+      RestorePrompt()
+    endif
+    s_prompt = {}
+    redrawstatus
+  endtry
+  if query ==# "\<Esc>"
+    return
+  elseif filtering
+    var target = ExternalSelectedPath()
+    ApplyFilter(query)
+    if s_filter_pending && !empty(target)
+      # The first render after starting a daemon search can contain just
+      # the root. Resume the previewed file as its result arrives.
+      s_filter_focus = {win: win_getid(), target: target, origin: ExternalSelectedPath()}
+    endif
+  elseif query !=# ''
+    s_find_query = query
+    if stridx(tolower(get(CursorNode(), 'name', '')), tolower(query)) < 0
+      echo '[SimpleTree] 无匹配'
+    endif
+  endif
+enddef
+
+def UseLivePrompt(): bool
+  return TerminalUI() && !has('gui_running') && win_getid() == TreeWin()
+    && ConfFlag('simpletree_live_find', true)
+enddef
+
 export def OnFilter()
+  if UseLivePrompt()
+    LiveNamePrompt(true)
+    return
+  endif
   var q = ''
   try
     q = input('Filter (empty to clear): ', s_filter_query)
@@ -3197,6 +3345,10 @@ enddef
 
 # ---------------- 跳转式查找 ----------------
 export def OnFind()
+  if UseLivePrompt()
+    LiveNamePrompt(false)
+    return
+  endif
   var q = ''
   try
     q = input('Find: ', s_find_query)
@@ -3792,7 +3944,7 @@ def MouseKey()
     s_disclosure_press = []
     return
   endif
-  if !get(v:event, 'typed', false)
+  if !get(v:event, 'typed', false) || v:char ==# "\<CursorHold>"
     return
   endif
   if v:char ==# "\<LeftMouse>"
@@ -4604,6 +4756,17 @@ def Render()
     if selected_lnum <= 0 || selected_lnum > len(idx)
         || get(idx[selected_lnum - 1], 'path', '') !=# selected_path
       FocusPath(selected_path)
+    endif
+  endif
+  if !empty(s_filter_focus)
+    var focus = s_filter_focus
+    if win_getid() != focus.win || !empty(s_prompt) || selected_path !=# focus.origin
+      s_filter_focus = {}
+    elseif has_key(s_filter_hits, focus.target)
+      FocusPath(focus.target)
+      s_filter_focus = {}
+    elseif !s_filter_pending
+      s_filter_focus = {}
     endif
   endif
   UpdateActiveHighlight()
@@ -5945,6 +6108,12 @@ def BuildHelpLines(): list<string>
     'gM    清除全部标记',
     '?     显示/关闭本帮助面板',
   ]
+  if UseLivePrompt()
+    add(lines, '/ 或 F 输入时预览，回车确认，Esc 还原位置')
+    if empty(mapcheck('<C-G>', 'c')) && empty(mapcheck('<C-T>', 'c'))
+      add(lines, 'Ctrl-G / Ctrl-T 预览下一个或上一个匹配')
+    endif
+  endif
   # g:simpletree_mappings 里 'call:Func' 形式的自定义动作（别的插件挂进来的键，
   # 比如 SimpleRemote 的 gu 上传）也列出来，否则 ? 面板对这些键一无所知。
   var custom: list<string> = []
@@ -8003,6 +8172,30 @@ enddef
 def TerminalStatus(width: number, flags: list<string>): string
   var focused = (get(g:, 'actual_curwin', win_getid()) .. '') ==# string(win_getid())
   var node = focused ? get(s_line_index, line('.') - 1, {}) : {}
+  if focused && PromptActive()
+    var label = s_prompt.filtering ? '过滤' : '查找'
+    var count = len(s_prompt.rows)
+    var text = s_prompt.needle ==# '' ? '输入名称' : count == 0
+      ? (s_prompt.filtering ? '当前无匹配' : '无匹配') : printf('%d/%d', s_prompt.at + 1, count)
+    var action = s_prompt.filtering ? '回车应用' : '回车定位'
+    if count > 1 && len(s_prompt.keys) == 2
+      action = '^G 下个 ^T 上个'
+    endif
+    var prompt = label .. ' ' .. text
+    if count > 0
+      var path = substitute(strpart(get(node, 'path', ''), strlen(s_root)), '^[\\/]', '', '')
+      if path !=# ''
+        prompt ..= ' ' .. jvide#display#Elide(path, max([1, width - strdisplaywidth(prompt) - 1]))
+      endif
+    endif
+    if !s_prompt.filtering && count == 0
+      action = 'Esc 返回'
+    endif
+    if strdisplaywidth(prompt .. '  ' .. action) <= width
+      prompt ..= '  ' .. action
+    endif
+    return jvide#display#Elide(prompt, width)
+  endif
   var title = '项目'
   var path = RootLabel()
   var current = false

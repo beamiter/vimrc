@@ -128,11 +128,17 @@ def g:VimrcCanReopenBuffer(): bool
   return type(g:vimrc_closed_buffers) == v:t_list && !empty(g:vimrc_closed_buffers)
 enddef
 
-def g:VimrcReopenBuffer()
+# A popup row is identified by its serial. A newer close or a pending
+# remote read may have changed the order while the menu was visible.
+def g:VimrcReopenBuffer(serial: number = 0)
   if !g:VimrcCanReopenBuffer()
     throw 'No recently closed file'
   endif
-  var entry = g:vimrc_closed_buffers[0]
+  var index = serial == 0 ? 0 : indexof(g:vimrc_closed_buffers, (_, item) => item.serial == serial)
+  if index < 0
+    throw 'This entry is no longer in the closed file history'
+  endif
+  var entry = g:vimrc_closed_buffers[index]
   if entry.name =~# '^remote://'
     # Arm before :edit so both synchronous and asynchronous transports can
     # acknowledge success. A failed/no-op BufReadCmd must not consume history.
@@ -149,13 +155,41 @@ def g:VimrcReopenBuffer()
     endtry
     return
   endif
-  if !filereadable(entry.name) && !bufloaded(entry.buffer)
+  # A file reopened elsewhere may have a new buffer number after :bwipeout.
+  # Reuse its live view rather than reloading or rewinding unsaved text.
+  # bufnr(name) accepts patterns. Treat brackets in a filename literally.
+  var target = 0
+  for info in getbufinfo({bufloaded: 1})
+    if info.name ==# entry.name
+      target = info.bufnr
+      break
+    endif
+  endfor
+  if target == 0 && !filereadable(entry.name)
     throw 'The closed file is no longer available on disk'
   endif
-  # :edit retains Vim's unsaved-buffer checks and remote BufReadCmd transport.
-  execute 'edit ' .. fnameescape(entry.name)
-  winrestview(entry.view)
-  remove(g:vimrc_closed_buffers, 0)
+  var live = terminal_views && target > 0 && buflisted(target)
+  if !live
+    execute 'edit ' .. fnameescape(entry.name)
+  elseif bufnr() != target
+    var windows = filter(win_findbuf(target), (_, id) => win_id2win(id) > 0
+      && empty(win_gettype(id)) && !getwinvar(id, '&previewwindow') && !getwinvar(id, '&diff'))
+    if !empty(windows)
+      win_gotoid(windows[0])
+    else
+      execute 'buffer ' .. target
+      if bufnr() == target
+        g:VimrcRestoreBufferView()
+      endif
+    endif
+  endif
+  if getbufinfo(bufnr())[0].name !=# entry.name
+    throw 'The editor did not open the requested file'
+  endif
+  if !live
+    winrestview(entry.view)
+  endif
+  filter(g:vimrc_closed_buffers, (_, closed) => closed.serial != entry.serial)
 enddef
 
 def RestoreReopenView(number: number)

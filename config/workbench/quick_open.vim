@@ -31,6 +31,7 @@ const ROUTES = [
   ['?', '快捷键', 'simple_key_search', 'simplewhichkey#Search', '搜索键位与插件动作'],
 ]
 
+var query_history: list<string> = []
 const HINTS = ['输入搜索  ↑↓ 选择  Enter 打开  F1 帮助  Esc', '↑↓ 选择   Enter 打开   F1 帮助',
   '↑↓  Enter  F1  Esc', 'F1 帮助', 'F1']
 const LINE_HINTS = ['↑↓ 预览  Enter 跳转  ^V 左右  ^X 上下  ^T 标签  F1',
@@ -39,10 +40,10 @@ const LINE_HINTS = ['↑↓ 预览  Enter 跳转  ^V 左右  ^X 上下  ^T 标�
 const GUIDE = ['F1     返回', '↑↓     选择', 'Tab    下一项', 'Enter  打开',
   '双击   打开', '滚轮   选择', 'PgUp   上一页', 'PgDn   下一页', 'Home   首项',
   'End    末项', ':42    预览行', ':+5    后五行', ':-5    前五行', 'Ctrl-G 返回', 'Ctrl-C 关闭面板']
-const LINE_GUIDE = ['F1     返回', 'Enter  跳转', '↑↓     预览', 'Ctrl-V 左右分屏', 'Ctrl-X 上下分屏',
+const LINE_GUIDE = ['F1/Ctrl-G 返回', 'Enter  跳转', '↑↓     预览', 'Ctrl-V 左右分屏', 'Ctrl-X 上下分屏',
   'Ctrl-T 新标签页', 'Ctrl-U 清空', 'BS     退格', '双击   跳转', '滚轮   预览',
-  'PgUp/Dn 翻页', 'Home/End 首尾', '42:8   字节列 8', 'Ctrl-G 返回', 'Ctrl-C 关闭面板']
-const COLUMN_GUIDE = ['点正文 选字符', '点行号 保留列', 'Tab    下一字符', 'S-Tab  上一字符']
+  'PgUp/Dn 翻页', 'Home/End 首尾', '42:8   字节列 8', 'Ctrl-C 关闭面板']
+const COLUMN_GUIDE = ['点正文 选字符', '点行号 保留列', 'Tab/S-Tab 选字']
 
 const PREFIXES = join(mapnew(ROUTES, (_, route) => route[0]), '')
 const ROUTE_IDS = ['simple_quick_open'] + mapnew(ROUTES, (_, route) => route[2])
@@ -221,6 +222,7 @@ def SetLocation(menu: dict<any>, win: number, row: number, column: number, previ
   menu.query = string(max([1, min([line('$'), row])])) .. (column > 1 ? ':' .. column : '')
   if has_key(menu, 'caret')
     menu.caret = strlen(menu.query)
+    menu.history_index = 0
   endif
   Preview(menu, win, previous)
 enddef
@@ -265,7 +267,9 @@ def LineKey(menu: dict<any>, win: number, event: string)
     var target = empty(menu.query) ? [line('.'), col('.')] : Location(menu.query)
     if !empty(target)
       popup_close(win)
-      Jump(target, key)
+      if Jump(target, key)
+        View.RememberQuery(menu)
+      endif
     endif
     return
   elseif empty(menu.query) && index(["\<BS>", "\<C-H>", "\<Del>"], key) >= 0
@@ -282,7 +286,7 @@ def LineKey(menu: dict<any>, win: number, event: string)
   elseif key ==# "\<Home>" || key ==# "\<End>"
     MoveLine(menu, win, key ==# "\<Home>" ? 1 : line('$'), -1)
     return
-  elseif View.EditQuery(menu, key, true)
+  elseif View.RecallQuery(menu, key) || View.EditQuery(menu, key, true)
     Preview(menu, win)
   endif
 enddef
@@ -474,7 +478,8 @@ def Open(query: string, start_line: bool = false)
     return
   endif
   var rows = Choices()
-  var menu = {rows: rows, source: Source(), query: '', line: start_line, choice: 1, hints: HINTS}
+  var menu = {rows: rows, source: Source(), query: '', query_history: query_history,
+    line: start_line, choice: 1, hints: HINTS}
   var win = popup_menu([''], {
     filter: function(Select, [menu]), mapping: false, drag: false, wrap: false,
   })

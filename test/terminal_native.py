@@ -238,6 +238,9 @@ function! TestObserve(timer) abort
       let snap.go_title = go ? get(popup_getoptions(go), 'title', '') : ''
       let snap.go_pos = go ? popup_getpos(go) : {}
       let snap.cart_listed = buflisted('src/cart.py')
+      let closed = get(filter(popup_list(), {_,id -> getwinvar(id, 'vimrc_closed_files', 0)}), 0, 0)
+      let snap.recent = closed ? getbufline(winbufnr(closed), 1, '$') : []
+      let snap.history_count = len(g:vimrc_closed_buffers)
       let snap.top = win_screenpos(winnr())[0]
       let snap.bottom = &lines - 1
       let snap.footer = footer
@@ -1122,7 +1125,7 @@ command TestReset call echoraw("\e]111\x07")
             assert (self.project / "tests/cart.py").read_bytes() == UI_TESTS.encode()
             if self.terminal_explorer:
                 assert (self.project / "src/checkout.py").read_bytes() == CHECKOUT.encode()
-            self.capture("12-shell" if self.terminal_explorer else "08-shell")
+            self.capture("16-shell" if self.terminal_explorer else "08-shell")
             (self.out / "result.json").write_text(json.dumps({
                 "host": self.host, "display": self.env["GDK_BACKEND"], "checks": self.checks,
                 "jvide": {k: v for k, v in initial["terminal"].items() if k != "pid"},
@@ -1460,7 +1463,7 @@ class WaylandWindow(Window):
         editor = self.wait("restore editor cursor", lambda s:
                            s.get("path") == source and (s["line"], s["column"]) == (4, 5))
 
-        def click(s, label, area="strip", double=False):
+        def click(s, label, area="strip", double=False, hold=.08):
             if area == "tree":
                 entry = next(item for item in s["tree"] if label in row(item["cells"]))
                 cells, line, origin = entry["cells"], entry["row"], s["panes"][0]["x"]
@@ -1484,7 +1487,7 @@ class WaylandWindow(Window):
             time.sleep(.2)
             for _ in range(2 if double else 1):
                 self.send_pointer(f"down {x} {y} {width} {height}")
-                time.sleep(.08)
+                time.sleep(hold)
                 self.send_pointer(f"up {x} {y} {width} {height}")
                 time.sleep(.1)
 
@@ -1498,6 +1501,15 @@ class WaylandWindow(Window):
         assert pane["id"] == editor["win"] and pane["buf"] == editor["buf"]
         assert (pane["line"], pane["column"]) == (4, 5)
         self.capture("02-explorer")
+        self.type("/checkout")
+        searching = self.wait("live tree search without opening", lambda s:
+                              s.get("win") == sidebar["id"] and "checkout.py" in s["text"]
+                              and "查找 1/1" in s["status"] and s["panes"][1] == pane)
+        self.capture("02-search")
+        self.key("Escape")
+        self.wait("cancel restores the original tree view", lambda s:
+                  s.get("mode") == "n" and s.get("win") == sidebar["id"]
+                  and s["panes"] == tree["panes"] and "查找 1/1" not in s["status"])
         click(tree, "checkout.py", "tree")
         selected = self.wait("single click selects without opening", lambda s:
                              s.get("win") == sidebar["id"] and "checkout.py" in s["text"]
@@ -1509,7 +1521,8 @@ class WaylandWindow(Window):
                            and "checkout.py" in s["status"] and "cart.py" in row(s["strip"]))
         assert opened["panes"][0]["id"] == sidebar["id"] and opened["buf"] != editor["buf"]
         self.capture("03-open")
-        click(opened, "checkout.py", "footer")
+        # Stay down past the default CursorHold interval before release.
+        click(opened, "checkout.py", "footer", hold=.55)
         revealed = self.wait("status filename focuses matching tree row", lambda s:
                              s.get("win") == sidebar["id"] and "checkout.py" in s["text"]
                              and s["panes"][1] == opened["panes"][1] and "导航" in row(s["strip"]))
@@ -1574,11 +1587,58 @@ class WaylandWindow(Window):
                            not s.get("go") and s.get("win") == editor["win"] and s["path"] == source
                            and (s["line"], s["column"]) == (14, 7) and s["windows"] == 1)
         self.capture("11-jump")
+        self.type(":VimrcGoLine")
+        self.key("Return")
+        self.wait("open a fresh preview", lambda s: s.get("go") and s["path"] == source)
+        self.type("9")
+        self.key("ctrl+r")
+        recalled = self.wait("recall the confirmed line and byte column", lambda s:
+                             re.search(r":14:7[▏|]", s.get("go_title", ""))
+                             and (s["line"], s["column"]) == (14, 7))
+        self.capture("12-recall")
+        self.key("ctrl+y")
+        self.wait("recover the unconfirmed draft", lambda s: re.search(r":9[▏|]", s.get("go_title", "")))
+        self.key("Escape")
+        self.wait("dismiss the draft without jumping", lambda s:
+                  not s.get("go") and s["path"] == source and (s["line"], s["column"]) == (14, 7))
+        self.type(":badd tests/cart.py")
+        self.key("Return")
+        self.type(" bd")
+        self.wait("close the source at its new position", lambda s:
+                  s.get("history_count") == 1 and not s["cart_listed"] and s["path"] == target)
+        self.type(" bd")
+        twice = self.wait("two closed files in the bar", lambda s:
+                          s.get("history_count") == 2 and "历史 2" in row(s["strip"])
+                          and s["path"] == "tests/cart.py" and s["win"] == pane["id"])
+        if self.host == "aether":
+            # After two rapid buffer switches WebKit can still show the old
+            # frame. Aether rejects pointer input until its mouse revision
+            # matches the visible grid. Verify the new cursor row first.
+            self.capture("explorer-history-grid")
+            _, painted, _ = self.paint_band("explorer-history-grid", "343e4c", 240)
+            expected = top + (twice["top"] + twice["row"] - 2) * pitch
+            assert abs(painted - expected) < pitch / 2, (painted, expected)
+        click(twice, "历史")
+        recent = self.wait("browse the two saved positions", lambda s:
+                           len(s.get("recent", [])) == 2 and target in s["recent"][0]
+                           and source in s["recent"][1] and "14:7" in s["recent"][1])
+        self.capture("13-history")
+        self.type("src/cart")
+        self.wait("filter closed files without switching", lambda s:
+                  s.get("recent") == recent["recent"][1:] and s["path"] == "tests/cart.py")
+        self.capture("14-filter")
+        self.key("Return")
+        self.wait("reopen the older file at its exact position", lambda s:
+                  not s.get("recent") and s["path"] == source and s["win"] == pane["id"]
+                  and (s["line"], s["column"]) == (14, 7) and s["history_count"] == 1
+                  and "重开" in row(s["strip"]) and "历史 2" not in row(s["strip"]))
+        self.capture("15-return")
         return {"paths": [source, target], "output_pixels": [width, height], "clicks": clicks,
                 "tree": [clean(item) for item in names(tree)], "tree_width": sidebar["width"],
                 "tabline": clean(row(opened["strip"])), "status": clean(row(opened["footer"])),
                 "history": [clean(row(s["strip"])) for s in (expanded, closed, reopened)],
-                "queries": [clean(s["go_title"].strip()) for s in (editing, preview, selected)],
+                "queries": [clean(s["go_title"].strip()) for s in (editing, preview, selected, recalled)],
+                "tree_search": clean(searching["status"].strip()), "closed_files": recent["recent"],
                 "from": f'{reopened["line"]}:{reopened["column"]}',
                 "to": [jumped["line"], jumped["column"]], "disk_unchanged": True}
 

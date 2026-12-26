@@ -267,6 +267,9 @@ else
 endif
 nnoremap <silent> <leader>bd <Cmd>VimrcCloseBuffer<CR>
 nnoremap <silent> <leader>bR <Cmd>VimrcReopenBuffer<CR>
+if exists(':VimrcClosedFiles') == 2 && empty(maparg(g:mapleader .. 'bh', 'n'))
+  nnoremap <silent> <leader>bh <Cmd>VimrcClosedFiles<CR>
+endif
 nnoremap <silent> ]q <Cmd>cnext<CR>
 nnoremap <silent> [q <Cmd>cprevious<CR>
 nnoremap <silent> ]l <Cmd>lnext<CR>
@@ -703,6 +706,10 @@ if get(C, 'plugins_ready', false)
       '=': 'balance',
     },
   }
+  if maparg(g:mapleader .. 'bh', 'n') ==# '<Cmd>VimrcClosedFiles<CR>'
+    g:simplewhichkey_map.b.h = 'closed-files'
+    add(labels, ['bh', '<Cmd>VimrcClosedFiles<CR>', 'closed-files'])
+  endif
   g:simplewhichkey_map[' '] = 'find-files'
   if maparg(g:mapleader .. 'vA', 'n') ==# '<Cmd>VimrcActions<CR>'
     g:simplewhichkey_map.v.A = 'search-actions'

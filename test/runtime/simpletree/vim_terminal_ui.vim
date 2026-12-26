@@ -78,6 +78,84 @@ var checkout = Find('checkout.py')
 cursor(checkout, 1)
 assert_match('选中 src/checkout.py', simpletree#StatusLine())
 
+# Observe the rendered tree before the prompt returns.
+g:previews = []
+def SavePreview()
+  add(g:previews, [simpletree#ExternalSelectedPath(), simpletree#StatusLine(), getmatches()])
+enddef
+cnoremap <buffer> <F4> <ScriptCmd>SavePreview()<CR>
+var initial_view = winsaveview()
+var initial_groups = getmatches()
+feedkeys("/部署\<F4>\<Esc>\<Ignore>", 'xt')
+assert_equal(LONG, g:previews[-1][0])
+assert_match('查找 1/1', g:previews[-1][1])
+assert_true(len(g:previews[-1][2]) > len(initial_groups))
+assert_equal(initial_view, winsaveview())
+assert_equal(initial_groups, getmatches())
+assert_false(exists('#SimpleTreePrompt#CmdlineChanged'))
+assert_equal('', maparg('<C-G>', 'c'))
+assert_equal('', maparg('<C-T>', 'c'))
+feedkeys("/.PY\<F4>\<C-G>\<F4>\<C-T>\<F4>\<CR>", 'xt')
+assert_equal([LONG, CART, LONG], mapnew(g:previews[1 :], (_, item) => item[0]))
+assert_equal(LONG, simpletree#ExternalSelectedPath())
+feedkeys("]f", 'xt')
+assert_equal(CART, simpletree#ExternalSelectedPath())
+feedkeys("[f", 'xt')
+assert_equal(LONG, simpletree#ExternalSelectedPath())
+cursor(checkout, 1)
+feedkeys("/.py\<C-U>none\<F4>\<Esc>\<Ignore>", 'xt')
+assert_match('无匹配', g:previews[-1][1])
+assert_equal(initial_view, winsaveview())
+
+# Existing command-line bindings belong to the user. A clipped label can
+# still match the hidden middle of its actual filename.
+cnoremap <buffer> <C-T> <Nop>
+vertical resize 12
+feedkeys("/transformer\<F4>\<C-T>\<C-C>", 'xt')
+assert_equal(LONG, g:previews[-1][0])
+assert_true(strdisplaywidth(g:previews[-1][1]) <= 12)
+assert_equal('<Nop>', maparg('<C-T>', 'c'))
+cunmap <buffer> <C-T>
+vertical resize 32
+assert_equal(PEER, simpletree#ExternalSelectedPath())
+
+# F previews visible names. Launch the full filter only on confirmation.
+g:filter_events = []
+augroup TreePromptTest
+  autocmd!
+  autocmd User SimpleTreeFilterChanged call add(g:filter_events, g:simpletree_event.query)
+augroup END
+feedkeys("Fcart\<F4>\<Esc>\<Ignore>", 'xt')
+assert_equal(CART, g:previews[-1][0])
+assert_match('过滤 1/1', g:previews[-1][1])
+assert_equal(PEER, simpletree#ExternalSelectedPath())
+assert_equal([], g:filter_events)
+feedkeys("Fcheckout\<CR>", 'xt')
+AwaitFile(PEER)
+assert_equal(['checkout'], g:filter_events)
+assert_notequal('', simpletree#FilterSource())
+assert_equal(0, search('cart.py', 'nw'))
+var active_filter = winsaveview()
+feedkeys("F\<C-U>cart\<F4>\<Esc>\<Ignore>", 'xt')
+assert_match('当前无匹配', g:previews[-1][1])
+assert_equal(['checkout'], g:filter_events)
+assert_equal(active_filter, winsaveview())
+assert_equal('checkout', simpletree#TestGetState().filter)
+feedkeys("F\<C-U>\<CR>", 'xt')
+assert_equal(['checkout', ''], g:filter_events)
+assert_equal('', simpletree#FilterSource())
+assert_equal(PEER, simpletree#ExternalSelectedPath())
+augroup TreePromptTest
+  autocmd!
+augroup END
+g:simpletree_live_find = 0
+feedkeys("/\<C-U>cart\<F4>\<CR>", 'xt')
+assert_equal(CART, simpletree#ExternalSelectedPath())
+assert_equal(PEER, g:previews[-1][0], 'disabled preview only moves after confirmation')
+g:simpletree_live_find = 1
+cursor(checkout, 1)
+cunmap <buffer> <F4>
+
 if exists('*test_setmouse')
   # Real JVide hands off to this handler after Vim's native release.
   nnoremap <silent> <LeftRelease> <LeftRelease><Cmd>call simpletree#OnDisclosure()<CR>
@@ -91,6 +169,10 @@ if exists('*test_setmouse')
     assert_match('▾ tests/', getline(tests), 'first click from editor toggles directory')
     feedkeys("\<2-LeftMouse>", 'xt')
     assert_match('▾ tests/', getline(tests), 'double click toggles only once')
+    feedkeys("\<LeftMouse>\<CursorHold>\<LeftRelease>", 'xt')
+    assert_match('▸ tests/', getline(tests), 'holding an arrow should still toggle on release')
+    feedkeys("\<LeftMouse>\<LeftRelease>", 'xt')
+    assert_match('▾ tests/', getline(tests))
     test_setmouse(start[0] + tests - 1, arrow + 2)
     feedkeys("\<LeftMouse>", 'xt')
     test_setmouse(start[0] + tests - 1, arrow)

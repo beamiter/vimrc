@@ -6,6 +6,7 @@ import os
 import pty
 import select
 import shutil
+import signal
 import struct
 import subprocess
 import tempfile
@@ -47,25 +48,33 @@ function! Watch(timer) abort
   endif
   if exists('g:watch_status_links')
     let s.clickable = has('statusline_click')
+    let s.key_input = exists('##KeyInputPre')
     let s.links = get(g:, 'links', [])
     let s.name = expand('%:t')
     let s.bar = join(map(range(1, &columns), {_,c -> screenstring(&lines - 1, c)}), '')
     let s.strip = map(range(1, &columns), {_,c -> screenstring(1, c)})
     let s.hosts = !empty(filter(popup_list(), {_, id -> getwinvar(id, 'jvide_terminals', 0)}))
     let s.history = len(g:vimrc_closed_buffers)
+    let panel = get(filter(popup_list(), {_, id -> getwinvar(id, 'vimrc_closed_files', 0)}), 0, 0)
+    let s.closed = panel ? getbufline(winbufnr(panel), 1, '$') : []
+    if panel
+      let s.selected = line('.', panel)
+      let s.title = popup_getoptions(panel).title
+      let s.panel = popup_getpos(panel)
+    endif
     let s.startofline = &startofline
     let s.held = getmousepos().screencol
+    let s.idle = get(g:, 'idle_column', 0)
     let s.origin = win_getid()
     let s.text = getline('.')
   endif
   if exists('g:watch_finder')
-    let s.key_input = exists('##KeyInputPre')
     let s.results = bufname() ==# 'SimpleFinder' ? getline(4, 5) : []
   endif
   call writefile([json_encode(s)], 'state.tmp')
   call rename('state.tmp', 'state.json')
 endfunction
-autocmd VimEnter * call timer_start(25, function('Watch'), {'repeat': -1})
+autocmd VimEnter * call timer_start(25, function('g:Watch'), {'repeat': -1})
 """
 
 
@@ -95,6 +104,11 @@ set startofline
 call writefile(['peer'], 'other')
 """
 
+    idle_setup = r"""
+set updatetime=80
+autocmd CursorHold * let g:idle_column = getmousepos().screencol
+"""
+
     @contextmanager
     def editor(self, host, local="", lines=None, **options):
         with tempfile.TemporaryDirectory(prefix="jvide-drag-") as directory:
@@ -114,6 +128,7 @@ call writefile(['peer'], 'other')
                 argv = [VIM, "-Nu", ROOT / ".vimrc", "-i", "NONE", "-n", "--cmd",
                         "set t_u7= t_RV= t_RF= t_RB=", "text"]
                 with subprocess.Popen(argv, env=env, cwd=home, stdin=slave, stdout=slave, stderr=slave) as vim:
+                    self.vim = vim
                     os.close(slave)
                     slave = None
                     try:
@@ -394,6 +409,35 @@ call writefile(['peer'], 'other')
             self.send("5G")
             self.assertFalse(self.wait(lambda s: s["line"] == 5)["links"])
 
+    def test_idle_while_pressed_keeps_the_click_but_a_key_cancels_it(self):
+        with self.editor("Frost", self.file_setup + self.idle_setup) as editor:
+            if not editor["clickable"] or not editor["key_input"]:
+                self.skipTest("Vim lacks statusline_click or KeyInputPre")
+            self.send(":badd other\r")
+            ready = self.wait(lambda s: "×" in s["strip"] and "text" in s["bar"])
+            path = ready["bar"].index("text") + 2
+            self.mouse("down", 19, path)
+            # Wait for a real CursorHold instead of approximating 'updatetime'.
+            held = self.wait(lambda s: s["idle"] == path)
+            self.assertFalse(held["links"])
+            self.mouse("up", 19, path)
+            clicked = self.wait(lambda s: s["links"])
+            self.assertEqual(clicked["links"], [["reveal", "text"]])
+            # A busy host may flush two whole clicks in one PTY write.
+            position = clicked["bar"].index("1:1") + 1
+            self.send("".join(f"\x1b[<0;{x};19M\x1b[<0;{x};19m" for x in (position, path)))
+            burst = self.wait(lambda s: len(s["links"]) >= 3)
+            self.assertEqual(burst["links"][1:], [["goto", "text"], ["reveal", "text"]])
+            close = clicked["strip"].index("×") + 1
+            self.mouse("down", 1, close)
+            self.assertTrue(self.wait(lambda s: s["idle"] == close)["watching"])
+            self.send("j")
+            self.mouse("up", 1, close)
+            self.send(":let @z = 'done'\r")
+            cancelled = self.wait(lambda s: s["yank"] == "done")
+            self.assertEqual((cancelled["name"], cancelled["history"]), ("text", 0))
+            self.assertFalse(cancelled["watching"])
+
     def test_file_controls_wait_for_release_and_restore_the_view(self):
         with self.editor("Anvil", self.file_setup) as editor:
             if not editor["clickable"]:
@@ -488,7 +532,7 @@ call writefile(['peer'], 'other')
                     self.assertEqual(back[field], before[field], field)
 
     def test_finder_wheel_and_double_click_return_to_the_live_editor(self):
-        setup = self.file_setup + """
+        setup = self.file_setup + self.idle_setup + """
 runtime plugin/simplefinder.vim
 let g:watch_finder = 1
 set mousetime=1000
@@ -503,10 +547,11 @@ set mousetime=1000
                 menu = self.wait(lambda s: len(s["results"]) == 2 and s["results"][0].startswith("▸"))
                 row = menu["first_row"] + 3
                 x = menu["left"] + 4
-                self.send(f"\x1b[<65;{x};{row}M")
+                self.send(f"\x1b[<65;{x + 1};{row}M")
                 self.wait(lambda s: s["results"] and s["results"][1].startswith("▸"))
                 target = next(i for i, text in enumerate(menu["results"]) if "text" in text)
                 self.mouse("down", row + target, x)
+                self.wait(lambda s: s["idle"] == x)
                 self.mouse("up", row + target, x)
                 self.wait(lambda s: s["results"] and s["results"][target].startswith("▸")
                           and s["mouse"]["screenrow"] == row + target)
@@ -519,6 +564,95 @@ set mousetime=1000
                 self.assertEqual(back["peers"][0][0], peer["origin"])
                 self.assertEqual([back["line"], back["col"]], peer["peers"][0][-1])
                 self.assertTrue(back["modified"] and back["text"].startswith("改"))
+
+    def test_closed_files_pick_older_view_or_cancel_from_bar(self):
+        with self.editor("Anvil", self.file_setup) as editor:
+            if not editor["clickable"]:
+                self.skipTest("Vim lacks statusline click handling")
+            self.send(":badd other\r80Gzt08l")
+            first = self.wait(lambda s: s["line"] == 80 and s["col"] == 11)
+            self.send(" bd")
+            self.wait(lambda s: s["name"] == "other" and s["history"] == 1)
+            self.send(" bd")
+            blank = self.wait(lambda s: s["history"] == 2 and "历" in s["strip"])
+            cell = blank["strip"].index("历") + 1
+            self.mouse("down", 1, cell)
+            self.mouse("up", 1, cell)
+            menu = self.wait(lambda s: len(s["closed"]) == 2)
+            self.assertIn("最近关闭", menu["title"])
+            self.assertIn("other", menu["closed"][0])
+            self.assertRegex(menu["closed"][1], r"text +80:11$")
+            panel = menu["panel"]
+            self.mouse("down", panel["core_line"] + 1, panel["core_col"] + 4)
+            self.mouse("up", panel["core_line"] + 1, panel["core_col"] + 4)
+            self.wait(lambda s: s.get("selected") == 2)
+            self.send("\x1b")
+            back = self.wait(lambda s: not s["closed"])
+            self.assertEqual((back["origin"], back["name"], back["history"]), (first["origin"], "", 2))
+            self.send(" vA最近关闭\r")
+            self.wait(lambda s: len(s["closed"]) == 2)
+            self.send("tex")
+            self.wait(lambda s: len(s["closed"]) == 1 and "text" in s["closed"][0])
+            self.send("\r")
+            restored = self.wait(lambda s: s["name"] == "text" and s["history"] == 1 and not s["closed"])
+            for field in ("origin", "line", "col", "row", "top", "text"):
+                self.assertEqual(restored[field], first[field], field)
+            self.send(" bR")
+            self.wait(lambda s: s["name"] == "other" and not s["history"])
+
+    def test_closed_files_missing_and_chinese_paths(self):
+        with self.editor("Frost", self.file_setup):
+            self.send(":call mkdir('文档') | call writefile(['中文'], '文档/位置.txt')\r"
+                      ":edit 文档/位置.txt\rl bd")
+            self.wait(lambda s: s["name"] == "text" and s["history"] == 1)
+            self.send(":badd other\r bd")
+            self.wait(lambda s: s["name"] == "other" and s["history"] == 2)
+            self.send(":call delete('text')\r bh")
+            menu = self.wait(lambda s: len(s["closed"]) == 2)
+            self.assertIn("缺失", menu["closed"][0])
+            self.send("\r\x04")  # unavailable file stays in the list until Ctrl-D
+            self.wait(lambda s: s["history"] == 1 and len(s["closed"]) == 1)
+            self.send("位置 文档")
+            filtered = self.wait(lambda s: "位置 文档" in s.get("title", ""))
+            self.assertIn("文档/位置.txt", filtered["closed"][0])
+            self.send("\r")
+            actual = self.wait(lambda s: s["name"] == "位置.txt" and not s["closed"])
+            self.assertEqual((actual["col"], actual["text"], actual["history"]), (4, "中文", 0))
+
+    def test_closed_files_keep_parent_names_visible_on_resize(self):
+        with self.editor("Aether", self.file_setup):
+            for parent in ("src", "tests"):
+                path = parent + "/项目_account_settings.txt"
+                self.send(f":call mkdir('{parent}') | call writefile(['test'], '{path}')\r"
+                          f":edit {path}\r bd")
+                self.wait(lambda s: s["name"] == "text" and s["history"] == (1 if parent == "src" else 2))
+            self.send(" bh\x1bOB")
+            self.wait(lambda s: s.get("selected") == 2)
+            for width in (30, 22, 18):
+                fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 20, width, 0, 0))
+                os.kill(self.vim.pid, signal.SIGWINCH)
+                menu = self.wait(lambda s: s.get("panel", {}).get("core_width") == width - 5)
+                self.assertTrue(menu["closed"][0].startswith("tes"), menu["closed"])
+                self.assertTrue(menu["closed"][1].startswith("src"), menu["closed"])
+                self.assertEqual(menu["selected"], 2)
+            self.send("\x1b")
+            self.wait(lambda s: not s["closed"] and s["name"] == "text")
+
+    def test_closed_files_reuse_a_newer_unsaved_split(self):
+        # Vim's bufnr(pattern) can confuse the two filenames. Wiping the
+        # buffer also prevents reusing the number from the close record.
+        with self.editor("Forge", self.file_setup):
+            self.send(":saveas data1.txt\r:execute 'saveas ' . fnameescape('data[1].txt')\r bd")
+            self.wait(lambda s: s["name"] == "data1.txt" and s["history"] == 1)
+            self.send(":execute 'bwipeout ' . fnameescape('data[1].txt')\r"
+                      ":execute 'vsplit ' . fnameescape('data[1].txt')\r123GztA!\x1b")
+            live = self.wait(lambda s: s["modified"] and s["line"] == 123 and s["mode"] == "n")
+            self.send("\x17w bh")
+            self.wait(lambda s: s["name"] == "data1.txt" and s["closed"] and "已打开" in s["closed"][0])
+            self.send("\r")
+            restored = self.wait(lambda s: s["name"] == "data[1].txt" and not s["history"] and not s["closed"])
+            for field in ("origin", "line", "col", "top", "text", "windows", "modified"):
+                self.assertEqual(restored[field], live[field], field)
 
     def test_reopen_button_does_not_offer_to_replace_a_plugin_window(self):
         with self.editor("Ember", self.file_setup) as editor:

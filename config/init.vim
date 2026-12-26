@@ -131,6 +131,9 @@ Load('core/workflow.vim')
 Load('system/health.vim')
 
 Load('buffers/buffers.vim')
+if g:VimrcDirectTerminal() && has('popupwin')
+  Load('buffers/closed_files.vim')
+endif
 Load('buffers/save.vim')
 Load('buffers/selected_save.vim')
 Load('buffers/diskdiff.vim')

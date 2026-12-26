@@ -341,7 +341,8 @@ gG      Show local changes and untracked files. See |:SimpleTreeFilterGit|.
 gS      Show staged files only. See |:SimpleTreeFilterGit|.
 gQ      Show only the files in quickfix. See |:SimpleTreeFilterQuickfix|.
 gF      Clear the active filter. See |:SimpleTreeClearFilter|.
-/       Prompt for a name and jump to the next matching row.
+/       Prompt for a name and jump to the next matching row. See
+        |g:simpletree_live_find| for live previews with / and F.
 ]f, [f  Jump to the next / previous match of the last / query.
 ?       Toggle the mapping help window.
 
@@ -476,6 +477,24 @@ g:simpletree_terminal_ui
         The arrow shortcut follows the default double-click mapping.
         |g:simpletree_fit_names| and |g:simpletree_responsive_width| are
         independent settings.
+
+                                            *g:simpletree_live_find*
+g:simpletree_live_find
+        Boolean, default 1 with |g:simpletree_terminal_ui| in terminal Vim.
+        Type / followed by part of a name. The tree selects the next match
+        as you type, wrapping at the last row. The status line shows the
+        position in the matches and the relative path. Matching uses the
+        full name even if the sidebar has shortened it. CTRL-G and CTRL-T
+        step forward and back unless you mapped them on the command line.
+
+        Press Enter to keep the selection, then Enter again to open it.
+        Esc or CTRL-C restores the original row and scroll position.
+        Use ]f and [f to revisit the last confirmed search.
+
+        F previews names in the rows already in the tree. Only Enter
+        starts |simpletree-filter|, which can also find unopened paths.
+        Esc keeps the previous filter intact. CTRL-U then Enter clears it.
+        Set g:simpletree_live_find to 0 to use the original prompts.
 
                                              *g:simpletree_width*
 g:simpletree_width

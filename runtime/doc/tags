@@ -392,6 +392,7 @@ $SIMPLECC_DEBUG	simplecc.txt	/*$SIMPLECC_DEBUG*
 :TsHlStatus	simpletreesitter.txt	/*:TsHlStatus*
 :TsHlSymbols	simpletreesitter.txt	/*:TsHlSymbols*
 :TsHlToggle	simpletreesitter.txt	/*:TsHlToggle*
+:VimrcClosedFiles	jvide.txt	/*:VimrcClosedFiles*
 :VimrcGo	jvide.txt	/*:VimrcGo*
 :VimrcGoLine	jvide.txt	/*:VimrcGoLine*
 :VimrcTestSetup	jvide.txt	/*:VimrcTestSetup*
@@ -760,6 +761,7 @@ g:simpletree_git_status_symbols	simpletree.txt	/*g:simpletree_git_status_symbols
 g:simpletree_hide_dotfiles	simpletree.txt	/*g:simpletree_hide_dotfiles*
 g:simpletree_icons	simpletree.txt	/*g:simpletree_icons*
 g:simpletree_keep_focus	simpletree.txt	/*g:simpletree_keep_focus*
+g:simpletree_live_find	simpletree.txt	/*g:simpletree_live_find*
 g:simpletree_mappings	simpletree.txt	/*g:simpletree_mappings*
 g:simpletree_mark_symbol	simpletree.txt	/*g:simpletree_mark_symbol*
 g:simpletree_modified_symbol	simpletree.txt	/*g:simpletree_modified_symbol*

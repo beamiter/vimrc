@@ -2928,16 +2928,21 @@ def FileButtons(editor: number, curbn: number, count: number): list<number>
   if (count < 2 && empty(top)) || !ClickSupported()
       || !exists('*g:VimrcFileButtons') || !g:VimrcFileButtons(editor)
       || !exists('*g:VimrcCloseBuffer') || !exists('*g:VimrcReopenBuffer')
-    return [0, 0]
+    return [0, 0, 0]
   endif
   var close = count > 1 && curbn > 0 && !empty(bufname(curbn))
       && empty(getbufvar(curbn, '&buftype')) && !getbufvar(curbn, '&modified')
       && get(getbufvar(curbn, 'vimrc_remote_write_state', {}), 'status', '') !=# 'pending'
-  return [close ? curbn : 0, get(top, 'serial', 0)]
+  var history = exists(':VimrcClosedFiles') == 2 ? len(get(g:, 'vimrc_closed_buffers', [])) : 0
+  return [close ? curbn : 0, get(top, 'serial', 0), history]
 enddef
 
 export def TablineClose(info: dict<any>): number
   return g:VimrcFilePress(info, TabEditor(), false)
+enddef
+
+export def TablineHistory(info: dict<any>): number
+  return g:VimrcFilePress(info, TabEditor(), true, true)
 enddef
 
 export def TablineReopen(info: dict<any>): number
@@ -3035,7 +3040,7 @@ export def Tabline(): string
   var marks = TablineGitMarks(all)
   var tools: list<string> = []
   var tree: list<any> = []
-  var buttons = [0, 0]
+  var buttons = [0, 0, 0]
   var clickable = TabConfBool('simpletabline_clickable', true) && ClickSupported()
   var can_resume = false
   var resume = 0
@@ -3198,6 +3203,13 @@ export def Tabline(): string
   if buttons[1] > 0 && spare >= reserve + strwidth(' ' .. reopen)
     s ..= '%#SimpleTablineFill# ' .. ClickRegion(buttons[1], '%#SimpleTablineAction#' .. reopen, 'TablineReopen')
     spare -= strwidth(' ' .. reopen)
+    if buttons[2] > 1
+      var history = printf(' 历史 %d ', buttons[2])
+      if spare >= reserve + strwidth(history)
+        s ..= ClickRegion(buttons[1], '%#SimpleTablineIndexActive#' .. history, 'TablineHistory')
+        spare -= strwidth(history)
+      endif
+    endif
   endif
   s ..= '%#SimpleTablineFill#%=' .. TabTools(tools, spare, clickable, resume, count, hint, can_resume)
   s_tabline_key = memo_key

@@ -261,6 +261,12 @@ export def MenuTitle(menu: dict<any>, name: string, width: number, counter: stri
   if !empty(prompt) && has_key(menu, 'caret')
     menu.field = {name: name, width: width, counter: counter, hints: hints, prompt: prompt}
     var room = width - strwidth(counter) - 1
+    if get(menu, 'history_index', 0) > 0
+      var note = printf('  历史 %d/%d', menu.history_index, len(menu.query_history))
+      if strwidth(heading .. note .. prompt) + max([8, strwidth(menu.query) + 3]) <= room
+        heading ..= note
+      endif
+    endif
     if room < 5 || (room < 8 && strwidth(prompt .. menu.query) + 1 > room)
       return QueryHeading(menu, heading, prompt, width)
     endif
@@ -303,6 +309,42 @@ export def MenuTitle(menu: dict<any>, name: string, width: number, counter: stri
     return Pad(heading, width - strwidth(counter)) .. counter
   endif
   return Card.Clip(heading, width, true)
+enddef
+
+# Remember only confirmed input. Re-rank actions against the live catalog
+# and resolve relative line addresses from the new source on every recall.
+export def RememberQuery(menu: dict<any>)
+  if !has_key(menu, 'caret') || empty(trim(menu.query))
+    return
+  endif
+  var entries = menu.query_history
+  filter(entries, (_, query) => query !=# menu.query)
+  insert(entries, menu.query)
+  if len(entries) > 20
+    remove(entries, -1)
+  endif
+enddef
+
+# Index zero is the in-progress draft. Keep that draft local to this popup.
+export def RecallQuery(menu: dict<any>, key: string): bool
+  # Some hosts reserve modified arrows for scrolling their own viewport.
+  var older = key ==# "\<C-Up>" || key ==# "\<C-R>"
+  if !has_key(menu, 'caret') || (!older && key !=# "\<C-Down>" && key !=# "\<C-Y>")
+    return false
+  endif
+  var entries = menu.query_history
+  var at = get(menu, 'history_index', 0)
+  var next = at + (older ? 1 : -1)
+  if next < 0 || next > len(entries)
+    return false
+  endif
+  if at == 0
+    menu.draft = {query: menu.query, caret: menu.caret}
+  endif
+  menu.history_index = next
+  menu.query = next == 0 ? menu.draft.query : entries[next - 1]
+  menu.caret = next == 0 ? menu.draft.caret : strchars(menu.query, true)
+  return true
 enddef
 
 # In a line address the separator between fields takes the place of a space.
@@ -365,6 +407,7 @@ export def EditQuery(menu: dict<any>, key: string, line: bool = false): bool
   endif
   if editable
     menu.caret = strchars(left, true)
+    menu.history_index = 0
   endif
   menu.query = left .. right
   return true
@@ -517,6 +560,7 @@ enddef
 
 const EDIT_GUIDE = ['← →    移光标', 'Ctrl-←→ 按词', 'Ctrl-A 开头', 'Ctrl-E 末尾',
   'Del    向后删', '点查询 定位']
+const HISTORY_GUIDE = ['Ctrl-R/Y 翻历史', 'Ctrl-↑↓ 同上']
 
 export def GuideKey(menu: dict<any>, id: number, key: string, rows: list<string>): bool
   var action = MenuGesture(menu, id, key)
@@ -535,7 +579,8 @@ export def GuideKey(menu: dict<any>, id: number, key: string, rows: list<string>
     if !toggle
       return MoveCaret(menu, id, key, action)
     endif
-    var guide = empty(menu.field) ? rows : rows[: 1] + EDIT_GUIDE + rows[2 :]
+    var history = has_key(menu, 'query_history') ? HISTORY_GUIDE : []
+    var guide = empty(menu.field) ? rows : rows[: 1] + EDIT_GUIDE + history + rows[2 :]
     menu.guide = {name: '按键', hints: ['↑↓ 查看  Esc 返回', 'Esc 返回', 'Esc'],
       rows: guide, saved: line('.', id)}
     return ShowGuide(menu, id, 1)

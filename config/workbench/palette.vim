@@ -4,6 +4,7 @@ import './picker_view.vim' as View
 import './inspector_card.vim' as Card
 
 var recent: list<string> = []
+var query_history: list<string> = []
 const HINTS = ['输入搜索  ↑↓ 选择  ^F 收藏  Enter 执行  F1 帮助  Esc', '↑↓ 选择   ^F 收藏   Enter 执行   F1 帮助',
   '↑↓  ^F 收藏  Enter  F1', '^F 收藏  F1', 'F1']
 const QUERY_HINTS = ['^U 清空  ^F 收藏  Enter 执行  F1 帮助  Esc', '^U 清空   Enter 执行   F1 帮助',
@@ -344,11 +345,18 @@ def HandleKey(menu: dict<any>, id: number, event: string): bool
       try
         if g:VimrcWorkbenchAction(action)
           Remember(action)
+          View.RememberQuery(menu)
         endif
       catch
         g:VimrcWarn(substitute(v:exception, '^\[vimrc\] ', '', ''))
       endtry
     endif
+  elseif View.RecallQuery(menu, key)
+    # Favorite changes can reorder the draft's matches during recall.
+    if !has_key(menu.draft, 'action')
+      menu.draft.action = get(get(menu.rows, line('.', id) - 1, {}), 'id', '')
+    endif
+    Render(id, menu, 1, menu.history_index == 0 ? menu.draft.action : '')
   elseif View.EditQuery(menu, key)
     Render(id, menu)
   endif
@@ -380,7 +388,7 @@ def g:VimrcOpenActions(query: string)
     add(catalog, Presentation(entry))
   endfor
   var menu = {
-    catalog: catalog,
+    catalog: catalog, query_history: query_history,
     all: [], source: Source(), rows: [],
     query: substitute(strcharpart(query, 0, 80), '[[:cntrl:]]', ' ', 'g'),
   }

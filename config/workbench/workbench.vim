@@ -205,6 +205,9 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
       && get(g:, 'simpleremote_status', '') !~# '^connecting '
   elseif scope ==# 'launcher'
     return has('popupwin')
+  elseif scope ==# 'closed-files'
+    return g:VimrcDirectTerminal() && g:VimrcCanReopenBuffer() && buflisted(bufnr())
+      && empty(&buftype) && empty(win_gettype()) && !&previewwindow && !&diff
   elseif scope ==# 'host-theme'
     return g:VimrcCanPickTerminal() && CanFollowTheme()
   elseif scope ==# 'host-shell'

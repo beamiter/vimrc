@@ -323,11 +323,13 @@ from a local editor. See |jvide-terminal| for keys and examples.
                                                *g:simpletabline_file_buttons*
 On the five hosts, with at least two files, the plain bar can show × beside
 the active named file. It hides × for unsaved files and pending writes.
-When JVide has a closed file in its history the bar can offer 重开. Both
-buttons use spare space after fitting filenames. They require the terminal
+With closed files in the history, 重开 reopens the latest one. A separate
+历史 button shows the count when there are two or more. Click it to browse
+the list with |:VimrcClosedFiles|. The buttons use spare space after
+fitting filenames. They require the terminal
 bar, clickable labels, has('statusline_click') and JVide's default direct
 SGR mouse mappings. They act on a single left release at the original cell
-in Normal mode. Set this option to 0 to hide both buttons.
+in Normal mode. Set this option to 0 to hide these buttons.
 
                                                      *g:jvide_terminal_views*
 In ordinary terminal Vim on these hosts, each editor remembers up to 32
