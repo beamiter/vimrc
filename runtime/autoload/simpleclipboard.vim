@@ -1418,24 +1418,65 @@ def WriteOsc52ToDevice(sequence: string, device: string): bool
   endtry
 enddef
 
+# Early Vim 9.1 lacks base64_encode(). Treat each byte as Latin-1 so
+# str2list() returns its original value, even for multibyte input.
+# Vim provides this conversion even without +iconv.
+def Base64Block(text: string): string
+  const alphabet = list2blob(str2list('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/='))
+  var bytes = str2list(iconv(text, 'latin1', 'utf-8'), true)
+  var size = len(bytes)
+  if size != strlen(text)
+    throw 'base64 byte conversion failed'
+  endif
+  extend(bytes, [0, 0])
+  var encoded: list<number> = []
+  var i = 0
+  while i < size
+    var a = bytes[i]
+    var b = bytes[i + 1]
+    var c = bytes[i + 2]
+    add(encoded, alphabet[a / 4])
+    add(encoded, alphabet[(a % 4) * 16 + b / 16])
+    add(encoded, alphabet[i + 1 < size ? (b % 16) * 4 + c / 64 : 64])
+    add(encoded, alphabet[i + 2 < size ? c % 64 : 64])
+    i += 3
+  endwhile
+  return list2str(encoded)
+enddef
+
+# system() briefly restores the terminal's line discipline, which can
+# swallow a following CTRL-U or CTRL-Q. Encode synchronously in memory.
+def Osc52Base64(text: string): string
+  if exists_compiled('*base64_encode')
+    if exists_compiled('*str2blob')
+      # str2blob() maps an embedded NL to NUL, and joins list items with NL.
+      return base64_encode(str2blob(split(text, "\n", true)))
+    endif
+  endif
+
+  # Bound temporary byte lists even with a raised OSC52 limit. Only
+  # the final block may need padding, so split on triples.
+  const block = 3 * 4096
+  var parts: list<string> = []
+  var offset = 0
+  var size = strlen(text)
+  while offset < size
+    add(parts, Base64Block(strpart(text, offset, block)))
+    offset += block
+  endwhile
+  return join(parts, '')
+enddef
+
 def CopyViaOsc52(text: string): bool
   if BoolOption('simpleclipboard_disable_osc52')
     return false
   endif
-  # Configuration is checked before the environment, so a limit nobody can read
-  # is reported as itself rather than as whatever the machine happens to be
-  # missing today.
   var limit = Osc52Limit()
   if !limit.valid
     MarkFailure('g:simpleclipboard_osc52_limit must be a positive number; OSC52 skipped')
     Log(last_error, 'WarningMsg')
     return false
   endif
-  if executable('base64') != 1
-    MarkFailure('base64 is unavailable for OSC52')
-    return false
-  endif
-
   var payload = text
   if strlen(payload) > limit.bytes
     if !BoolOption('simpleclipboard_osc52_truncate')
@@ -1447,14 +1488,13 @@ def CopyViaOsc52(text: string): bool
     Trace($'OSC52 payload truncated to {strlen(payload)} bytes.', 'WarningMsg')
   endif
 
-  var encoded = trim(system('base64 -w0', payload))
-  if v:shell_error != 0
-    encoded = substitute(system('base64', payload), '\m\n', '', 'g')
-  endif
-  if v:shell_error != 0
+  var encoded: string
+  try
+    encoded = Osc52Base64(payload)
+  catch
     MarkFailure('base64 encoding failed')
     return false
-  endif
+  endtry
 
   return EmitOsc52(Osc52Sequence(encoded))
 enddef
@@ -2750,7 +2790,6 @@ export def Status(): void
   endif
   var osc52_state = BoolOption('simpleclipboard_disable_osc52') ? 'disabled'
     : !Osc52Limit().valid ? 'blocked (invalid limit)'
-    : executable('base64') != 1 ? 'unavailable (base64 missing)'
     : 'enabled'
   var register_policy = 'invalid (expected list)'
   var configured_registers = get(g:, 'simpleclipboard_auto_copy_registers', [])

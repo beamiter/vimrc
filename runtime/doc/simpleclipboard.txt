@@ -74,7 +74,8 @@ Debian/Ubuntu 构建依赖可安装为： >
 - Wayland：wl-copy（只在 $WAYLAND_DISPLAY 非空时才作为候选）；
 - X11：xsel 或 xclip；
 - WSL：clip.exe；
-- OSC52：base64，以及允许 OSC52 剪贴板写入的终端。
+- OSC52 需要允许写入剪贴板的终端。Vim 在内存中完成编码，无需外部
+  base64 命令。
 
 本插件不支持 Neovim。Windows 原生 Vim 目前不是受支持目标；WSL 通过
 clip.exe 或 OSC52 支持复制到 Windows 剪贴板。
