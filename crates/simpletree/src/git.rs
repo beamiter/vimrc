@@ -375,24 +375,33 @@ fn priority_code(priority: u8) -> &'static str {
 }
 
 fn aggregate_directories(statuses: &mut StatusMap, repo_root: &Path) {
-    let mut dir_priority: HashMap<PathBuf, u8> = HashMap::new();
+    let mut dir_priority: HashMap<&Path, u8> = HashMap::new();
     for (path, code) in statuses.iter() {
         let priority = code_priority(code);
         let mut current = Path::new(path).parent();
         while let Some(dir) = current {
-            let slot = dir_priority.entry(dir.to_path_buf()).or_insert(0);
-            if *slot < priority {
-                *slot = priority;
+            let slot = dir_priority.entry(dir).or_insert(0);
+            // A previous visit already propagated this priority or higher
+            // to every ancestor. Only a promotion needs to climb further.
+            if *slot >= priority {
+                break;
             }
+            *slot = priority;
             if dir == repo_root {
                 break;
             }
             current = dir.parent();
         }
     }
-    for (dir, priority) in dir_priority {
+    // Borrow prefixes during the walk, then own each distinct directory
+    // once before modifying the map that holds the original paths.
+    let directories: Vec<_> = dir_priority
+        .into_iter()
+        .map(|(dir, priority)| (dir.to_string_lossy().into_owned(), priority))
+        .collect();
+    for (dir, priority) in directories {
         statuses
-            .entry(dir.to_string_lossy().into_owned())
+            .entry(dir)
             .or_insert_with(|| priority_code(priority).to_owned());
     }
 }
@@ -459,6 +468,33 @@ mod tests {
         assert_eq!(statuses.get("/repo/src").map(String::as_str), Some("M"));
         assert_eq!(statuses.get("/repo/docs").map(String::as_str), Some("C"));
         assert_eq!(statuses.get("/repo").map(String::as_str), Some("C"));
+    }
+
+    #[test]
+    fn sibling_changes_propagate_promotions_through_shared_directories() {
+        let mut statuses = StatusMap::new();
+        for branch in ["src", "文档", "tests"] {
+            for i in 0..64 {
+                statuses.insert(format!("/repo/app/{branch}/nested/{i}"), "U".into());
+            }
+        }
+        statuses.insert("/repo/app/src/nested/staged".into(), "S".into());
+        statuses.insert("/repo/app/src/nested/changed".into(), "SM".into());
+        statuses.insert("/repo/app/文档/nested/conflict".into(), "C".into());
+        // An explicit file status wins at its own path, but a descendant
+        // still contributes its priority to the parent directory.
+        statuses.insert("/repo/app/文档".into(), "D".into());
+        aggregate_directories(&mut statuses, Path::new("/repo"));
+
+        assert_eq!(statuses["/repo/app/src/nested/changed"], "SM");
+        assert_eq!(statuses["/repo/app/src/nested"], "M");
+        assert_eq!(statuses["/repo/app/src"], "M");
+        assert_eq!(statuses["/repo/app/tests"], "U");
+        assert_eq!(statuses["/repo/app/文档/nested"], "C");
+        assert_eq!(statuses["/repo/app/文档"], "D");
+        assert_eq!(statuses["/repo/app"], "C");
+        assert_eq!(statuses["/repo"], "C");
+        assert!(!statuses.contains_key("/"));
     }
 
     #[test]
