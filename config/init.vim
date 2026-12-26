@@ -133,10 +133,11 @@ Load('core/workflow.vim')
 Load('system/health.vim')
 
 Load('buffers/buffers.vim')
-if g:VimrcDirectTerminal() && has('popupwin')
+if has('ttyin') && has('ttyout') && has('popupwin') && !has('gui_running')
+    && !has('gui_starting') && !g:VimrcNativeIde()
   Load('buffers/preview_text.vim')
   Load('buffers/preview_popup.vim')
-  Load('buffers/closed_files.vim')
+  Load('buffers/file_picker.vim')
 endif
 Load('buffers/save.vim')
 Load('buffers/selected_save.vim')

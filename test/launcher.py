@@ -54,16 +54,16 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
                               text=True, capture_output=True, timeout=10, check=False)
         self.assertFalse((self.cwd / "BAD").exists())
         self.assertEqual(proc.returncode == 0, ok, proc.stderr)
-        if ok:
-            return json.loads(proc.stdout)
+        return json.loads(proc.stdout) if ok else proc.stderr
 
-    def tty(self, *args, stdin=True, stdout=True):
+    def tty(self, *args, stdin=True, stdout=True, payload=None):
         # Exercise isatty() on both descriptors. Each probe writes a single
         # short line, small enough to fit in the PTY until the child exits.
         master, slave = pty.openpty()
         try:
+            source = slave if stdin else subprocess.DEVNULL
             proc = subprocess.run([self.link, *args], env=self.env, cwd=self.cwd,
-                                  stdin=slave if stdin else subprocess.DEVNULL,
+                                  stdin=source if payload is None else None, input=payload,
                                   stdout=slave if stdout else subprocess.PIPE,
                                   stderr=subprocess.PIPE, timeout=12, check=False)
             self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -227,6 +227,46 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         for bad in (("a", "."), (".", "a"), ("a", self.source.name + ":0"), ("a", "b\n")):
             self.invoke("--tui", *bad, ok=False)
 
+    def test_file_list_keeps_order_spaces_locations_and_literal_names(self):
+        self.env.update(JVIDE_HOST="frost", JTERM_VIM9_HOST_TOKEN="old", JVIDE_OPEN_AT="old")
+        paths = self.home / "file list.txt"
+        point = self.source.name + ":2:4"
+        paths.write_bytes(f"\r\n{point}\r\n space \n--host\n+quit\n\n{point}".encode())
+        argv, cwd, env = self.invoke("--files-from", paths)
+        self.assertEqual(cwd, str(self.cwd))
+        self.assertEqual(argv, [str(self.bin / "vim"), "-N", "-u", str(self.profile),
+                                '+call JVideOpenArguments({"0": [2, 4], "4": [2, 4]})', "--",
+                                str(self.source), str(self.cwd / " space "), str(self.cwd / "--host"),
+                                str(self.cwd / "+quit"), str(self.source)])
+        self.assertEqual(env["JTERM_VIM9_AUTO_GUI"], "0")
+        self.assertNotIn("JTERM_VIM9_HOST_TOKEN", env)
+        self.assertIsNone(env["JVIDE_OPEN_AT"])
+        paths.write_bytes(f"{point}\0\0{self.source}\0".encode())
+        argv, _, _ = self.invoke("--tui", "--vsplit", "--null", "--files-from", paths, "--literal")
+        self.assertEqual(argv[4:], ["-O", "+call JVideOpenLayout([[0, 0], [0, 0]])", "--",
+                                    str(self.cwd / point), str(self.source)])
+
+    def test_file_list_rejects_invalid_records_and_conflicting_options(self):
+        paths = self.cwd / "files"
+        self.invoke("--files-from", paths, ok=False)
+        for data, reason in ((b"", "non-empty"), (b"\r\n\n", "non-empty"), (b".", "directories"),
+                             (b"a\n.", "Path 2"), (b"a\0b", "--null for NUL"),
+                             (f"a\n{self.source}:0".encode(), "Path 2")):
+            with self.subTest(data=data):
+                paths.write_bytes(data)
+                self.assertIn(reason, self.invoke("--files-from", paths, ok=False))
+        with paths.open("wb") as stream:
+            stream.truncate(os.sysconf("SC_ARG_MAX") + 1)
+        self.assertIn("too large", self.invoke("--files-from", paths, ok=False))
+        paths.write_text(self.source.name)
+        for flags in (("--host", "anvil"), ("--here",), ("--terminal",), ("--workspace",),
+                      ("--doctor",), ("--setup-debug",), ("--at", "1:1"), ("--tabs",), (".",)):
+            with self.subTest(flags=flags):
+                self.invoke("--files-from", paths, *flags, ok=False)
+        self.invoke("--null", self.source.name, ok=False)
+        paths.write_text("a\nb\0")
+        self.invoke("--files-from", paths, "-0", ok=False)
+
     def real_vim(self):
         target = shutil.which(os.getenv("VIM9_TEST_VIM") or "vim")
         (self.bin / "vim").unlink()
@@ -239,6 +279,22 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         other = self.cwd / "第二个 file:10"
         other.write_text("".join(f"中文 {i}\n" for i in range(1, 200)))
         return result, other
+
+    def test_piped_file_list_restores_keyboard_and_opens_real_vim_tabs(self):
+        result, other = self.real_vim()
+        (self.home / ".vimrc.local").write_text(r"""
+set noswapfile viminfo=
+function! Record() abort
+  let views = map(getwininfo(), {_, w -> [fnamemodify(bufname(w.bufnr), ':p'), getcurpos(w.winid)[1:2]]})
+  call writefile([json_encode([has('ttyin'), tabpagenr('$'), views])], $RESULT)
+  qall!
+endfunction
+autocmd VimEnter * call Record()
+""")
+        self.tty("--tabs", "-0", "--files-from", "-",
+                 payload=f"{other.name}:20:4\0{self.source.name}:2:4\0{other.name}:90\0".encode())
+        self.assertEqual(json.loads(result.read_text()), [1, 3, [
+            [str(other), [20, 4]], [str(self.source), [2, 4]], [str(other), [90, 1]]]])
 
     def test_argument_positions_follow_indices_only_once_in_real_vim(self):
         result, other = self.real_vim()

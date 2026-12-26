@@ -158,7 +158,7 @@ class Navigation(unittest.TestCase):
         self.assertIn("Mouse: sgr", report)
         self.assertIn("Vertical wheel: one row per report", report)
         self.assertIn("Horizontal wheel: use :setlocal nowrap to pan", report)
-        self.assertIn("Arguments: 2 files", "\n".join(report))
+        self.assertIn("Arguments: 2 files  ·  :JVideArgs", "\n".join(report))
         self.send("q:setlocal nowrap\r:nnoremap <buffer> <ScrollWheelUp> <Nop>\r vw")
         changed = self.wait(lambda s: "Horizontal wheel: one cell per report" in s.get("report", []))
         self.assertIn("Vertical wheel: Vim or user mapping", changed["report"])

@@ -203,6 +203,37 @@ once per argument, including repeated files. This also works without
 --tui in a shell that automatically selects terminal Vim. A local argument
 list does not use the launcher's positions.
 
+To read a file list in terminal Vim, use --files-from. For example,
+from the repository root: >
+    jvide --files-from locations.txt
+    git diff --name-only --diff-filter=ACMR -z | jvide --files-from - -0
+<
+Use one path or path:line:byte per line (LF or CRLF). Use -0 or --null
+for NUL-separated input. Empty records are ignored. Spaces, order and
+duplicates are preserved. Paths are relative to the working directory.
+Use --literal to disable location parsing. Pass - to read standard input
+and then return keyboard input to the terminal. The list replaces the
+positional paths and implies --tui. Layout options still work. Directories
+and control characters in names are unsupported. Split very large lists
+into batches to stay within the system command-line limit.
+
+                                                              *:JVideArgs*
+In a regular terminal Vim window with popup support, press Space ba or
+use :JVideArgs [filter] to browse the window's argument list. For example,
+:JVideArgs src cart finds paths containing both fragments in either order.
+The filter ignores case. The > marker shows the current argument. Numbers
+refer to the original list, even when a file occurs more than once.
+Press CTRL-U to clear the filter and keep the selection.
+
+Press CTRL-L to preview without consuming a startup location. Use [ and ]
+in the preview to cycle through the filtered entries. Each step tries up
+to four neighboring entries, skipping unavailable files. Esc returns to
+the list. Enter or double-click visits the chosen argument. CTRL-V, CTRL-X
+and CTRL-T open in a vertical split, horizontal split or new tab.
+Use :next or :previous to continue from there. CTRL-Q in the list creates
+a new quickfix list from the filtered entries, keeping duplicate locations
+and the selection. The argument list stays intact. See |:arglocal|.
+
 To show several views at once, specify a layout: >
     jvide --vsplit src/cart.py:42 tests/test_cart.py:15
     jvide --split src/cart.py:42 src/cart.py:160:5
@@ -261,8 +292,8 @@ view shows the historical position while an existing editor keeps its
 own position and unsaved changes.
 
                                                      *jvide-terminal-preview*
-Press P on a file in the tree, CTRL-L in |:VimrcClosedFiles| or <F4> in
-a local SimpleFinder file list (Files, Git Files, Buffers or Recent).
+Press P on a file in the tree, CTRL-L in |:JVideArgs| or |:VimrcClosedFiles|,
+or <F4> in a local SimpleFinder list (Files, Git Files, Buffers or Recent).
 The popup shows current text including unsaved edits in loaded buffers.
 It marks the original line and UTF-8 byte column. Scroll with the wheel,
 j/k, Up/Down or PageUp/PageDown without changing the destination.
@@ -307,6 +338,14 @@ selection or a new view requires an unchanged preview. Plain Enter without a
 selection keeps the usual behavior when the file is already visible.
 F1 shows the keys. No editor window or buffer is opened for the file
 until you confirm.
+
+Press CTRL-O to go back and CTRL-R to go forward in the preview. Each
+entry keeps up to 32 positions, including the selected search match and
+scroll position. Scrolling or cancelling input preserves forward history.
+Choosing a new position after going back replaces the forward history.
+Returning to an entry restores its jumps only if the file contents and
+query still match. Inside the search and address prompts, CTRL-R still
+recalls earlier input. Leaving the preview clears the jump history.
 
 With multiple files, [ and ] cycle through siblings in tree order or
 the filtered results in the list. Click the title buttons when visible.

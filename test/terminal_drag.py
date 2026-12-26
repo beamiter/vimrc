@@ -57,6 +57,17 @@ function! Watch(timer) abort
     let s.history = len(g:vimrc_closed_buffers)
     let panel = get(filter(popup_list(), {_, id -> getwinvar(id, 'vimrc_closed_files', 0)}), 0, 0)
     let s.closed = panel ? getbufline(winbufnr(panel), 1, '$') : []
+    if exists('g:watch_arguments')
+      let panel = get(filter(popup_list(), {_, id -> getwinvar(id, 'jvide_arguments', 0)}), 0, 0)
+      let s.args = panel ? getbufline(winbufnr(panel), 1, '$') : []
+      let s.index = argidx()
+      let s.argc = argc()
+      let s.exported = map(getqflist(), {_, item -> [bufname(item.bufnr), item.lnum, item.col]})
+      let s.qfidx = getqflist({'idx':0}).idx
+      let s.listid = arglistid()
+      let s.tabs = tabpagenr('$')
+      let s.pending = get(g:, 'jvide_argument_points', {})
+    endif
     let peek = get(filter(popup_list(), {_, id -> getwinvar(id, 'vimrc_text_preview', 0)}), 0, 0)
     let s.preview = peek ? getbufline(winbufnr(peek), 1, '$') : []
     if exists('g:watch_preview_colors')
@@ -159,7 +170,7 @@ autocmd CursorHold * let g:idle_column = getmousepos().screencol
 """
 
     @contextmanager
-    def editor(self, host, local="", lines=None, **options):
+    def editor(self, host, local="", lines=None, launch=None, **options):
         with tempfile.TemporaryDirectory(prefix="jvide-drag-") as directory:
             home = Path(directory)
             self.state = home / "state.json"
@@ -176,6 +187,8 @@ autocmd CursorHold * let g:idle_column = getmousepos().screencol
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 80, 0, 0))
                 argv = [VIM, "-Nu", ROOT / ".vimrc", "-i", "NONE", "-n", "--cmd",
                         "set t_u7= t_RV= t_RF= t_RB=", "text"]
+                if launch:
+                    argv = launch(home)
                 with subprocess.Popen(argv, env=env, cwd=home, stdin=slave, stdout=slave, stderr=slave) as vim:
                     self.vim = vim
                     os.close(slave)

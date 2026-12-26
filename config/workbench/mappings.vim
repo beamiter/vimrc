@@ -269,6 +269,9 @@ else
 endif
 nnoremap <silent> <leader>bd <Cmd>VimrcCloseBuffer<CR>
 nnoremap <silent> <leader>bR <Cmd>VimrcReopenBuffer<CR>
+if exists(':JVideArgs') == 2 && empty(maparg(g:mapleader .. 'ba', 'n'))
+  nnoremap <silent> <leader>ba <Cmd>JVideArgs<CR>
+endif
 if exists(':VimrcClosedFiles') == 2 && empty(maparg(g:mapleader .. 'bh', 'n'))
   nnoremap <silent> <leader>bh <Cmd>VimrcClosedFiles<CR>
 endif
@@ -708,6 +711,10 @@ if get(C, 'plugins_ready', false)
       '=': 'balance',
     },
   }
+  if maparg(g:mapleader .. 'ba', 'n') ==# '<Cmd>JVideArgs<CR>'
+    g:simplewhichkey_map.b.a = 'arguments'
+    add(labels, ['ba', '<Cmd>JVideArgs<CR>', 'arguments'])
+  endif
   if maparg(g:mapleader .. 'bh', 'n') ==# '<Cmd>VimrcClosedFiles<CR>'
     g:simplewhichkey_map.b.h = 'closed-files'
     add(labels, ['bh', '<Cmd>VimrcClosedFiles<CR>', 'closed-files'])

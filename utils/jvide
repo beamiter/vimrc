@@ -8,6 +8,8 @@
     jvide --vsplit src/app.py:42:8 tests/test_app.py:15
     jvide --split src/app.py:10 src/app.py:120
     jvide --tabs README.org src/app.py
+    jvide --tabs --files-from locations.txt
+    git diff --name-only --diff-filter=ACMR -z | jvide -0 --files-from -
     jvide --host anvil --terminal .
     jvide --host frost .
     jvide --host forge --workspace .
@@ -20,8 +22,13 @@ literal filename wins, including one ending in a colon and digits.
 In an interactive shell started with --terminal, jvide stays in the
 current terminal by default. Pass multiple files to visit their locations
 with :next and :previous. Use --host or JVIDE_HOST to pick a window.
+File lists use the same locations relative to the current directory.
+Empty records are skipped. Spaces and duplicate paths are preserved.
+Use :JVideArgs to filter the list and CTRL-L to preview a location.
+Even with --null each path must fit on one line.
 """
 import argparse
+import errno
 import json
 import os
 import shutil
@@ -73,6 +80,37 @@ def location(value, literal):
         if sep and prefix and line.isdecimal() and Path(prefix).is_file():
             return Path(prefix), (position(line), position(right))
     return path, None
+
+
+def read_paths(source, null):
+    # Bound even an endless pipe. The expanded arguments may still hit
+    # execve's limit, e.g. when many short names share a long directory.
+    limit = os.sysconf("SC_ARG_MAX")
+    if source == "-":
+        data = sys.stdin.buffer.read(limit + 1)
+    else:
+        with open(source, "rb") as stream:
+            data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("File list too large, select fewer paths")
+    if not null and b"\0" in data:
+        raise ValueError("Found NUL in file list, use --null for NUL-separated paths")
+    records = data.split(b"\0") if null else data.replace(b"\r\n", b"\n").split(b"\n")
+    paths = [os.fsdecode(item) for item in records if item]
+    if not paths:
+        raise ValueError("--files-from needs a non-empty list of files")
+    return paths
+
+
+def restore_terminal_input():
+    # Vim must receive keystrokes instead of EOF from the drained pipe.
+    if not sys.stdin.isatty():
+        try:
+            terminal = os.ttyname(sys.stdout.fileno()) if sys.stdout.isatty() else "/dev/tty"
+            with open(terminal, "rb", buffering=0) as tty:
+                os.dup2(tty.fileno(), sys.stdin.fileno())
+        except OSError as error:
+            raise ValueError("--files-from - needs an interactive terminal for Vim") from error
 
 
 def local_tui(env, hinted):
@@ -135,7 +173,12 @@ def in_place(files, layout, env):
         os.chdir(path)
     else:
         args.extend(["--", *(str(item.absolute()) for item, _ in files)])
-    os.execve(vim, args, env)
+    try:
+        os.execve(vim, args, env)
+    except OSError as error:
+        if error.errno == errno.E2BIG:
+            raise ValueError("Vim argument list too large, select fewer paths") from error
+        raise
 
 
 def adapter_version(python):
@@ -221,11 +264,28 @@ def main():
                             help=f"open two or more files {where} in this terminal (implies --tui)")
     parser.add_argument("--literal", action="store_true", help="treat a location suffix as part of the filename")
     parser.add_argument("--at", metavar="LINE:BYTE", help="open one existing literal file at this position (implies --tui)")
+    parser.add_argument("--files-from", metavar="FILE",
+                        help="read one path or location per line, or use - for stdin (implies --tui)")
+    parser.add_argument("-0", "--null", action="store_true",
+                        help="separate --files-from entries with NUL instead of newlines")
     utilities = parser.add_mutually_exclusive_group()
     utilities.add_argument("--doctor", action="store_true", help="show launch mode, host and runtime paths")
     utilities.add_argument("--setup-debug", action="store_true", help="install debugpy in JVide's target directory")
-    parser.add_argument("paths", nargs="*", default=["."], metavar="path")
+    parser.add_argument("paths", nargs="*", metavar="path")
     args = parser.parse_args()
+    if args.files_from is not None:
+        if (args.mode not in (None, "tui") or args.host or args.paths
+                or args.at is not None or args.doctor or args.setup_debug):
+            parser.error("--files-from replaces path arguments and opens files in this terminal")
+        args.mode = "tui"
+        try:
+            args.paths = read_paths(args.files_from, args.null)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+    elif args.null:
+        parser.error("--null needs --files-from")
+    elif not args.paths:
+        args.paths = ["."]
     if args.at is not None:
         if args.mode not in (None, "tui") or args.host or args.layout or args.doctor or args.setup_debug or len(args.paths) != 1:
             parser.error("--at expects a single file in this terminal")
@@ -262,12 +322,17 @@ def main():
     if mode != "terminal" and not VIMRC.is_file():
         parser.error(f"JVide checkout missing at {ROOT}")
     try:
-        files = [location(value, args.literal) for value in args.paths]
-        for path, _ in files:
-            if len(files) > 1 and path.is_dir():
-                raise ValueError("A list of files cannot include directories")
-            if path.exists() and not (path.is_dir() or path.is_file()):
-                raise ValueError("Choose a regular file or a project directory")
+        files = []
+        for index, value in enumerate(args.paths, 1):
+            try:
+                path, at = location(value, args.literal)
+                if (args.files_from is not None or len(args.paths) > 1) and path.is_dir():
+                    raise ValueError("A list of files cannot include directories")
+                if path.exists() and not (path.is_dir() or path.is_file()):
+                    raise ValueError("Choose a regular file or a project directory")
+            except (OSError, ValueError) as error:
+                raise ValueError(f"Path {index}: {error}") from error
+            files.append((path, at))
         path, at = files[0]
         if args.at is not None:
             line, _, column = args.at.partition(":")
@@ -280,6 +345,8 @@ def main():
         if mode in ("tui", "terminal"):
             terminal_environment(env)
         if mode in ("here", "tui"):
+            if args.files_from == "-":
+                restore_terminal_input()
             in_place(files, args.layout, env)
         # Never lend a new window the parent's screen or title ownership.
         for key in ("JTERM_JVIDE_TUI", "JTERM_JVIDE_BACKGROUND", "VIM_TERMINAL", "VIM_SERVERNAME", "NVIM",

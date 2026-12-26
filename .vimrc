@@ -48,7 +48,9 @@ enddef
 # After BufWinEnter, :next can replace the first nonblank of line 1 with
 # the last position in a repeated file. Correct just that native move.
 var first_line: list<number> = []
-def FirstLine()
+# The argument picker can finish this correction synchronously after
+# :argument returns, before it places a more specific preview selection.
+def g:JVideFinishArgument()
   var expected = first_line
   first_line = []
   if !empty(expected) && mode() ==# 'n' && arglistid() == 0
@@ -62,6 +64,11 @@ enddef
 # The launcher supplies absolute paths after -- and only numeric positions
 # in the +command. Use the original argv, so :args and :argdelete cannot
 # redirect a pending position to another file. Splits may have local lists.
+def g:JVideOriginalArgument(i: number, path: string, start: number): bool
+  return start > 0 && argc() == len(v:argv) - start && i >= 0 && i < argc()
+      && path ==# fnamemodify(v:argv[start + i], ':p')
+enddef
+
 def LocateArgument()
   if arglistid() != 0 || !empty(&buftype) || empty(bufname())
     return
@@ -69,8 +76,7 @@ def LocateArgument()
   var i = argidx()
   var start = index(v:argv, '--') + 1
   var path = fnamemodify(argv(i), ':p')
-  if start == 0 || argc() != len(v:argv) - start || i >= argc()
-      || path !=# fnamemodify(v:argv[start + i], ':p')
+  if !g:JVideOriginalArgument(i, path, start)
     g:jvide_argument_points = {}
   elseif expand('%:p') ==# path && has_key(g:jvide_argument_points, string(i))
     var [row, column] = remove(g:jvide_argument_points, string(i))
@@ -78,7 +84,7 @@ def LocateArgument()
     normal! zvzz
     if v:vim_did_enter && line('.') == 1 && (col('.') == 1 || col('.') == matchend(getline(1), '^\s*') + 1)
       first_line = [win_getid(), bufnr(), b:changedtick, i, line('''"'), col('.')]
-      autocmd! jvide_argument_points SafeState * ++once call FirstLine()
+      autocmd! jvide_argument_points SafeState * ++once call g:JVideFinishArgument()
     endif
   endif
   if empty(g:jvide_argument_points)

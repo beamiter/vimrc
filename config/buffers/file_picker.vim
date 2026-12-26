@@ -1,5 +1,6 @@
 vim9script
 
+import './arguments.vim' as Args
 import '../workbench/picker_view.vim' as View
 import '../workbench/inspector_card.vim' as Card
 
@@ -13,7 +14,7 @@ const GUIDE = ['输入   按路径筛选', '↑ ↓    选择文件', 'Enter  �
   'Ctrl-T 新标签页重开', 'Ctrl-D 仅移除记录', 'Ctrl-U 清空筛选', 'Esc    返回']
 
 def Editor(): bool
-  return g:VimrcDirectTerminal() && empty(win_gettype()) && empty(&buftype) && buflisted(bufnr())
+  return empty(win_gettype()) && empty(&buftype) && buflisted(bufnr())
     && !&diff && !&previewwindow
 enddef
 
@@ -48,7 +49,10 @@ def Label(row: dict<any>, width: number): string
   var prefix = empty(row.note) ? '' : row.note .. ' '
   var tail = strwidth(row.at) + 2
   var room = width - tail - strwidth(prefix)
-  if room < 8 || (width < 34 && strwidth(row.path) > room)
+  if has_key(row, 'index') && room < 8
+    return Card.Clip(prefix, width) .. FitPath(row.path, max([0, width - strwidth(prefix)]))
+  endif
+  if !has_key(row, 'index') && (room < 8 || (width < 34 && strwidth(row.path) > room))
     var mark = row.missing && width >= 5 ? '! ' : ''
     return mark .. FitPath(row.path, width - strwidth(mark))
   endif
@@ -62,14 +66,22 @@ def Render(id: number, menu: dict<any>, current: number = 1)
   endif
   var width = max([1, min([76, &columns - 5])])
   menu.width = width
-  menu.name = width >= 34 ? '最近关闭' : '重开'
+  menu.name = menu.args ? '参数列表' : width >= 34 ? '最近关闭' : '重开'
   menu.step = 0
   menu.rows = copy(menu.all)
   for word in split(tolower(menu.query))
-    filter(menu.rows, (_, row) => stridx(tolower(row.path), word) >= 0)
+    filter(menu.rows, (_, row) => stridx(row.folded, word) >= 0)
   endfor
-  var lines = mapnew(menu.rows, (_, row) => Label(row, width))
-  menu.hints = empty(lines) ? EMPTY_HINTS : empty(menu.query) ? HINTS : FILTER_HINTS
+  # Filtering and moving between previews often reuse almost every label.
+  var lines: list<string> = []
+  for row in menu.rows
+    if get(row, 'width', 0) != width
+      row.label = Label(row, width)
+      row.width = width
+    endif
+    add(lines, row.label)
+  endfor
+  menu.hints = empty(lines) ? EMPTY_HINTS : menu.args ? Args.HINTS : empty(menu.query) ? HINTS : FILTER_HINTS
   if empty(lines)
     add(lines, Card.Clip('无匹配  Ctrl-U 清空', width))
   endif
@@ -82,27 +94,36 @@ def Current(menu: dict<any>): bool
   return Editor() && menu.source == [win_getid(), bufnr(), b:changedtick]
 enddef
 
-def Available(row: dict<any>): bool
+def Available(menu: dict<any>, row: dict<any>): bool
+  if menu.args
+    return Args.Available(menu)
+  endif
   return indexof(g:vimrc_closed_buffers, (_, entry) =>
     entry.serial == row.serial && entry.name ==# row.name) >= 0
 enddef
 
 # A preview may have stayed open through a refresh or a change of focus.
 def Active(menu: dict<any>, id: number, row: dict<any>): bool
-  if !getwinvar(id, 'vimrc_closed_files', false) || !Current(menu)
-      || get(menu.rows, line('.', id) - 1, {}) !=# row || !Available(row)
-    g:VimrcWarn('关闭记录已变化，请重新打开历史')
+  if !getwinvar(id, menu.flag, false) || !Current(menu)
+      || get(menu.rows, line('.', id) - 1, {}) !=# row || !Available(menu, row)
+    g:VimrcWarn(menu.args ? '参数列表已变化，请重新打开' : '关闭记录已变化，请重新打开历史')
     return false
   endif
   return true
 enddef
 
-def Reopen(menu: dict<any>, id: number, row: dict<any>, split: string = '', Place: func = null_function)
+def Visit(menu: dict<any>, id: number, row: dict<any>, split: string = '', Place: func = null_function)
   if !Active(menu, id, row)
     return
   endif
   try
-    g:VimrcReopenBuffer(row.serial, split)
+    if menu.args
+      if !Args.Visit(row, split)
+        return
+      endif
+    else
+      g:VimrcReopenBuffer(row.serial, split)
+    endif
     # Vim resolves tab-local popup IDs only in their original tab. Wait
     # for a successful open so a missing file keeps the filtered list.
     if split ==# 'tabedit'
@@ -116,7 +137,7 @@ def Reopen(menu: dict<any>, id: number, row: dict<any>, split: string = '', Plac
   catch /^Vim\%((\a\+)\)\=:E36:/
     g:VimrcWarn('没有足够空间分屏')
   catch
-    g:VimrcWarn(row.missing ? '文件已不存在，可按 Ctrl-D 移除记录' : v:exception)
+    g:VimrcWarn(!menu.args && row.missing ? '文件已不存在，可按 Ctrl-D 移除记录' : v:exception)
   finally
     redrawtabline
   endtry
@@ -124,14 +145,18 @@ enddef
 
 def Preview(menu: dict<any>, id: number, at: number, previous: number = 0): number
   var row = menu.rows[at - 1]
-  if !Available(row)
-    g:VimrcWarn('关闭记录已变化，请重新打开历史')
+  if !(menu.args && previous > 0) && !Available(menu, row)
+    g:VimrcWarn(menu.args ? '参数列表已变化，请重新打开' : '关闭记录已变化，请重新打开历史')
     return 0
   endif
   var browse: dict<any> = len(menu.rows) > 1
     ? {at: at, count: len(menu.rows), previous: previous, Move: function(Browse, [menu, id, row])} : {}
+  if menu.args
+    browse.key = string(row.index)
+    browse.quiet = previous > 0
+  endif
   return g:VimrcShowTextPreview(row.name, row.lnum, row.column,
-    function(Reopen, [menu, id, row]), '最近关闭', browse)
+    function(Visit, [menu, id, row]), menu.args ? '参数列表' : '最近关闭', browse)
 enddef
 
 def Browse(menu: dict<any>, id: number, row: dict<any>, preview: number, delta: number)
@@ -139,12 +164,20 @@ def Browse(menu: dict<any>, id: number, row: dict<any>, preview: number, delta: 
     return
   endif
   var count = len(menu.rows)
-  var at = (line('.', id) - 1 + delta + count) % count + 1
-  # Keep the old preview and selection until the next snapshot passes
-  # the same validation as Ctrl-L. Browsing never consumes a record.
-  if Preview(menu, id, at, preview) > 0
-    Render(id, menu, at)
-    popup_close(preview)
+  # An argument list from Git can include missing files or assets.
+  # Match the tree's four-file read limit. Active() already verified the
+  # argument list. Keep the old selection until a snapshot succeeds.
+  var start = line('.', id) - 1
+  for step in range(1, menu.args ? min([count - 1, 4]) : 1)
+    var at = (start + step * delta + count) % count + 1
+    if Preview(menu, id, at, preview) > 0
+      Render(id, menu, at)
+      popup_close(preview)
+      return
+    endif
+  endfor
+  if menu.args
+    g:VimrcWarn('相邻参数无法预览，请返回列表选择')
   endif
 enddef
 
@@ -161,7 +194,15 @@ def Activate(menu: dict<any>, id: number, action: string)
     return
   elseif action ==# 'Ctrl-L'
     Preview(menu, id, at)
+  elseif action ==# 'Ctrl-Q'
+    if menu.args && Active(menu, id, row)
+      popup_close(id)
+      Args.Export(menu, at)
+    endif
   elseif action ==# 'Ctrl-D'
+    if menu.args
+      return
+    endif
     # Only the keyboard can forget a record. The hint is not a button.
     filter(g:vimrc_closed_buffers, (_, entry) => entry.serial != row.serial)
     filter(menu.all, (_, entry) => entry.serial != row.serial)
@@ -172,11 +213,11 @@ def Activate(menu: dict<any>, id: number, action: string)
     endif
     redrawtabline
   else
-    Reopen(menu, id, row, get({'Ctrl-V': 'vsplit', 'Ctrl-X': 'split', 'Ctrl-T': 'tabedit'}, action, ''))
+    Visit(menu, id, row, get({'Ctrl-V': 'vsplit', 'Ctrl-X': 'split', 'Ctrl-T': 'tabedit'}, action, ''))
   endif
 enddef
 
-const ACTIONS = {"\<CR>": 'Enter', "\<kEnter>": 'Enter', "\<C-D>": 'Ctrl-D', "\<C-U>": '^U',
+const ACTIONS = {"\<C-Q>": 'Ctrl-Q', "\<CR>": 'Enter', "\<kEnter>": 'Enter', "\<C-D>": 'Ctrl-D', "\<C-U>": '^U',
   "\<C-L>": 'Ctrl-L', "\<C-V>": 'Ctrl-V', "\<C-X>": 'Ctrl-X', "\<C-T>": 'Ctrl-T'}
 
 def Handle(menu: dict<any>, id: number, event: string): bool
@@ -184,7 +225,7 @@ def Handle(menu: dict<any>, id: number, event: string): bool
     popup_close(id)
     return true
   endif
-  if View.GuideKey(menu, id, event, GUIDE)
+  if View.GuideKey(menu, id, event, menu.args ? Args.GUIDE : GUIDE)
     return true
   endif
   var key = View.MenuKey(menu, id, event)
@@ -200,8 +241,37 @@ def Handle(menu: dict<any>, id: number, event: string): bool
   return true
 enddef
 
-def Open()
+def Show(menu: dict<any>, at: number)
+  for row in menu.all
+    row.folded = tolower(row.path)
+  endfor
+  menu.source = [win_getid(), bufnr(), b:changedtick]
+  menu.prompt = '> '
+  menu.Activate = Activate
+  menu.controls = [['Ctrl-L', ' 预览'], ['Enter', menu.args ? ' 打开' : ' 重开'], ['^U', ' 清空']]
+  if menu.args
+    add(menu.controls, ['Ctrl-Q', ' 导出'])
+  endif
+  var id = popup_menu([''], {filter: function(Handle, [menu]), mapping: false, drag: false, wrap: false})
+  setwinvar(id, menu.flag, true)
+  View.SetupMenu(id, menu, function(Render, [id, menu]))
+  Render(id, menu, at)
+enddef
+
+def Arguments(query: string)
   if !Editor()
+    g:VimrcWarn('请在普通编辑窗查看参数列表')
+  elseif argc() == 0
+    g:VimrcInfo('当前窗口的参数列表为空')
+  else
+    var files = argv()
+    Show({args: true, flag: 'jvide_arguments', all: Args.Rows(files), files: files,
+      listid: arglistid(), cwd: getcwd(), query: query}, empty(query) ? argidx() + 1 : 1)
+  endif
+enddef
+
+def Open()
+  if !g:VimrcDirectTerminal() || !Editor()
     g:VimrcWarn('请在普通编辑窗查看最近关闭的文件')
     return
   elseif !g:VimrcCanReopenBuffer()
@@ -212,15 +282,13 @@ def Open()
   for info in getbufinfo({bufloaded: 1})
     loaded[info.name] = !!info.listed
   endfor
-  var menu = {all: mapnew(g:vimrc_closed_buffers, (_, entry) => Describe(entry, loaded)),
-    source: [win_getid(), bufnr(), b:changedtick], query: '', prompt: '> ',
-    Activate: Activate, controls: [['Ctrl-L', ' 预览'], ['Enter', ' 重开'], ['^U', ' 清空']]}
-  var id = popup_menu([''], {filter: function(Handle, [menu]), mapping: false, drag: false, wrap: false})
-  setwinvar(id, 'vimrc_closed_files', true)
-  View.SetupMenu(id, menu, function(Render, [id, menu]))
-  Render(id, menu)
+  Show({args: false, flag: 'vimrc_closed_files', query: '',
+    all: mapnew(g:vimrc_closed_buffers, (_, entry) => Describe(entry, loaded))}, 1)
 enddef
 
-if exists(':VimrcClosedFiles') != 2
+if g:VimrcDirectTerminal() && exists(':VimrcClosedFiles') != 2
   command VimrcClosedFiles call Open()
+endif
+if exists(':JVideArgs') != 2
+  command -nargs=* JVideArgs call Arguments(<q-args>)
 endif

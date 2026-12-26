@@ -205,6 +205,8 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
       && get(g:, 'simpleremote_status', '') !~# '^connecting '
   elseif scope ==# 'launcher'
     return has('popupwin')
+  elseif scope ==# 'arguments'
+    return argc() > 0 && buflisted(bufnr()) && empty(&buftype) && empty(win_gettype()) && !&previewwindow && !&diff
   elseif scope ==# 'closed-files'
     return g:VimrcDirectTerminal() && g:VimrcCanReopenBuffer() && buflisted(bufnr())
       && empty(&buftype) && empty(win_gettype()) && !&previewwindow && !&diff
@@ -1028,7 +1030,8 @@ def EditorReport(native: bool): list<string>
           ? '  ·  Refresh on focus' : CanFollowTheme() ? '  ·  :JVideFollowTheme' : ''))
     endif
     if argc() > 1
-      add(rows, printf('Arguments: %d files  ·  :args   :next   :previous', argc()))
+      var browse = exists(':JVideArgs') == 2 ? ':JVideArgs' : ':args'
+      add(rows, printf('Arguments: %d files  ·  %s   :next   :previous', argc(), browse))
     endif
     if g:VimrcCanCopyLocation()
       add(rows, 'Copy command for current location: Space vT y  ·  :JVideCopyLocation')

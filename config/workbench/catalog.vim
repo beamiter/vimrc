@@ -296,6 +296,7 @@ export const ACTIONS = [
   {id: 'simple_window_zoom', command: 'VimrcZoom', label: '放大或还原当前分屏', title: 'Toggle window zoom', scope: 'zoom'},
   {id: 'simple_actions', command: 'VimrcActions', label: '搜索工作台动作', title: 'Search workbench actions', scope: 'launcher'},
   {id: 'simple_quick_open', command: 'VimrcGo', label: '快速导航', title: 'Quick open files, symbols, lines and actions', scope: 'launcher'},
+  {id: 'simple_arguments', command: 'JVideArgs', label: '筛选并预览参数列表', title: 'Browse file arguments', scope: 'arguments'},
   {id: 'simple_closed_files', command: 'VimrcClosedFiles', label: '重开最近关闭的文件', title: 'Reopen recently closed files', scope: 'closed-files'},
   {id: 'simple_host_shell', command: 'JVideTerminals', label: '选择宿主打开项目终端', title: 'Choose a terminal host for a project shell', scope: 'host-shell'},
   {id: 'simple_host_location', command: 'JVideCopyLocation', label: '复制在终端打开当前文件行列的命令', title: 'Copy command to open this location in a terminal', scope: 'host-location'},

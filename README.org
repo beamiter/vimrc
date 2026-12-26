@@ -44,6 +44,8 @@ jvide --tui src/app.py:42:8 tests/test_app.py:15
 jvide --vsplit src/app.py:42:8 tests/test_app.py:15
 jvide --split src/app.py:10 src/app.py:120
 jvide --tabs README.org src/app.py
+jvide --files-from locations.txt
+git diff --name-only --diff-filter=ACMR -z | jvide --files-from - -0
 jvide --host forge --workspace .
 jvide --host ember src/app.py:42:8
 jvide --here README.org
@@ -56,6 +58,13 @@ jvide --here README.org
 普通 shell 自动留在终端时，或显式使用 =--tui= 时，可一次传入多个文件。
 默认只开一个编辑窗。用 =:args= 查看列表，=:next=、=:previous= 和 =:3argument=
 切换。每个参数指定的行号和字节列只在首次访问该项时生效。文件名可以重复。
+
+=--files-from= 从文件读取路径，传 =-= 则从标准输入读取，读完后回到终端接收按键。
+默认每行一项，兼容 CRLF。用 =-0= 或 =--null= 接收 Git 等工具输出的 NUL 分隔列表。
+忽略空项，保留路径中的空格、顺序和重复项。相对路径从当前工作目录算起，上面的
+Git 示例在仓库根目录运行。每项可以带行列后缀，用 =--literal= 可禁用此解析。
+列表替代命令行路径，自动使用 =--tui= ，可以配合以下布局。请使用单行文件名，
+列表不能含目录，超出系统参数长度时需分批打开。
 
 =--vsplit= 左右并排，=--split= 上下排列，=--tabs= 分别打开标签页。三者都在
 当前终端运行，可以同时传入两个或更多文件，每个文件可各自指定行号和字节列。
@@ -630,6 +639,37 @@ let g:vimrc_focus_cursorline = 0
 选择器。若文件、光标或目标已变，请重新搜索。各来源轮流提供数据，合计最多
 128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
 将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
+
+*** 从文件清单挑选位置，在预览里后退和前进
+
+例如要对照同一文件的两处实现，可以在 JVide 仓库根目录执行以下命令。
+
+#+begin_src sh
+printf '%s\n' 'utils/jvide:20' '.vimrc:30' 'utils/jvide:100' | ./utils/jvide --files-from -
+#+end_src
+
+在终端 Vim 中按 =Space ba= 或执行 =:JVideArgs= 打开当前窗口的参数列表。
+输入 =jvide= 筛选出两项，按 =Ctrl-L= 预览，按 =]= 翻到第二处。
+按 =Ctrl-V= 在右侧分屏打开它，或按 =Esc= 回到列表。也可以直接执行
+=:JVideArgs jvide= ，动作面板中搜索「参数列表」也能进入。
+
+| 想做什么 | 在参数列表中操作 |
+|-
+| 缩小范围 | 输入用空格隔开的路径片段，顺序不限，忽略大小写。=Ctrl-U= 清空并保留选中项 |
+| 比较多个位置 | 按 =Ctrl-L= 预览，用 =[= / =]= 在筛选结果间切换。预览不会消耗首次定位 |
+| 打开 | 回车或双击在当前窗口打开。=Ctrl-V= 左右分屏，=Ctrl-X= 上下分屏，=Ctrl-T= 新标签页 |
+| 保留整组结果 | =Ctrl-Q= 新建 quickfix 列表，保留筛选顺序、重复项和选中的序号，不改变 =:args= |
+
+预览切换时会跳过无法预览的项，每次最多检查相邻的 4 项。
+行首的尖括号标出当前参数，数字是原列表中的序号。同一文件可以多次出现，每一项
+都有自己的启动位置。选择后仍能用 =:next= 和 =:previous= 继续。窗口使用
+=:arglocal= 时只列出本地参数，不套用全局启动位置。
+
+在参数列表、最近关闭、目录树和 Finder 的放大预览中，=Ctrl-O= 后退，=Ctrl-R=
+前进，恢复之前的查找命中、字节列和滚动位置。回退后选一个新位置会清除原来的
+前进记录。每项最多记住 32 个位置，切换回来时只在文件内容与查找词都未变化时
+恢复。单纯滚动或取消输入不会增加记录。正在输入 =/= 或 =:= 时，=Ctrl-R=
+仍用于回看输入历史。
 
 *** v50 在文件预览里找颜色、换格式、复制和调色
 
