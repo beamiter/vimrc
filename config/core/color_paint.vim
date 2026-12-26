@@ -161,6 +161,10 @@ def Scan(buf: number, view: dict<any>, colors: dict<list<number>>, bg: list<numb
           continue
         endif
         colors[hex] = rgb
+        if !has_key(view.byLine, n)
+          view.byLine[n] = []
+        endif
+        add(view.byLine[n], token)
         if !has_key(view.positions, hex)
           view.positions[hex] = []
         endif
@@ -190,6 +194,8 @@ def Update(theme: bool = false)
   var cache: dict<any> = {}
   for [buf, view] in items(nextView)
     view.positions = {}
+    view.byLine = {}
+    view.order = order
     if view.enabled
       Scan(str2nr(buf), view, colors, bg, order, cache)
     endif
@@ -227,11 +233,40 @@ def Update(theme: bool = false)
     endif
   endfor
   painted = nextView
+  if exists('*g:JVideColorPointer')
+    g:JVideColorPointer(!empty(slots))
+  endif
   if refreshTheme
     Notify()
   elseif changed && exists('#User#JTermVim9PopupChanged')
     doautocmd <nomodeline> User JTermVim9PopupChanged
   endif
+enddef
+
+# Mouse input must match a chip that was actually painted, including the
+# viewport limits. Reuse the parser's byte spans without scanning on motion.
+export def At(buf: number, lnum: number, column: number): dict<any>
+  var view = get(painted, buf, {})
+  if empty(view) || !has_key(view.byLine, lnum) || view.tick != getbufvar(buf, 'changedtick')
+      || !getbufvar(buf, 'jvide_color_preview', true) || getbufvar(buf, 'vimrc_large_file', false)
+      || getbufvar(buf, '&binary') || !empty(getbufvar(buf, '&buftype')) || view.order !=# Color.Order()
+    return {}
+  endif
+  for token in view.byLine[lnum]
+    if token.start >= column
+      break
+    endif
+    if token.start < column && column <= token.end
+      for prop in prop_list(lnum, {bufnr: buf})
+        if prop.col == token.start + 1 && prop.length == token.end - token.start
+            && get(prop, 'type', '') =~# '^JVideColorChip\d\+$'
+          return {buf: buf, tick: view.tick, line: lnum, start: token.start,
+            end: token.end, order: view.order, token: token}
+        endif
+      endfor
+    endif
+  endfor
+  return {}
 enddef
 
 export def Preview(state: dict<any>)

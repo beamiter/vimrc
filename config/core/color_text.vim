@@ -39,6 +39,13 @@ export def Luminance(rgb: list<number>): float
   return lum
 enddef
 
+# Blend alpha over the intended surface before comparing the two colors.
+export def Contrast(rgb: list<number>, bg: list<number>): float
+  var a = Luminance(rgb) + 0.05
+  var b = Luminance(bg) + 0.05
+  return a > b ? a / b : b / a
+enddef
+
 def FromHsl(hue: float, s: float, l: float): list<number>
   var h = fmod(hue, 360.0)
   if h < 0

@@ -18,7 +18,7 @@ Add --terminal-motion to exercise a finger flick, a reversal and held edge selec
 Add --terminal-splits to scroll an inactive split and drag past its bottom edge.
 Add --terminal-ime to check preedit, candidate positioning and commit.
 Use --terminal-colors separately with --terminal --wayland --input-fixtures DIR
-to check live color pixels, slider dragging, format changes and undo.
+to check live colors, hover, click, drag, picker buttons and undo.
 Use --terminal-ui separately with --terminal --wayland --input-fixtures DIR
 to exercise two same-named files, the buffer bar and both navigation menus.
 Use --terminal-explorer instead to browse SimpleTree, compare previews from
@@ -227,8 +227,14 @@ function! TestObserve(timer) abort
     let snap.text = getline('.')
     if !empty($TEST_TERMINAL_COLORS)
       let colors = get(filter(popup_list(), {_,id -> getwinvar(id, 'jvide_color_picker', 0)}), 0, 0)
+      let hover = get(filter(popup_list(), {_,id -> getwinvar(id, 'jvide_color_hover', 0)}), 0, 0)
+      let snap.hover = hover ? getbufline(winbufnr(hover), 1, '$') : []
       let snap.colors = colors ? getbufline(winbufnr(colors), 1, '$') : []
+      let snap.color_pos = colors ? popup_getpos(colors) : {}
+      let snap.color_updates = g:test_color_updates
+      let snap.pointer = getmousepos()
       let snap.chip_yank = getreg('a')
+      let snap.copied = colors ? getreg('"') : ''
     endif
     if !empty($TEST_TERMINAL_SPLITS) || !empty($TEST_TERMINAL_UI)
       let snap.left_releases = get(g:, 'test_left_releases', -1)
@@ -334,6 +340,10 @@ endif
 if !empty($TEST_TERMINAL_UI) && exists('##KeyInputPre')
   let g:test_left_releases = 0
   autocmd KeyInputPre n let g:test_left_releases += v:char ==# "\<LeftRelease>"
+endif
+if !empty($TEST_TERMINAL_COLORS)
+  let g:test_color_updates = 0
+  autocmd User JTermVim9PopupChanged let g:test_color_updates += 1
 endif
 autocmd VimEnter * call timer_start(80, function('g:TestObserve'), {'repeat':-1})
 autocmd VimLeavePre * call writefile([], $TEST_STATE . '.exit')
@@ -1507,10 +1517,21 @@ class WaylandWindow(Window):
         width, height = self.screenshot_size("03-picker")
         assert .28 * pitch < cell < .9 * pitch
 
-        def pointer(action, column):
-            x, y = round(left + (column + .5) * cell), round(center + 2 * pitch)
-            self.send_pointer(f"{action} {x} {y} {width} {height}")
-            time.sleep(.15)
+        def send(action, x, y):
+            assert 0 < x < width and 0 < y < height, (action, x, y)
+            self.send_pointer(f"{action} {round(x)} {round(y)} {width} {height}")
+            # Aether accepts a new press against the presented WebKit
+            # frame. Vim can report a new hover or button state before
+            # the corresponding frame crosses the software-rendered IPC.
+            time.sleep(.85 if self.host == "aether" and action != "down" else .25)
+
+        def pointer(action, column, row=4, picker=trial):
+            # A new source anchor can put the picker in another part of
+            # the terminal. Its rows are one-based, button offsets zero-based.
+            pos = picker["color_pos"]
+            dx = pos["core_col"] - trial["color_pos"]["core_col"]
+            dy = pos["core_line"] - trial["color_pos"]["core_line"]
+            send(action, left + (dx + column + .5) * cell, center + (dy + row - 2) * pitch)
 
         pointer("move", 17)
         pointer("down", 17)
@@ -1546,7 +1567,128 @@ class WaylandWindow(Window):
         self.type(" cO")
         check("05-disabled", (), ("38bdf8", "fbbf24", "a78bfa", "ffbb77"))
         self.type(" cO")
-        check("06-restored", ("38bdf8", "fbbf24", "a78bfa", "ffbb77"))
+        restored_pixels = check("06-restored", ("38bdf8", "fbbf24", "a78bfa", "ffbb77"))
+
+        # The literal follows a quoted CJK label. Use painted cells instead
+        # of byte offsets so a byte/column mix-up fails in the actual editor.
+        source = self.observe()
+        original = '    "待付款": "#fbbf24",'
+        # Glyph stems can cover the first or last cell of the center
+        # scanline. Sample the complete band to find both drag endpoints.
+        triple = bytes.fromhex("fbbf24") * 3
+        rows = [restored_pixels[y * width * 3:(y + 1) * width * 3]
+                for y in range(round(last - .45 * pitch), round(last + .45 * pitch))]
+        x = (min(row.index(triple) for row in rows if triple in row)
+             + max(row.rindex(triple) for row in rows if triple in row) + len(triple)) / 6
+
+        # Transparent ARGB, followed by an opaque CSS literal. Verify both
+        # the unblended preview and the black/white reference backgrounds.
+        send("move", x - 4 * cell, first + 2 * pitch)
+        alpha = self.wait("hover ARGB in source", lambda s:
+                          s["hover"] and "#94a3b880" in s["hover"][0])
+        assert "0x8094a3b8" in alpha["hover"][0] and "ARGB" in alpha["hover"][0]
+        check("07-alpha", ("94a3b8", "4a525c", "c9d1db"))
+        # The card may lie over the next target. Leave to its left first.
+        send("move", x - 14 * cell, first + 2 * pitch)
+        self.wait("leave transparent color", lambda s: not s["hover"] and s["pointer"]["line"] == 5)
+        send("move", x, last)
+        hover = self.wait("hover after wide characters", lambda s:
+                          s.get("hover") and "#fbbf24" in s["hover"][0])
+        assert not hover["colors"] and hover["pointer"]["line"] == 8
+        assert all(hover[k] == source[k] for k in ("column", "line", "win", "buf", "tick", "modified", "mode"))
+        # Tinting the underlying literal alone cannot satisfy this check.
+        pixels = check("07-hover", ("fbbf24",))
+        assert pixels.count(triple) > restored_pixels.count(triple) + 100
+        send("move", x, last - pitch)
+        self.wait("move off the color", lambda s: not s["hover"] and s["pointer"]["line"] == 7)
+        send("move", x, last)
+        self.wait("hover again", lambda s: s["hover"] and "#fbbf24" in s["hover"][0])
+
+        def open_chip():
+            send("down", x, last)
+            send("up", x, last)
+            state = self.wait("click color opens picker", lambda s:
+                              s["colors"] and "#fbbf24" in s["colors"][1] and not s["hover"])
+            assert state["line"] == 8 and state["text"] == original and not state["modified"]
+            return state
+
+        def click(state, columns, row=14):
+            column = columns[len(columns) // 2]
+            before = self.observe()["sample"]
+            pointer("move", column, row, state)
+            # Let Vim observe the move before injecting the press. On a
+            # scaled GTK grid a motion queued during a redraw can otherwise
+            # arrive after the button event and change the target row.
+            pos = state["color_pos"]
+            moved = self.wait(f"picker pointer at {row},{column}", lambda s:
+                              s["sample"] >= before + 4 and s["pointer"]["screenrow"] == pos["core_line"] + row - 1
+                              and s["pointer"]["screencol"] - pos["core_col"] in columns)
+            pointer("down", column, row, state)
+            try:
+                # Buttons commit on release. Wait for the pressed state to
+                # reach Vim even under load on the software compositor.
+                self.wait(f"press picker at {row},{column}", lambda s:
+                          s["colors"] and s["color_updates"] > moved["color_updates"])
+            finally:
+                pointer("up", column, row, state)
+
+        opened = open_chip()
+        check("08-click", ("fbbf24",))
+        click(opened, range(4, 20), 11)
+        self.wait("click RGB format", lambda s: s["colors"] and s["colors"][10].startswith(">  rgb(251,"))
+        click(opened, range(10))
+        copied = self.wait("click copy", lambda s: s["colors"] and "已复制" in s["colors"][12])
+        assert copied["copied"] == "rgb(251, 191, 36)" and copied["tick"] == source["tick"]
+        check("09-copy", ("fbbf24",))
+        click(opened, range(12, 22))
+        self.wait("click reset", lambda s: s["colors"] and s["colors"][8].startswith(">  #fbbf24"))
+        click(opened, range(30, 31), 5)
+        self.wait("click green slider", lambda s: s["colors"] and s["colors"][1] != opened["colors"][1])
+        click(opened, range(24, 36))
+        self.wait("click cancel preserves source", lambda s: not s["colors"] and s["text"] == original
+                  and s["tick"] == source["tick"] and not s["modified"])
+
+        send("move", x, last)
+        opened = open_chip()
+        # The popup buffer can exist before the scaled grid has finished
+        # its first layout. Wait for stable geometry on this second open,
+        # which isn't followed by a screenshot like the first one.
+        settle = 20 if self.host == "aether" else 5
+        opened = self.wait("reopened picker layout", lambda s:
+                           s["sample"] >= opened["sample"] + settle and s["colors"] and
+                           s["color_pos"] == copied["color_pos"])
+        click(opened, range(4, 20), 11)
+        self.wait("choose RGB to apply", lambda s: s["colors"] and s["colors"][10].startswith(">  rgb(251,"))
+        click(opened, range(38, 52))
+        self.wait("click apply keeps surrounding CJK", lambda s: not s["colors"] and s["modified"]
+                  and s["text"] == '    "待付款": "rgb(251, 191, 36)",')
+        check("10-apply", ("fbbf24",))
+        self.type("u")
+        self.wait("undo mouse edit", lambda s: s["text"] == original and not s["modified"])
+
+        # A press on a chip must still be a possible Vim selection. Only
+        # a release without dragging can become a picker activation.
+        send("move", x - 3 * cell, last)
+        self.wait("hover before selection", lambda s: s["hover"] and "#fbbf24" in s["hover"][0])
+        send("down", x - 3 * cell, last)
+        try:
+            send("move", x + 3 * cell, last)
+            self.wait("drag across color", lambda s: s["mode"] == "v" and s["anchor"] == 8)
+        finally:
+            send("up", x + 3 * cell, last)
+        selection = check("11-drag", ("a78bfa",))
+        # A reverse-video hardware cursor can preserve the old foreground
+        # at the drag endpoint (Ember at 2x). All six preceding cells must
+        # show the selection. Verify the entire span via Vim's yank below.
+        for y in range(round(last - .45 * pitch), round(last + .45 * pitch)):
+            first_byte = (y * width + round(x - 3.5 * cell)) * 3
+            end_byte = (y * width + round(x + 2.4 * cell)) * 3
+            assert triple not in selection[first_byte:end_byte], (self.host, y)
+        selected = self.observe()
+        assert selected["mode"] == "v" and not selected["colors"] and not selected["hover"]
+        self.type('"ay')
+        self.wait("yank exact dragged color", lambda s:
+                  s["mode"] == "n" and s["chip_yank"] == "#fbbf24" and not s["modified"])
         assert not self.observe()["error"], self.observe()
 
     def explore_project(self):

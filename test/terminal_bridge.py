@@ -204,6 +204,37 @@ let g:vimrc_tasks[getcwd()] = {
         editor.keys("u")
         painted(0x37e391)
         self.assertEqual(fixture.capture(editor, "getline(1)"), "accent = 0x37e391")
+
+        # With the native picker open the PTY owns mouse input. Click the
+        # actual painted slider endpoint and button glyphs, in screen cells.
+        def click(press, release=None):
+            for run, code in ((press, "M"), (release or press, "m")):
+                editor.keys(f"\x1b[<0;{run['column'] + 1};{run['row'] + 1}{code}")
+
+        def button(glyph):
+            return next(r for r in runs if glyph in r["text"])
+
+        editor.keys(" co")
+        runs = painted(0x37e391, popup=True)["popups"][0]["runs"]
+        click(next(r for r in runs if r["style"]["background"] == 0xffe391))
+        painted(0xffe391, popup=True)
+        click(button("复"))
+        click(button("重"))
+        painted(0x37e391, popup=True)
+        click(button("取"))
+        painted(0x37e391)
+        self.assertEqual(fixture.capture(editor, "getreg('\"')"), "0xffe391")
+
+        editor.keys(" coL")
+        runs = painted(0x47e391, popup=True)["popups"][0]["runs"]
+        click(button("应"), button("重"))
+        painted(0x47e391, popup=True)
+        click(button("应"))
+        painted(0x47e391)
+        self.assertEqual(fixture.capture(editor, "getline(1)"), "accent = 0x47e391")
+        editor.keys("u")
+        painted(0x37e391)
+        self.assertEqual(fixture.capture(editor, "getline(1)"), "accent = 0x37e391")
         self.assertEqual(path.read_text(encoding="utf-8"), source)
 
     def test_file_peek(self):

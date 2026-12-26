@@ -34,6 +34,32 @@ precedence. Supported literals include #RGB, #RGBA, #RRGGBB, #RRGGBBAA,
 0xRRGGBB and 0xAARRGGBB. Single-line rgb(), rgba(), hsl() and hsla() take
 numeric arguments in comma or space/slash syntax. Expressions are ignored.
 
+                                                        *jvide-color-mouse*
+In a local terminal Vim in Anvil, Forge, Ember, Frost or Aether, hover over
+a painted literal in Normal mode. The card keeps your cursor and split in
+place. It shows alternate formats and contrast against Normal. Translucent
+colors also show samples over black and white when space permits. Move away
+or type to dismiss it.
+
+Click the source color directly to open the picker. Dragging from the
+literal still selects text. Drag a slider to preview edits in place, then
+click an output format. The bottom buttons copy to the unnamed register,
+reset, cancel or apply. With SimpleClipboard, Copy also requests a system
+clipboard write. Clicking outside the picker cancels.
+
+Mouse shortcuts require |KeyInputPre| and SGR mouse input. Hover also
+requires +balloon_eval_term and terminal motion reports (update Frost
+to the v45 host snapshot or later). JVide uses 'balloonevalterm' while
+colors are visible in Normal mode. A personal 'balloonexpr', a MouseMove
+mapping or an explicit :set noballoonevalterm takes precedence. Use
+|:JVideColor| over SSH, in a multiplexer or on an older Vim.
+                                                  *g:jvide_color_hover*
+                                                  *g:jvide_color_click*
+                                            *g:jvide_color_hover_delay*
+In ~/.vimrc.local, set g:jvide_color_hover or g:jvide_color_click to 0
+to disable either action independently. Both default to 1. Set
+g:jvide_color_hover_delay in milliseconds (default 250, range 60-1500).
+
                                                         *:JVideColor*
 :JVideColor             Open the picker on the literal under the cursor
                         (Space co). Drag a slider or use Tab and Shift-Tab

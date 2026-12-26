@@ -71,7 +71,7 @@ anvil、ember、frost 或 aether，直接传文件会打开独立编辑窗口。
 
 启动器先找本地构建的宿主，再查找 PATH。=--doctor= 列出实际路径和启动方式。
 旧宿主只提供其已支持的功能。要在原生列表中直接操作选中项，请使用
-[[file:test/snapshots/vim9-hosts-v34.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
+[[file:test/snapshots/vim9-hosts-v45.json][五端宿主与共享核心版本清单]] 或后续兼容版本。
 Aether 若要在新建的 shell 内接管 =vim=，请在设置里开启
 =Open interactive vim in Vim9 Workbench=。直接使用 =jvide --host aether 文件名=
 无需更改此设置。
@@ -630,6 +630,43 @@ let g:vimrc_focus_cursorline = 0
 选择器。若文件、光标或目标已变，请重新搜索。各来源轮流提供数据，合计最多
 128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
 将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
+
+*** v45 在终端 Vim 里悬停看颜色，单击色块调色
+
+在 Anvil、Forge、Ember、Frost 或 Aether 的本地 shell 中运行
+=jvide --tui palette.py= ，试试下一节的示例。回到普通模式后，将鼠标停在
+=0x8038bdf8= 上约四分之一秒。色卡会列出对应的十六进制、0x、RGB 和 HSL
+写法，并排显示半透明颜色叠在黑底和白底上的效果。对比度按编辑区背景估算。
+悬停不移动光标，也不切换分屏。移开鼠标或继续打字即可收起。
+
+直接单击代码里的色块就能打开调色板，无需等待悬停。拖动滑块时原文同步预览，
+滚轮每格微调一级。点选输出格式，再点「复制」会将结果放入 Vim 无名寄存器，
+并在启用 SimpleClipboard 时请求写入系统剪贴板。
+「重置」恢复原色和原格式。「应用」只替换这一处，按 =u= 一次撤销。
+点「取消」、面板外或按 =Esc= 放弃修改。从色块上开始拖选仍可选择文本。
+
+鼠标入口需要 Vim 支持 =KeyInputPre= 和 SGR 鼠标。悬停还需要
+=+balloon_eval_term= 和终端的无按键移动上报，Frost 请更新到
+[[file:test/snapshots/vim9-hosts-v45.json][v45 清单]] 对应版本或更新版本并重新构建。
+已有的鼠标映射和 ='balloonexpr'= 优先。远程会话、复用器和不支持这些事件的
+Vim 可用 =Space co= 调色。下面三行按需添加到 =~/.vimrc.local= 。
+
+#+begin_src vim
+let g:jvide_color_hover_delay = 180  " 毫秒，默认 250，范围 60 到 1500
+let g:jvide_color_hover = 0          " 关闭悬停，保留单击
+let g:jvide_color_click = 0          " 关闭单击，保留键盘入口
+#+end_src
+
+按下文准备 Wayland 输入测试程序后，可以在临时项目中复测真实鼠标事件。
+检查包括半透明色卡、中文后的色块定位、调色、应用、撤销和拖选原文。
+将 =--scale= 改为 =2= 可复测 200% 缩放。
+
+#+begin_src sh
+VIM9_TEST_VIM="$(command -v vim)" \
+python3 -B test/terminal_native.py frost --terminal --terminal-colors \
+  --wayland --scale 1.5 --input-fixtures "$fixtures" \
+  --binary "$(command -v frost)" --output "$(mktemp -d)/frost"
+#+end_src
 
 *** v44 边写代码边预览和调整颜色
 

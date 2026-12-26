@@ -8,6 +8,8 @@ const FORMATS = ['#', '0x', 'rgb', 'hsl']
 const SLIDERS = 4
 const OUTPUTS = 9
 const PREFIX = 9
+const FOOTER = 14
+const BUTTONS = [['y', '复制 y'], ['r', '重置 r'], ["\<Esc>", '取消 Esc'], ["\<CR>", '应用 Enter']]
 var panel: dict<any> = {}
 
 def Output(index: number): string
@@ -49,12 +51,38 @@ def Slider(i: number): dict<any>
   return row
 enddef
 
+def Controls(bg: list<number>): dict<any>
+  var compact = panel.width < 52
+  var row = View.Line(compact ? repeat(' ', (panel.width - 44) / 2) : '')
+  var pad = compact ? ' ' : '  '
+  var tint = Color.Luminance(bg) > 0.5 ? 0 : 255
+  var neutral = Color.Blend([tint, tint, tint, 42], bg)
+  panel.buttons = []
+  for [key, label] in BUTTONS
+    if !empty(panel.buttons)
+      row.text ..= '  '
+    endif
+    # Text properties use bytes. The mouse reports screen cells, including
+    # the second half of each Chinese character and the button's padding.
+    var start = strwidth(row.text)
+    var col = strlen(row.text) + 1
+    row.text ..= pad .. label .. pad
+    add(panel.buttons, {key: key, start: start, end: strwidth(row.text)})
+    if key ==# panel.pressed || key ==# panel.hover
+      View.Mark(row, 'IncSearch', col)
+    elseif key ==# "\<CR>"
+      View.Mark(row, 'PmenuSel', col)
+    else
+      Swatch(row, 'Button', neutral, col, strlen(row.text) - col + 1)
+    endif
+  endfor
+  return row
+enddef
+
 def Draw()
   var bg = Color.Background()
   var next = Color.Blend(panel.rgba, bg)
-  var a = Color.Luminance(bg) + 0.05
-  var b = Color.Luminance(next) + 0.05
-  var ratio = a > b ? a / b : b / a
+  var ratio = Color.Contrast(next, bg)
   var grade = ratio >= 7 ? 'AAA' : ratio >= 4.5 ? 'AA' : '偏低'
   var rows = [View.Line(View.Aligned('调色   0x' .. (panel.order ==# 'argb' ? 'AARRGGBB' : 'RRGGBBAA'),
     printf('背景对比 %.2f:1  %s', ratio, grade), panel.width), 'Title')]
@@ -74,8 +102,10 @@ def Draw()
     var selected = i == panel.format
     add(rows, View.Line(View.Pad((selected ? '>  ' : '   ') .. Output(i), panel.width), selected ? 'PmenuSel' : ''))
   endfor
-  add(rows, View.Line('Tab 切换通道    h/l 微调    H/L 快调', 'MoreMsg'))
-  add(rows, View.Line('f 格式  y 复制  r 重置  Enter 应用  Esc 取消', 'MoreMsg'))
+  add(rows, View.Line(panel.copied
+    ? View.Pad('已复制  ' .. Output(panel.format), panel.width)
+    : 'Tab 通道  h/l 或滚轮微调  H/L 快调  f 格式', 'MoreMsg'))
+  add(rows, Controls(bg))
   popup_settext(panel.id, rows)
   if panel.dirty
     Paint.Preview(panel)
@@ -110,52 +140,112 @@ def Step(delta: number)
   panel.rgba[i] = max([0, min([255, panel.rgba[i] + delta])])
 enddef
 
-def Pointer(key: string): bool
-  var mouse = getmousepos()
-  var pos = popup_getpos(panel.id)
-  var line = mouse.screenrow - pos.core_line + 1
-  var wheel = key ==# "\<ScrollWheelUp>" || key ==# "\<ScrollWheelDown>"
-  if key ==# "\<LeftRelease>"
-    panel.drag = false
-    return false
-  elseif key ==# "\<LeftDrag>"
-    if !panel.drag
-      return false
-    endif
-  elseif mouse.winid != panel.id
-    return false
-  elseif line >= SLIDERS && line < SLIDERS + 4
-    panel.channel = line - SLIDERS
-    if wheel
-      Step(key ==# "\<ScrollWheelUp>" ? 1 : -1)
-      return true
-    endif
-    panel.drag = mouse.screencol >= pos.core_col + PREFIX
-    if !panel.drag
-      return true
-    endif
-  elseif line >= OUTPUTS && line < OUTPUTS + 4 && !wheel
-    panel.format = line - OUTPUTS
-    return true
-  else
-    return false
+def Button(row: number, cell: number): string
+  if row == FOOTER
+    for button in panel.buttons
+      if cell >= button.start && cell < button.end
+        return button.key
+      endif
+    endfor
   endif
-  var last = panel.width - PREFIX - 1
-  var x = min([last, max([0, mouse.screencol - pos.core_col - PREFIX])])
-  panel.rgba[panel.channel] = (x * 255 + last / 2) / last
-  return true
+  return ''
 enddef
 
-def Key(id: number, key: string): bool
+# Return the corresponding keyboard action only for a completed click.
+# Vim may carry a previous click count onto a wheel or drag event.
+def Pointer(event: string): string
+  var key = substitute(event, '^<[234]-', '<', '')
+  var mouse = getmousepos()
+  var pos = popup_getpos(panel.id)
+  var row = mouse.screenrow - pos.core_line + pos.firstline
+  var cell = mouse.screencol - pos.core_col
+  var inside = mouse.winid == panel.id
+  var button = inside ? Button(row, cell) : ''
+  var pressed = panel.pressed
+  var moved = panel.hover !=# button
+  var changed = false
+  panel.hover = button
+  if key ==# '<LeftRelease>'
+    panel.drag = false
+    panel.pressed = ''
+    if pressed ==# 'outside' && !inside
+      return "\<Esc>"
+    elseif !empty(pressed) && pressed ==# button
+      return button
+    endif
+  elseif key ==# '<LeftMouse>'
+    # A second click on the source chip can arrive after the panel opens.
+    panel.pressed = !inside && event ==# key ? 'outside' : button
+    panel.drag = false
+    if inside && cell >= 0 && cell < panel.width
+      if row >= SLIDERS && row < SLIDERS + 4
+        panel.channel = row - SLIDERS
+        panel.drag = cell >= PREFIX
+        changed = true
+      elseif row >= OUTPUTS && row < OUTPUTS + 4
+        panel.format = row - OUTPUTS
+        changed = true
+      endif
+    endif
+  elseif key ==# '<LeftDrag>'
+    # A drag away from a button cancels it, even if the pointer returns.
+    if pressed !=# button
+      panel.pressed = ''
+    endif
+  elseif key ==# '<ScrollWheelUp>' || key ==# '<ScrollWheelDown>'
+    panel.pressed = ''
+    if inside && !panel.drag && row >= SLIDERS && row < SLIDERS + 4
+      panel.channel = row - SLIDERS
+      Step(key ==# '<ScrollWheelUp>' ? 1 : -1)
+      changed = true
+    endif
+  endif
+  if panel.drag && (key ==# '<LeftDrag>' || key ==# '<LeftMouse>')
+    var last = panel.width - PREFIX - 1
+    var x = min([last, max([0, cell - PREFIX])])
+    panel.rgba[panel.channel] = (x * 255 + last / 2) / last
+    changed = true
+  endif
+  if changed
+    panel.copied = false
+  endif
+  if changed || moved || pressed !=# panel.pressed
+    Draw()
+  endif
+  return ''
+enddef
+
+def Key(id: number, event: string): bool
+  if event ==# "\<Ignore>" || event ==# "\<CursorHold>"
+    return true
+  endif
+  var key = event
+  var name = keytrans(event)
+  if name =~# '^<\%([234]-\)\?\%(LeftMouse\|LeftRelease\|LeftDrag\|MouseMove\|ScrollWheelUp\|ScrollWheelDown\)>$'
+    key = Pointer(name)
+    if empty(key)
+      return true
+    endif
+  endif
+  panel.pressed = ''
+  panel.drag = false
+  panel.copied = false
   if index(["\<Esc>", "\<C-C>", 'q'], key) >= 0
     popup_close(id)
   elseif key ==# "\<CR>" || key ==# "\<kEnter>"
     Apply()
-  elseif key ==# 'y'
-    setreg('"', Output(panel.format), 'v')
-    echo '已复制 ' .. Output(panel.format)
   else
-    if index(["\<Tab>", "\<Down>", 'j'], key) >= 0
+    if key ==# 'y'
+      var value = Output(panel.format)
+      # CopyText also updates Vim's unnamed register when the desktop
+      # clipboard is unavailable. Only send the chosen color, never source.
+      if exists('*simpleclipboard#CopyText') || exists(':SimpleCopyYank') == 2
+        simpleclipboard#CopyText(value)
+      else
+        setreg('"', value, 'v')
+      endif
+      panel.copied = true
+    elseif index(["\<Tab>", "\<Down>", 'j'], key) >= 0
       panel.channel = (panel.channel + 1) % 4
     elseif index(["\<S-Tab>", "\<Up>", 'k'], key) >= 0
       panel.channel = (panel.channel + 3) % 4
@@ -170,8 +260,7 @@ def Key(id: number, key: string): bool
     elseif key ==# 'r'
       panel.rgba = copy(panel.token.rgba)
       panel.format = index(FORMATS, panel.token.kind)
-    elseif index(["\<LeftMouse>", "\<LeftDrag>", "\<LeftRelease>", "\<ScrollWheelUp>", "\<ScrollWheelDown>"], key) < 0
-        || !Pointer(key)
+    else
       return true
     endif
     Draw()
@@ -216,7 +305,8 @@ export def Open()
   endif
   panel = {id: id, win: win_getid(), buf: bufnr(), tick: b:changedtick, column: column, line: line('.'),
     token: token, source: getline('.'), rgba: copy(token.rgba), order: Color.Order(), width: width,
-    format: index(FORMATS, token.kind), channel: 0, drag: false, cache: {}, dirty: false}
+    format: index(FORMATS, token.kind), channel: 0, drag: false, cache: {}, dirty: false,
+    pressed: '', hover: '', copied: false}
   try
     # Anchor beside the source when possible. Keep the active literal and
     # the terminal's hardware cursor unobscured in the center of the file.

@@ -493,6 +493,9 @@ files	simpleline.txt	/*files*
 g:SimpleCCTabExpansionProvider	simplecc.txt	/*g:SimpleCCTabExpansionProvider*
 g:SimpleTerminalSpecProvider	simpleterminal.txt	/*g:SimpleTerminalSpecProvider*
 g:jvide_color_0x_order	jvide.txt	/*g:jvide_color_0x_order*
+g:jvide_color_click	jvide.txt	/*g:jvide_color_click*
+g:jvide_color_hover	jvide.txt	/*g:jvide_color_hover*
+g:jvide_color_hover_delay	jvide.txt	/*g:jvide_color_hover_delay*
 g:jvide_color_preview	jvide.txt	/*g:jvide_color_preview*
 g:jvide_daemon_path	jvide.txt	/*g:jvide_daemon_path*
 g:jvide_terminal_focus	jvide.txt	/*g:jvide_terminal_focus*
@@ -822,6 +825,7 @@ g:simplewhichkey_show_builtins	simplewhichkey.txt	/*g:simplewhichkey_show_builti
 g:simplewhichkey_sort	simplewhichkey.txt	/*g:simplewhichkey_sort*
 g:simplewhichkey_width	simplewhichkey.txt	/*g:simplewhichkey_width*
 jvide	jvide.txt	/*jvide*
+jvide-color-mouse	jvide.txt	/*jvide-color-mouse*
 jvide-colors	jvide.txt	/*jvide-colors*
 jvide-daemon	jvide.txt	/*jvide-daemon*
 jvide-terminal	jvide.txt	/*jvide-terminal*
