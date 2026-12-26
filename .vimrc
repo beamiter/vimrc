@@ -65,8 +65,20 @@ enddef
 # in the +command. Use the original argv, so :args and :argdelete cannot
 # redirect a pending position to another file. Splits may have local lists.
 def g:JVideOriginalArgument(i: number, path: string, start: number): bool
-  return start > 0 && argc() == len(v:argv) - start && i >= 0 && i < argc()
-      && path ==# fnamemodify(v:argv[start + i], ':p')
+  if start <= 0 || argc() != len(v:argv) - start || i < 0 || i >= argc()
+    return false
+  endif
+  var original = fnamemodify(v:argv[start + i], ':p')
+  if path ==# original
+    return true
+  endif
+  # Vim may reuse the first buffer name when a later argument is a
+  # symlink to that file. Recheck both paths before using the address.
+  try
+    return filereadable(path) && filereadable(original) && resolve(path) ==# resolve(original)
+  catch
+    return false
+  endtry
 enddef
 
 def LocateArgument()

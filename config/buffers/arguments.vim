@@ -156,6 +156,16 @@ enddef
 
 export def Export(menu: dict<any>, id: number, selected: dict<any>, local: bool)
   var rows = menu.marked > 0 ? filter(copy(menu.all), (_, row) => row.marked) : menu.rows
+  # Vim scans buffers for each distinct filename. Index large exports once,
+  # leaving aliases and unknown paths to Vim's normal filename lookup.
+  var buffers: dict<number> = {}
+  if len(rows) >= 256
+    for info in getbufinfo()
+      if !empty(info.name)
+        buffers[info.name] = info.bufnr
+      endif
+    endfor
+  endif
   var checked: dict<string> = {}
   var items: list<dict<any>> = []
   var at = 1
@@ -166,7 +176,13 @@ export def Export(menu: dict<any>, id: number, selected: dict<any>, local: bool)
     if row is selected
       at = len(items) + 1
     endif
-    add(items, {filename: row.name, lnum: row.lnum, col: row.column, text: '参数 ' .. (row.index + 1)})
+    var item: dict<any> = {lnum: row.lnum, col: row.column, text: '参数 ' .. (row.index + 1)}
+    if has_key(buffers, row.name)
+      item.bufnr = buffers[row.name]
+    else
+      item.filename = row.name
+    endif
+    add(items, item)
   endfor
   var label = menu.marked > 0 ? printf('已选 %d', menu.marked) : menu.query
   if g:VimrcPublishResults(local, {title: 'JVideArgs ' .. label, items: items, idx: at}, menu.source[0])

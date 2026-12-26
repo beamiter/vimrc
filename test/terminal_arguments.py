@@ -73,6 +73,28 @@ set t_u7= t_RV= t_RF= t_RB=
             self.assertEqual((result["qfidx"], result["pending"]), (2, start["pending"]))
             self.assertEqual(result["exported"][0][0], result["exported"][1][0])
 
+    def test_bulk_export_keeps_unloaded_files_aliases_and_missing_buffers(self):
+        names = [f"文件 {i:03d}/同名[1].txt" for i in range(300)]
+
+        def launch(home):
+            for name in names:
+                path = home / name
+                path.parent.mkdir()
+                path.write_text("甲乙丙\n" * 3)
+            (home / "alias").symlink_to(names[3])
+            entries = [f"{name}:2:4" for name in names] + ["alias:3:7", f"{names[0]}:1:4"]
+            (home / "list").write_text("\n".join(entries))
+            return [terminal_drag.ROOT / "utils/jvide", "--files-from", "list"]
+
+        with self.pty.editor("anvil", self.setup, launch=launch) as start:
+            # Wipe one buffer while keeping the argument. It must still
+            # export by filename alongside entries using existing buffers.
+            self.pty.send(":bwipeout 3\r ba\x11")
+            result = self.pty.wait(lambda s: len(s["exported"]) == len(names) + 2)
+            expected = [[name, 2, 4] for name in names] + [[names[3], 3, 7], [names[0], 1, 4]]
+            self.assertEqual(result["exported"], expected)
+            self.assertEqual(result["pending"], start["pending"])
+
     def test_marks_survive_filter_changes_and_export_in_argument_order(self):
         with self.pty.editor("anvil", self.setup, launch=self.launch) as start:
             # Mark the two occurrences of the same file, drop one and add
