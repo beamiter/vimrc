@@ -57,6 +57,30 @@ for width in range(1, 12)
   assert_true(strdisplaywidth(jvide#display#Elide('目录/代码/数据处理.py', width)) <= width)
 endfor
 
+# A listed :badd file starts unloaded. A hidden unlisted file is still
+# loaded. Switching modes exchanges the two without numbering a tool pane.
+:%bwipeout!
+set columns=160
+edit zeta.txt
+edit hidden.txt
+setlocal nobuflisted
+edit tools.txt
+setlocal buftype=nofile
+edit alpha.txt
+badd middle.txt
+assert_equal('1 zeta.txt 2 alpha.txt 3 middle.txt', join(split(Labels())))
+g:simpletabline_newbuf_side = 'left'
+assert_equal('1 middle.txt 2 alpha.txt 3 zeta.txt', join(split(Labels())))
+g:simpletabline_listed_only = 0
+assert_equal('1 alpha.txt 2 hidden.txt 3 zeta.txt', join(split(Labels())))
+simpleline#BufferJump(3)
+assert_equal('zeta.txt', bufname())
+g:simpletabline_newbuf_side = 'right'
+assert_equal('1 zeta.txt 2 hidden.txt 3 alpha.txt', join(split(Labels())))
+g:simpletabline_listed_only = 1
+simpleline#BufferJump(3)
+assert_equal('middle.txt', bufname())
+
 # Long labels used to swallow both distinct parent names, then leave enough
 # room for one label only. Reverse lexical order to detect reordered targets.
 :%bwipeout!

@@ -2125,17 +2125,24 @@ def ListedNormalBuffers(): list<dict<any>>
   var use_listed = TabConfBool('simpletabline_listed_only', true)
   var bis = use_listed ? getbufinfo({'buflisted': 1}) : getbufinfo({'bufloaded': 1})
   var res: list<dict<any>> = []
+  # getbufinfo() usually returns buffers in number order. Check while
+  # filtering so redraws only pay for a sort when numbers are out of order.
+  var ordered = true
+  var previous = 0
   for b in bis
-    var bt = getbufvar(b.bufnr, '&buftype')
-    if type(bt) == v:t_string && (bt ==# '' || IsRemoteVirtualBuffer(b.bufnr))
+    var bn = b.bufnr
+    var bt = getbufvar(bn, '&buftype')
+    if type(bt) == v:t_string && (bt ==# '' || IsRemoteVirtualBuffer(bn))
+      ordered = ordered && bn > previous
+      previous = bn
       res->add(b)
     endif
   endfor
-  var side = TabConfString('simpletabline_newbuf_side', 'right')
-  if side ==# 'left'
-    sort(res, (a, b) => b.bufnr - a.bufnr)
-  else
+  if !ordered
     sort(res, (a, b) => a.bufnr - b.bufnr)
+  endif
+  if TabConfString('simpletabline_newbuf_side', 'right') ==# 'left'
+    reverse(res)
   endif
   return res
 enddef
