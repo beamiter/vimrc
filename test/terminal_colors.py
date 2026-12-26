@@ -26,7 +26,7 @@ function! Watch(timer) abort
         \ 'supported': exists('##KeyInputPre') && has('balloon_eval_term'),
         \ 'motion': &balloonevalterm, 'expr': &balloonexpr, 'loads': g:loads,
         \ 'clicks': get(g:, 'clicks', 0),
-        \ 'left': getwininfo(g:source)[0].leftcol, 'fold': foldclosed(2),
+        \ 'left': winsaveview().leftcol, 'fold': foldclosed(2),
         \ 'card': card, 'body': card ? getbufline(winbufnr(card), 1, '$') : [],
         \ 'picker': picker ? getbufline(winbufnr(picker), 1, '$') : [],
         \ 'popups': len(popup_list()), 'pos': []}
