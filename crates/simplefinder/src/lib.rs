@@ -572,9 +572,25 @@ fn path_text<'a>(path: &'a str, buf: &'a mut Vec<char>) -> Utf32Str<'a> {
     if path.is_ascii() {
         return Utf32Str::Ascii(path.as_bytes());
     }
-    buf.clear();
-    buf.extend(nucleo_matcher::chars::graphemes(path));
+    fill_unicode_path(path, buf);
     Utf32Str::Unicode(buf)
+}
+
+// Keep the segmenter's stack frame off the ASCII fast path.
+#[inline(never)]
+fn fill_unicode_path(path: &str, buf: &mut Vec<char>) {
+    // Adjacent ASCII bytes always start separate graphemes except for CRLF.
+    // Keep CR and one ASCII byte on either side of the non-ASCII span in
+    // the segmenter: a combining mark can attach to the preceding letter,
+    // and a Unicode prepend character can attach to the following one.
+    let bytes = path.as_bytes();
+    let boundary = |&b: &u8| !b.is_ascii() || b == b'\r';
+    let start = bytes.iter().position(boundary).unwrap().saturating_sub(1);
+    let end = (bytes.iter().rposition(boundary).unwrap() + 2).min(bytes.len());
+    buf.clear();
+    buf.extend(bytes[..start].iter().copied().map(char::from));
+    buf.extend(nucleo_matcher::chars::graphemes(&path[start..end]));
+    buf.extend(bytes[end..].iter().copied().map(char::from));
 }
 
 /// Score one slice of the candidate list.  `None` means the search was
@@ -2127,6 +2143,39 @@ mod tests {
             let chars: Vec<char> = item.path.chars().collect();
             let matched: String = item.indices.iter().map(|&i| chars[i]).collect();
             assert_eq!(matched.to_lowercase(), "finder");
+        }
+    }
+
+    #[test]
+    fn path_text_preserves_graphemes_at_ascii_boundaries() {
+        let mut buf = Vec::new();
+        let ascii = "src/\r\n/finder.rs";
+        assert_eq!(
+            path_text(ascii, &mut buf),
+            Utf32Str::Ascii(ascii.as_bytes())
+        );
+
+        // A Unicode span can start or end in the middle of a grapheme.
+        // Compare with segmenting the entire path, including CRLF in
+        // otherwise ASCII directories and filenames.
+        for prefix in ["", "a", "src/cafe", "src/\r\n/lib/"] {
+            for middle in [
+                "中",
+                "\u{301}",
+                "\u{600}",
+                "\u{301}目录/👩\u{200d}💻/\u{600}",
+                "🇯🇵/café",
+            ] {
+                for suffix in ["", "z", "abc.rs", "lib/\r\n/name.rs"] {
+                    let path = format!("{prefix}{middle}{suffix}");
+                    let expected = nucleo_matcher::chars::graphemes(&path).collect::<Vec<_>>();
+                    assert_eq!(
+                        path_text(&path, &mut buf),
+                        Utf32Str::Unicode(&expected),
+                        "{path:?}"
+                    );
+                }
+            }
         }
     }
 
