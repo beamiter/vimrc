@@ -2023,13 +2023,17 @@ enddef
 # On narrow panels retain the basename, explicit address and buffer flags.
 # Only the displayed path is shortened. Match indices still refer to the
 # full path, so report the hidden character count to AddItemProps.
-def FileRow(marker: string, item: dict<any>, width: number, clip: dict<number>): string
+def FileRow(marker: string, idx: number, width: number, clip: dict<number>): string
+  var item = s_items[idx]
   var path = get(item, 'path', '')
-  var tail = s_file_target.suffix
+  # An explicit return from the enlarged popup also needs a visible
+  # destination when the terminal cannot fit the side preview.
+  var picked = idx == s_cursor_idx && has_key(s_preview_pick, 'origin')
+  var tail = picked ? printf(' 选中 %d:%d', s_preview_pick.lnum, s_preview_pick.col) : s_file_target.suffix
   if s_mode ==# 'buffers'
     tail ..= get(item, 'modified', 0) ? ' [+]' : ''
     tail ..= get(item, 'remote', false) ? ' [remote]' : ''
-    var view = BufferView(item)
+    var view = picked ? {} : BufferView(item)
     if !empty(view)
       var at = printf(' %d:%d', view.lnum, view.col)
       if strdisplaywidth(marker .. '…' .. at .. tail) + 8 <= width
@@ -2068,7 +2072,7 @@ def FormatItemLine(idx: number, width: number, clip: dict<number> = {}): string
   var line = ''
 
   if FileSource()
-    return FileRow(marker, item, width, clip)
+    return FileRow(marker, idx, width, clip)
   elseif s_mode ==# 'grep' || s_mode ==# 'igrep' || s_mode ==# 'symbols'
     var path = get(item, 'path', '')
     var lnum = get(item, 'lnum', 0)
@@ -2521,9 +2525,11 @@ def PreviewReset()
   s_preview_pick = {}
 enddef
 
-def PreviewClose()
+def PreviewClose(keep_returned: bool = false)
   s_preview_slice = {}
-  s_preview_pick = {}
+  if !keep_returned || !has_key(s_preview_pick, 'origin')
+    s_preview_pick = {}
+  endif
   if s_preview_winid > 0
     try
       popup_close(s_preview_winid)
@@ -2637,7 +2643,7 @@ enddef
 def PreviewUpdate()
   var panel_info = s_panel_winid == 0 ? [] : getwininfo(s_panel_winid)
   if !s_preview_on || empty(panel_info)
-    PreviewClose()
+    PreviewClose(!s_preview_on)
     return
   endif
   # PanelRender() is tabpage-agnostic and repaints a panel wherever it lives,
@@ -2704,7 +2710,7 @@ def PreviewUpdate()
     width = min([width, max([30, wanted])])
   endif
   if width < 30
-    PreviewClose()
+    PreviewClose(true)
     return
   endif
   var height = max([5, s_eff_height - 2])
@@ -2757,9 +2763,11 @@ def PreviewUpdate()
   else
     # Keep a reference to exactly the disk snapshot we displayed. For
     # loaded files use the live changedtick, including unsaved edits.
-    var disk = buf > 0 ? [] : CachedFileLines(path)
+    # Keep the full preview's exact UTF-8 byte positions after CTRL-L.
+    var returned = has_key(s_preview_pick, 'origin')
+    var disk = buf > 0 ? [] : returned ? s_preview_pick.disk : CachedFileLines(path)
     total = buf > 0 ? getbufinfo(buf)[0].linecount : len(disk)
-    first = PreviewFirst(min([lnum, total]), total, height)
+    first = PreviewFirst(min([get(s_preview_pick, 'origin', lnum), total]), total, height)
     lines = buf > 0 ? getbufline(buf, first, first + height - 1)
       : disk[first - 1 : first + height - 2]
     if empty(lines)
@@ -2990,19 +2998,28 @@ export def PanelRelease(second: bool = false)
     return
   endif
   if pressed[0] == PREVIEW_HEADER
+    var returned = has_key(s_preview_pick, 'origin')
     PreviewReset()
-    PreviewUpdate()
+    if returned
+      PanelRender()
+    else
+      PreviewUpdate()
+    endif
     return
   endif
   if pressed[0] == PREVIEW_CODE && !second
     var slice = s_preview_slice
     var row = pressed[5]
+    var origin = get(s_preview_pick, 'origin', 0)
     s_preview_pick = {path: slice.path, buf: slice.buf, tick: slice.tick,
       size: slice.size, disk: slice.disk,
       lnum: slice.first + row - 1, col: pressed[6], width: slice.width,
       anchor: row == slice.clipped ? slice.anchor : pressed[6]}
     s_source_missing = false
-    if s_notice ==# ''
+    if origin > 0
+      s_preview_pick.origin = origin
+    endif
+    if origin == 0 && s_notice ==# ''
       PreviewUpdate()
     else
       s_notice = ''
@@ -3117,7 +3134,7 @@ def AcceptExpanded(frame: dict<any>, split: string = '', Place: func = null_func
   if !ExpansionCurrent(frame)
     return
   endif
-  var mode = index(['vsplit', 'split'], split) >= 0 ? split : 'edit'
+  var mode = index(['vsplit', 'split', 'tabedit'], split) >= 0 ? split : 'edit'
   try
     var pick = frame.at == frame.start ? frame.pick : {}
     AcceptItem(mode, Located(frame.item), [], {pick: pick, Place: Place, owner: frame.owner})
@@ -3126,6 +3143,33 @@ def AcceptExpanded(frame: dict<any>, split: string = '', Place: func = null_func
   catch
     g:VimrcWarn(v:exception)
   endtry
+enddef
+
+# CTRL-L commits the displayed address to the picker only. The shared
+# popup has just re-read this snapshot and compared all its lines.
+def PickExpanded(frame: dict<any>, id: number, row: number, col: number, snapshot: dict<any>)
+  if !getwinvar(id, 'vimrc_text_preview', false) || !ExpansionCurrent(frame)
+    return
+  endif
+  if s_mode ==# 'buffers' && !BufferRowCurrent(frame.item)
+    g:VimrcWarn('文件列表已变化，请重新预览')
+    return
+  endif
+  popup_close(id)
+  s_cursor_idx = frame.at
+  s_source_missing = false
+  s_preview_scroll = 0
+  s_preview_key = ''
+  s_preview_on = true
+  if snapshot.buf == 0
+    # Clicking reset or visiting another result must not resurrect an
+    # earlier cached file with the same size and timestamp.
+    filter(s_preview_cache, (_, cached) => stridx(cached.key, frame.path .. ':') != 0)
+  endif
+  s_preview_pick = {path: frame.path, lnum: row, col: col, origin: row,
+    buf: snapshot.buf, tick: snapshot.buf > 0 ? getbufvar(snapshot.buf, 'changedtick') : 0,
+    size: snapshot.buf > 0 ? 0 : getfsize(frame.path), disk: snapshot.buf > 0 ? [] : snapshot.lines}
+  PanelRender()
 enddef
 
 def ExpandResult(at: number, previous: number = 0, saved: dict<any> = {}): number
@@ -3170,6 +3214,7 @@ def ExpandResult(at: number, previous: number = 0, saved: dict<any> = {}): numbe
     items: s_items, count: len(s_items), at: at, item: s_items[at], path: path, pick: pick}
   var browse: dict<any> = frame.count > 1 ? {at: at + 1, count: frame.count,
     Move: function(MoveExpanded, [frame]), previous: previous, quiet: previous > 0} : {}
+  browse.Pick = function(PickExpanded, [frame])
   var focus = empty(position) ? item : position
   return g:VimrcShowTextPreview(path, get(focus, 'lnum', 1), get(focus, 'col', 1),
     function(AcceptExpanded, [frame]), '文件列表', browse)
@@ -7031,6 +7076,10 @@ def PreviewPickCurrent(pick: dict<any>, item: dict<any>): bool
   if pick.buf > 0
     return LocalTextBuffer(pick.buf) && getbufvar(pick.buf, 'changedtick') == pick.tick
   endif
+  if has_key(pick, 'origin')
+    # The full preview normalizes empty files and preserves interior BOMs.
+    return g:VimrcPreviewText(pick.path).lines ==# pick.disk
+  endif
   # A same-size rewrite can leave the coarse disk-cache stamp intact.
   try
     return PreviewDiskFile(pick.path) && getfsize(pick.path) == pick.size
@@ -7141,7 +7190,16 @@ def AcceptItem(mode: string, chosen: dict<any> = {}, matches: list<dict<any>> = 
   if bufnr <= 0 && path !=# ''
     bufnr = LoadedBufferFor(path)
   endif
-  if bufnr > 0 && mode ==# 'edit'
+  if mode ==# 'tabedit' && (!empty(expanded) || !empty(pick)) && exists('*g:VimrcOpenFileTab')
+    # TabEnter can hand control back to a different tab before :tabedit
+    # loads the file. Never place a preview mark in an existing window.
+    try
+      g:VimrcOpenFileTab(fnamemodify(path, ':p'))
+    catch
+      g:VimrcWarn(v:exception)
+      return
+    endtry
+  elseif bufnr > 0 && mode ==# 'edit'
     if bufnr != bufnr('%')
       SwitchBuffer(bufnr, lnum > 0 || Place != null_function)
     endif

@@ -93,19 +93,8 @@ def Source(): list<any>
   return [win_getid(), bufnr(), bufname(), b:changedtick, line('.'), col('.'), getcwd()]
 enddef
 
-# Match the host and SimpleFinder convention of 1-based byte columns.
-# Vim aligns cursor() inside a UTF-8 character to the character's start.
 def Location(query: string): list<number>
-  if query !~# '^[+-]\=\d\{1,9}\%(:\d\{1,9}\)\=$'
-    return []
-  endif
-  var parts = split(query, ':')
-  var row = str2nr(parts[0])
-  if query =~# '^[+-]'
-    row += line('.')
-  endif
-  var column = str2nr(get(parts, 1, '1'))
-  return row > 0 && row <= line('$') && column > 0 ? [row, column] : []
+  return View.Address(query, line('.'), line('$'))
 enddef
 
 def Jump(target: list<number>, key: string = ''): bool

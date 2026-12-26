@@ -347,6 +347,21 @@ export def RecallQuery(menu: dict<any>, key: string): bool
   return true
 enddef
 
+# Match the host and SimpleFinder convention of 1-based byte columns.
+# Vim aligns cursor() inside a UTF-8 character to the character's start.
+export def Address(query: string, anchor: number, last: number): list<number>
+  if query !~# '^[+-]\=\d\{1,9}\%(:\d\{1,9}\)\=$'
+    return []
+  endif
+  var parts = split(query, ':')
+  var row = str2nr(parts[0])
+  if query =~# '^[+-]'
+    row += anchor
+  endif
+  var column = str2nr(get(parts, 1, '1'))
+  return row > 0 && row <= last && column > 0 ? [row, column] : []
+enddef
+
 # In a line address the separator between fields takes the place of a space.
 def PreviousWord(left: string, line: bool): string
   return substitute(left, line ? '[^:]*:*$' : '\S*\s*$', '', '')
@@ -543,6 +558,14 @@ def MenuGesture(menu: dict<any>, id: number, key: string): string
     return ''
   endif
   var pressed = get(menu, 'pressed', '')
+  # Some terminals report motion in the press cell when Wayland batches
+  # pointer motion and button events. Only leaving that cell is a drag.
+  if !empty(pressed) && pressed !=# 'outside' && (key ==# "\<LeftDrag>" || key ==# "\<2-LeftDrag>")
+    var mouse = getmousepos()
+    if get(menu, 'pressed_cell', []) == [mouse.screenrow, mouse.screencol]
+      return 'held'
+    endif
+  endif
   menu.pressed = ''
   var justActivated = title_click
   title_click = false
@@ -567,6 +590,8 @@ def MenuGesture(menu: dict<any>, id: number, key: string): string
   endif
   if step % 2 == 0
     menu.pressed = target
+    var mouse = getmousepos()
+    menu.pressed_cell = [mouse.screenrow, mouse.screencol]
   elseif !empty(target) && pressed ==# target
     return target
   endif

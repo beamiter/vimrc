@@ -131,6 +131,56 @@ def g:VimrcCanReopenBuffer(): bool
   return type(g:vimrc_closed_buffers) == v:t_list && !empty(g:vimrc_closed_buffers)
 enddef
 
+# bufnr(name) accepts patterns. Treat brackets in a filename literally.
+def LoadedFile(path: string): number
+  for info in getbufinfo({bufloaded: 1})
+    if info.name ==# path
+      return info.bufnr
+    endif
+  endfor
+  return 0
+enddef
+
+# :tabedit continues its :edit even when a TabEnter hook redirects focus
+# back to the source. Split first and only load a file in the new view.
+def g:VimrcOpenFileTab(path: string)
+  var existing = mapnew(getwininfo(), (_, w) => w.winid)
+  var origin = win_getid()
+  var source = bufnr()
+  var target = LoadedFile(path)
+  var tick = target > 0 ? getbufvar(target, 'changedtick') : 0
+  tab split
+  var opened = win_getid()
+  try
+    if index(existing, opened) >= 0 || bufnr() != source
+      throw '标签页已切换，已取消打开'
+    endif
+    if target != LoadedFile(path) || (target > 0 && getbufvar(target, 'changedtick') != tick)
+      throw '文件内容已变化，请重新预览'
+    endif
+    if target == 0
+      if getftype(resolve(path)) !=# 'file' || !filereadable(path)
+        throw '文件已不存在或无法读取'
+      endif
+      execute 'edit ' .. fnameescape(path)
+    elseif target != source
+      execute 'buffer ' .. target
+    endif
+    if win_getid() != opened || expand('%:p') !=# path
+      throw '目标窗口或文件已变化，已取消定位'
+    endif
+  catch
+    # Only remove a redundant, untouched copy of the source tab. Never
+    # close a window populated or split by a user's autocommand.
+    var added = filter(getwininfo(), (_, w) => index(existing, w.winid) < 0)
+    if len(added) == 1 && added[0].bufnr == source && tabpagebuflist(added[0].tabnr) == [source]
+        && get(get(getwininfo(origin), 0, {}), 'bufnr', 0) == source
+      execute 'tabclose ' .. added[0].tabnr
+    endif
+    throw '打开标签页失败：' .. v:exception
+  endtry
+enddef
+
 # A popup row is identified by its serial. A newer close or a pending
 # remote read may have changed the order while the menu was visible.
 def g:VimrcReopenBuffer(serial: number = 0, split: string = '')
@@ -142,9 +192,9 @@ def g:VimrcReopenBuffer(serial: number = 0, split: string = '')
     throw 'This entry is no longer in the closed file history'
   endif
   var entry = g:vimrc_closed_buffers[index]
-  if !empty(split) && (index(['vsplit', 'split'], split) < 0 || !terminal_views
+  if !empty(split) && (index(['vsplit', 'split', 'tabedit'], split) < 0 || !terminal_views
       || entry.name =~# '^remote://' || &diff || &scrollbind || &cursorbind || &previewwindow)
-    throw '请在普通编辑窗口中分屏重开本地文件'
+    throw '请在普通编辑窗口中使用分屏或标签页重开本地文件'
   endif
   if entry.name =~# '^remote://'
     # Arm before :edit so both synchronous and asynchronous transports can
@@ -164,21 +214,16 @@ def g:VimrcReopenBuffer(serial: number = 0, split: string = '')
   endif
   # A file reopened elsewhere may have a new buffer number after :bwipeout.
   # Reuse its live view rather than reloading or rewinding unsaved text.
-  # bufnr(name) accepts patterns. Treat brackets in a filename literally.
-  var target = 0
-  for info in getbufinfo({bufloaded: 1})
-    if info.name ==# entry.name
-      target = info.bufnr
-      break
-    endif
-  endfor
+  var target = LoadedFile(entry.name)
   if target == 0 && (getftype(resolve(entry.name)) !=# 'file' || !filereadable(entry.name))
     throw 'The closed file is no longer available on disk'
   endif
   var live = terminal_views && target > 0 && buflisted(target)
-  if !empty(split)
-    # A deliberate split shows the historical position independently of
-    # the current cursor in any other view of this same live buffer.
+  # A new split or tab shows the historical position independently of
+  # the current cursor in any other view of this same live buffer.
+  if split ==# 'tabedit'
+    g:VimrcOpenFileTab(entry.name)
+  elseif !empty(split)
     execute 'rightbelow ' .. split .. ' ' .. fnameescape(entry.name)
   elseif !live
     execute 'edit ' .. fnameescape(entry.name)

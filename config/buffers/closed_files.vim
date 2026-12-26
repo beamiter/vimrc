@@ -10,7 +10,7 @@ const FILTER_HINTS = ['Ctrl-L 预览  Enter 重开  ^U 清空  F1 帮助  Esc �
 const EMPTY_HINTS = ['^U 清空  F1 帮助  Esc 返回', '^U 清空  F1  Esc', '^U 清空', '^U']
 const GUIDE = ['输入   按路径筛选', '↑ ↓    选择文件', 'Enter  重开选中文件', '双击   重开选中文件',
   'Ctrl-L 预览关闭位置', '[ ]    在预览中切换文件', 'Ctrl-V 左右分屏重开', 'Ctrl-X 上下分屏重开',
-  'Ctrl-D 仅移除记录', 'Ctrl-U 清空筛选', 'Esc    返回']
+  'Ctrl-T 新标签页重开', 'Ctrl-D 仅移除记录', 'Ctrl-U 清空筛选', 'Esc    返回']
 
 def Editor(): bool
   return g:VimrcDirectTerminal() && empty(win_gettype()) && empty(&buftype) && buflisted(bufnr())
@@ -103,7 +103,13 @@ def Reopen(menu: dict<any>, id: number, row: dict<any>, split: string = '', Plac
   endif
   try
     g:VimrcReopenBuffer(row.serial, split)
-    popup_close(id)
+    # Vim resolves tab-local popup IDs only in their original tab. Wait
+    # for a successful open so a missing file keeps the filtered list.
+    if split ==# 'tabedit'
+      win_execute(menu.source[0], 'call popup_close(' .. id .. ')')
+    else
+      popup_close(id)
+    endif
     if Place != null_function
       Place()
     endif
@@ -166,12 +172,12 @@ def Activate(menu: dict<any>, id: number, action: string)
     endif
     redrawtabline
   else
-    Reopen(menu, id, row, get({'Ctrl-V': 'vsplit', 'Ctrl-X': 'split'}, action, ''))
+    Reopen(menu, id, row, get({'Ctrl-V': 'vsplit', 'Ctrl-X': 'split', 'Ctrl-T': 'tabedit'}, action, ''))
   endif
 enddef
 
 const ACTIONS = {"\<CR>": 'Enter', "\<kEnter>": 'Enter', "\<C-D>": 'Ctrl-D', "\<C-U>": '^U',
-  "\<C-L>": 'Ctrl-L', "\<C-V>": 'Ctrl-V', "\<C-X>": 'Ctrl-X'}
+  "\<C-L>": 'Ctrl-L', "\<C-V>": 'Ctrl-V', "\<C-X>": 'Ctrl-X', "\<C-T>": 'Ctrl-T'}
 
 def Handle(menu: dict<any>, id: number, event: string): bool
   if !Current(menu)

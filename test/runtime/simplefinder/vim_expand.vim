@@ -29,6 +29,7 @@ def g:VimrcShowTextPreview(path: string, lnum: number, col: number, Accept: func
     label: string = '', browse: dict<any> = {}): number
   add(g:expanded, [fnamemodify(path, ':t'), lnum, col])
   g:AcceptExpanded = Accept
+  g:browse = browse
   return 1
 enddef
 
@@ -57,6 +58,14 @@ assert_false(bufloaded('beta.txt'))
 # A late popup action cannot accept a different query or a replaced list.
 feedkeys("\<C-u>alpha", 'xt')
 WaitFor(() => getline(4) =~# 'alpha.txt')
+var stale = popup_create('old preview', {})
+setwinvar(stale, 'vimrc_text_preview', true)
+g:browse.Pick(stale, 2, 4, {buf: 0, lines: ['first', '中文', 'third']})
+assert_match('文件列表已变化', g:warning)
+assert_false(empty(popup_getpos(stale)))
+assert_notmatch('选中', getline(4))
+popup_close(stale)
+g:warning = ''
 g:AcceptExpanded()
 assert_match('文件列表已变化', g:warning)
 assert_equal(panel, win_getid())

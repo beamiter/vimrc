@@ -194,6 +194,21 @@ g:AcceptTreePreview()
 assert_equal([source, 4, 5], [win_getid(), line('.'), col('.')])
 win_gotoid(tree)
 g:simpletree_keep_focus = 0
+# A tab is an independent view, even if the file is open and modified.
+# The tree on the first tab must not steal focus from the new one.
+cursor(Find('cart.py'), 1)
+feedkeys('P', 'xt')
+g:AcceptTreePreview('tabedit', () => cursor(7, 3))
+assert_equal([2, 2, 1], [tabpagenr('$'), tabpagenr(), winnr('$')])
+assert_equal([CART, 7, 3, 'unsaved', true], [expand('%:p'), line('.'), col('.'), getline(1), &modified])
+assert_equal(win_getid(), t:simpletree_target_winid)
+tabclose
+assert_equal(editors, winlayout())
+assert_equal(tree, win_getid())
+assert_equal(source, t:simpletree_target_winid)
+assert_equal(CART, simpletree#ExternalSelectedPath())
+assert_equal([4, 5], getcurpos(source)[1 : 2])
+assert_equal([12, 3], getcurpos(peer)[1 : 2])
 cursor(Find('cart.py'), 1)
 feedkeys('P', 'xt')
 var minheight = &winminheight

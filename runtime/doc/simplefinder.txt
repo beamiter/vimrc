@@ -461,8 +461,17 @@ a location suffix or saved view. Search with / in the full preview.
 Use [ and ] to browse the filtered files. Each press tries at most four
 neighbors, wrapping at the ends. If none can be shown, the current
 preview stays open. Esc returns to the original list, query and scroll
-position. <CR>, <C-v> and <C-x> open the displayed file at the chosen
-position. The limits in |jvide-terminal-preview| apply.
+position. <CR>, <C-v>, <C-x> and <C-t> open the displayed file at the
+chosen position in the editor, a split or a new tab. The limits in
+|jvide-terminal-preview| apply.
+
+Inside the enlarged preview press <C-l> or click ^L 带回 to return the
+displayed file and position to the list. The query and Tab marks stay
+intact. The selected row shows the UTF-8 byte address and the side
+preview reveals the chosen character. The row keeps this address even
+when the terminal is too narrow for a side preview. Press <F4> to resume
+there. Click the side preview title to reset, or choose another result.
+Outside the enlarged preview, <C-l> still exports the location list.
 
 For local Files, Git Files, Buffers and Recent results, <CR> prefers a
 regular split showing that file in this tab. Switching to a hidden file

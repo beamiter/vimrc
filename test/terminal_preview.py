@@ -28,14 +28,125 @@ class Preview(unittest.TestCase):
             self.pty.mouse("down", row, col)
             self.pty.mouse("up", row, col)
 
-    def title_click(self, state, label, offset=0):
+    def title_click(self, state, label, offset=0, motion=()):
         title = state["peek_title"]
         self.assertIn(label, title)
         frame = state["peek_panel"]
         x = frame["col"] + 1 + offset + sum(
             2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in title.split(label)[0])
         self.pty.mouse("down", frame["line"], x)
+        for delta in motion:
+            self.pty.mouse("drag", frame["line"], x + delta)
         self.pty.mouse("up", frame["line"], x)
+
+    def test_title_ignores_same_cell_motion_but_cancels_a_drag_that_returns(self):
+        with self.pty.editor("ember", self.pty.file_setup):
+            ready = self.open_history()
+            # Both cells are in the same button. Moving away and back
+            # still cancels the gesture, even when it ends on the press.
+            self.title_click(ready, ": 定位", 2, motion=(1, 0))
+            self.pty.send("J")
+            self.pty.wait(lambda s: "选中 81:1" in s.get("peek_title", ""))
+            self.pty.send(".")
+            self.pty.wait(lambda s: s.get("peek_title") == ready["peek_title"])
+            self.title_click(ready, ": 定位", 2, motion=(0, 0))
+            self.pty.wait(lambda s: ":▏" in s.get("peek_title", ""))
+
+    def test_preview_live_address_recenter_and_open(self):
+        for host in ("anvil", "forge", "ember", "frost", "aether-kitty"):
+            with self.subTest(host=host), self.pty.editor(host, self.pty.file_setup):
+                source = self.open_history(edit=True)
+                self.title_click(source, ": 定位", 3)
+                self.pty.wait(lambda s: ":▏" in s.get("peek_title", ""))
+                self.pty.send("92:9")
+                # Byte nine is inside 中. Keep typed bytes editable, and
+                # report the destination Vim would actually open.
+                address = self.pty.wait(lambda s: ":92:9▏" in s.get("peek_title", ""))
+                self.assertEqual(address["marked"], "中")
+                self.assertIn("→ 92:8", address["peek_title"])
+                self.title_click(address, "Enter 选中", 7)
+                chosen = self.pty.wait(lambda s: "选中 92:8" in s.get("peek_title", ""))
+                self.pty.send("\x1bOF")
+                end = self.pty.wait(lambda s: "zz 回看" in s.get("peek_title", ""))
+                self.assertEqual(end["marked"], "")
+                self.title_click(end, "zz 回看", 4)
+                recovered = self.pty.wait(lambda s: s.get("peek_title") == chosen["peek_title"])
+                self.assertEqual(recovered["preview"], chosen["preview"])
+                for key in ("line", "col", "name", "origin", "windows", "history", "text", "modified"):
+                    self.assertEqual(recovered[key], source[key], key)
+                self.pty.send("zt")
+                self.pty.wait(lambda s: s.get("peek_top") == 92)
+                self.pty.send("zb")
+                self.pty.wait(lambda s: s.get("peek_top", 0) + len(s["preview"]) - 1 == 92)
+                self.pty.send("zz")
+                self.pty.wait(lambda s: s.get("peek_top") == chosen["peek_top"])
+                self.pty.send("\x16")
+                opened = self.pty.wait(lambda s: s["name"] == "text" and not s["popups"])
+                self.assertEqual((opened["line"], opened["col"], opened["windows"]), (92, 8, 2))
+
+    def test_address_at_snapshot_limits_opens_last_wide_character(self):
+        # Exactly 1 MiB, 20,000 rows and a 16 KiB last line. The last byte
+        # is a continuation byte, not a destination on its own.
+        rows = ["x" * 50] * 19999 + ["x" * 16381 + "界"]
+        rows[0] += "x" * (1024 * 1024 - len(("\n".join(rows) + "\n").encode()))
+        with self.pty.editor("ember", self.pty.file_setup, lines=rows):
+            self.open_history()
+            self.pty.send(":20000:16384")
+            last = self.pty.wait(lambda s: s.get("marked") == "界")
+            self.assertIn("→ 20000:16382", last["peek_title"])
+            self.pty.send("\r:20001\r")
+            self.pty.wait(lambda s: "无效" in s.get("peek_title", ""))
+            self.pty.send("\x1b\x14")
+            opened = self.pty.wait(lambda s: s["name"] == "text" and not s["popups"])
+            self.assertEqual((opened["line"], opened["col"], opened["history"]), (20000, 16382, 0))
+
+    def test_invalid_address_cancel_restores_scrolled_search_and_keeps_histories_separate(self):
+        with self.pty.editor("forge", self.pty.file_setup):
+            self.open_history()
+            self.pty.send(":+12:8\r/中文\rnjj")
+            hit = self.pty.wait(lambda s: "选中 93:8" in s.get("peek_title", "") and s.get("peek_top") == 88)
+            for value in ("0", "93:", "93:0", "201", "-93", "+108", "1234567890"):
+                self.pty.send(f":{value}\r\x14\x16\x18")
+                invalid = self.pty.wait(lambda s: "无效" in s.get("peek_title", "") and f":{value}▏" in s["peek_title"])
+                self.assertNotIn("Enter", invalid["peek_title"])
+                self.assertEqual((invalid["marked"], invalid["windows"]), ("", 1))
+                self.pty.send("\x1b")
+                restored = self.pty.wait(lambda s: s.get("peek_title") == hit["peek_title"])
+                self.assertEqual(restored["preview"], hit["preview"])
+                self.assertEqual(restored["marked"], "中文")
+            self.pty.send(":\x12")
+            self.pty.wait(lambda s: ":+12:8▏" in s.get("peek_title", "") and "105:8" in s["peek_title"])
+            self.pty.send("\x1b/\x12")
+            self.pty.wait(lambda s: "/中文▏" in s.get("peek_title", ""))
+            self.pty.send("\x1b:-2:11\r")
+            self.pty.wait(lambda s: "选中 91:11" in s.get("peek_title", "") and s["marked"] == "文")
+
+    def test_edit_address_by_mouse_step_past_empty_lines_and_resize(self):
+        lines = [f"{i:03d} aaa中文" for i in range(1, 201)]
+        lines[83], lines[84] = "", "abcdé"
+        with self.pty.editor("aether-kitty", self.pty.file_setup, lines=lines):
+            self.open_history()
+            self.pty.send(":823:11")
+            invalid = self.pty.wait(lambda s: ":823:11▏" in s.get("peek_title", ""))
+            self.title_click(invalid, "823:11", 1)
+            self.pty.wait(lambda s: ":8▏23:11" in s.get("peek_title", ""))
+            self.pty.send("\x1b[3~")
+            edited = self.pty.wait(lambda s: ":8▏3:11" in s.get("peek_title", "") and s["marked"] == "文")
+            self.assertEqual(edited["peek_title"].split(":8")[0], invalid["peek_title"].split(":8")[0])
+            self.assertNotIn("83:11", edited["peek_title"])
+            self.pty.send("\x1bOB")
+            self.pty.wait(lambda s: "84:1 " in s.get("peek_title", "") and ":84:11▏" in s["peek_title"])
+            self.pty.send("\x1bOB")
+            self.pty.wait(lambda s: s.get("marked") == "é" and "85:5" in s["peek_title"])
+            self.pty.resize(20)
+            self.pty.wait(lambda s: s.get("peek_panel", {}).get("core_width") == 12)
+            self.pty.send("\x1bOB")
+            self.pty.wait(lambda s: s.get("marked") == "文" and ":86:11▏" in s["peek_title"])
+            self.pty.send("\x07")
+            self.pty.wait(lambda s: "按键" in s.get("peek_title", ""))
+            self.pty.send("\x1b\r\r")
+            result = self.pty.wait(lambda s: not s["popups"])
+            self.assertEqual((result["name"], result["line"], result["col"]), ("text", 86, 11))
 
     def test_preview_search_finds_literal_text_and_opens_only_on_confirmation(self):
         lines = [f"{i:03d} aaa中文" for i in range(1, 201)]

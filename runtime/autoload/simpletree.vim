@@ -168,6 +168,7 @@ var s_tab_seq: number = 0
 
 # 渲染节流
 var s_render_timer: number = 0
+var s_render_deferred = false
 
 # 剪贴板（复制/剪切）
 var s_clipboard: dict<any> = {mode: '', items: []}  # {mode: 'copy'|'cut', items: [paths...]}
@@ -1874,6 +1875,7 @@ def EndFrontendSession()
       BumpRenderEpoch()
     endif
     s_open = false
+    s_render_deferred = false
     s_session_generation += 1
     Emit('Close', {root: s_root})
   endif
@@ -4651,6 +4653,9 @@ def UpdateBufferDiff(out: list<string>)
 enddef
 
 export def ScheduleLayout()
+  if s_render_deferred && s_open && WinValid()
+    ScheduleRender()
+  endif
   if !s_open || (!get(g:, 'simpletree_fit_names', 0) && empty(ColumnList()))
     return
   endif
@@ -4672,6 +4677,13 @@ enddef
 
 def Render()
   if !s_open || s_root ==# ''
+    return
+  endif
+  # A timer or daemon reply may arrive after a tab change. Only an
+  # explicit open can create a tree in the new tab. Repaint the shared
+  # buffer on return to a tab that actually displays it.
+  s_render_deferred = !WinValid()
+  if s_render_deferred
     return
   endif
   var render_started = reltime()
@@ -5210,7 +5222,11 @@ def OpenFile(p: string, openmode: string = 'edit', Place: func = null_function)
     if target_win > 0
       win_gotoid(target_win)
     endif
-    execute openmode .. ' ' .. fnameescape(p)
+    if openmode ==# 'tabedit' && Place != null_function && exists('*g:VimrcOpenFileTab')
+      g:VimrcOpenFileTab(p)
+    else
+      execute openmode .. ' ' .. fnameescape(p)
+    endif
     t:simpletree_target_winid = win_getid()
   elseif target_win != 0
     call win_gotoid(target_win)
@@ -7482,13 +7498,15 @@ def AcceptPreview(origin: dict<any>, split: string = '', Place: func = null_func
     return
   endif
   try
-    OpenFile(origin.path, index(['vsplit', 'split'], split) >= 0 ? split : 'edit', Place)
+    OpenFile(origin.path, index(['vsplit', 'split', 'tabedit'], split) >= 0 ? split : 'edit', Place)
   catch /^Vim\%((\a\+)\)\=:E36:/
     # OpenFile focuses the destination before attempting the split.
     if origin.tree == TreeWin()
       win_gotoid(origin.tree)
     endif
     echo '[SimpleTree] 没有足够空间分屏'
+  catch
+    echohl WarningMsg | echomsg '[SimpleTree] ' .. v:exception | echohl None
   endtry
 enddef
 

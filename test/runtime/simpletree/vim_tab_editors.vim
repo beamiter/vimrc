@@ -69,6 +69,22 @@ assert_match('alpha.txt$', ActiveName(firstTree))
 # on alpha.txt, so a global last-file value used to retain beta.txt here.
 execute 'tabnew ' .. fnameescape(PROJECT .. '/beta.txt')
 var beta = win_getid()
+# A refresh can complete while the current tab has no tree. Rendering
+# must leave that tab alone and show new entries when we return.
+writefile(['fresh'], PROJECT .. '/added.txt')
+simpletree#Refresh()
+assert_equal([beta, 1, 0], [win_getid(), winnr('$'), TreeWin()])
+tabprevious
+for _ in range(200)
+  if FindLine(firstTree, 'added.txt') > 0
+    break
+  endif
+  sleep 20m
+endfor
+assert_true(FindLine(firstTree, 'added.txt') > 0)
+assert_equal(firstTree, win_getid())
+tabnext
+assert_equal([beta, 1, 0], [win_getid(), winnr('$'), TreeWin()])
 execute 'SimpleTree ' .. fnameescape(PROJECT)
 var secondTree = TreeWin()
 AwaitTree(secondTree)

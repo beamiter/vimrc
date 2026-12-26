@@ -522,9 +522,10 @@ g:simpletree_popup_preview
         too large. Each key tries up to four candidates and keeps the old
         preview if none can be displayed.
 
-        Double-click or press Enter to open, CTRL-V to split vertically
-        or CTRL-X to split horizontally. Scrolling the preview does not
-        reposition an existing editor. Press Esc, P, CTRL-L or q to
+        Double-click or press Enter to open. CTRL-V splits vertically,
+        CTRL-X splits horizontally, and CTRL-T opens the chosen position
+        in a new tab. The previous tab keeps its tree selection and
+        editor positions. Press Esc, P, CTRL-L or q to
         return to the last previewed row in the tree. See
         |jvide-terminal-preview|.
 

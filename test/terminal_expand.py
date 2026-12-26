@@ -2,6 +2,7 @@
 """Open a full read-only preview from a real terminal SimpleFinder panel."""
 
 import json
+import os
 import unicodedata
 import unittest
 
@@ -57,6 +58,128 @@ class Expand(unittest.TestCase):
                 opened = self.pty.wait(lambda s: s["name"] == "text" and not s["popups"])
                 self.assertEqual((opened["origin"], opened["line"], opened["col"]), (source["origin"], 81, 11))
                 self.assertTrue(opened["modified"])
+
+    def test_bring_neighbor_back_with_marks_then_open_in_new_tab(self):
+        for host in HOSTS:
+            with self.subTest(host=host), self.pty.editor(host, self.pty.finder_setup) as source:
+                for name in ("a.txt", "二.txt"):
+                    (self.pty.state.parent / name).write_text(f"{name}\n  中文\n")
+                self.pty.send("70G0i改\x1b:badd a.txt\r:badd 二.txt\r:SimpleFinderBuffers .txt\r")
+                menu = self.pty.wait(lambda s: s["finder_rows"] and "二.txt" in "".join(s["results"]))
+                first = menu["finder_rows"][0]
+                self.pty.send("\t")
+                marked = self.pty.wait(lambda s: s["line"] == 5 and "*" in s["results"][0])
+                self.pty.send(F4 + "[/文\r")
+                self.preview("选中 2:6")
+                self.pty.send("\x0c")
+                picked = self.pty.wait(lambda s: not s["preview"] and "选中 2:6" in s["finder_title"])
+                self.assertEqual(picked["line"], 4)
+                self.assertTrue(picked["results"][0].startswith("▸*"))
+                self.assertEqual(picked["finder_rows"][0], first)
+                self.assertTrue(any(m.get("pos1") == [2, 6, 3] for m in picked["finder_marks"]))
+                for key in ("peers", "finder_query", "win"):
+                    self.assertEqual(picked[key], marked[key], key)
+                self.pty.send(F4)
+                self.assertEqual(self.preview("2:6")["marked"], "文")
+                self.pty.send("\x14")
+                tab = self.pty.wait(lambda s: s["name"] == first and not s["popups"])
+                self.assertEqual((tab["windows"], tab["line"], tab["col"]), (1, 2, 6))
+                self.pty.send("gt")
+                back = self.pty.wait(lambda s: s["origin"] == source["origin"])
+                self.assertEqual((back["name"], back["line"], back["modified"]), ("text", 70, True))
+                self.assertTrue(back["text"].startswith("改"))
+
+    def test_return_in_narrow_terminal_preserves_address_and_scroll(self):
+        with self.pty.editor("forge", self.pty.finder_setup):
+            self.pty.resize(60)
+            self.pty.send(":SimpleFinderBuffers text:80:1\r")
+            menu = self.pty.wait(lambda s: "text:80:1" in s["finder_query"] and not s["finder_pos"])
+            self.pty.send(F4 + "/文\rn\x0c")
+            picked = self.pty.wait(lambda s: not s["preview"] and "选中 81:11" in "".join(s["results"]))
+            self.assertEqual(picked["finder_query"], menu["finder_query"])
+            self.pty.resize(96)
+            side = self.pty.wait(lambda s: "选中 81:11" in s["finder_title"])
+            offset = side["finder_rows"].index(self.pty.source[80])
+            self.assertTrue(any(m.get("pos1") == [offset + 1, 11, 3] for m in side["finder_marks"]))
+            self.pty.send("\x1b[6~")
+            self.pty.wait(lambda s: s["finder_rows"] and s["finder_rows"][0] != side["finder_rows"][0])
+            self.pty.send("\r")
+            opened = self.pty.wait(lambda s: s["name"] == "text" and not s["popups"])
+            self.assertEqual((opened["line"], opened["col"]), (81, 11))
+
+    def test_return_rechecks_disk_and_visible_text_before_and_after_selection(self):
+        with self.pty.editor("ember", self.pty.finder_setup):
+            path = self.pty.state.parent / "other"
+            path.write_text("first\n  旧文\n")
+            stamp = path.stat()
+            self.pty.send(":badd other\r:SimpleFinderBuffers other\r")
+            original = self.pty.wait(lambda s: "  旧文" in s["finder_rows"])
+            path.write_text("first\n  新文\n")
+            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.pty.send(F4 + "/新\r")
+            self.preview("选中 2:3")
+            path.write_text("first\n  旧文\n")
+            self.pty.send("\x0c")
+            self.pty.pump(.15)
+            stale = json.loads(self.pty.state.read_text())
+            self.assertIn("选中 2:3", stale["peek_title"])
+            self.assertEqual(stale["results"], original["results"])
+            path.write_text("first\n  新文\n")
+            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.pty.send("\x0c")
+            picked = self.pty.wait(lambda s: "选中 2:3" in s["finder_title"])
+            self.assertIn("  新文", picked["finder_rows"])
+            pos = picked["finder_pos"]
+            self.pty.mouse("down", pos["line"], pos["core_col"] + 2)
+            self.pty.mouse("up", pos["line"], pos["core_col"] + 2)
+            reset = self.pty.wait(lambda s: "选中" not in s["finder_title"])
+            self.assertEqual(reset["finder_rows"], picked["finder_rows"])
+            self.pty.send(F4 + "/新\r\x0c")
+            self.pty.wait(lambda s: "选中 2:3" in s["finder_title"])
+            path.write_text("first\n  旧文\n")
+            self.pty.send("\r")
+            unchanged = self.pty.wait(lambda s: "文件已变化" in s["finder_note"])
+            self.assertEqual(unchanged["win"], original["win"])
+            self.assertNotIn("选中", "".join(unchanged["results"]))
+
+    def test_tab_redirect_cannot_replace_or_reposition_the_source(self):
+        for target, key in (("text", "\x14"), ("other", "\x0c\x14")):
+            setup = self.pty.finder_setup + """
+autocmd TabEnter * ++once call add(g:links, win_getid()) | tabprevious
+"""
+            with self.subTest(target=target), self.pty.editor("anvil", setup) as source:
+                self.pty.send(f"70G0i改\x1b:badd other\r:SimpleFinderBuffers {target}\r" + F4)
+                self.pty.wait(lambda s: s["preview"])
+                self.pty.send("J" + key)
+                back = self.pty.wait(lambda s: s["links"] and not s["popups"])
+                self.assertEqual((back["origin"], back["name"], back["line"]), (source["origin"], "text", 70))
+                self.assertTrue(back["modified"])
+
+    def test_click_return_and_side_reset_after_wide_column_jump(self):
+        lines = ["   original"] + ["line"] * 63 + ["x" * 150 + "中文"]
+        with self.pty.editor("aether-kitty", self.pty.finder_setup, lines=lines) as source:
+            if not source["key_input"]:
+                self.skipTest("Preview clicks require KeyInputPre")
+            self.pty.resize(140, height=26)
+            self.pty.wait(lambda s: len(s["strip"]) == 140)
+            self.pty.send(":SimpleFinderBuffers text\r" + F4 + ":65:155\r")
+            selected = self.preview("选中 65:154")
+            self.assertEqual(selected["marked"], "文")
+            self.assertIn("^L 带回", selected["peek_title"])
+            pos = selected["peek_panel"]
+            x = pos["core_col"] + sum(2 if unicodedata.east_asian_width(c) in "WF" else 1
+                                      for c in selected["peek_title"].split("带回")[0])
+            self.pty.mouse("down", pos["line"], x + 1)
+            self.pty.mouse("up", pos["line"], x + 1)
+            side = self.pty.wait(lambda s: "选中 65:154" in s["finder_title"])
+            self.assertTrue(side["finder_rows"][-1].startswith("…"))
+            self.assertTrue(side["finder_rows"][-1].endswith("中文"))
+            self.assertIn("选中 65:154", side["results"][0])
+            pos = side["finder_pos"]
+            self.pty.mouse("down", pos["line"], pos["core_col"] + 2)
+            self.pty.mouse("up", pos["line"], pos["core_col"] + 2)
+            reset = self.pty.wait(lambda s: "1:1" in s["finder_title"] and "选中" not in s["results"][0])
+            self.assertEqual(reset["finder_rows"][0], lines[0])
 
     def test_neighbor_keeps_the_original_list_and_opens_in_split(self):
         for key in ("\x16", "\x18"):

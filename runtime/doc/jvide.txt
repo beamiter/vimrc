@@ -256,9 +256,9 @@ filter and selection. With multiple results, [ and ] cycle through the
 filtered files inside the preview. Click the corresponding title buttons
 when visible. Esc returns to the file you last previewed. CTRL-U clears
 the filter while keeping the selected file. From the list, CTRL-V opens
-a vertical split and CTRL-X a horizontal split. These local splits show
-the historical position independently of any existing editor showing
-newer changes to the file.
+a vertical split, CTRL-X a horizontal split and CTRL-T a new tab. The new
+view shows the historical position while an existing editor keeps its
+own position and unsaved changes.
 
                                                      *jvide-terminal-preview*
 Press P on a file in the tree, CTRL-L in |:VimrcClosedFiles| or <F4> in
@@ -266,13 +266,25 @@ a local SimpleFinder file list (Files, Git Files, Buffers or Recent).
 The popup shows current text including unsaved edits in loaded buffers.
 It marks the original line and UTF-8 byte column. Scroll with the wheel,
 j/k, Up/Down or PageUp/PageDown without changing the destination.
+Use zz or click 回看 to bring the marked line back into view. Use zt to
+align it to the top or zb to align it to the bottom when possible.
+
+Type : or click 定位 to enter a 1-based line and optional UTF-8 byte
+column. For example, :62:14 selects the character containing byte 14.
+A column past the end selects the last character. :+5 and :-3:4 count
+from the mark when the prompt opened. Up/Down step over lines, retaining
+the requested column across shorter lines. Home/End select the first or
+last line. CTRL-U clears the address. CTRL-R/Y recall confirmed addresses
+separately from search terms. An invalid address stays editable. Esc
+restores the previous search, position and view. Enter accepts a valid
+address and stays in the preview.
 
 Click a character to choose a destination. Click the line number to
 select the first nonblank character. J/K select the next/previous line.
 Left/Right and Shift-Tab/Tab step by character. Press . to restore the
 original position. Double-click or press Enter to open. CTRL-V opens a
-vertical split and CTRL-X a horizontal split. With an explicit selection
-or split, changed text requires a fresh preview. Plain Enter without a
+vertical split, CTRL-X a horizontal split and CTRL-T a new tab. Opening a
+selection or a new view requires an unchanged preview. Plain Enter without a
 selection keeps the usual behavior when the file is already visible.
 F1 shows the keys. No editor window or buffer is opened for the file
 until you confirm.
@@ -281,7 +293,9 @@ With multiple files, [ and ] cycle through siblings in tree order or
 the filtered results in the list. Click the title buttons when visible.
 Esc in the tree or closed files list leaves the last file selected.
 Esc in an enlarged Finder preview restores the original list selection,
-scroll position and query.
+scroll position and query. CTRL-L or the 带回 button returns the displayed
+file and position to the Finder list, preserving its query and marks.
+You can continue choosing files before opening the result.
 
 Type / in the preview to find literal text in its snapshot. Lowercase
 queries ignore case. An uppercase letter makes the query case-sensitive.

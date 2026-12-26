@@ -72,6 +72,14 @@ assert_equal(final_window, win_getid(), 'last file keeps its window with an empt
 assert_equal('', bufname())
 assert_true(buflisted(bufnr()))
 execute 'cd ' .. fnameescape(root)
+var serial = g:vimrc_closed_buffers[0].serial
+try
+  g:VimrcReopenBuffer(serial, 'tabnew')
+  assert_report('unknown reopen command must be rejected')
+catch
+  assert_match('普通编辑窗口', v:exception)
+endtry
+assert_equal([1, final_window, serial], [tabpagenr('$'), win_getid(), g:vimrc_closed_buffers[0].serial])
 g:VimrcReopenBuffer()
 assert_equal(root .. '/first.txt', expand('%:p'), 'history stores absolute names across cwd changes')
 assert_equal([2, 4], [line('.'), col('.')])

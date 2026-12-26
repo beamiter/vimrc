@@ -83,7 +83,7 @@ class Recent(unittest.TestCase):
             self.assertIn("无匹配", second["peek_title"])
             self.assertNotIn("打开", second["peek_title"])
             self.assertEqual(second["marked"], "")
-            self.pty.send("\r\x16\x18[")  # no target to open, even in a split
+            self.pty.send("\r\x16\x18\x14[")  # no target to open, even in a split or tab
             back = self.pty.wait(lambda s: s.get("marked") == "[context]" and "选中 2:1" in s["peek_title"])
             self.assertEqual((back["windows"], back["history"], back["origin"]),
                              (first["windows"], 3, first["origin"]))
@@ -137,6 +137,25 @@ class Recent(unittest.TestCase):
             self.pty.send("\r[")
             hit = self.pty.wait(lambda s: s.get("selected") == 1 and "4:1" in s.get("peek_title", ""))
             self.assertIn("2/2", hit["peek_title"])
+
+    def test_recall_relative_address_in_a_neighbor_then_restore_previous_selection(self):
+        with self.pty.editor("anvil", self.pty.file_setup):
+            self.history(new="one\ntwo\nabc\nlast\n", old="上\n  中文\n  邻居\n")
+            self.pty.send(":+1:6\r]")
+            self.peek(2)
+            self.pty.send(":\x12")
+            address = self.pty.wait(lambda s: ":+1:6▏" in s.get("peek_title", ""))
+            self.assertEqual(address["marked"], "居")
+            self.pty.send("\r[")
+            restored = self.pty.wait(lambda s: "选中 4:4" in s.get("peek_title", ""))
+            self.assertEqual(restored["marked"], "t")
+            self.pty.send("]")
+            self.pty.wait(lambda s: "选中 3:6" in s.get("peek_title", "") and s["marked"] == "居")
+            self.pty.send("\x1b")
+            self.pty.wait(lambda s: not s["preview"] and s.get("selected") == 2)
+            self.pty.send("\x0c:\x12")
+            fresh = self.pty.wait(lambda s: ":▏" in s.get("peek_title", ""))
+            self.assertNotIn("历史", fresh["peek_title"])
 
     def test_changed_file_reindexes_instead_of_reusing_previous_position(self):
         with self.pty.editor("ember", self.pty.file_setup):
