@@ -230,13 +230,41 @@ Input is limited to 1 MiB per event, 64 MiB total and 5000 locations.
 System argument limits still apply. Layout options work as below.
 Use |:JVideArgs| to return to a match after :next has visited it.
 
+To review tracked changes from anywhere in a Git worktree, run: >
+    jvide --git-changes
+<
+Each text hunk against HEAD becomes an argument at its starting line.
+Staged and unstaged changes are combined, so positions refer to the
+current worktree. Before the first commit, Git compares tracked files
+against an empty tree. A pure deletion points to the preceding line or
+line 1. Untracked and deleted files, renames without edits, binary files,
+symbolic links and submodules are skipped. Layout options still work.
+The launcher stops for empty results, patches over 64 MiB, more than
+5000 positions or a diff taking longer than 20 seconds. Filenames must
+fit on a single line. System argument limits still apply.
+
+                                           *:JVideArgNext* *:JVideArgPrev*
+In a terminal Vim editor window, ]a and [a move forward and back through
+the window's arguments. Use ]A or [A to reach the first entry in the next
+or previous group of consecutive arguments for one file. Personal mappings
+take precedence. The equivalent commands are :JVideArgNext and
+:JVideArgPrev. Add ! to move by group. Counts work with both forms, for
+example 3]a or :2JVideArgPrev!. Going past either end keeps your place.
+
+For --git-changes and --rg-json these jumps return to the imported line
+and UTF-8 byte column on every visit. Rerun the command if edits have
+shifted the lines. Ordinary :next retains its one-time behavior.
+
                                                               *:JVideArgs*
 In a regular terminal Vim window with popup support, press Space ba or
 use :JVideArgs [filter] to browse the window's argument list. For example,
 :JVideArgs src cart finds paths containing both fragments in either order.
 The filter ignores case. The > marker shows the current argument. Numbers
 refer to the original list, even when a file occurs more than once.
-Press CTRL-U to clear the filter and keep the selection.
+CTRL-F restricts the list to the file under the cursor. CTRL-R shows
+only marked entries. Both filters combine with the path query. Press
+the same key again to remove one filter, or CTRL-U to clear all filters
+and keep the selection. Unmarking the last entry turns off CTRL-R.
 
 Press CTRL-L to preview without consuming a startup location. Use [ and ]
 in the preview to cycle through the filtered entries. Each step tries up
@@ -384,8 +412,14 @@ absolute path, line and UTF-8 byte column. R copies a POSIX shell
 command to open that position with jvide --tui --at. The command uses
 the on-disk file, so save edits first. Both keys copy to the unnamed
 register. SimpleClipboard also tries the system clipboard when available.
-Protected paths and changed previews cannot be copied. Lowercase y
-still copies the displayed color.
+Protected paths and changed previews cannot be copied.
+
+In the same local previews, press V to start a linewise selection.
+Move the other end with j/k, Up/Down, PageUp/PageDown, Home/End, a
+click, a search or a line address. The wheel only scrolls. Press y to
+copy whole lines in source order, including text outside the viewport
+and a final newline. The selection stays active until V or Esc, or when
+you switch entries. Without a selection, y copies the displayed color.
 
 Type / in the preview to find literal text in its snapshot. Lowercase
 queries ignore case. An uppercase letter makes the query case-sensitive.

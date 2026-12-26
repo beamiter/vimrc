@@ -1,6 +1,8 @@
 !_TAG_FILE_ENCODING	utf-8	//
 $SIMPLECC_DEBUG	simplecc.txt	/*$SIMPLECC_DEBUG*
 :BufferPick	simpleline.txt	/*:BufferPick*
+:JVideArgNext	jvide.txt	/*:JVideArgNext*
+:JVideArgPrev	jvide.txt	/*:JVideArgPrev*
 :JVideArgs	jvide.txt	/*:JVideArgs*
 :JVideBuild	jvide.txt	/*:JVideBuild*
 :JVideBuildStatus	jvide.txt	/*:JVideBuildStatus*
