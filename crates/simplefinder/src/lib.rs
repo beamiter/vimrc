@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BinaryHeap, HashMap},
+    io,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -812,6 +813,25 @@ struct GrepScan {
     ceiling: usize,
 }
 
+/// A sparse or absent match can leave the sink silent for an entire file.
+/// Check between reads too, including when another worker hits the ceiling.
+struct GrepReader<'a, R> {
+    inner: R,
+    scan: &'a GrepScan,
+    token: &'a CancellationToken,
+}
+
+impl<R: io::Read> io::Read for GrepReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if !self.scan.running(self.token) {
+            // EOF would make the searcher match a partial last line. Abort
+            // this file without emitting a match or retrying the read.
+            return Err(io::Error::other("grep stopped"));
+        }
+        self.inner.read(buf)
+    }
+}
+
 impl GrepScan {
     fn new(
         matcher: grep_regex::RegexMatcher,
@@ -876,12 +896,22 @@ impl GrepScan {
         rel: &str,
         token: &CancellationToken,
     ) {
+        let Ok(file) = std::fs::File::open(path) else {
+            return;
+        };
+        // search_path uses this same streaming decoder for our non-mmap,
+        // single-line searcher. Keep BOM, binary and line handling there.
+        let reader = GrepReader {
+            inner: file,
+            scan: self,
+            token,
+        };
         let mut local_items: Vec<GrepItem> = Vec::new();
         let mut local_total: usize = 0;
         let mut keep = self.max_results;
-        let _ = searcher.search_path(
+        let _ = searcher.search_reader(
             matcher,
-            path,
+            reader,
             UTF8(|lnum, line| {
                 local_total += 1;
                 // Check once, on the first match. Files with no matches
@@ -2233,6 +2263,78 @@ mod tests {
 
         assert_eq!(items.len(), 1);
         assert_eq!(total, 3);
+    }
+
+    #[test]
+    fn grep_stops_between_reads_without_matching_an_incomplete_line() {
+        // Simulate a stop while the first block is in flight. No complete
+        // line has reached the sink, so it cannot stop the search itself.
+        struct FirstBlock<'a>(&'a dyn Fn());
+        impl io::Read for FirstBlock<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                (self.0)();
+                (&b"partial"[..]).read(buf)
+            }
+        }
+
+        for reached_ceiling in [false, true] {
+            let scan = GrepScan::new(
+                grep_regex::RegexMatcher::new("partial$").unwrap(),
+                1,
+                10,
+                None,
+            );
+            let token = CancellationToken::new();
+            let stop = || {
+                assert!(scan.running(&token), "read again after the scan stopped");
+                if reached_ceiling {
+                    scan.ceiling_hit.store(true, Ordering::Relaxed);
+                } else {
+                    token.cancel();
+                }
+            };
+            let reader = GrepReader {
+                inner: FirstBlock(&stop),
+                scan: &scan,
+                token: &token,
+            };
+            let mut searcher = new_searcher();
+            let result = searcher.search_reader(
+                &scan.matcher,
+                reader,
+                UTF8(|_, _| panic!("a partial line was treated as a match")),
+            );
+            assert!(result.is_err());
+            assert!(!scan.running(&token));
+        }
+    }
+
+    #[test]
+    fn grep_preserves_bom_decoding_and_final_lines_with_no_newline() {
+        let root = temp_project();
+        let text = "no hit\r\n中文 needle";
+        let utf16: Vec<_> = format!("\u{feff}{text}")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        fs::write(root.join("a.txt"), utf16).unwrap();
+        fs::write(root.join("b.txt"), format!("\u{feff}{text}")).unwrap();
+        let result = handle_grep_sync(
+            root.to_str().unwrap(),
+            "needle",
+            grep_options(10),
+            None,
+            None,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+        assert_eq!(result.total, 2);
+        for item in result.items {
+            assert_eq!(item.lnum, 2);
+            assert_eq!(item.text, "中文 needle");
+            assert_eq!(item.spans, [[8, 14]]);
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
