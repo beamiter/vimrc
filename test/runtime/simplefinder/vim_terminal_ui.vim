@@ -146,6 +146,17 @@ assert_equal(['订', '单'], mapnew(marks, (_, p) => strpart(getline(4), p.col -
 feedkeys("\<Esc>", 'xt')
 assert_true(buflisted(deep))
 
+# Simulate leaving the press cell and returning before release. A motion
+# event that stays within the same cell is common on a real pointer tap.
+def DragBack(row: number, col: number)
+  test_setmouse(row, col)
+  feedkeys("\<LeftMouse>", 'xt')
+  test_setmouse(row, col - 1)
+  feedkeys("\<LeftDrag>", 'xt')
+  test_setmouse(row, col)
+  feedkeys("\<LeftDrag>\<LeftRelease>", 'xt')
+enddef
+
 if exists('##KeyInputPre') && exists('*test_setmouse')
   # Scroll a disk preview right to either edge. The next report in the
   # opposite direction must work even after a burst of excess wheel input.
@@ -173,10 +184,9 @@ if exists('##KeyInputPre') && exists('*test_setmouse')
     feedkeys("\<ScrollWheelUp>", 'xt')
     assert_equal(['中文 067'], getbufline(winbufnr(id), '$'))
     assert_match('↑ 点击复位', popup_getoptions(id).title)
-    test_setmouse(pos.line, pos.core_col + 2)
-    feedkeys("\<LeftMouse>\<LeftDrag>\<LeftRelease>", 'xt')
+    DragBack(pos.line, pos.core_col + 2)
     assert_equal(['中文 067'], getbufline(winbufnr(id), '$'))
-    feedkeys("\<LeftMouse>\<LeftRelease>", 'xt')
+    feedkeys("\<LeftMouse>\<LeftDrag>\<LeftRelease>", 'xt')
     assert_equal(start, getbufline(winbufnr(id), 1, '$'))
     assert_equal(title, popup_getoptions(id).title)
     assert_equal(results, getline(1, '$'))
@@ -186,14 +196,13 @@ if exists('##KeyInputPre') && exists('*test_setmouse')
     # byte four. A drag, query edit or intervening redraw cancels a pick.
     var row = index(start, '中文 034')
     assert_true(row >= 0)
-    test_setmouse(pos.core_line + row, pos.core_col + 3)
-    feedkeys("\<LeftMouse>\<LeftDrag>\<LeftRelease>", 'xt')
+    DragBack(pos.core_line + row, pos.core_col + 3)
     assert_equal(title, popup_getoptions(id).title)
     feedkeys("\<LeftMouse>", 'xt')
     simplefinder#Reflow()
     feedkeys("\<LeftRelease>", 'xt')
     assert_equal(title, popup_getoptions(id).title)
-    feedkeys("\<LeftMouse>\<LeftRelease>", 'xt')
+    feedkeys("\<LeftMouse>\<LeftDrag>\<LeftRelease>", 'xt')
     assert_match('选中 34:4', popup_getoptions(id).title)
     assert_equal(start, getbufline(winbufnr(id), 1, '$'))
     assert_equal(results, getline(1, '$'))

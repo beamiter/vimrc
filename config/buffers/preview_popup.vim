@@ -4,6 +4,7 @@ import '../workbench/picker_view.vim' as View
 import '../workbench/inspector_card.vim' as Card
 import './preview_search.vim' as Search
 import './preview_title.vim' as Header
+import './preview_colors.vim' as Colors
 
 # Highlight the other hits in visible source only. Never search a gutter,
 # clipped suffix or the spaces used to paint the rest of the active row.
@@ -44,6 +45,8 @@ def Render(id: number, menu: dict<any>, current: number = 1)
   var digits = strlen(string(count))
   var gutter = 0
   var rows: list<dict<any>> = []
+  var swatches: list<dict<any>> = []
+  var colors = Colors.Enabled(menu)
   var buf = menu.buf > 0 && getbufvar(menu.buf, 'changedtick', -1) == menu.tick ? menu.buf : 0
   for n in range(menu.first, last)
     var target = n == menu.lnum
@@ -56,8 +59,15 @@ def Render(id: number, menu: dict<any>, current: number = 1)
     gutter = strwidth(prefix)
     var room = menu.width - gutter
     var text = menu.lines[n - 1]
+    if colors
+      add(swatches, {source: text, prefix: prefix})
+    endif
     if target && room >= 4
       var focus = Card.Focus(text, menu.column, room)
+      if colors
+        swatches[-1].column = menu.column
+        swatches[-1].offset = focus.offset
+      endif
       var row = View.Line(View.Pad(prefix .. focus.text, menu.width), 'CursorLine')
       View.Mark(row, 'Title', 1, strlen(prefix))
       var length = focus.length
@@ -78,6 +88,8 @@ def Render(id: number, menu: dict<any>, current: number = 1)
     endif
   endfor
   View.MenuRows(id, rows, 1, menu.height)
+  menu.has_colors = colors && g:JVidePreviewSwatches(id, swatches, 'preview', menu.buf)
+  menu.chip = colors ? Colors.Current(menu) : {}
   menu.hit = {first: menu.first, top: 1, count: len(rows), at: menu.lnum, step: 0, columns: true,
     gutter: gutter}
   popup_setoptions(id, {title: Header.Title(menu, last)})
@@ -121,6 +133,7 @@ def Pick(menu: dict<any>, row: number, _: number, cell: number)
 enddef
 
 def Reset(menu: dict<any>)
+  menu.chip = {}
   menu.find = {total: 0}
   menu.lnum = menu.original[0]
   menu.column = menu.original[1]
@@ -137,7 +150,7 @@ enddef
 
 def StartInput(menu: dict<any>, address: bool)
   menu.saved = {lnum: menu.lnum, column: menu.column, first: menu.first,
-    selected: menu.selected, find: menu.find}
+    selected: menu.selected, find: menu.find, chip: menu.chip}
   menu.Cancel = CancelInput
   menu.line = address
   menu.address = []
@@ -307,7 +320,7 @@ enddef
 
 # The owning picker resolves its own window first. An autocommand handling
 # the open can still redirect the edit or change the text under the mark.
-def Place(menu: dict<any>)
+def Place(menu: dict<any>, edit_color: bool)
   # An opening hook may change surrounding lines while leaving a duplicate
   # of the selected line at the same address. Check the whole snapshot.
   if !empty(&buftype) || expand('%:p') !=# menu.path || line('$') != len(menu.lines)
@@ -316,9 +329,48 @@ def Place(menu: dict<any>)
     g:VimrcWarn('打开的内容已变化，未移动光标')
     return
   endif
+  var column = edit_color ? menu.chip.token.start + 1 : menu.column
   normal! m'
-  cursor(menu.lnum, menu.column)
+  cursor(menu.lnum, column)
   normal! zvzz
+  if edit_color
+    # Hooks run as the selected file opens. Never start editing a different
+    # token or reinterpret eight-digit 0x values under a new format setting.
+    if line('.') != menu.lnum || col('.') != column || !Colors.Matches(menu)
+      g:VimrcWarn('颜色或编辑状态已变化，请重新选择')
+      return
+    endif
+    JVideColor
+  endif
+enddef
+
+# Only a long color search owns a timer. The old popup can disappear
+# between slices when the caller closes its list or changes files.
+def FindColor(menu: dict<any>, job: dict<any>, timer: number = 0)
+  if timer != menu.color_timer || empty(popup_getpos(menu.id))
+    return
+  endif
+  menu.color_timer = 0
+  if !Colors.Enabled(menu)
+    if timer > 0
+      Render(menu.id, menu)
+    endif
+    return
+  endif
+  var address = Colors.Next(menu, job)
+  if !empty(address)
+    Select(menu, address[0], address[1])
+  elseif job.step <= len(menu.lines)
+    if timer == 0
+      popup_setoptions(menu.id, {title: ' 查找颜色… Esc 取消 '})
+    endif
+    menu.color_timer = timer_start(1, function(FindColor, [menu, job]))
+  else
+    if timer > 0
+      Render(menu.id, menu)
+    endif
+    g:VimrcInfo('当前预览没有可用的颜色')
+  endif
 enddef
 
 def Activate(menu: dict<any>, id: number, action: string)
@@ -333,6 +385,13 @@ def Activate(menu: dict<any>, id: number, action: string)
     Step(menu, action ==# 'n' ? 1 : -1)
   elseif action ==# '*' || action ==# '#'
     FindWord(menu, action ==# '*' ? 1 : -1)
+  elseif action ==# 'c' || action ==# 'C'
+    FindColor(menu, {direction: action ==# 'c' ? 1 : -1, row: menu.lnum, step: 0})
+  elseif action ==# 'f' || action ==# 'F' || action ==# 'y'
+    if Colors.Inspect(menu, action)
+      menu.first = View.First(menu.lnum - 1, len(menu.lines), menu.height, menu.first - 1) + 1
+      Render(id, menu)
+    endif
   elseif action ==# '[' || action ==# ']'
     Browse(menu, action ==# ']' ? 1 : -1)
   elseif action ==# '.'
@@ -356,7 +415,15 @@ def Open(menu: dict<any>, id: number, action: string)
     endif
     return
   endif
-  if index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>", "\<C-T>"], action) < 0
+  var edit_color = action ==# 'e'
+  if edit_color
+    if empty(menu.chip) || !Colors.Enabled(menu)
+      return
+    elseif &lines < 18 || &columns < 52
+      g:VimrcWarn('调色面板需要至少 52 列、18 行的弹窗空间')
+      return
+    endif
+  elseif index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>", "\<C-T>"], action) < 0
     return
   endif
   var split = get({"\<C-V>": 'vsplit', "\<C-X>": 'split', "\<C-T>": 'tabedit'}, action, '')
@@ -365,13 +432,13 @@ def Open(menu: dict<any>, id: number, action: string)
   if !empty(current.error)
     # Plain Enter must not create an empty buffer for a vanished file.
     g:VimrcWarn(current.error)
-  elseif !menu.selected && empty(split)
+  elseif !edit_color && !menu.selected && empty(split)
     # An ordinary Enter still reuses a newer live view.
     menu.Accept()
   elseif current.lines !=# menu.lines
     g:VimrcWarn('文件内容已变化，请重新预览')
   else
-    menu.Accept(split, function(Place, [menu]))
+    menu.Accept(split, function(Place, [menu, edit_color]))
   endif
 enddef
 
@@ -379,6 +446,16 @@ def Handle(menu: dict<any>, id: number, event: string): bool
   var align = menu.align
   if index(["\<Ignore>", "\<CursorHold>", "\<MouseMove>"], event) < 0
     menu.align = false
+    if menu.color_timer > 0
+      timer_stop(menu.color_timer)
+      menu.color_timer = 0
+      Render(id, menu)
+      # Never apply a queued click, copy, edit or open to the old mark.
+      if index(["\<Esc>", "\<C-C>", "\<CR>", "\<kEnter>", "\<C-T>", "\<C-V>", "\<C-X>",
+          "\<C-L>", 'e', 'f', 'F', 'y'], event) >= 0 || keytrans(event) =~# 'LeftMouse>$'
+        return true
+      endif
+    endif
   endif
   if View.GuideKey(menu, id, event, Header.Guide(menu))
     return true
@@ -399,7 +476,8 @@ def Handle(menu: dict<any>, id: number, event: string): bool
     Open(menu, id, key)
   elseif index(["\<Esc>", "\<C-C>", "\<C-L>", 'P', 'q'], key) >= 0
     popup_close(id)
-  elseif index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>", "\<C-T>", '.', '[', ']', '/', ':', 'n', 'N', '*', '#'], key) >= 0
+  elseif index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>", "\<C-T>",
+      '.', '[', ']', '/', ':', 'n', 'N', '*', '#', 'c', 'C', 'f', 'F', 'y', 'e'], key) >= 0
     Activate(menu, id, key)
   elseif key ==# 'J' || key ==# 'K'
     var row = min([len(menu.lines), max([1, menu.lnum + (key ==# 'J' ? 1 : -1)])])
@@ -458,6 +536,7 @@ def g:VimrcShowTextPreview(path: string, lnum: number, column: number, Accept: f
     name: Card.Display(fnamemodify(path, ':~:.')), label: empty(label) ? '' : label .. ' · ',
     modified: buf > 0 && getbufvar(buf, '&modified') ? ' [+]' : '',
     path: path, lnum: row, column: col, original: [row, col], selected: false, first: 0,
+    color_line: {}, color_timer: 0, chip: {}, has_colors: false,
     browse: browse, views: [], find: {total: 0}, folded: [], query: '', caret: 0, query_history: history,
     line: false, align: false, search_history: history, address_history: [],
     title_keys: Header.TITLE_KEYS, Activate: Activate, Accept: Accept}

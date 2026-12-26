@@ -2585,7 +2585,7 @@ def PreviewTitle(label: string, address: string, width: number, first: number,
   elseif !empty(s_preview_pick)
     add(choices, '  点击复位  ' .. extent)
     add(choices, '  复位')
-  elseif !empty(s_preview_slice)
+  elseif !empty(s_preview_slice) && exists('#SimpleFinderMouse#KeyInputPre')
     add(choices, '  单击选字  ' .. extent)
   endif
   var extra = ''
@@ -2598,6 +2598,22 @@ def PreviewTitle(label: string, address: string, width: number, first: number,
   return ' ' .. FitFileRow('', label, address .. extra, width - 2, {}) .. ' '
 enddef
 
+# A popup buffer starts with Vim's default eight-cell tabs, independent
+# of the Finder panel's 'tabstop'. Measure before creating the popup.
+def PreviewCells(text: string): number
+  if stridx(text, "\t") < 0
+    return strdisplaywidth(text)
+  endif
+  var cells = 0
+  for [i, part] in items(split(text, "\t", true))
+    if i > 0
+      cells += 8 - cells % 8
+    endif
+    cells += strdisplaywidth(part)
+  endfor
+  return cells
+enddef
+
 # A nowrap popup always starts at column one. If the target is off screen,
 # show context just on that row and remap the highlight into the excerpt.
 # The title, source text, cursor and exported positions stay unchanged.
@@ -2607,14 +2623,14 @@ def FocusBufferRow(lines: list<string>, row: number, col: number, width: number)
     return col
   endif
   var index = charidx(text, min([col, strlen(text)]) - 1)
-  if index < width && strdisplaywidth(strcharpart(text, 0, index + 1, true)) <= width
+  if index < width && PreviewCells(strcharpart(text, 0, index + 1, true)) <= width
     return col
   endif
   var first = byteidx(text, max([0, index - width / 2]))
   var at = byteidx(text, index)
   var before = strpart(text, first, at - first)
   var glyph = matchstr(text, '.', at)
-  while !empty(before) && strdisplaywidth('…' .. before .. glyph) > width
+  while !empty(before) && PreviewCells('…' .. before .. glyph) > width
     before = strcharpart(before, 1, strlen(before), true)
   endwhile
   lines[row] = '…' .. before .. strpart(text, at)
@@ -2638,6 +2654,26 @@ def FocusPreview(lines: list<string>, line: number, focus: dict<any>, width: num
     s_preview_slice.anchor = anchor
   endif
   return col - offset
+enddef
+
+# Paint only the visible local snapshot. Read neither a second copy of
+# the file nor the ellipsis on the clipped focus row as source text.
+def PreviewSwatches(): bool
+  var slice = s_preview_slice
+  if empty(slice) || !g:VimrcTerminalPath(slice.path)
+    return false
+  endif
+  try
+    var resolved = resolve(slice.path)
+    if resolved !=# slice.path && !g:VimrcTerminalPath(resolved)
+      return false
+    endif
+  catch
+    return false  # A symlink may have become cyclic since the panel opened.
+  endtry
+  var rows = mapnew(slice.rows, (i, text) => ({source: text,
+    offset: i + 1 == slice.clipped ? slice.offset : 0}))
+  return g:JVidePreviewSwatches(s_preview_winid, rows, 'finder', slice.buf)
 enddef
 
 def PreviewUpdate()
@@ -2719,12 +2755,16 @@ def PreviewUpdate()
     PreviewReset()
   endif
   var lnum = get(item, 'lnum', 0)
+  # Color feedback is independent of the optional click mappings.
+  var colors = exists('*g:JVidePreviewSwatches') && exists('*g:JVidePreviewColorsEnabled')
+    && exists('*g:VimrcTerminalPath') && CanExpand() && g:JVidePreviewColorsEnabled(buf)
   # Repainting an identical popup is the common case while typing (the cursor
   # stays pinned on the first result): same target, same line, same geometry,
   # same scroll.  Skip the stats, the slice and the popup calls in that case.
   var preview_key = join([path, lnum, get(s_preview_pick, 'lnum', 0), get(s_preview_pick, 'col', 0),
     s_file_target.suffix, string(DisplaySpans(item)), supplied ? ItemIdentity(item) : '',
-    buf, buf > 0 ? getbufvar(buf, 'changedtick', 0) : 0, width, height, len(s_items), ''], "\n")
+    buf, buf > 0 ? getbufvar(buf, 'changedtick', 0) : 0, width, height, len(s_items),
+    colors ? get(g:, 'jvide_color_0x_order', 'argb') : '', ''], "\n")
   if preview_key .. s_preview_scroll ==# s_preview_key && s_preview_winid > 0
       && !empty(popup_getpos(s_preview_winid))
     return
@@ -2775,7 +2815,7 @@ def PreviewUpdate()
     else
       syntax = PreviewFiletype(path, buf)
       if FileSource() && !remote_path && !empty(path) && empty(s_remote_workspace)
-          && ConfigFlag('terminal_ui', false) && exists('#SimpleFinderMouse#KeyInputPre')
+          && ConfigFlag('terminal_ui', false) && (colors || exists('#SimpleFinderMouse#KeyInputPre'))
           && LocalSourceOwner() && EditorSplit(s_source_winid)
           && (buf > 0 ? LocalTextBuffer(buf) && BufferPath(buf) ==# path
             : fsize <= 2097152 && stridx(disk[0], 'VimCrypt~') != 0)
@@ -2864,8 +2904,20 @@ def PreviewUpdate()
     endtry
   endif
   win_execute(s_preview_winid, 'call clearmatches()')
+  var painted = colors && PreviewSwatches()
   if hl_line > 0
-    win_execute(s_preview_winid, 'call matchaddpos("SFinderPreviewLine", [' .. hl_line .. '])')
+    var dest = winbufnr(s_preview_winid)
+    var chips = painted ? prop_list(hl_line, {bufnr: dest}) : []
+    if !empty(chips)
+      # A whole-line match would cover the swatch background. Draw the
+      # line below its swatches, keeping the picked character above both.
+      if empty(prop_type_get('sf_preview_line', {bufnr: dest}))
+        prop_type_add('sf_preview_line', {bufnr: dest, highlight: 'SFinderPreviewLine', combine: true})
+      endif
+      prop_add(hl_line, 1, {bufnr: dest, type: 'sf_preview_line', length: strlen(lines[hl_line - 1])})
+    else
+      matchaddpos('SFinderPreviewLine', [hl_line], 10, -1, {window: s_preview_winid})
+    endif
     if hl_line <= len(lines) && get(item, 'col', 0) > 0 && lines[hl_line - 1] !=# ''
       var text = lines[hl_line - 1]
       var positions: list<list<number>> = []
@@ -2875,7 +2927,15 @@ def PreviewUpdate()
         var length = max([strlen(matchstr(text, '.', start)), span[1] - start - 1])
         add(positions, [hl_line, start + 1, length])
       endfor
-      matchaddpos('SFinderMatch', positions, 20, -1, {window: s_preview_winid})
+      # Inherit the chip's contrasting ink. Finder's ordinary orange
+      # match foreground can disappear on a similarly colored swatch.
+      var group = 'SFinderMatch'
+      if len(positions) == 1 && indexof(chips, (_, chip) => chip.col <= positions[0][1]
+          && positions[0][1] < chip.col + chip.length) >= 0
+        highlight default SFinderSwatchPick gui=bold,underline cterm=bold,underline
+        group = 'SFinderSwatchPick'
+      endif
+      matchaddpos(group, positions, 20, -1, {window: s_preview_winid})
     endif
   endif
 enddef
@@ -2956,6 +3016,12 @@ enddef
 # dragging and release remain available for copying text from the panel.
 def MouseKey()
   if v:char ==# "\<CursorHold>"
+    return
+  endif
+  # A terminal can send motion in the initial press cell. Keep a
+  # preview tap until it leaves that exact cell, even on a wide glyph.
+  if !empty(s_press) && s_press[0] < 0 && (v:char ==# "\<LeftDrag>" || v:char ==# "\<2-LeftDrag>")
+      && s_press == PanelHit()
     return
   endif
   if get(v:event, 'typed', false) && v:char ==# "\<LeftMouse>"

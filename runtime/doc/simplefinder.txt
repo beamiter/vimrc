@@ -441,7 +441,9 @@ keeping your query, selection and editor cursor in place. When the preview
 is longer than the window, its title shows the visible line range and total
 where space permits. An arrow points back toward the initial view. Click
 the title to restore that view. This also works after PageUp or PageDown.
-Scrolling alone keeps the original match or saved position.
+Scrolling alone keeps the original match or saved position. Small pointer
+movements inside the same preview cell still count as a click. Moving to
+a different cell before release cancels the click.
 
 In local Files, Git Files, Buffers and Recent previews, click a source
 character to choose the exact line and UTF-8 byte column. The title shows
@@ -464,6 +466,16 @@ preview stays open. Esc returns to the original list, query and scroll
 position. <CR>, <C-v>, <C-x> and <C-t> open the displayed file at the
 chosen position in the editor, a split or a new tab. The limits in
 |jvide-terminal-preview| apply.
+
+In these four lists, a direct local JVide terminal shows color literals
+such as #ff8800, 0x112233 and rgb(10, 20, 30) on their own backgrounds.
+The side preview colors complete values as you scroll, including unsaved
+buffer edits. It skips private paths and honors g:jvide_color_preview and
+b:jvide_color_preview even when you use custom mouse mappings.
+
+Click a color in the side preview. The chosen character is underlined.
+Press <F4> to inspect the value at that exact byte, c or C to move to the
+next or previous color, and e to open the file and adjust the color.
 
 Inside the enlarged preview press <C-l> or click ^L 带回 to return the
 displayed file and position to the list. The query and Tab marks stay

@@ -3,8 +3,8 @@ vim9script
 import './picker_view.vim' as View
 import '../core/color_text.vim' as Color
 import '../core/color_paint.vim' as Paint
+import './color_value.vim' as Value
 
-const FORMATS = ['#', '0x', 'rgb', 'hsl']
 const SLIDERS = 4
 const OUTPUTS = 9
 const PREFIX = 9
@@ -13,12 +13,7 @@ const BUTTONS = [['y', '复制 y'], ['r', '重置 r'], ["\<Esc>", '取消 Esc'],
 var panel: dict<any> = {}
 
 def Output(index: number): string
-  var old = panel.token
-  var same = FORMATS[index] ==# old.kind
-  if same && panel.rgba == old.rgba
-    return old.text
-  endif
-  return Color.Format(panel.rgba, FORMATS[index], same ? old.text : '', panel.order)
+  return Value.Output(panel.token, panel.rgba, index, panel.order)
 enddef
 
 def Swatch(row: dict<any>, name: string, rgb: list<number>, col: number, length: number)
@@ -236,14 +231,7 @@ def Key(id: number, event: string): bool
     Apply()
   else
     if key ==# 'y'
-      var value = Output(panel.format)
-      # CopyText also updates Vim's unnamed register when the desktop
-      # clipboard is unavailable. Only send the chosen color, never source.
-      if exists('*simpleclipboard#CopyText') || exists(':SimpleCopyYank') == 2
-        simpleclipboard#CopyText(value)
-      else
-        setreg('"', value, 'v')
-      endif
+      Value.Copy(Output(panel.format))
       panel.copied = true
     elseif index(["\<Tab>", "\<Down>", 'j'], key) >= 0
       panel.channel = (panel.channel + 1) % 4
@@ -259,7 +247,7 @@ def Key(id: number, event: string): bool
       panel.format = (panel.format + (key ==# 'f' ? 1 : 3)) % 4
     elseif key ==# 'r'
       panel.rgba = copy(panel.token.rgba)
-      panel.format = index(FORMATS, panel.token.kind)
+      panel.format = index(Value.FORMATS, panel.token.kind)
     else
       return true
     endif
@@ -305,7 +293,7 @@ export def Open()
   endif
   panel = {id: id, win: win_getid(), buf: bufnr(), tick: b:changedtick, column: column, line: line('.'),
     token: token, source: getline('.'), rgba: copy(token.rgba), order: Color.Order(), width: width,
-    format: index(FORMATS, token.kind), channel: 0, drag: false, cache: {}, dirty: false,
+    format: index(Value.FORMATS, token.kind), channel: 0, drag: false, cache: {}, dirty: false,
     pressed: '', hover: '', copied: false}
   try
     # Anchor beside the source when possible. Keep the active literal and

@@ -830,6 +830,7 @@ jvide-colors	jvide.txt	/*jvide-colors*
 jvide-daemon	jvide.txt	/*jvide-daemon*
 jvide-terminal	jvide.txt	/*jvide-terminal*
 jvide-terminal-preview	jvide.txt	/*jvide-terminal-preview*
+jvide-terminal-preview-colors	jvide.txt	/*jvide-terminal-preview-colors*
 jvide.txt	jvide.txt	/*jvide.txt*
 lines	simpleline.txt	/*lines*
 look	simplemarkdown.txt	/*look*

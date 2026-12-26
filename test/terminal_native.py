@@ -29,8 +29,10 @@ inside a tree preview, pick a location in the buffer list and navigate
 between closed files. Use --terminal-preview-browse to carry a search
 between files, jump by word and enlarge a Finder preview. Use
 --terminal-preview-jump to locate a byte in a preview, open a new Vim
-tab and transfer a location to Finder. These UI scenarios require a Vim with
-has('statusline_click'). The tree also requires the built JVide daemon.
+tab and transfer a location to Finder. Use --terminal-preview-colors to
+check swatches in tree and Finder previews, copying and editing a color.
+These UI scenarios require a Vim with has('statusline_click'). The tree
+also requires the built JVide daemon.
 For --input-fixtures, supply the directory
 built by jterm_core/crates/jterm_gtk_view/tests/build-wayland-fixtures.sh
 and install ImageMagick convert. Aether's picker checks also use pyatspi
@@ -240,7 +242,10 @@ function! TestObserve(timer) abort
       let snap.color_updates = g:test_color_updates
       let snap.pointer = getmousepos()
       let snap.chip_yank = getreg('a')
-      let snap.copied = colors ? getreg('"') : ''
+      let snap.copied = colors || !empty($TEST_TERMINAL_PICKER_UI) ? getreg('"') : ''
+      if !empty($TEST_TERMINAL_PICKER_UI)
+        let snap.palette_loaded = bufloaded('src/palette.py')
+      endif
     endif
     if !empty($TEST_TERMINAL_SPLITS) || !empty($TEST_TERMINAL_UI)
       let snap.left_releases = get(g:, 'test_left_releases', -1)
@@ -520,6 +525,9 @@ class Window:
             (self.project / "README.md").write_text("# 茶铺订单\n\n运行 `python -m src.checkout` 查看小票。\n")
         if self.terminal_picker:
             env["TEST_TERMINAL_PICKER_UI"] = "1"
+            if self.terminal_picker == "preview_colors":
+                env["TEST_TERMINAL_COLORS"] = "1"
+                (self.project / "src/palette.py").write_text(COLOR_SOURCE)
             # Keep the target in the middle of a scrollable live buffer.
             teas = ("乌龙茶", "龙井茶", "普洱茶", "茉莉花茶", "红茶")
             self.source += "\n\nCATALOG = [\n"
@@ -1220,6 +1228,8 @@ command TestReset call echoraw("\e]111\x07")
             assert (self.project / "tests/cart.py").read_bytes() == UI_TESTS.encode()
             if self.terminal_explorer:
                 assert (self.project / "src/checkout.py").read_bytes() == CHECKOUT.encode()
+            if self.terminal_picker == "preview_colors":
+                assert (self.project / "src/palette.py").read_bytes() == COLOR_SOURCE.encode()
             self.capture("16-shell" if self.terminal_explorer else "08-shell")
             report_key = self.terminal_picker or ("explorer" if self.terminal_explorer else "ui")
             (self.out / "result.json").write_text(json.dumps({
@@ -1795,8 +1805,9 @@ class WaylandWindow(Window):
             elif area == "code":
                 pos = s["popup_pos"]
                 n, text = next((i, r) for i, r in enumerate(s["peek_rows"], 1) if label in r)
-                # The line-number separator and ASCII prefix occupy one cell each.
-                cells, line, origin = list(text), pos["core_line"] + n - pos["firstline"], pos["core_col"]
+                # Match screenstring() for wide labels in the test fixture.
+                cells = [cell for c in text for cell in ((c, "") if unicodedata.east_asian_width(c) in "WF" else (c,))]
+                line, origin = pos["core_line"] + n - pos["firstline"], pos["core_col"]
             elif area == "finder":
                 pos = s["popup_pos"]
                 n, text = next((i, r) for i, r in enumerate(s["finder_rows"], 1) if "· 061" in r)
@@ -1820,6 +1831,9 @@ class WaylandWindow(Window):
                 self.send_pointer(f"up {x} {y} {width} {height}")
                 time.sleep(.1)
 
+        if self.terminal_picker == "preview_colors":
+            result = self.preview_colors_workspace(editor, click, point)
+            return dict(result, output_pixels=[width, height], clicks=clicks)
         scenarios = {"preview_search": self.preview_search_workspace,
                      "preview_browse": self.preview_browse_workspace, "preview_jump": self.preview_jump_workspace}
         if self.terminal_picker in scenarios:
@@ -2065,6 +2079,135 @@ class WaylandWindow(Window):
         for key in ("win", "buf", "line", "column", "panes"):
             assert picked[key] == finder[key], (key, picked[key], finder[key])
         return marks
+
+    def preview_colors_workspace(self, editor, click, point):
+        target = "src/palette.py"
+        pixels = {}
+
+        def swatches(name, state):
+            # Read only the displayed popup body. A matching color in the
+            # underlying editor or host chrome cannot satisfy this check.
+            self.capture(name)
+            pos = state["popup_pos"]
+            col, line = pos["core_col"], pos["core_line"]
+            x, y = point(col, line)
+            right, bottom = point(col + pos["core_width"] - 1, line + pos["core_height"] - 1)
+            raw = subprocess.check_output(["convert", str(self.out / f"{name}.png"), "-crop",
+                                           f"{right-x}x{bottom-y}+{x}+{y}", "-depth", "8", "rgb:-"],
+                                          env=self.env, timeout=10)
+            # Check solid runs on each literal's row rather than counting
+            # text antialiasing or a matching color elsewhere in the popup.
+            counts = {}
+            rows = state["peek_rows"] or state["finder_rows"]
+            stride = (right - x) * 3
+            for token, rgb in (("0x38bdf8", "38bdf8"), ("#fbbf24", "fbbf24"),
+                               ("rgb(167", "a78bfa"), ("hsl(168", "1abc9c")):
+                n = next(i for i, r in enumerate(rows, 1) if token in r)
+                assert pos["firstline"] <= n <= pos["lastline"]
+                row = line + n - pos["firstline"]
+                center = point(col, row)[1] - y
+                half = (point(col, row + 1)[1] - y - center) // 2
+                band = raw[max(0, center - half) * stride:(center + half) * stride]
+                counts[rgb] = band.count(bytes.fromhex(rgb) * 3)
+            assert min(counts.values()) > 24, (name, counts, pos)
+            pixels[name] = counts
+            self.checks.append(f"{name} swatch pixels")
+
+        def preview(label, owner, *parts):
+            state = self.wait(label, lambda s: s.get("peek_rows") and all(t in s["peek_title"] for t in parts)
+                              and s["peek_title"].strip() in "".join(s["header"]))
+            for key in ("win", "buf", "tabs", "qf"):
+                assert state[key] == owner[key], (key, state[key], owner[key])
+            # [ moves the tree selection. Neither the source editor nor
+            # the buffer list should move under a preview.
+            first = 1 if owner["path"] == "SimpleTree" else 0
+            assert state["panes"][first:] == owner["panes"][first:]
+            assert not state["changed"] and not state["error"]
+            return state
+
+        click(editor, "目录")
+        tree = self.wait("open tree with palette visible", lambda s: s.get("path") == "SimpleTree"
+                         and "cart.py" in s["text"] and any("palette.py" in "".join(r["cells"]) for r in s["tree"]))
+        self.type("P[")
+        palette = preview("show disk palette in tree preview", tree, "palette.py", "1:1", "c 颜色")
+        assert not palette["palette_loaded"]
+        assert (palette["panes"][1]["line"], palette["panes"][1]["column"]) == (4, 5)
+        swatches("02-preview", palette)
+        # Chinese labels occupy two screen cells but three UTF-8 bytes.
+        click(palette, "#fbbf24", "code")
+        picked = preview("click the amber chip after a Chinese label", palette,
+                         "8:22", "#fbbf24", "f 格式", "y 复制", "e 调色")
+        self.capture("03-chip")
+        self.type("c")
+        following = preview("visit next RGB literal", palette, "9:19", "rgb(167, 139, 250)")
+        self.capture("04-next")
+        self.type("C")
+        previous = preview("return to start of amber chip", palette, "8:19", "#fbbf24")
+        self.capture("05-previous")
+        self.type("f")
+        formatted = preview("convert chip to 0x without editing", palette, "0xfbbf24")
+        self.capture("06-format")
+        self.type("y")
+        copied = preview("copy converted color", palette, "已复制")
+        assert copied["copied"] == "0xfbbf24" and not copied["palette_loaded"]
+        assert all(s["peek_rows"] == previous["peek_rows"] for s in (formatted, copied))
+        self.capture("07-copy")
+
+        self.type("e")
+        picker = self.wait("open original literal in color picker", lambda s:
+                           s.get("path") == target and s["colors"] and "#fbbf24" in s["colors"][1])
+        assert picker["win"] == editor["win"] and (picker["line"], picker["column"]) == (8, 19)
+        assert not picker["peek_rows"] and not picker["modified"]
+        self.capture("08-picker")
+        self.type("H")
+        trial = self.wait("adjust red channel in live preview", lambda s:
+                          s.get("colors") and "#ebbf24" in s["colors"][1])
+        assert trial["tick"] == picker["tick"] and not trial["modified"]
+        self.capture("09-adjust")
+        self.key("Escape")
+        cancelled = self.wait("cancel color change without editing", lambda s:
+                              s.get("path") == target and not s["colors"] and not s["modified"])
+        assert cancelled["text"] == COLOR_SOURCE.splitlines()[7] and cancelled["tick"] == picker["tick"]
+        self.capture("10-cancel")
+        click(cancelled, "目录")
+        self.wait("close tree with original chip selected", lambda s: s.get("path") == target
+                  and s["windows"] == 1 and (s["line"], s["column"]) == (8, 19))
+        self.type(":edit src/cart.py")
+        self.key("Return")
+        self.wait("switch back to cart before Finder", lambda s: s.get("buf") == editor["buf"])
+        self.type(" bbsrc/palette")
+        finder = self.wait("preview live palette in Finder", lambda s: target in s.get("finder_title", "")
+                           and "8:19" in s["finder_title"] and len(s["finder_panel"]) >= 4
+                           and s["finder_panel"][0].endswith("1 result") and "src/palette" in s["finder_panel"][1])
+        swatches("11-finder", finder)
+        self.key("F4")
+        enlarged = preview("enlarge live palette", finder, "8:19", "#fbbf24")
+        swatches("12-enlarged", enlarged)
+        self.type("c")
+        chosen = preview("choose purple RGB in enlarged palette", finder, "9:19", "rgb(167, 139, 250)", "^L 带回")
+        self.capture("13-rgb")
+        self.key("ctrl+l")
+        returned = self.wait("return purple chip to Finder", lambda s:
+                             not s.get("peek_rows") and "选中 9:19" in s.get("finder_title", ""))
+        expected = finder["finder_panel"].copy()
+        expected[3] = expected[3].replace("8:19", "选中 9:19")
+        assert returned["finder_panel"] == expected, returned["finder_panel"]
+        row = next(i for i, r in enumerate(returned["finder_rows"], 1) if "rgb(167" in r)
+        mark = next(m["pos1"] for m in returned["finder_marks"] if m["group"] == "SFinderSwatchPick")
+        assert mark == [row, 19, 1], mark
+        swatches("14-returned", returned)
+        self.key("Return")
+        opened = self.wait("open the returned RGB byte", lambda s:
+                           s.get("path") == target and (s["line"], s["column"]) == (9, 19))
+        assert opened["text"] == COLOR_SOURCE.splitlines()[8] and opened["win"] == editor["win"]
+        assert not opened["modified"] and not opened["error"] and not opened["finder_title"]
+        self.capture("15-open")
+        return {"tree": [s["peek_title"] for s in (palette, picked, following, previous, formatted, copied)],
+                "copied": copied["copied"], "picker": [picker["colors"][1], trial["colors"][1]],
+                "cancelled": cancelled["text"], "pixels": pixels,
+                "buffers": [finder["finder_title"], returned["finder_title"]], "match": mark,
+                "enlarged": [s["peek_title"] for s in (enlarged, chosen)],
+                "opened": [opened["path"], opened["line"], opened["column"]]}
 
     def preview_jump_workspace(self, editor, click):
         source, target = "src/cart.py", "src/checkout.py"
@@ -3356,6 +3499,8 @@ def prepare(argv=None):
                         const="picker_ui", help="test clickable titles and previews in terminal Vim")
     picker.add_argument("--terminal-preview-search", action="store_const", dest="terminal_picker",
                         const="preview_search", help="search and choose preview locations in terminal Vim")
+    picker.add_argument("--terminal-preview-colors", action="store_const", dest="terminal_picker",
+                        const="preview_colors", help="preview, copy and adjust colors from terminal Vim pickers")
     picker.add_argument("--terminal-preview-jump", action="store_const", dest="terminal_picker",
                         const="preview_jump", help="jump to addresses, tabs and Finder results in terminal Vim")
     picker.add_argument("--terminal-preview-browse", action="store_const", dest="terminal_picker",

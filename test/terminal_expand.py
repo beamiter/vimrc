@@ -59,6 +59,93 @@ class Expand(unittest.TestCase):
                 self.assertEqual((opened["origin"], opened["line"], opened["col"]), (source["origin"], 81, 11))
                 self.assertTrue(opened["modified"])
 
+    def test_swatch_tap_enlarges_at_exact_byte_then_opens_color_picker(self):
+        setup = self.pty.finder_setup + "\nlet g:watch_finder_colors = 1"
+        row = "\t中文 #ff3333 0x112233"
+        for host in HOSTS:
+            with self.subTest(host=host), self.pty.editor(host, setup) as source:
+                if not source["key_input"]:
+                    self.skipTest("Preview clicks require KeyInputPre")
+                self.pty.resize(150, height=26)
+                self.pty.wait(lambda s: len(s["strip"]) == 150)
+                path = self.pty.state.parent / "palette.txt"
+                contents = "first\n" + (row + "\n") * 2
+                path.write_text(contents)
+                self.pty.send(":badd palette.txt\r:SimpleFinderBuffers palette\r")
+                menu = self.pty.wait(lambda s: len(s["finder_swatches"]) == 4)
+                self.assertEqual([m[:3] for m in menu["finder_swatches"][:2]],
+                                 [[2, 9, "#ff3333"], [2, 17, "0x112233"]])
+                pos = menu["finder_pos"]
+                y, x = pos["core_line"] + 1, pos["core_col"] + 8 + 4 + 1 + 2
+                # Wayland can report movement within the original cell.
+                for event in ("down", "drag", "up"):
+                    self.pty.mouse(event, y, x)
+                side = self.pty.wait(lambda s: "选中 2:11" in s["finder_title"])
+                first, other, same, _ = side["finder_swatches"]
+                self.assertEqual(first[3][0], same[3][0])  # Row highlight below the color.
+                self.assertNotEqual(first[3][0], other[3][0])
+                self.assertNotEqual(first[3][0], first[3][2])  # Picked 'f' above both.
+                self.pty.send(F4)
+                big = self.preview("颜色 2:11 #ff3333")
+                self.assertIn("e 调色", big["peek_title"])
+                self.assertEqual(big["marked"], "f")
+                self.pty.send("e")
+                editor = self.pty.wait(lambda s: s["finder_picker"])
+                self.assertEqual((editor["origin"], editor["name"], editor["line"], editor["col"]),
+                                 (source["origin"], path.name, 2, 9))
+                self.pty.send("\x1b")
+                unchanged = self.pty.wait(lambda s: not s["popups"])
+                self.assertFalse(unchanged["modified"])
+                self.assertEqual(path.read_text(), contents)
+
+    def test_swatch_clip_scroll_drag_and_return(self):
+        # The second token begins at cell 33 in the popup (tabstop=8)
+        # but cell 29 in the panel (tabstop=4). Only a return reveals it.
+        lines = ["x" * 180 + "中文 #123abc", "\t" + "x " * 12 + "0x112233", "rgb(4, 5, 6)"] + ["end"] * 30
+        setup = self.pty.finder_setup + "\nlet g:watch_finder_colors = 1"
+        with self.pty.editor("ember", setup, lines=lines) as source:
+            if not source["key_input"]:
+                self.skipTest("Preview clicks require KeyInputPre")
+            self.pty.send(":SimpleFinderBuffers text:1:190\r")
+            menu = self.pty.wait(lambda s: len(s["finder_swatches"]) == 2)
+            excerpt = menu["finder_rows"][0]
+            self.assertTrue(excerpt.startswith("…"))
+            self.assertEqual(menu["finder_swatches"][0][:3],
+                             [1, excerpt.encode().index(b"#") + 1, "#123abc"])
+            pos = menu["finder_pos"]
+            y, x = pos["core_line"] + 1, pos["core_col"] + 2
+            for event, offset in (("down", 0), ("drag", 1), ("drag", 0), ("up", 0)):
+                self.pty.mouse(event, y, x + offset)
+            self.pty.send(f"\x1b[<65;{x};{y}M")
+            scrolled = self.pty.wait(lambda s: s["finder_rows"][0] == lines[1])
+            self.assertNotIn("选中", scrolled["finder_title"])
+            self.assertEqual([m[:3] for m in scrolled["finder_swatches"]],
+                             [[2, 1, "rgb(4, 5, 6)"]])
+            self.pty.send(F4 + "c\x0c")
+            back = self.pty.wait(lambda s: "选中 2:26" in s["finder_title"])
+            excerpt = back["finder_rows"][1]
+            self.assertTrue(excerpt.startswith("…"))
+            self.assertEqual([m[:3] for m in back["finder_swatches"]],
+                             [[2, excerpt.encode().index(b"0x") + 1, "0x112233"], [3, 1, "rgb(4, 5, 6)"]])
+
+    def test_swatches_respect_private_targets_and_local_opt_out_without_clicks(self):
+        setup = self.pty.finder_setup + "\nlet g:watch_finder_colors = 1\nnnoremap <2-LeftMouse> <Nop>"
+        with self.pty.editor("frost", setup, lines=["#123456"] * 30):
+            private = self.pty.state.parent / ".secret"
+            private.write_text("#ff8800\n")
+            (private.parent / "alias").symlink_to(private.name)
+            self.pty.send(":badd alias\r:SimpleFinderBuffers text\r")
+            menu = self.pty.wait(lambda s: s["finder_swatches"])
+            self.assertNotIn("单击选字", menu["finder_title"])
+            self.pty.send("\x15alias")
+            alias = self.pty.wait(lambda s: s["finder_rows"] == ["#ff8800"])
+            self.assertFalse(alias["finder_swatches"])
+            self.pty.send("\x1b")
+            self.pty.wait(lambda s: not s["results"])
+            self.pty.send(":let b:jvide_color_preview = 0\r:SimpleFinderBuffers text\r")
+            disabled = self.pty.wait(lambda s: s["finder_rows"])
+            self.assertFalse(disabled["finder_swatches"])
+
     def test_bring_neighbor_back_with_marks_then_open_in_new_tab(self):
         for host in HOSTS:
             with self.subTest(host=host), self.pty.editor(host, self.pty.finder_setup) as source:
@@ -91,7 +178,10 @@ class Expand(unittest.TestCase):
 
     def test_return_in_narrow_terminal_preserves_address_and_scroll(self):
         with self.pty.editor("forge", self.pty.finder_setup):
-            self.pty.resize(60)
+            # At 60 columns Finder can still reserve 30 cells if the
+            # resize lands before it opens. Allow no room for borders.
+            self.pty.resize(54)
+            self.pty.wait(lambda s: len(s["strip"]) == 54)
             self.pty.send(":SimpleFinderBuffers text:80:1\r")
             menu = self.pty.wait(lambda s: "text:80:1" in s["finder_query"] and not s["finder_pos"])
             self.pty.send(F4 + "/文\rn\x0c")
@@ -108,7 +198,8 @@ class Expand(unittest.TestCase):
             self.assertEqual((opened["line"], opened["col"]), (81, 11))
 
     def test_return_rechecks_disk_and_visible_text_before_and_after_selection(self):
-        with self.pty.editor("ember", self.pty.finder_setup):
+        setup = self.pty.finder_setup + "\nlet g:watch_finder_messages = 1\n"
+        with self.pty.editor("ember", setup):
             path = self.pty.state.parent / "other"
             path.write_text("first\n  旧文\n")
             stamp = path.stat()
@@ -120,8 +211,9 @@ class Expand(unittest.TestCase):
             self.preview("选中 2:3")
             path.write_text("first\n  旧文\n")
             self.pty.send("\x0c")
-            self.pty.pump(.15)
-            stale = json.loads(self.pty.state.read_text())
+            # Keep the conflicting file on disk until Vim has handled
+            # Ctrl-L. The preview title itself is unchanged on refusal.
+            stale = self.pty.wait(lambda s: "文件内容已变化" in s["finder_messages"])
             self.assertIn("选中 2:3", stale["peek_title"])
             self.assertEqual(stale["results"], original["results"])
             path.write_text("first\n  新文\n")

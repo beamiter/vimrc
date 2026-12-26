@@ -5,11 +5,20 @@ if !has('textprop')
 endif
 
 import './color_paint.vim' as Paint
+import './color_swatches.vim' as Swatches
 import '../workbench/color_picker.vim' as Picker
 
 if g:VimrcLocalTerminal() && has('popupwin') && has('mouse_sgr') && exists('##KeyInputPre')
   execute 'source ' .. fnameescape(g:jvide_root .. '/config/core/color_pointer.vim')
 endif
+
+def g:JVidePreviewColorsEnabled(buf: number = 0): bool
+  return Swatches.Enabled(buf)
+enddef
+
+def g:JVidePreviewSwatches(id: number, rows: list<dict<any>>, layer: string, buf: number = 0): bool
+  return Swatches.Render(id, rows, layer, buf)
+enddef
 
 def g:JVideStopColors()
   Picker.Close()

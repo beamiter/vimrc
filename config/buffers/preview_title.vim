@@ -59,6 +59,9 @@ export def Guide(menu: dict<any>): list<string>
   if has_key(menu.browse, 'Move')
     add(extra, '[ ]    上个或下个文件')
   endif
+  if menu.has_colors || !empty(menu.chip)
+    extend(extra, ['c/C    下一个或上一个颜色', 'f/F    切换颜色格式', 'y      复制显示的颜色', 'e      打开文件并调色'])
+  endif
   return extra + GUIDE
 enddef
 
@@ -82,6 +85,30 @@ def AddressTitle(menu: dict<any>, location: string): string
   var hints = valid ? ADDRESS_HINTS : invalid ? ['^U 清空  F1  Esc 返回', '^U 清空  Esc', 'Esc']
     : ['行:字节列  +5  -5  F1  Esc 返回', '行:字节列  F1  Esc', '行:列  Esc', 'Esc']
   return View.MenuTitle(menu, label, menu.width, counter, hints, ':')
+enddef
+
+def ColorTitle(menu: dict<any>, location: string): string
+  var chip = menu.chip
+  var width = menu.width
+  var label = chip.copied ? '已复制' : '颜色'
+  if width >= 44
+    label ..= ' ' .. location
+  endif
+  var pick = has_key(menu.browse, 'Pick') ? ' ^L 带回' : ''
+  var buttons = 'f 格式 y 复制 e 调色'
+  var navigation = 'C 上一处 c 下一处 '
+  # Prefer an unabridged CSS value to long button labels.
+  var room = max([4, width - strwidth(label) - (width >= 32 ? 11 : 3)])
+  var value = Card.Clip(Card.Display(chip.value), room)
+  var title = label .. ' ' .. value
+  var filename = width - strwidth(title .. buttons .. navigation .. pick .. menu.modified) - 6
+  if filename >= 8
+    title = Card.Clip(menu.name, min([filename, 16]), true) .. menu.modified .. ' ' .. title
+  endif
+  var hints = [navigation .. buttons .. pick .. ' Enter 打开 F1 Esc',
+    navigation .. buttons .. pick, 'C c ' .. buttons .. pick, buttons .. pick, buttons,
+    'f y e 调色', 'f y e']
+  return View.MenuTitle(menu, title, width, '', hints)
 enddef
 
 export def Title(menu: dict<any>, last: number): string
@@ -116,6 +143,7 @@ export def Title(menu: dict<any>, last: number): string
     return View.MenuTitle(menu, '查找 ' .. file .. location, width, counter, hints, '/')
   endif
   menu.controls = [['Enter', ' 打开'], ['^V', ' 左右'], ['^X', ' 上下'], ['^T', ' 新页'], ['^L', ' 带回'],
+    ['c', ' 下一处'], ['C', ' 上一处'], ['e', ' 调色'], ['f', ' 格式'], ['y', ' 复制'],
     [':', ' 定位'], ['zz', ' 回看'], ['.', ' 原位'],
     ['[', ' 上个'], [']', ' 下个'], ['/', ' 查找'], ['*', ' 取词'], ['n', ' 下一处'], ['N', ' 上一处']]
   var away = menu.lnum < menu.first || menu.lnum > last
@@ -131,6 +159,9 @@ export def Title(menu: dict<any>, last: number): string
     endif
     return View.MenuTitle(menu, label, width, range, ['zz 回看  : 定位  / 查找  Enter 打开  ^T 新页  F1  Esc',
       'zz 回看  : 定位  Enter 打开', 'zz 回看  Enter', 'zz 回看', 'zz'])
+  endif
+  if !empty(menu.chip) && (find.total == 0 || menu.chip.copied || menu.chip.value !=# menu.chip.token.text)
+    return ColorTitle(menu, location)
   endif
   if find.total > 0
     var label = width >= 54 ? position .. '  /' .. Card.Clip(find.query, min([24, width / 4])) : position
@@ -184,6 +215,13 @@ export def Title(menu: dict<any>, last: number): string
     hints = [actions .. '^T 新页 ^V 左右 ^X 上下 F1 Esc', actions .. '^T 新页 F1',
       neighbors .. '/ 查找 : 定位 Enter 打开 ' .. pick .. '^T 新页',
       neighbors .. '/ 查找 : 定位 Enter 打开 ' .. pick .. 'F1'] + hints
+  endif
+  if menu.has_colors
+    add(menu.controls, ['c', ' 颜色'])
+    var action = '/ 查找 : 定位 c 颜色 Enter 打开'
+    hints = [neighbors .. action .. ' ' .. pick .. '^T 新页 F1 Esc',
+      neighbors .. action .. ' ' .. pick .. 'F1', neighbors .. '/ 查找 c 颜色 Enter 打开',
+      '/ 查找 c 颜色 Enter 打开'] + hints
   endif
   return View.MenuTitle(menu, name .. ' ' .. position, width, range, hints)
 enddef

@@ -269,6 +269,25 @@ j/k, Up/Down or PageUp/PageDown without changing the destination.
 Use zz or click 回看 to bring the marked line back into view. Use zt to
 align it to the top or zb to align it to the bottom when possible.
 
+                                              *jvide-terminal-preview-colors*
+The preview and the local Finder sidebar show |jvide-colors| in place.
+Each layer has room for 128 colors and 256 visible matches. See
+|g:jvide_color_preview| and |g:jvide_color_0x_order| for settings.
+
+Click any character of a color in the full preview, or use c/C to find
+the next/previous color, wrapping within this file. While a long search
+shows 查找颜色…, Esc cancels it and keeps the previous position. Use
+f/F to cycle formats and y to copy the full value, even if the title
+is clipped. For example, fy on #fbbf24 copies 0xfbbf24. These actions
+leave the source unchanged. Cycling back restores the original spelling.
+
+Press e to open the file at the start of the color and launch
+|:JVideColor| with the original literal. This requires an unchanged
+snapshot and a terminal at least 52 columns by 18 rows. Esc cancels
+the adjustment and leaves the file open. Enter applies it and one u
+undoes the change. Plain Enter in the preview still opens the selected
+character without invoking the picker.
+
 Type : or click 定位 to enter a 1-based line and optional UTF-8 byte
 column. For example, :62:14 selects the character containing byte 14.
 A column past the end selects the last character. :+5 and :-3:4 count

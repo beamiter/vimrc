@@ -116,9 +116,13 @@ export def Order(): string
   return get(g:, 'jvide_color_0x_order', 'argb') ==? 'rgba' ? 'rgba' : 'argb'
 enddef
 
+export def MayContain(text: string): bool
+  return text =~? '#\x\|0x\x\|rgba\?(\|hsla\?('
+enddef
+
 export def Scan(text: string, order: string = Order(), limit: number = 8192): list<dict<any>>
   var found: list<dict<any>> = []
-  if text !~? '#\x\|0x\x\|rgba\?(\|hsla\?('
+  if !MayContain(text)
     return found
   endif
   var offset = 0

@@ -81,6 +81,7 @@ if command -v python3 >/dev/null 2>&1; then
     VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_expand.py"
     VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_tree_preview.py"
     VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_preview_tabs.py"
+    VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_preview_colors.py"
     VIM9_TEST_VIM="$(command -v vim)" python3 -B "$repo_root/test/terminal_colors.py"
   fi
 fi
@@ -120,7 +121,7 @@ printf 'vimrc core smoke: OK\n'
 
 # Keep new regression suites isolated and retain verbose diagnostics only when
 # a suite fails; -es alone can otherwise hide a Vim9 compile/runtime error.
-for suite in editing colors color_card picker_mouse workflow search replace_scan replace_edit replace \
+for suite in editing colors color_card color_swatches picker_mouse workflow search replace_scan replace_edit replace \
     rename_plan rename_apply rename_preview rename_keys \
     format_request format_plan document_preview fix_request fix_preview fix_keys \
     changes diskdiff compare selected_save git_status git_diff git_review merge_plan merge merge_keys \

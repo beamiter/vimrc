@@ -27,7 +27,7 @@ export def Paint(name: string, rgb: list<number>)
     name, Color.Hex(rgb), dark ? '#000000' : '#ffffff', index, dark ? 16 : 231)
 enddef
 
-def Notify()
+export def Notify()
   # The native renderer caches resolved highlight IDs, including those in
   # popup properties. Invalidate them in the same batch as the source marks.
   if exists('#User#JTermVim9RenderInvalidate')

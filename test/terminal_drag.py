@@ -59,6 +59,13 @@ function! Watch(timer) abort
     let s.closed = panel ? getbufline(winbufnr(panel), 1, '$') : []
     let peek = get(filter(popup_list(), {_, id -> getwinvar(id, 'vimrc_text_preview', 0)}), 0, 0)
     let s.preview = peek ? getbufline(winbufnr(peek), 1, '$') : []
+    if exists('g:watch_preview_colors')
+      let s.swatches = []
+      let picker = get(filter(popup_list(), {_, id -> getwinvar(id, 'jvide_color_picker', 0)}), 0, 0)
+      let s.picker = picker ? getbufline(winbufnr(picker), 1, '$') : []
+      let s.copied = getreg('"')
+      let s.loaded = bufloaded('text')
+    endif
     if peek
       let s.peek_top = getwinvar(peek, 'vimrc_preview_first', 0)
       let s.peek_title = popup_getoptions(peek).title
@@ -66,7 +73,9 @@ function! Watch(timer) abort
       let s.marked = ''
       for i in range(1, len(s.preview))
         for mark in prop_list(i, {'bufnr': winbufnr(peek)})
-          if mark.type ==# 'JVidePickerIncSearch'
+          if exists('g:watch_preview_colors') && mark.type =~# '^JVidePreviewColor'
+            call add(s.swatches, strpart(s.preview[i - 1], mark.col - 1, mark.length))
+          elseif mark.type ==# 'JVidePickerIncSearch'
             let s.marked = strpart(s.preview[i - 1], mark.col - 1, mark.length)
           endif
         endfor
@@ -91,7 +100,25 @@ function! Watch(timer) abort
     let s.finder_rows = id ? getbufline(winbufnr(id), 1, '$') : []
     let s.finder_query = empty(s.results) ? '' : getline(2)
     let s.finder_marks = id ? getmatches(id) : []
+    if exists('g:watch_finder_messages')
+      let s.finder_messages = execute('messages')
+    endif
     let s.finder_note = empty(s.results) ? '' : getline('$')
+    if exists('g:watch_finder_colors')
+      let s.finder_picker = !empty(filter(popup_list(), {_, p -> getwinvar(p, 'jvide_color_picker', 0)}))
+      let s.finder_swatches = []
+      for i in range(1, len(s.finder_rows))
+        for prop in prop_list(i, {'bufnr': winbufnr(id)})
+          if prop.type =~# '^JVideFinderColor'
+            let token = strpart(s.finder_rows[i - 1], prop.col - 1, prop.length)
+            let y = s.finder_pos.core_line + i - 1
+            let x = s.finder_pos.core_col + virtcol([i, prop.col], 0, id) - 1
+            let pixels = map(range(3), {_, j -> screenattr(y, x + j)})
+            call add(s.finder_swatches, [i, prop.col, token, pixels])
+          endif
+        endfor
+      endfor
+    endif
   endif
   call writefile([json_encode(s)], 'state.tmp')
   call rename('state.tmp', 'state.json')
