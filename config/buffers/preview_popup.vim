@@ -3,6 +3,7 @@ vim9script
 import '../workbench/picker_view.vim' as View
 import '../workbench/inspector_card.vim' as Card
 import './preview_search.vim' as Search
+import './preview_jumps.vim' as Jumps
 import './preview_title.vim' as Header
 import './preview_colors.vim' as Colors
 
@@ -41,6 +42,7 @@ def Render(id: number, menu: dict<any>, current: number = 1)
   menu.height = View.MenuFrame(id, menu.width, max([1, min([17, &lines - 5])]), count, false, true)
   var first = menu.first == 0 ? menu.lnum - menu.height / 2 : menu.first
   menu.first = max([1, min([first, count - menu.height + 1])])
+  Jumps.Record(menu)
   var last = min([count, menu.first + menu.height - 1])
   var digits = strlen(string(count))
   var gutter = 0
@@ -234,9 +236,11 @@ def Browse(menu: dict<any>, direction: number)
     return
   endif
   var query = get(menu.find, 'query', '')
-  filter(menu.views, (_, view) => view.path !=# menu.path)
-  insert(menu.views, {path: menu.path, digest: sha256(join(menu.lines, "\n")), query: query,
-    lnum: menu.lnum, column: menu.column, selected: menu.selected, first: menu.first})
+  # One file can be listed more than once with different reading positions.
+  var key = get(menu.browse, 'key', menu.path)
+  filter(menu.views, (_, view) => view.key !=# key)
+  insert(menu.views, {key: key, path: menu.path, digest: sha256(join(menu.lines, "\n")),
+    query: query, jumps: menu.jumps})
   if len(menu.views) > 32
     remove(menu.views, -1)
   endif
@@ -260,14 +264,15 @@ def Resume(menu: dict<any>, previous: number)
   menu.search_history = trail.history
   menu.query_history = trail.history
   menu.address_history = trail.addresses
-  var idx = indexof(menu.views, (_, view) => view.path ==# menu.path && view.query ==# trail.query)
+  var key = get(menu.browse, 'key', menu.path)
+  var idx = indexof(menu.views, (_, view) => view.key ==# key
+    && view.path ==# menu.path && view.query ==# trail.query)
   if idx >= 0
     var view = menu.views[idx]
     if view.digest ==# sha256(join(menu.lines, "\n"))
-      menu.lnum = view.lnum
-      menu.column = view.column
-      menu.first = view.first
-      menu.selected = view.selected
+      menu.jumps = view.jumps
+      Jumps.Move(menu, 0)
+      return
     endif
   endif
   if !empty(trail.query)
@@ -378,6 +383,10 @@ def Activate(menu: dict<any>, id: number, action: string)
     InputKey(menu, action)
   elseif action ==# '/' || action ==# ':'
     StartInput(menu, action ==# ':')
+  elseif action ==# "\<C-O>" || action ==# "\<C-R>"
+    if Jumps.Move(menu, action ==# "\<C-O>" ? -1 : 1)
+      Render(id, menu)
+    endif
   elseif action ==# 'zz' || action ==# 'zt' || action ==# 'zb'
     menu.first = action ==# 'zz' ? 0 : action ==# 'zt' ? menu.lnum : max([1, menu.lnum - menu.height + 1])
     Render(id, menu)
@@ -476,7 +485,7 @@ def Handle(menu: dict<any>, id: number, event: string): bool
     Open(menu, id, key)
   elseif index(["\<Esc>", "\<C-C>", "\<C-L>", 'P', 'q'], key) >= 0
     popup_close(id)
-  elseif index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>", "\<C-T>",
+  elseif index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>", "\<C-T>", "\<C-O>", "\<C-R>",
       '.', '[', ']', '/', ':', 'n', 'N', '*', '#', 'c', 'C', 'f', 'F', 'y', 'e'], key) >= 0
     Activate(menu, id, key)
   elseif key ==# 'J' || key ==# 'K'
@@ -537,7 +546,8 @@ def g:VimrcShowTextPreview(path: string, lnum: number, column: number, Accept: f
     modified: buf > 0 && getbufvar(buf, '&modified') ? ' [+]' : '',
     path: path, lnum: row, column: col, original: [row, col], selected: false, first: 0,
     color_line: {}, color_timer: 0, chip: {}, has_colors: false,
-    browse: browse, views: [], find: {total: 0}, folded: [], query: '', caret: 0, query_history: history,
+    browse: browse, views: [], jumps: {entries: [], at: -1},
+    find: {total: 0}, folded: [], query: '', caret: 0, query_history: history,
     line: false, align: false, search_history: history, address_history: [],
     title_keys: Header.TITLE_KEYS, Activate: Activate, Accept: Accept}
   if get(browse, 'previous', 0) > 0

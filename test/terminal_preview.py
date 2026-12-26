@@ -175,6 +175,62 @@ class Preview(unittest.TestCase):
                 opened = self.pty.wait(lambda s: s["name"] == "text" and s["windows"] == 2 and not s["popups"])
                 self.assertEqual((opened["line"], opened["col"], opened["history"]), (81, 6, 0))
 
+    def test_jump_history_restores_confirmed_search_address_and_scroll(self):
+        for host in ("anvil", "forge", "ember", "frost", "aether-kitty"):
+            with self.subTest(host=host), self.pty.editor(host, self.pty.file_setup):
+                source = self.open_history(edit=True)
+                self.pty.send(":92:9\r/中文\x0e\x0e\rjj")
+                hit = self.pty.wait(lambda s: "94/200" in s.get("peek_title", "") and s.get("peek_top") == 89)
+                self.pty.send("n")
+                last = self.pty.wait(lambda s: "95/200" in s.get("peek_title", ""))
+                self.title_click(last, "^O 后退", 4)
+                back = self.pty.wait(lambda s: "94/200" in s.get("peek_title", "") and "^R 前进" in s["peek_title"])
+                self.assertEqual((back["preview"], back["marked"]), (hit["preview"], "中文"))
+                # Ctrl-R in a prompt still recalls input. Neither cancelling
+                # the draft nor scrolling should invalidate the forward jump.
+                self.pty.send(":\x12")
+                self.pty.wait(lambda s: ":92:9▏" in s.get("peek_title", ""))
+                self.pty.send("\x1bj")
+                down = self.pty.wait(lambda s: s.get("peek_top") == 90 and "^R 前进" in s["peek_title"])
+                self.title_click(down, "^R 前进", 4)
+                self.pty.wait(lambda s: s.get("peek_title") == last["peek_title"])
+                self.pty.send("\x0f\x0f")
+                address = self.pty.wait(lambda s: "选中 92:8" in s.get("peek_title", ""))
+                self.assertEqual(address["marked"], "中")
+                self.pty.send("\x0f")
+                initial = self.pty.wait(lambda s: s.get("peek_title") == source["peek_title"])
+                for key in ("line", "col", "windows", "name", "origin", "modified", "text", "history"):
+                    self.assertEqual(initial[key], source[key], key)
+                self.pty.send("\x12\x12")
+                restored = self.pty.wait(lambda s: "94/200" in s.get("peek_title", ""))
+                self.assertEqual(restored["preview"], down["preview"])
+                self.pty.send("\x16")
+                opened = self.pty.wait(lambda s: s["name"] == "text" and s["windows"] == 2 and not s["popups"])
+                self.assertEqual((opened["line"], opened["col"]), (94, 8))
+
+    def test_jump_history_branches_after_a_new_choice_and_keeps_reset_reversible(self):
+        with self.pty.editor("ember", self.pty.file_setup):
+            source = self.open_history()
+            self.pty.send("/中文\rn\x0f")
+            hit = self.pty.wait(lambda s: "80/200" in s.get("peek_title", "") and "^R 前进" in s["peek_title"])
+            self.click(hit, 82, 8 + 7 + 2 + 1)
+            self.pty.wait(lambda s: "选中 82:11" in s.get("peek_title", ""))
+            self.pty.send("\x12.")
+            self.pty.wait(lambda s: s.get("peek_title") == source["peek_title"])
+            self.pty.send("\x0f")
+            self.pty.wait(lambda s: "选中 82:11" in s.get("peek_title", "") and s["marked"] == "文")
+            self.pty.send("\x0f")
+            self.pty.wait(lambda s: "80/200" in s.get("peek_title", "") and s["marked"] == "中文")
+
+    def test_only_the_last_32_preview_destinations_are_retained(self):
+        with self.pty.editor("anvil", self.pty.file_setup):
+            self.open_history()
+            self.pty.send("J" * 40)
+            self.pty.wait(lambda s: "选中 120:1" in s.get("peek_title", ""))
+            self.pty.send("\x0f" * 40 + "\r")
+            opened = self.pty.wait(lambda s: not s["popups"])
+            self.assertEqual((opened["name"], opened["line"], opened["col"]), ("text", 89, 1))
+
     def test_search_title_caret_history_help_and_cancel(self):
         with self.pty.editor("forge", self.pty.file_setup):
             self.open_history()

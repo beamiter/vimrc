@@ -169,6 +169,30 @@ class Recent(unittest.TestCase):
             changed = self.pty.wait(lambda s: "选中 3:3" in s.get("peek_title", ""))
             self.assertIn("1/2", changed["peek_title"])
             self.assertEqual(changed["marked"], "item")
+            self.pty.send("\x0f\r")
+            opened = self.pty.wait(lambda s: not s["popups"])
+            self.assertEqual((opened["name"], opened["line"], opened["col"]), ("new.txt", 3, 3))
+
+    def test_each_file_has_its_own_jump_history_and_misses_stay_unopenable(self):
+        with self.pty.editor("anvil", self.pty.file_setup):
+            first = self.history()
+            self.pty.send(":1\r/[context]\r]")
+            second = self.peek(2)
+            self.assertIn("无匹配", second["peek_title"])
+            self.pty.send(".")
+            self.pty.wait(lambda s: s.get("marked") == "文")
+            self.pty.send("\x0f")
+            self.pty.wait(lambda s: s.get("peek_title") == second["peek_title"])
+            self.pty.send("\r\x16[")
+            self.pty.wait(lambda s: s.get("selected") == 1 and s.get("marked") == "[context]")
+            self.pty.send("\x0f")
+            back = self.pty.wait(lambda s: "选中 1:1" in s.get("peek_title", ""))
+            self.assertEqual((back["windows"], back["history"], back["marked"]), (1, 3, "r"))
+            self.pty.send("\x0f")
+            self.pty.wait(lambda s: s.get("peek_title") == first["peek_title"])
+            self.pty.send("\x12\x12]\x12\r")
+            opened = self.pty.wait(lambda s: not s["popups"])
+            self.assertEqual((opened["name"], opened["line"], opened["col"]), ("旧.txt", 2, 6))
 
     def test_wrap_to_hidden_row_and_compare_with_unsaved_source(self):
         with self.pty.editor("aether-kitty", self.pty.file_setup):

@@ -27,6 +27,7 @@ const BROWSE_FOUND = ['[ 上个  ] 下个  N 上一处  n 下一处  / 查找  E
 const BROWSE_MISS = ['[ 上个  ] 下个  / 查找  . 原位  F1  Esc', '[ 上个 ] 下个 / 查找 . 原位',
   '[ ]  / 查找  . 原位', '[ ]  . 原位', '. 原位', '.']
 const GUIDE = ['单击   选择源码字符', '行号   选择首个非空字符', '双击   打开选中位置',
+  'Ctrl-O 后退到上一位置', 'Ctrl-R 前进到下一位置',
   '/      在预览中查找', 'n/N    下一处或上一处',
   '*/#    取词查找下一处或上一处',
   ':      定位到行和字节列', 'zz     回看选中行', 'zt/zb  选中行置顶或置底',
@@ -40,7 +41,7 @@ const FIND_HINTS = ['↑ 上一处  ↓ 下一处  Enter 选中  ^U 清空  F1  
 const FOUND_HINTS = ['N 上一处  n 下一处  / 查找  Enter 打开  ^V 左右  ^X 上下  F1  Esc',
   'N 上一处  n 下一处  / 查找  Enter 打开  F1  Esc', 'N 上一处 n 下一处 Enter 打开', 'Enter 打开', 'Enter']
 export const TITLE_KEYS = {Enter: "\<CR>", '^V': "\<C-V>", '^X': "\<C-X>", '^T': "\<C-T>", '^L': "\<C-L>", '^U': "\<C-U>",
-  '↑': "\<Up>", '↓': "\<Down>"}
+  '^O': "\<C-O>", '^R': "\<C-R>", '↑': "\<Up>", '↓': "\<Down>"}
 
 const ADDRESS_GUIDE = ['行号   如 42 或 42:8 字节列', '相对   如 +5 或 -3:4',
   '↑ ↓    上一行或下一行', 'PgUp/Dn 翻页', 'Home/End 首尾', 'Ctrl-U 清空地址',
@@ -111,6 +112,28 @@ def ColorTitle(menu: dict<any>, location: string): string
   return View.MenuTitle(menu, title, width, '', hints)
 enddef
 
+# Use spare cells after existing actions. A jump should not displace a
+# button or change what is under the pointer while the user reads.
+def JumpHints(menu: dict<any>, hints: list<string>): list<string>
+  if !menu.selected
+    return hints
+  endif
+  var back = menu.jumps.at > 0 ? ' ^O 后退' : ''
+  var next = menu.jumps.at + 1 < len(menu.jumps.entries) ? ' ^R 前进' : ''
+  if empty(back .. next)
+    return hints
+  endif
+  var options: list<string> = []
+  for hint in hints
+    add(options, hint .. back .. next)
+    if !empty(back) && !empty(next)
+      add(options, hint .. next)
+    endif
+    add(options, hint)
+  endfor
+  return options
+enddef
+
 export def Title(menu: dict<any>, last: number): string
   var width = menu.width
   var range = printf('%d–%d/%d', menu.first, last, len(menu.lines))
@@ -143,6 +166,7 @@ export def Title(menu: dict<any>, last: number): string
     return View.MenuTitle(menu, '查找 ' .. file .. location, width, counter, hints, '/')
   endif
   menu.controls = [['Enter', ' 打开'], ['^V', ' 左右'], ['^X', ' 上下'], ['^T', ' 新页'], ['^L', ' 带回'],
+    ['^O', ' 后退'], ['^R', ' 前进'],
     ['c', ' 下一处'], ['C', ' 上一处'], ['e', ' 调色'], ['f', ' 格式'], ['y', ' 复制'],
     [':', ' 定位'], ['zz', ' 回看'], ['.', ' 原位'],
     ['[', ' 上个'], [']', ' 下个'], ['/', ' 查找'], ['*', ' 取词'], ['n', ' 下一处'], ['N', ' 上一处']]
@@ -183,7 +207,7 @@ export def Title(menu: dict<any>, last: number): string
       hints = [navigation .. ' ^T 新页 F1', navigation, neighbors .. 'N n Enter 打开 ^L 带回',
         'N n Enter 打开 ^L 带回', 'Enter 打开 ^L 带回'] + hints
     endif
-    return View.MenuTitle(menu, heading, width, counter, hints)
+    return View.MenuTitle(menu, heading, width, counter, JumpHints(menu, hints))
   elseif !empty(term)
     var prefix = width < 52 ? printf('%d/%d', menu.browse.at, menu.browse.count) : name
     var label = prefix .. ' ' .. file .. '/' .. Card.Clip(term, 18)
@@ -223,5 +247,5 @@ export def Title(menu: dict<any>, last: number): string
       neighbors .. action .. ' ' .. pick .. 'F1', neighbors .. '/ 查找 c 颜色 Enter 打开',
       '/ 查找 c 颜色 Enter 打开'] + hints
   endif
-  return View.MenuTitle(menu, name .. ' ' .. position, width, range, hints)
+  return View.MenuTitle(menu, name .. ' ' .. position, width, range, JumpHints(menu, hints))
 enddef
