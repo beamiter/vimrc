@@ -5194,7 +5194,7 @@ def OpenInNewSplit(p: string)
   t:simpletree_target_winid = win_getid()
 enddef
 
-def OpenFile(p: string, openmode: string = 'edit')
+def OpenFile(p: string, openmode: string = 'edit', Place: func = null_function)
   if p ==# ''
     return
   endif
@@ -5235,6 +5235,11 @@ def OpenFile(p: string, openmode: string = 'edit')
   else
     # 无候选或选择了“新建分屏”时，右侧新建分屏并打开
     OpenInNewSplit(p)
+  endif
+  # Apply an explicit preview location in the actual editor even when
+  # simpletree_keep_focus returns keyboard focus to the sidebar.
+  if Place != null_function
+    Place()
   endif
   t:simpletree_active_path = AbsPath(p)
   Emit('NodeOpened', {path: ActivePath()})
@@ -7433,11 +7438,19 @@ def PreviewPosition(path: string): list<number>
   return [1, 1]
 enddef
 
-def AcceptPreview(tree: number, generation: number, path: string)
+def AcceptPreview(tree: number, generation: number, path: string, split: string = '', Place: func = null_function)
   # A filesystem event can replace the row while the popup has focus.
   if win_getid() == tree && tree == TreeWin() && s_session_generation == generation
       && ExternalSelectedPath() ==# path && getftype(resolve(path)) ==# 'file'
-    OpenFile(path)
+    try
+      OpenFile(path, index(['vsplit', 'split'], split) >= 0 ? split : 'edit', Place)
+    catch /^Vim\%((\a\+)\)\=:E36:/
+      # OpenFile focuses the destination before attempting the split.
+      if tree == TreeWin()
+        win_gotoid(tree)
+      endif
+      echo '[SimpleTree] 没有足够空间分屏'
+    endtry
   else
     echo '[SimpleTree] 文件或选中项已变化，请重新预览'
   endif

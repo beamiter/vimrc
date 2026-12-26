@@ -78,8 +78,10 @@ export def Focus(text: string, column: number, width: number, cell: number = -1)
   endif
   var shown = left .. glyph .. right
   var hit = 0
-  if cell >= 0 && !empty(text) && (left ==# before || cell >= strwidth('…'))
-      && cell < strwidth(shown) - (right ==# after ? 0 : strwidth('…'))
+  # Clip may have room for just a dot or no marker at all. In that
+  # case the last cell of the focused glyph is still a valid target.
+  if cell >= 0 && !empty(text) && (left ==# before || cell >= min([strwidth(left), strwidth('…')]))
+      && cell < strwidth(shown) - (right ==# after ? 0 : min([strwidth(right), strwidth('…')]))
     hit = SourceColumn(text, start, index - start + width + 2, cell + strwidth(before) - strwidth(left))
   endif
   return {text: shown, offset: strlen(left), length: strlen(glyph), column: hit}

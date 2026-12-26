@@ -577,6 +577,113 @@ class Navigation(unittest.TestCase):
         self.assertEqual(closed["source"], menu["source"])
         self.assertEqual(closed["picked"], "")
 
+    def test_action_buttons_track_the_selection_and_clear_an_empty_filter(self):
+        self.resize(30, 110)
+        self.wait(lambda s: s["screen"] == [30, 110])
+        self.send(" vAfinder\x1bOB")
+        menu = self.wait(lambda s: "^F 收藏" in s.get("title", "") and s["at"] == 2)
+        self.click_title(menu, "^F", 6)  # trailing cell of the Chinese label
+        pinned = self.wait(lambda s: "^F 取消收藏" in s.get("title", ""))
+        self.assertTrue(pinned["rows"][0].startswith("+"))
+        self.assertIn("SimpleFinderLines", pinned["rows"][0])
+        self.mouse(pinned, 1, 65)
+        other = self.wait(lambda s: "^F 收藏" in s.get("title", "") and s["at"] == 2)
+        self.mouse(other, 2, 64)
+        pinned = self.wait(lambda s: "^F 取消收藏" in s.get("title", "") and s["at"] == 1)
+        self.click_title(pinned, "^F", 4)
+        unpinned = self.wait(lambda s: "^F 收藏" in s.get("title", "") and s["at"] == 2)
+        self.assertFalse(any(row.startswith("+") for row in unpinned["rows"]))
+        self.send("zzzzzzzz")
+        missing = self.wait(lambda s: "无匹配" in "".join(s.get("rows", [])))
+        self.assertNotIn("Enter", missing["title"])
+        self.assertNotIn("^F", missing["title"])
+        self.click_title(missing, "^U", 5)
+        cleared = self.wait(lambda s: "输入搜索" in s.get("title", ""))
+        self.assertEqual(cleared["source"], self.origin)
+        self.send("SimpleFinderLines")
+        action = self.wait(lambda s: "SimpleFinderLines▏" in s.get("title", ""))
+        self.click_title(action, "Enter", 9)
+        self.assertEqual(self.wait(lambda s: s["picked"] == "lines")["source"], self.origin)
+
+    def test_action_title_drag_cancels_and_clicking_the_query_never_executes(self):
+        self.resize(30, 110)
+        self.wait(lambda s: s["screen"] == [30, 110])
+        self.send(" vAfinder")
+        menu = self.wait(lambda s: "finder▏" in s.get("title", ""))
+        x = menu["border"].index("E") + 1
+        y = menu["pos"]["line"]
+        self.send(f"\x1b[<0;{x};{y}M")
+        held = self.wait(lambda s: s["mouse"] == [x, y])
+        self.assertEqual(held["picked"], "")
+        self.send(f"\x1b[<32;{x};{y + 1}M\x1b[<0;{x};{y}m")
+        self.send("\x15Enter")
+        field = self.wait(lambda s: "> Enter▏" in s.get("title", ""))
+        self.click_title(field, "Enter", 2)
+        moved = self.wait(lambda s: "> En▏ter" in s.get("title", ""))
+        self.assertEqual(moved["picked"], "")
+        self.assertEqual(moved["source"], self.origin)
+
+    def test_double_click_on_clear_cannot_execute_the_action_underneath(self):
+        self.resize(30, 110)
+        self.wait(lambda s: s["screen"] == [30, 110])
+        self.send(" vA")
+        plain = self.wait(lambda s: "输入搜索" in s.get("title", ""))
+        # Spaces keep the catalog (and the popup height) unchanged. Put
+        # Clear on the exact cell occupied by Execute after clearing.
+        self.send(" ")
+        draft = self.wait(lambda s: "^U 清空" in s.get("title", ""))
+        self.send(" " * (plain["border"].index("E") - draft["border"].index("^")))
+        target = self.wait(lambda s: "^U" in s.get("title", "") and
+                           s["border"].index("^") == plain["border"].index("E"))
+        self.assertEqual(target["pos"]["line"], plain["pos"]["line"])
+        self.click_title(target, "^U")
+        self.click_title(target, "^U")
+        self.send("finder")
+        restored = self.wait(lambda s: s["picked"] or "finder▏" in s.get("title", ""))
+        self.assertEqual(restored["picked"], "")
+        self.assertEqual(restored["source"], self.origin)
+
+    def test_navigation_title_buttons_open_return_clear_and_jump(self):
+        self.resize(30, 110)
+        self.wait(lambda s: s["screen"] == [30, 110])
+        self.send(" fj")
+        menu = self.wait(lambda s: "Enter 打开" in s.get("title", ""))
+        index = next(i for i, row in enumerate(menu["rows"], 1) if "跳到行列" in row)
+        self.mouse(menu, index)
+        chosen = self.wait(lambda s: s.get("at") == index)
+        self.click_title(chosen, "Enter", 7)
+        preview = self.wait(lambda s: "BS 返回" in s.get("title", ""))
+        self.click_title(preview, "BS", 4)
+        self.assertEqual(self.wait(lambda s: "Enter 打开" in s.get("title", ""))["at"], index)
+        self.send(":99")
+        bad = self.wait(lambda s: "^U 清空" in s.get("title", ""))
+        self.assertNotIn("Enter", bad["title"])
+        self.assertNotIn("^V", bad["title"])
+        self.click_title(bad, "^U")
+        self.wait(lambda s: "BS 返回" in s.get("title", ""))
+        self.send("14:4")
+        ready = self.wait(lambda s: ":14:4▏" in s.get("title", ""))
+        self.assertEqual(ready["source"], self.origin)
+        self.click_title(ready, "Enter", 8)
+        self.assertEqual(self.wait(lambda s: "kind" not in s)["source"], [14, 4, *self.origin[2:]])
+
+    def test_line_title_opens_unsaved_text_in_a_split_or_tab(self):
+        self.resize(30, 110)
+        self.wait(lambda s: s["screen"] == [30, 110])
+        self.send("5G0i写\x1b0")
+        origin = self.wait(lambda s: s["text"] == "写中文 5" and s["source"][:2] == [5, 1])
+        for key, layout, tabs in (("^V", "row", 1), ("^X", "col", 1), ("^T", "leaf", 2)):
+            with self.subTest(key=key):
+                self.send(" fj:17:4")
+                preview = self.wait(lambda s: ":17:4▏" in s.get("title", ""))
+                self.click_title(preview, key, 5)
+                opened = self.wait(lambda s: "kind" not in s and s["id"] != origin["id"])
+                self.assertEqual((opened["layout"], opened["tabs"]), (layout, tabs))
+                self.assertEqual(opened["source"], [17, 4, *origin["source"][2:]])
+                self.assertEqual(opened["text"], origin["text"])
+                self.send(":close\r")
+                self.wait(lambda s: s["views"] == origin["views"])
+
     def test_scrolled_menu_uses_visible_row_and_cancel_keeps_source(self):
         self.send(":VimrcActions\r\x1bOF")  # End on an xterm application keypad
         last = self.wait(lambda s: s.get("kind") == "actions" and s["at"] == len(s["rows"])

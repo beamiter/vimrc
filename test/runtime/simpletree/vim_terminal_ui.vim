@@ -115,6 +115,25 @@ assert_equal('unsaved', getbufline(winbufnr(source), 1)[0])
 g:AcceptTreePreview()
 assert_equal([source, 4, 5], [win_getid(), line('.'), col('.')])
 win_gotoid(tree)
+g:simpletree_keep_focus = 0
+cursor(Find('cart.py'), 1)
+feedkeys('P', 'xt')
+var minheight = &winminheight
+var height = &winheight
+&winheight = &lines / 2
+&winminheight = &winheight
+g:AcceptTreePreview('split', () => cursor(6, 3))
+assert_equal(tree, win_getid())
+assert_equal(editors, winlayout())
+assert_equal([4, 5], getcurpos(source)[1 : 2])
+&winminheight = minheight
+&winheight = height
+feedkeys('P', 'xt')
+g:AcceptTreePreview('', () => cursor(6, 3))
+assert_equal(tree, win_getid())
+assert_equal([6, 3], getcurpos(source)[1 : 2])
+win_execute(source, 'call cursor(4, 5)')
+g:simpletree_keep_focus = 1
 cursor(checkout, 1)
 g:simpletree_popup_preview = 0
 assert_notmatch('P 预览', simpletree#StatusLine())

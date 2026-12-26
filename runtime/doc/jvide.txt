@@ -227,9 +227,11 @@ buffer. Returning to a hidden file restores that split's cursor and scroll
 position if the text is unchanged. This also works from the buffer bar
 and the local tree. See |g:jvide_terminal_views|.
 
-Space bb or Space fj followed by % opens the buffer list. Scroll the
-focused SimpleFinder panel to change the selection. When the results
-settle, click to select or double-click to open. CTRL-D closes a saved
+Space bb or Space fj followed by % opens the buffer list. Use the wheel
+over the list to change selection or over the preview to read more lines
+without changing the target. Click the preview title to return to the
+initial view. Once the results settle, click a row to select it or
+double-click to open. CTRL-D closes a saved
 file and preserves the split layout. Untargeted file picks reuse a
 visible editor in this tab page. See |g:simplefinder_terminal_ui|.
 
@@ -257,9 +259,17 @@ independently of any existing editor showing newer changes to the file.
 Press P on a file in the tree or CTRL-L in |:VimrcClosedFiles|. The popup
 shows the current text, including unsaved edits in a loaded buffer. It
 marks the original line and UTF-8 byte column. Scroll with the wheel,
-j/k, arrows or PageUp/PageDown. Press . to return to the marked line.
-Enter opens the file. Esc returns to the previous selection. F1 shows
-the keys. No window or buffer is opened for the file until you confirm.
+j/k, Up/Down or PageUp/PageDown without changing the destination.
+
+Click a character to choose a destination. Click the line number to
+select the first nonblank character. J/K select the next/previous line.
+Left/Right and Shift-Tab/Tab step by character. Press . to restore the
+original position. Double-click or press Enter to open. CTRL-V opens a
+vertical split and CTRL-X a horizontal split. With an explicit selection
+or split, changed text requires a fresh preview. Plain Enter without a
+selection keeps the usual behavior when the file is already visible.
+Esc returns to the previous selection. F1 shows the keys. No editor
+window or buffer is opened for the file until you confirm.
 
 These two previews accept local UTF-8 text up to 1 MiB, 20000 lines and
 16 KiB per line. They skip hidden paths, common key files, Vim-encrypted
@@ -356,7 +366,11 @@ CTRL-C closes the entire menu even when viewing the key list.
 
 In a direct terminal session on the five hosts, these menus avoid the
 source cursor when space permits. Click F1 or Esc in the title to use
-the displayed key. Click outside to cancel without moving the cursor.
+the displayed key. In the actions menu, click ^F to toggle a favorite,
+^U to clear the search or Enter to run the selected action. The line
+preview offers Enter, ^V, ^X and ^T for a jump, vertical split, horizontal
+split or new tab. Only visible shortcuts are clickable. Click outside to
+cancel without moving the cursor.
 
 In the preview, click a source character to select its byte column.
 Either cell of a wide glyph selects the same character. Tab and Shift-Tab

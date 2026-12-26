@@ -436,6 +436,13 @@ it, or double-click to open it on release. Clicks require |KeyInputPre|.
 Wait for the search to finish before clicking. Dragging or a result refresh
 cancels a click.
 
+Scroll over the adjacent preview to read one line per wheel report while
+keeping your query, selection and editor cursor in place. When the preview
+is longer than the window, its title shows the visible line range and total
+where space permits. An arrow points back toward the initial view. Click
+the title to restore that view. This also works after PageUp or PageDown.
+Opening the result still uses the original match or saved position.
+
 For local Files, Git Files, Buffers and Recent results, <CR> prefers a
 regular split showing that file in this tab. Switching to a hidden file
 recalls its saved view in the source split. Long paths are shortened at

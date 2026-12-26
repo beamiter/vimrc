@@ -233,7 +233,9 @@ enddef
 # including the pointer position over a non-editing split or a popup.
 def Route(delta: number, horizontal: bool = false): string
   var pos = getmousepos()
-  if !horizontal && get(b:, 'simplefinder_terminal_mouse', false) && pos.winid == win_getid() && pos.line > 0
+  if !horizontal && get(b:, 'simplefinder_terminal_mouse', false)
+      && ((pos.winid == win_getid() && pos.line > 0)
+          || (pos.winid > 0 && getwinvar(pos.winid, 'simplefinder_preview_owner', 0) == win_getid()))
       && Enabled() && v:count == 0 && exists('*simplefinder#PanelWheel')
     Stop()
     return "\<Cmd>call simplefinder#PanelWheel(" .. delta .. ")\<CR>"

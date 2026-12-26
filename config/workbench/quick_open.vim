@@ -37,6 +37,9 @@ const HINTS = ['输入搜索  ↑↓ 选择  Enter 打开  F1 帮助  Esc', '↑
 const LINE_HINTS = ['↑↓ 预览  Enter 跳转  ^V 左右  ^X 上下  ^T 标签  F1',
   'Enter 跳转  ^V 左右  ^X 上下  ^T 标签  F1', 'Enter  ^V 左右  ^X 上下  ^T 标签  F1',
   '↑↓  Enter  ^V ^X ^T  F1', 'Enter  F1 帮助', 'F1']
+const INVALID_HINTS = ['^U 清空  F1 帮助  Esc', '^U 清空  F1', '^U 清空', '^U']
+const TITLE_KEYS = {Enter: "\<CR>", '^U': "\<C-U>", '^V': "\<C-V>", '^X': "\<C-X>",
+  '^T': "\<C-T>", BS: "\<BS>"}
 const GUIDE = ['F1     返回', '↑↓     选择', 'Tab    下一项', 'Enter  打开',
   '双击   打开', '滚轮   选择', 'PgUp   上一页', 'PgDn   下一页', 'Home   首项',
   'End    末项', ':42    预览行', ':+5    后五行', ':-5    前五行', 'Ctrl-G 返回', 'Ctrl-C 关闭面板']
@@ -152,6 +155,7 @@ enddef
 def ShowChoices(menu: dict<any>, win: number)
   menu.line = false
   menu.step = 0
+  menu.controls = [['Enter', ' 打开']]
   var height = max([1, min([len(menu.items), &lines - 5])])
   View.MenuColors(win, [['Title', '\s*\zs\S\+'], ['Comment', '\s*\S\+\s\+\S\+\s\+\zs.*']])
   View.MenuList(menu, win, menu.items, menu.choice, height)
@@ -204,7 +208,20 @@ def Preview(menu: dict<any>, win: number, previous: number = -1)
     endfor
   endif
   var counter = empty(target) ? '1–' .. line('$') : printf('%d/%d', at, line('$'))
-  var title = View.MenuTitle(menu, '跳转', menu.width, counter, LINE_HINTS, ':')
+  var hints = LINE_HINTS
+  if has_key(menu, 'Activate')
+    # Keep the split buttons visible as the address or counter grows.
+    # An invalid address offers correction only, never a jump.
+    var reset = empty(menu.query) ? 'BS 返回' : '^U 清空'
+    menu.controls = [['Enter', ' 跳转'], ['^V', ' 左右'], ['^X', ' 上下'],
+      ['^T', ' 标签'], ['^U', ' 清空'], ['BS', ' 返回']]
+    hints = invalid ? INVALID_HINTS : [
+      'Enter 跳转 ^V 左右 ^X 上下 ^T 标签 ' .. reset .. ' F1',
+      'Enter 跳转  ^V 左右  ^X 上下  ^T 标签  F1',
+      'Enter 跳转  ^V ^X ^T  ' .. reset .. '  F1',
+      'Enter  ^V ^X ^T  F1', 'Enter  F1', 'F1']
+  endif
+  var title = View.MenuTitle(menu, '跳转', menu.width, counter, hints, ':')
   popup_setoptions(win, {title: title})
   View.MenuRows(win, lines, 1, menu.height)
   menu.hit = {first: first, top: 1, count: empty(target) ? 0 : len(lines), at: at, step: 0,
@@ -442,6 +459,7 @@ def ChoiceLine(route: list<string>, width: number): string
 enddef
 
 def Layout(menu: dict<any>, win: number, current: number)
+  menu.pressed = ''
   if View.ShowGuide(menu, win, current)
     return
   endif
@@ -486,6 +504,10 @@ def Open(query: string, start_line: bool = false)
   menu.id = win
   setwinvar(win, 'vimrc_go', true)
   View.SetupMenu(win, menu, function(Layout, [menu, win]), true)
+  if has_key(menu, 'caret') && get(g:, 'jvide_terminal_mouse', true)
+    menu.title_keys = TITLE_KEYS
+    menu.Activate = Select
+  endif
   menu.line_guide = LINE_GUIDE + (has_key(menu, 'caret') ? COLUMN_GUIDE : ['单击   预览'])
   Layout(menu, win, 1)
 enddef

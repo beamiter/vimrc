@@ -505,10 +505,14 @@ g:simpletree_popup_preview
         this tab, or the position saved in the target split. Without a
         known position, the preview starts at line 1.
 
-        Use j/k, the arrow keys, the wheel or PageUp/PageDown to scroll.
-        Press . to return to the marked line. Enter opens the file using
-        the usual tree action. Scrolling the preview does not reposition
-        an existing editor. Press Esc, P, CTRL-L or q to dismiss it.
+        Use j/k, Up/Down, the wheel or PageUp/PageDown to scroll.
+        Click a character to mark it or a line number to mark the first
+        nonblank character. J/K change lines. Left/Right step through
+        characters. Press . to restore the original position.
+        Double-click or press Enter to open, CTRL-V to split vertically
+        or CTRL-X to split horizontally. Scrolling the preview does not
+        reposition an existing editor. Press Esc, P, CTRL-L or q to
+        dismiss it. See |jvide-terminal-preview|.
 
         Previews are limited to small local UTF-8 text files. Hidden paths,
         common key files, encrypted buffers and remote projections are

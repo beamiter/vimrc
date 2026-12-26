@@ -22,9 +22,10 @@ to check live colors, hover, click, drag, picker buttons and undo.
 Use --terminal-ui separately with --terminal --wayland --input-fixtures DIR
 to exercise two same-named files, the buffer bar and both navigation menus.
 Use --terminal-explorer instead to browse SimpleTree, compare previews from
-the tree, open buffers and closed files, and click a line preview. Both UI scenarios
-require Vim with has('statusline_click'). The explorer also requires
-the built JVide daemon for directory scans.
+the tree, open buffers and closed files, and click a line preview.
+Use --terminal-picker-ui to click title buttons, scroll a buffer preview
+and select code from the tree. These UI scenarios require a Vim with
+has('statusline_click'). The tree also requires the built JVide daemon.
 For --input-fixtures, supply the directory
 built by jterm_core/crates/jterm_gtk_view/tests/build-wayland-fixtures.sh
 and install ImageMagick convert. Aether's picker checks also use pyatspi
@@ -277,6 +278,14 @@ function! TestObserve(timer) abort
       let snap.finder_title = finder ? popup_getoptions(finder).title : ''
       let snap.finder_rows = finder ? getbufline(winbufnr(finder), 1, '$') : []
       let snap.finder_marks = finder ? getmatches(finder) : []
+      if !empty($TEST_TERMINAL_PICKER_UI)
+        let popup = actions ? actions : go ? go : finder ? finder : peek
+        let snap.popup_pos = popup ? popup_getpos(popup) : {}
+        let snap.header = popup ? map(range(1, &columns), {_,c -> screenstring(snap.popup_pos.line, c)}) : []
+        let snap.favorites = get(g:, 'vimrc_action_favorites', [])
+        let snap.choice = actions ? get(getbufline(winbufnr(actions), line('.', actions)), 0, '') : ''
+        let snap.finder_panel = bufname() ==# 'SimpleFinder' ? getline(1, 5) : []
+      endif
       let snap.history_count = len(g:vimrc_closed_buffers)
       let snap.top = win_screenpos(winnr())[0]
       let snap.bottom = &lines - 1
@@ -433,7 +442,8 @@ class Window:
         self.terminal_splits = args.terminal_splits
         self.terminal_colors = args.terminal_colors
         self.terminal_ui = args.terminal_ui
-        self.terminal_explorer = args.terminal_explorer
+        self.terminal_picker_ui = args.terminal_picker_ui
+        self.terminal_explorer = args.terminal_explorer or self.terminal_picker_ui
         self.terminal_metrics = {}
         self.embedded = args.embedded
         self.shell_launcher = args.shell_launcher
@@ -488,6 +498,14 @@ class Window:
             (self.project / "docs").mkdir()
             (self.project / "docs/结算规则.md").write_text("# 结算规则\n\n所有单价均按分计算。\n")
             (self.project / "README.md").write_text("# 茶铺订单\n\n运行 `python -m src.checkout` 查看小票。\n")
+        if self.terminal_picker_ui:
+            env["TEST_TERMINAL_PICKER_UI"] = "1"
+            # Keep the target in the middle of a scrollable live buffer.
+            teas = ("乌龙茶", "龙井茶", "普洱茶", "茉莉花茶", "红茶")
+            self.source += "\n\nCATALOG = [\n"
+            for n in range(len(self.source.splitlines()) + 1, 120):
+                self.source += f'    Item("{teas[n % len(teas)]} · {n:03}", {n * 50}, {1 + n % 4}),\n'
+            self.source += "]\n"
         self.state = out / "vim.json"
         self.file.write_text(self.source)
         if self.peek:
@@ -1178,7 +1196,7 @@ command TestReset call echoraw("\e]111\x07")
             initial = open_editor(command, "jvide-status")
             ui = self.explore_project() if self.terminal_explorer else self.terminal_workspace()
             quit_editor(":qa!", "jvide-status", 0)
-            assert self.file.read_bytes() == UI_SOURCE.encode()
+            assert self.file.read_bytes() == self.source.encode()
             assert (self.project / "tests/cart.py").read_bytes() == UI_TESTS.encode()
             if self.terminal_explorer:
                 assert (self.project / "src/checkout.py").read_bytes() == CHECKOUT.encode()
@@ -1186,7 +1204,7 @@ command TestReset call echoraw("\e]111\x07")
             (self.out / "result.json").write_text(json.dumps({
                 "host": self.host, "display": self.env["GDK_BACKEND"], "checks": self.checks,
                 "jvide": {k: v for k, v in initial["terminal"].items() if k != "pid"},
-                "explorer" if self.terminal_explorer else "ui": ui,
+                "picker_ui" if self.terminal_picker_ui else "explorer" if self.terminal_explorer else "ui": ui,
             }, indent=2, ensure_ascii=False))
             return
 
@@ -1737,6 +1755,11 @@ class WaylandWindow(Window):
             _, painted, _ = self.paint_band("explorer-restored-grid", "343e4c", 240)
             assert abs(painted - start) < pitch / 2, (painted, start)
 
+        def point(col, line):
+            x, y = round(left + (col - .5) * cell), round(top + (line - 1) * pitch)
+            assert 0 < x < width and 0 < y < height
+            return x, y
+
         def click(s, label, area="strip", double=False, hold=.08):
             if area == "tree":
                 entry = next(item for item in s["tree"] if label in row(item["cells"]))
@@ -1746,6 +1769,13 @@ class WaylandWindow(Window):
                 n, text = next((i, r) for i, r in enumerate(s["go"], 1) if r.startswith(">") and label in r)
                 assert text.isascii() and pos["firstline"] <= n <= pos["lastline"]
                 cells, line, origin = list(text), pos["core_line"] + n - pos["firstline"], pos["core_col"]
+            elif area == "header":
+                cells, line, origin = s["header"], s["popup_pos"]["line"], 1
+            elif area == "code":
+                pos = s["popup_pos"]
+                n, text = next((i, r) for i, r in enumerate(s["peek_rows"], 1) if label in r)
+                # The line-number separator and ASCII prefix occupy one cell each.
+                cells, line, origin = list(text), pos["core_line"] + n - pos["firstline"], pos["core_col"]
             else:
                 cells, line, origin = s[area], s["bottom"] if area == "footer" else 1, 1
             clean(row(cells))
@@ -1753,8 +1783,7 @@ class WaylandWindow(Window):
             col = next(i for i, c in enumerate(cells) if c and "".join(cells[i:]).startswith(label))
             # Click the × glyph itself, even if the button also includes padding.
             col += origin + len(label) // 2
-            x, y = round(left + (col - .5) * cell), round(top + (line - 1) * pitch)
-            assert 0 < x < width and 0 < y < height
+            x, y = point(col, line)
             clicks.append({"label": label, "area": area, "double": double, "column": col, "row": line,
                            "x": x, "y": y})
             self.send_pointer(f"move {x} {y} {width} {height}")
@@ -1764,6 +1793,18 @@ class WaylandWindow(Window):
                 time.sleep(hold)
                 self.send_pointer(f"up {x} {y} {width} {height}")
                 time.sleep(.1)
+
+        if self.terminal_picker_ui:
+            def scroll(pos):
+                x, y = point(pos["core_col"] + 4, pos["core_line"] + 3)
+                self.send_pointer(f"move {x} {y} {width} {height}")
+                time.sleep(.25)
+                for _ in range(3):
+                    self.send_pointer("wheel 1")
+                    time.sleep(.18)
+
+            result = self.picker_workspace(editor, click, scroll)
+            return dict(result, output_pixels=[width, height], clicks=clicks)
 
         click(editor, "目录")
         tree = self.wait("reveal source in project tree", lambda s:
@@ -1956,6 +1997,102 @@ class WaylandWindow(Window):
                 "preview_titles": [clean(peek["peek_title"]), clean(finder["finder_title"]), clean(older["peek_title"])],
                 "from": f'{reopened["line"]}:{reopened["column"]}',
                 "to": [jumped["line"], jumped["column"]], "disk_unchanged": True}
+
+    def picker_workspace(self, editor, click, scroll):
+        def header(s):
+            return "".join(s.get("header", []))
+
+        def source(s):
+            return all(s.get(k) == editor[k] for k in ("win", "buf", "line", "column", "tick", "modified"))
+
+        self.type(" vAfinder")
+        actions = self.wait("action title offers favorite and clear", lambda s:
+                            "^F 收藏" in header(s) and "^U 清空" in header(s) and "finder" in header(s))
+        assert source(actions) and actions["choice"] and not actions["favorites"]
+        self.capture("02-actions")
+        click(actions, "^F 收藏", "header")
+        saved = self.wait("favorite keeps the selected action", lambda s:
+                          "^F 取消收藏" in header(s) and len(s["favorites"]) == 1)
+        assert source(saved) and saved["choice"].startswith("+") and saved["choice"][1:] == actions["choice"][1:]
+        self.capture("03-favorite")
+        click(saved, "取消收藏", "header")
+        removed = self.wait("unfavorite without executing", lambda s:
+                            "^F 收藏" in header(s) and not s["favorites"] and s["choice"] == actions["choice"])
+        click(removed, "^U 清空", "header")
+        cleared = self.wait("clear query restores actions", lambda s:
+                            s.get("palette") and "finder" not in header(s) and "^U 清空" not in header(s))
+        assert source(cleared) and cleared["palette"] != actions["palette"]
+        self.capture("04-cleared")
+        self.key("Escape")
+        self.wait("dismiss actions in source", lambda s: source(s) and not s.get("palette"))
+
+        self.type(" fj:60:5")
+        address = self.wait("line title offers jump", lambda s:
+                            ":60:5" in header(s) and "Enter 跳转" in header(s) and s.get("go"))
+        assert source(address) and any(r.startswith(">") and "060" in r for r in address["go"])
+        self.capture("05-location")
+        click(address, "Enter 跳转", "header")
+
+        def at_target(s):
+            return (s.get("path") == "src/cart.py" and s["win"] == editor["win"] and s["windows"] == 1
+                    and (s["line"], s["column"]) == (60, 5) and not s["modified"] and not s.get("go"))
+
+        self.wait("title jump to exact byte", at_target)
+        self.capture("06-jump")
+        self.type(":edit README.md")
+        self.key("Return")
+        self.wait("switch away from saved location", lambda s: s.get("path") == "README.md")
+        self.type(" bbsrc/cart")
+        finder = self.wait("preview saved buffer position and visible range", lambda s:
+                           "src/cart.py" in s.get("finder_title", "") and "60:5" in s["finder_title"]
+                           and "/120" in s["finder_title"] and len(s["finder_panel"]) >= 4
+                           and "src/cart" in s["finder_panel"][1] and "src/cart.py" in s["finder_panel"][3])
+        assert any("060" in text for text in finder["finder_rows"])
+        self.capture("07-buffer")
+        scroll(finder["popup_pos"])
+        self.wait("wheel moves buffer preview", lambda s:
+                  s.get("finder_rows") and s["finder_rows"][0] != finder["finder_rows"][0])
+        self.capture("08-scrolled")
+        shifted = self.observe()
+        assert shifted["finder_rows"][0] in finder["finder_rows"][1:]
+        assert "60:5" in shifted["finder_title"] and shifted["finder_title"] != finder["finder_title"]
+        for key in ("finder_panel", "win", "buf", "line", "column", "panes"):
+            assert shifted[key] == finder[key], (key, shifted[key], finder[key])
+        click(shifted, "60:5", "header")
+        reset = self.wait("preview title recenters the saved target", lambda s:
+                          s.get("finder_title") == finder["finder_title"] and s["finder_rows"] == finder["finder_rows"])
+        assert reset["finder_panel"] == finder["finder_panel"] and reset["panes"] == finder["panes"]
+        self.capture("09-recenter")
+        self.key("Return")
+        self.wait("open original buffer at saved byte", at_target)
+
+        self.type(" e")
+        tree = self.wait("reveal checkout in the tree", lambda s:
+                         s.get("path") == "SimpleTree" and any("checkout.py" in "".join(r["cells"]) for r in s["tree"]))
+        self.capture("10-tree")
+        click(tree, "checkout.py", "tree")
+        selected = self.wait("select checkout in tree", lambda s: s.get("win") == tree["win"] and "checkout.py" in s["text"])
+        self.type("P")
+        peek = self.wait("read checkout source without opening", lambda s:
+                         "checkout.py" in s.get("peek_title", "") and any("def checkout(" in r for r in s["peek_rows"]))
+        assert peek["panes"] == selected["panes"]
+        self.capture("11-read")
+        # Select the middle character of checkout in "def checkout():".
+        click(peek, "checkout", "code")
+        picked = self.wait("choose byte in preview without changing either pane", lambda s:
+                           "选中 4:9" in header(s) and "Enter" in header(s)
+                           and any(r.startswith(">") and "def checkout(" in r for r in s["peek_rows"]))
+        assert picked["win"] == selected["win"] and picked["panes"] == selected["panes"]
+        self.capture("12-selected")
+        click(picked, "Enter", "header")
+        opened = self.wait("title opens chosen preview byte in original editor", lambda s:
+                           not s.get("peek_rows") and s.get("path") == "src/checkout.py" and s["win"] == editor["win"]
+                           and (s["line"], s["column"]) == (4, 9) and s["windows"] == 2)
+        assert not opened["modified"] and not opened["error"] and opened["qf"] == editor["qf"]
+        self.capture("13-open")
+        return {"actions": [s["query"] for s in (actions, saved, cleared)], "jump": [60, 5],
+                "buffers": [s["finder_title"] for s in (finder, shifted, reset)],
+                "tree": [peek["peek_title"], picked["peek_title"]], "opened": [opened["path"], 4, 9]}
 
     def terminal_workspace(self):
         paths = ("src/cart.py", "tests/cart.py")
@@ -2807,6 +2944,7 @@ def prepare(argv=None):
     parser.add_argument("--terminal-colors", action="store_true", help="check live colors and picker in terminal Vim")
     parser.add_argument("--terminal-ui", action="store_true", help="test the ordinary shell's buffer bar and navigation menus")
     parser.add_argument("--terminal-explorer", action="store_true", help="test file tree, reopen and status line navigation in terminal Vim")
+    parser.add_argument("--terminal-picker-ui", action="store_true", help="test clickable titles and previews in terminal Vim")
     parser.add_argument("--terminal-ime", action="store_true", help="verify the ordinary shell's Wayland IME")
     parser.add_argument("--shell-launcher", action="store_true", help="type jvide in a managed shell")
     args = parser.parse_args(argv)
@@ -2816,6 +2954,12 @@ def prepare(argv=None):
         parser.error("--terminal-motion requires --terminal --wayland --input-fixtures")
     if args.terminal_splits and not (args.terminal and args.wayland and args.input_fixtures):
         parser.error("--terminal-splits requires --terminal --wayland --input-fixtures DIR")
+    if args.terminal_picker_ui:
+        if not (args.terminal and args.wayland and args.input_fixtures):
+            parser.error("--terminal-picker-ui requires --terminal --wayland --input-fixtures DIR")
+        if any((args.terminal_colors, args.terminal_explorer, args.terminal_ui, args.terminal_motion,
+                args.terminal_splits, args.terminal_ime)):
+            parser.error("--terminal-picker-ui uses its own project")
     if args.terminal_colors:
         if not (args.terminal and args.wayland and args.input_fixtures):
             parser.error("--terminal-colors requires --terminal --wayland --input-fixtures DIR")

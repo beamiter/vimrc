@@ -85,6 +85,11 @@ function! Watch(timer) abort
   endif
   if exists('g:watch_finder')
     let s.results = bufname() ==# 'SimpleFinder' ? getline(4, 5) : []
+    let id = get(filter(popup_list(), {_, p -> getwinvar(p, 'simplefinder_preview_owner', 0) == win_getid()}), 0, 0)
+    let s.finder_pos = id ? popup_getpos(id) : {}
+    let s.finder_title = id ? popup_getoptions(id).title : ''
+    let s.finder_rows = id ? getbufline(winbufnr(id), 1, '$') : []
+    let s.finder_query = empty(s.results) ? '' : getline(2)
   endif
   call writefile([json_encode(s)], 'state.tmp')
   call rename('state.tmp', 'state.json')
@@ -579,6 +584,77 @@ set mousetime=1000
                 self.assertEqual(back["peers"][0][0], peer["origin"])
                 self.assertEqual([back["line"], back["col"]], peer["peers"][0][-1])
                 self.assertTrue(back["modified"] and back["text"].startswith("改"))
+
+    def test_finder_preview_scroll_and_recenter_preserve_search_and_editor(self):
+        setup = self.file_setup + self.idle_setup + """
+runtime plugin/simplefinder.vim
+let g:watch_finder = 1
+let g:simplefinder_preview = 1
+set mousetime=40
+"""
+        for host in ("Anvil", "Forge-kitty", "Ember", "Frost", "Aether-kitty"):
+            with self.subTest(host=host), self.editor(host, setup) as initial:
+                if not initial["key_input"]:
+                    self.skipTest("Finder title clicks require KeyInputPre")
+                self.send("80G0i改\x1b08l:SimpleFinderBuffers text\r")
+                menu = self.wait(lambda s: "80:11 [+]" in s["finder_title"])
+                pos = menu["finder_pos"]
+                x, y = pos["core_col"] + 4, pos["core_line"] + 2
+                first = int(menu["finder_rows"][0][:3])
+                height = len(menu["finder_rows"])
+                self.assertIn(f"{first}–{first+height-1}/200", menu["finder_title"])
+                self.assertTrue(any("改080" in line for line in menu["finder_rows"]))
+                self.send(f"\x1b[<65;{x};{y}M" * 9)
+                scrolled = self.wait(lambda s: s["finder_rows"] and s["finder_rows"][0].startswith(f"{first+9:03d}"))
+                self.assertIn("↑", scrolled["finder_title"])
+                self.assertFalse(any("改080" in line for line in scrolled["finder_rows"]))
+                # The press itself must not change the preview. Releasing in
+                # a different cell cancels it, including after CursorHold.
+                self.mouse("down", pos["line"], x + 1)
+                held = self.wait(lambda s: s["idle"] == x + 1)
+                self.assertEqual(held["finder_title"], scrolled["finder_title"])
+                self.mouse("up", pos["line"], x + 2)
+                self.pump(.08)
+                self.send(f"\x1b[<64;{x};{y}M")
+                up = self.wait(lambda s: s["finder_rows"] and s["finder_rows"][0].startswith(f"{first+8:03d}"))
+                self.mouse("down", pos["line"], x)
+                self.wait(lambda s: s["idle"] == x and s["mouse"]["screenrow"] == pos["line"])
+                self.mouse("up", pos["line"], x)
+                restored = self.wait(lambda s: s["finder_title"] == menu["finder_title"])
+                self.assertEqual(restored["finder_rows"], menu["finder_rows"])
+                for state in (scrolled, up, restored):
+                    for key in ("win", "peers", "finder_query", "results", "line", "col"):
+                        self.assertEqual(state[key], menu[key], key)
+                self.send("\r")
+                source = self.wait(lambda s: not s["finder_pos"] and s["windows"] == 1)
+                self.assertEqual((source["origin"], source["line"], source["col"]),
+                                 (initial["origin"], 80, 11))
+                self.assertTrue(source["modified"] and source["text"].startswith("改080"))
+
+    def test_finder_preview_respects_user_mouse_mappings(self):
+        setup = self.file_setup + """
+runtime plugin/simplefinder.vim
+let g:watch_finder = 1
+let g:simplefinder_preview = 1
+nnoremap <silent> <ScrollWheelDown> <Cmd>call setreg('z', 'wheel')<CR>
+nnoremap <silent> <LeftMouse> <Cmd>call setreg('z', 'click')<CR>
+"""
+        with self.editor("Frost", setup):
+            self.send("80G:SimpleFinderBuffers text\r")
+            self.wait(lambda s: s["finder_pos"])
+            self.send("\x1b[6~")  # PageDown still scrolls the preview.
+            page = self.wait(lambda s: "↑" in s["finder_title"])
+            pos = page["finder_pos"]
+            x = pos["core_col"] + 3
+            self.send(f"\x1b[<65;{x};{pos['core_line']}M")
+            wheel = self.wait(lambda s: s["yank"] == "wheel")
+            self.mouse("down", pos["line"], x)
+            self.mouse("up", pos["line"], x)
+            click = self.wait(lambda s: s["yank"] == "click")
+            for state in (wheel, click):
+                self.assertEqual(state["finder_rows"], page["finder_rows"])
+            self.send("zzz")
+            self.wait(lambda s: "textzzz" in s["finder_query"] and not s["finder_pos"])
 
     def test_closed_files_pick_older_view_or_cancel_from_bar(self):
         with self.editor("Anvil", self.file_setup) as editor:

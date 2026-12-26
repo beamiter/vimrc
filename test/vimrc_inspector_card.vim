@@ -5,6 +5,11 @@ import '../config/workbench/inspector_card.vim' as Card
 set nomore
 assert_equal('', Card.Clip('长', 0))
 assert_equal(1, strwidth(Card.Clip('长', 1)))
+# The last visible cell belongs to 中 when there is no room for a suffix.
+assert_equal(0, Card.Focus('aaa中文', 4, 4, 0).column)
+assert_equal(4, Card.Focus('aaa中文', 4, 4, 2).column)
+assert_equal(4, Card.Focus('aaa中文', 4, 4, 3).column)
+assert_equal(0, Card.Focus('aaa中文', 4, 5, 4).column)
 const SOURCE = win_getid()
 const TEXT = ["a\t嘿é", repeat('界', 5000) .. '标' .. repeat('文', 100), '',
   '上下文', 'unsaved', 'six', 'seven', 'eight']

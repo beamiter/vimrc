@@ -416,7 +416,10 @@ enddef
 def MenuPosition(menu: dict<any>, id: number, at: number)
   var count = len(menu.rows)
   var counter = count == 0 ? '0' : printf('%d/%d', at, count)
-  var title = MenuTitle(menu, menu.name, menu.width, counter, menu.hints, get(menu, 'prompt', ''))
+  # The action offered by a title button can depend on the selected row.
+  # Update it on keyboard and wheel navigation as well as on a full render.
+  var hints = has_key(menu, 'Hints') ? menu.Hints(menu, at) : menu.hints
+  var title = MenuTitle(menu, menu.name, menu.width, counter, hints, get(menu, 'prompt', ''))
   popup_setoptions(id, {title: title})
 enddef
 
@@ -529,6 +532,10 @@ def MenuButton(view: dict<any>, id: number): string
   return ''
 enddef
 
+# A title click can open a different popup under the pointer, e.g.
+# closed files -> preview. Vim counts clicks across those windows.
+var title_click = false
+
 # Keep the popup alive through release so a click cannot also move the
 # source cursor. A drag, intervening key or crossing the frame cancels it.
 def MenuGesture(menu: dict<any>, id: number, key: string): string
@@ -537,6 +544,8 @@ def MenuGesture(menu: dict<any>, id: number, key: string): string
   endif
   var pressed = get(menu, 'pressed', '')
   menu.pressed = ''
+  var justActivated = title_click
+  title_click = false
   var step = index(CLICK, key)
   if step < 0 || !getwinvar(id, 'VimrcMenuTty', false)
     return ''
@@ -549,6 +558,12 @@ def MenuGesture(menu: dict<any>, id: number, key: string): string
   view.step = 0
   if has_key(view, 'hit')
     view.hit.step = 0
+  endif
+  # The first click can replace a title button under the pointer (e.g.
+  # Clear becomes Execute). Vim may also carry a count across actual
+  # editing, so only suppress an immediate repeat without intervening keys.
+  if step == 2 && justActivated
+    return 'held'
   endif
   if step % 2 == 0
     menu.pressed = target
@@ -568,9 +583,16 @@ export def GuideKey(menu: dict<any>, id: number, key: string, rows: list<string>
     return true
   elseif !empty(action) && has_key(menu, 'Activate') && has_key(menu.buttons, action)
       && index(['Esc', 'F1'], action) < 0 && !has_key(menu, 'guide')
-    menu.Activate(menu, id, action)
+    # Send title shortcuts through the original source and ID validation.
+    menu.Activate(menu, id, get(get(menu, 'title_keys', {}), action, action))
+    # Activate may send a synthetic key through GuideKey again.
+    title_click = true
     return true
-  elseif action ==# 'outside' || (action ==# 'Esc' && !has_key(menu, 'guide'))
+  endif
+  if !empty(action)
+    title_click = true
+  endif
+  if action ==# 'outside' || (action ==# 'Esc' && !has_key(menu, 'guide'))
     popup_close(id)
     return true
   endif

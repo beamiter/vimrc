@@ -77,7 +77,7 @@ def Current(menu: dict<any>): bool
   return Editor() && menu.source == [win_getid(), bufnr(), b:changedtick]
 enddef
 
-def Reopen(menu: dict<any>, id: number, row: dict<any>, split: string = '')
+def Reopen(menu: dict<any>, id: number, row: dict<any>, split: string = '', Place: func = null_function)
   # A preview may have stayed open through a refresh or a change of focus.
   if !getwinvar(id, 'vimrc_closed_files', false) || !Current(menu)
       || get(menu.rows, line('.', id) - 1, {}) != row
@@ -86,6 +86,9 @@ def Reopen(menu: dict<any>, id: number, row: dict<any>, split: string = '')
   try
     g:VimrcReopenBuffer(row.serial, split)
     popup_close(id)
+    if Place != null_function
+      Place()
+    endif
   catch /^Vim\%((\a\+)\)\=:E36:/
     g:VimrcWarn('没有足够空间分屏')
   catch

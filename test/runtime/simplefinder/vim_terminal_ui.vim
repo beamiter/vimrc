@@ -28,6 +28,7 @@ def g:VimrcFinderClicks(): bool
 enddef
 nnoremap <silent> <LeftRelease> <LeftRelease><Cmd>call simplefinder#PanelRelease()<CR>
 nnoremap <silent> <ScrollWheelDown> <Cmd>call simplefinder#PanelWheel(1)<CR>
+nnoremap <silent> <ScrollWheelUp> <Cmd>call simplefinder#PanelWheel(-1)<CR>
 
 const TMP = tempname()
 mkdir(TMP)
@@ -146,6 +147,45 @@ feedkeys("\<Esc>", 'xt')
 assert_true(buflisted(deep))
 
 if exists('##KeyInputPre') && exists('*test_setmouse')
+  # Scroll a disk preview right to either edge. The next report in the
+  # opposite direction must work even after a burst of excess wheel input.
+  writefile(mapnew(range(1, 68), (_, n) => printf('中文 %03d', n)), 'scroll.txt')
+  badd scroll.txt
+  g:simplefinder_preview = 1
+  for side in ['left', 'right']
+    g:simplefinder_position = side
+    SimpleFinderBuffers scroll:33:1
+    redraw!
+    var id = popup_list()[0]
+    var pos = popup_getpos(id)
+    var title = popup_getoptions(id).title
+    var start = getbufline(winbufnr(id), 1, '$')
+    var results = getline(1, '$')
+    assert_match('scroll.txt:33:1.*–.*/68', title)
+    test_setmouse(pos.core_line + 1, pos.core_col + 2)
+    feedkeys(repeat("\<ScrollWheelUp>", 40), 'xt')
+    assert_equal(['中文 001'], getbufline(winbufnr(id), 1))
+    assert_match('↓ 点击复位', popup_getoptions(id).title)
+    feedkeys("\<ScrollWheelDown>", 'xt')
+    assert_equal(['中文 002'], getbufline(winbufnr(id), 1))
+    feedkeys(repeat("\<PageDown>", 10), 'xt')
+    assert_equal(['中文 068'], getbufline(winbufnr(id), '$'))
+    feedkeys("\<ScrollWheelUp>", 'xt')
+    assert_equal(['中文 067'], getbufline(winbufnr(id), '$'))
+    assert_match('↑ 点击复位', popup_getoptions(id).title)
+    test_setmouse(pos.line, pos.core_col + 2)
+    feedkeys("\<LeftMouse>\<LeftDrag>\<LeftRelease>", 'xt')
+    assert_equal(['中文 067'], getbufline(winbufnr(id), '$'))
+    feedkeys("\<LeftMouse>\<LeftRelease>", 'xt')
+    assert_equal(start, getbufline(winbufnr(id), 1, '$'))
+    assert_equal(title, popup_getoptions(id).title)
+    assert_equal(results, getline(1, '$'))
+    assert_false(bufloaded('scroll.txt'))
+    feedkeys("\<C-e>", 'xt')
+    assert_equal([], popup_list())
+    feedkeys("\<Esc>", 'xt')
+  endfor
+  g:simplefinder_preview = 0
   for n in range(1, 51)
     execute printf('badd row%02d', n)
   endfor

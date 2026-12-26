@@ -9,6 +9,8 @@ const HINTS = ['输入搜索  ↑↓ 选择  ^F 收藏  Enter 执行  F1 帮助 
   '↑↓  ^F 收藏  Enter  F1', '^F 收藏  F1', 'F1']
 const QUERY_HINTS = ['^U 清空  ^F 收藏  Enter 执行  F1 帮助  Esc', '^U 清空   Enter 执行   F1 帮助',
   '^U 清空  F1', 'F1']
+const EMPTY_HINTS = ['^U 清空  F1 帮助  Esc', '^U 清空  F1', '^U 清空', '^U']
+const TITLE_KEYS = {'^F': "\<C-F>", '^U': "\<C-U>", Enter: "\<CR>"}
 const ROW_COLORS = [
   ['MoreMsg', '[+*]'], ['Comment', '..\S.\{-}  \+\zs\a\w*\%( \l\+\)\?'],
   ['Title', '..\S.\{-}  \+\S\+\%( \S\+\)\?  \+\zs\S.*'],
@@ -268,7 +270,27 @@ def Row(row: dict<any>, width: number): string
   return Card.Clip(label, width)
 enddef
 
+def Hints(menu: dict<any>, at: number): list<string>
+  var row = get(menu.rows, at - 1, {})
+  if empty(row)
+    menu.controls = [['^U', ' 清空']]
+    return EMPTY_HINTS
+  endif
+  var label = get(row, 'favorite', false) ? ' 取消收藏' : ' 收藏'
+  menu.controls = [['^U', ' 清空'], ['^F', label], ['Enter', ' 执行']]
+  var pin = '^F' .. label
+  if empty(menu.query)
+    return ['输入搜索  ↑↓ 选择  ' .. pin .. '  Enter 执行  F1 帮助  Esc',
+      '↑↓ 选择  ' .. pin .. '  Enter 执行  F1 帮助', pin .. '  Enter 执行  F1',
+      pin .. '  Enter  F1', '^F  Enter  F1', 'Enter  F1', 'F1']
+  endif
+  return ['^U 清空  ' .. pin .. '  Enter 执行  F1 帮助  Esc',
+    '^U 清空  ' .. pin .. '  Enter 执行  F1', '^U 清空  ' .. pin .. '  Enter  F1',
+    '^U  ^F  Enter  F1', '^U 清空  F1', '^U  F1', 'F1']
+enddef
+
 def Render(id: number, menu: dict<any>, current: number = 1, keep: string = '')
+  menu.pressed = ''
   if View.ShowGuide(menu, id, current)
     return
   endif
@@ -296,7 +318,7 @@ def Render(id: number, menu: dict<any>, current: number = 1, keep: string = '')
   menu.hints = empty(menu.query) ? HINTS : QUERY_HINTS
   menu.prompt = empty(menu.query) && !has_key(menu, 'caret') ? '' : '> '
   var missing = width < 26 ? '无匹配  ^U 清空'
-    : favorites ? '无匹配收藏，按 Ctrl-U 查看全部，Ctrl-F 收藏' : '无匹配动作，按 Ctrl-U 清空搜索'
+    : favorites ? '无匹配收藏，按 Ctrl-U 查看全部' : '无匹配动作，按 Ctrl-U 清空搜索'
   var height = max([1, min([16, &lines - 5])])
   var lines = mapnew(rows, (_, row) => Row(row, width))
   View.MenuColors(id, empty(lines) ? [['WarningMsg', '.*']] : ROW_COLORS)
@@ -398,6 +420,11 @@ def g:VimrcOpenActions(query: string)
   })
   setwinvar(id, 'vimrc_actions', true)
   View.SetupMenu(id, menu, function(Render, [id, menu]))
+  if has_key(menu, 'caret') && get(g:, 'jvide_terminal_mouse', true)
+    menu.Hints = Hints
+    menu.title_keys = TITLE_KEYS
+    menu.Activate = HandleKey
+  endif
   Render(id, menu)
 enddef
 

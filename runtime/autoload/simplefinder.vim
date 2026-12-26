@@ -2278,6 +2278,8 @@ enddef
 # ─────────────────── Preview popup ───────────────────
 
 var s_preview_scroll: number = 0   # extra lines scrolled past the match line
+var s_preview_bounds = [0, 0]      # valid offsets for this slice, including zero
+var s_preview_frame = 0           # popup_settext may leave changedtick unchanged
 var s_preview_syntax: string = ''  # what the popup window is currently set to
 var s_preview_key: string = ''     # what the popup currently shows; '' = nothing drawn
 
@@ -2546,8 +2548,49 @@ def PreviewScroll(delta: number)
   if !s_preview_on || s_preview_winid <= 0
     return
   endif
-  s_preview_scroll += delta
+  # Don't accumulate overscroll (or repaint) at a boundary. One wheel
+  # report in the opposite direction should move the preview immediately.
+  s_preview_scroll = max([s_preview_bounds[0], min([s_preview_bounds[1], s_preview_scroll + delta])])
   PreviewUpdate()
+enddef
+
+# Offset zero is always the initial, fully visible slice, even when the
+# target is on the last line. Wheel input reverses immediately at each end.
+def PreviewFirst(target: number, total: number, height: number): number
+  var bottom = max([1, total - height + 1])
+  var origin = min([bottom, max([1, target - height / 2])])
+  s_preview_bounds = [1 - origin, bottom - origin]
+  var first = max([1, min([bottom, origin + s_preview_scroll])])
+  s_preview_scroll = first - origin
+  return first
+enddef
+
+def PreviewTitle(label: string, address: string, width: number, first: number,
+    last: number, total: number): string
+  # Keep the filename and byte address readable in a narrow split. Point
+  # back toward the starting slice even if the target is still on screen.
+  var budget = width - 2 - strdisplaywidth(address) - min([8, strdisplaywidth(label)])
+  var extent = printf('%d–%d/%d', first, last, total)
+  var compact = printf('%d/%d', first, total)
+  var choices: list<string> = []
+  if s_preview_scroll != 0
+    var arrow = s_preview_scroll < 0 ? '↓' : '↑'
+    if exists('#SimpleFinderMouse#KeyInputPre')
+      add(choices, '  ' .. arrow .. ' 点击复位  ' .. extent)
+      add(choices, '  ' .. arrow .. ' 复位  ' .. extent)
+    endif
+    add(choices, '  ' .. arrow .. ' ' .. extent)
+    add(choices, ' ' .. arrow .. extent)
+    add(choices, ' ' .. arrow .. compact)
+  endif
+  var extra = ''
+  for hint in choices + ['  ' .. extent, '  ' .. compact]
+    if strdisplaywidth(hint) <= budget
+      extra = hint
+      break
+    endif
+  endfor
+  return ' ' .. FitFileRow('', label, address .. extra, width - 2, {}) .. ' '
 enddef
 
 # A nowrap popup always starts at column one. If the target is off screen,
@@ -2653,16 +2696,17 @@ def PreviewUpdate()
   # stays pinned on the first result): same target, same line, same geometry,
   # same scroll.  Skip the stats, the slice and the popup calls in that case.
   var preview_key = join([path, lnum, s_file_target.suffix, string(DisplaySpans(item)), supplied ? ItemIdentity(item) : '',
-    buf, buf > 0 ? getbufvar(buf, 'changedtick', 0) : 0, width, height, s_preview_scroll,
-    len(s_items)], "\n")
-  if preview_key ==# s_preview_key && s_preview_winid > 0
+    buf, buf > 0 ? getbufvar(buf, 'changedtick', 0) : 0, width, height, len(s_items), ''], "\n")
+  if preview_key .. s_preview_scroll ==# s_preview_key && s_preview_winid > 0
       && !empty(popup_getpos(s_preview_winid))
     return
   endif
-  s_preview_key = preview_key
+  s_preview_bounds = [0, 0]
   var lines: list<string> = []
   var hl_line = 0
   var syntax = ''
+  var first = 1
+  var total = 0
   # An unsaved buffer is read from memory, so its size on disk says nothing
   # about the cost of previewing it.
   var fsize = supplied || (buf > 0 && bufloaded(buf)) ? 0
@@ -2671,57 +2715,40 @@ def PreviewUpdate()
   if supplied
     # Literal snapshots are useful for diffs, deleted lines and command help.
     # Only the visible slice is materialised. Never execute provider text.
-    var highest = max([0, len(item.preview_lines) - height])
-    s_preview_scroll = max([0, min([s_preview_scroll, highest])])
-    var start = s_preview_scroll
-    lines = mapnew(item.preview_lines[start : start + height - 1], (_, text) => AsString(text))
+    total = len(item.preview_lines)
+    first = PreviewFirst(0, total, height)
+    lines = mapnew(item.preview_lines[first - 1 : first + height - 2], (_, text) => AsString(text))
     syntax = AsString(get(item, 'preview_syntax', '')) ==# 'diff' ? 'diff' : ''
   elseif remote_path && buf <= 0
     var preview = RemotePreview(path)
     lines = preview.lines
     if get(preview, 'ready', false)
-      var total = len(lines)
+      total = len(lines)
       lnum = min([lnum, total])
-      var start = 1
-      if lnum > 0
-        start = max([1, lnum - height / 2])
-      endif
-      var lowest = 1 - start
-      var highest = max([lowest, total - height + 1 - start])
-      s_preview_scroll = max([lowest, min([s_preview_scroll, highest])])
-      start += s_preview_scroll
-      lines = lines[start - 1 : start + height - 2]
+      first = PreviewFirst(lnum, total, height)
+      lines = lines[first - 1 : first + height - 2]
       syntax = PreviewFiletype(path, 0)
-      if lnum > 0 && lnum >= start && lnum < start + height
-        hl_line = lnum - start + 1
-      endif
     endif
   elseif fsize < 0 || (max_bytes > 0 && fsize > max_bytes)
     lines = ['── file too large to preview ──']
     s_preview_scroll = 0
   else
-    var total = PreviewLineCount(path, buf)
+    total = PreviewLineCount(path, buf)
     lnum = min([lnum, total])
-    var start = 1
-    if lnum > 0
-      start = max([1, lnum - height / 2])
-    endif
-    # Clamp the scroll offset against the file rather than letting it run off
-    # either end: <PageDown> at the bottom must simply stop.
-    var lowest = 1 - start
-    var highest = max([lowest, total - height + 1 - start])
-    s_preview_scroll = max([lowest, min([s_preview_scroll, highest])])
-    start += s_preview_scroll
-    lines = PreviewSlice(path, buf, start, height)
+    first = PreviewFirst(lnum, total, height)
+    lines = PreviewSlice(path, buf, first, height)
     if empty(lines)
       lines = ['── empty file ──']
     else
       syntax = PreviewFiletype(path, buf)
-      if lnum > 0 && lnum >= start && lnum < start + height
-        hl_line = lnum - start + 1
-      endif
     endif
   endif
+  if !supplied && lnum >= first && lnum <= total && lnum < first + len(lines)
+    hl_line = lnum - first + 1
+  endif
+  # Resizing the panel can clamp the requested offset to a new boundary.
+  s_preview_key = preview_key .. s_preview_scroll
+  s_preview_frame += 1
 
   var label = supplied ? AsString(get(item, 'preview_title', '')) : ''
   if label ==# ''
@@ -2730,14 +2757,20 @@ def PreviewUpdate()
       label = bufname(buf)
     endif
   endif
-  var title = ' ' .. TruncDisplay(label,
-    max([1, width - 4 - strlen(s_file_target.suffix)])) .. s_file_target.suffix .. ' '
+  var address = s_file_target.suffix
   if !empty(view)
-    var at = printf(' %d:%d', view.lnum, view.col) .. (item.modified ? ' [+]' : '')
-    title = ' ' .. FitFileRow('', label, at, width - 4, {}) .. ' '
+    address = printf(' %d:%d', view.lnum, view.col) .. (item.modified ? ' [+]' : '')
     if hl_line > 0
       item.col = FocusBufferRow(lines, hl_line - 1, view.col, width)
     endif
+  endif
+  var title = ''
+  if total > height && ConfigFlag('terminal_ui', false)
+    title = PreviewTitle(label, address, width, first, first + len(lines) - 1, total)
+  elseif !empty(view)
+    title = ' ' .. FitFileRow('', label, address, width - 4, {}) .. ' '
+  else
+    title = ' ' .. TruncDisplay(label, max([1, width - 4 - strlen(address)])) .. address .. ' '
   endif
   if s_preview_winid <= 0 || empty(popup_getpos(s_preview_winid))
     s_preview_winid = popup_create(lines, {
@@ -2766,6 +2799,7 @@ def PreviewUpdate()
       title: title,
     })
   endif
+  setwinvar(s_preview_winid, 'simplefinder_preview_owner', s_panel_winid)
   # Syntax is per window and survives popup_settext, so it is only worth
   # setting when it actually changes — highlighting a 40-line popup is cheap,
   # re-sourcing a syntax file on every <C-j> is not.
@@ -2813,14 +2847,25 @@ enddef
 # against a pending search or a pasted query that has yet to be read.
 var s_press: list<number> = []
 var s_click: list<number> = []
+const PREVIEW_HEADER = -1
 
 def PanelHit(): list<number>
   var point = getmousepos()
+  if s_debounce_timer > 0 || s_error !=# '' || s_loading
+      || s_panel_tick != getbufvar(s_panel_bufnr, 'changedtick')
+    return []
+  endif
+  if point.winid == s_preview_winid && s_preview_winid > 0 && s_preview_scroll != 0
+    var pos = popup_getpos(s_preview_winid)
+    if !empty(pos) && point.screenrow == pos.line && point.screencol >= pos.core_col
+        && point.screencol < pos.core_col + pos.core_width
+      return [PREVIEW_HEADER, point.screenrow, point.screencol, s_panel_tick, s_preview_frame]
+    endif
+    return []
+  endif
   var idx = s_scroll_off + point.line - 4
   if point.winid != s_panel_winid || point.line < 4 || point.line > len(s_panel_snapshot) - 1
       || idx >= len(s_items) || point.column < 1 || point.column > strlen(s_panel_snapshot[point.line - 1])
-      || s_debounce_timer > 0 || s_error !=# '' || s_loading
-      || s_panel_tick != getbufvar(s_panel_bufnr, 'changedtick')
     return []
   endif
   return [idx, point.screenrow, point.screencol, s_panel_tick]
@@ -2844,7 +2889,13 @@ enddef
 
 export def PanelWheel(delta: number)
   if win_getid() == s_panel_winid && bufnr() == s_panel_bufnr && ConfigFlag('terminal_ui', false)
-    PanelHandleKey(0, delta > 0 ? "\<Down>" : "\<Up>")
+    var target = getmousepos().winid
+    if s_preview_winid > 0 && target == s_preview_winid
+      CancelPendingOpen()
+      PreviewScroll(delta)
+    elseif target == s_panel_winid
+      PanelHandleKey(0, delta > 0 ? "\<Down>" : "\<Up>")
+    endif
   endif
 enddef
 
@@ -2859,6 +2910,11 @@ export def PanelRelease(second: bool = false)
   endif
   if empty(pressed) || second != repeated || pressed != PanelHit()
     SyncCursorLine()
+    return
+  endif
+  if pressed[0] == PREVIEW_HEADER
+    s_preview_scroll = 0
+    PreviewUpdate()
     return
   endif
   if second
