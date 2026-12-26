@@ -233,6 +233,7 @@ Use |:JVideArgs| to return to a match after :next has visited it.
                                                       *jvide-git-changes*
 Review tracked changes from anywhere in a Git worktree. For example: >
     jvide --git-changes
+    jvide --git-changes --unstaged --path src --exclude-path src/generated
     jvide --git-changes --path src --path README.org
     jvide --git-changes --base HEAD~1
     jvide --git-changes --base origin/master --merge-base
@@ -244,20 +245,27 @@ with the common ancestor of HEAD and REV, excluding changes unique to
 the upstream branch. If there is no unique common ancestor, the command
 stops. Choose a specific commit with --base instead.
 
+Use --unstaged to compare the worktree to the index. This shows only
+edits since staging, even before the first commit. Unresolved conflicts
+are skipped. Do not combine --unstaged with --base or --merge-base.
+
 Use --path PATH to limit results to a file or a directory tree. Paths
 are literal, relative to the launch directory or absolute within the
 worktree. Use --path . for the current subtree and --path=-name for a
-leading dash. Repeat the option to combine paths. Git detects renames
-before filtering by destination. Overlapping paths keep each hunk once,
-in Git order. Without --path the entire worktree is included.
+leading dash. Use --exclude-path PATH to omit a file or directory tree.
+Repeat either option to combine paths. Exclusions take precedence. Git
+detects renames before filtering by destination. Overlapping paths keep
+each hunk once, in Git order. Without --path, exclusions apply to the
+entire worktree.
 
-Staged and unstaged changes are combined, so positions refer to the
-current worktree. Before the first commit, the default comparison uses
+By default, staged and unstaged edits are combined. Positions always
+refer to the worktree. Before the first commit, the default base is
 an empty tree. A pure deletion points to the preceding line or
 line 1. Untracked and deleted files, renames without edits, binary files,
 symbolic links and submodules are skipped. Layout options still work.
 The launcher stops for empty results or more than 5000 matching
 positions. The 64 MiB and 20 second limits apply to the full diff.
+The --unstaged conflict scan has the same limits independently.
 Filenames must fit on a single line. System argument limits still apply.
 
 In |:JVideArgs| each Git entry shows its new line count or 纯删 for a
@@ -275,6 +283,21 @@ By default, --git-changes and --rg-json suppress language server
 installation prompts so that they cannot consume review keystrokes.
 Use |:SimpleCCInstall| to install later. Explicit settings for
 |g:simplecc_prompt_install| and |g:simplecc_auto_install| still apply.
+
+                                                        *jvide-git-batch*
+In a direct local terminal, filter the Git list in |:JVideArgs| and
+press CTRL-S to select whole hunks in the results. To select a subset,
+mark entries with CTRL-D, press CTRL-R to isolate them, then CTRL-S.
+Simple marks expand to full ranges. Pure deletions lose simple marks.
+Explicit preview choices and marks hidden by filters stay intact.
+Use CTRL-L to preview a range and + or - to adjust its context. Export
+with CTRL-Q or CTRL-K, or copy with CTRL-Y. Both export and copy include
+hidden marks.
+
+Each batch checks up to 32 distinct files, with multiple hunks per file.
+If no hunk is eligible or a check fails, all marks are preserved and
+queued copy and export keys are blocked. Press Esc to clear the message
+or refine the filter and try again. See |jvide-excerpts| for copy limits.
 
                                            *:JVideArgNext* *:JVideArgPrev*
 In a terminal Vim editor window, ]a and [a move forward and back through
@@ -317,6 +340,7 @@ In a direct local terminal on the five hosts, use V in a preview to
 select whole lines. CTRL-L carries the range back to the list. Preview
 the same entry directly to adjust its selection if the file is unchanged.
 Use CTRL-Y in the list to copy marked excerpts. See |jvide-excerpts|.
+For Git arguments, CTRL-S selects whole hunks. See |jvide-git-batch|.
 
 CTRL-Q creates a quickfix list. CTRL-K creates a location list for the
 original window. Both export all marked entries, even those hidden by
@@ -456,7 +480,11 @@ Protected paths and changed previews cannot be copied.
 In the same local previews, press V to start a linewise selection.
 Move the other end with j/k, Up/Down, PageUp/PageDown, Home/End, a
 click, a search or a line address. Press o to move the opposite end.
-Each end retains its byte column. The wheel only scrolls. Press y to
+Each end retains its byte column. Use + to add a line of context on
+each side where possible. Use - to undo consecutive expansions in the
+current preview, then shrink both ends down to one line. A two-line
+selection shrinks to the active end. Moving an endpoint manually starts
+a new range. The wheel only scrolls. Press y to
 copy whole lines in source order, including text outside the viewport
 and a final newline. The selection stays active until V or Esc, or when
 you switch entries. Without a selection, y copies the displayed color.
