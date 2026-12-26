@@ -8,7 +8,8 @@ use nucleo_matcher::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap},
+    cmp::Reverse,
+    collections::{BTreeMap, BinaryHeap, HashMap},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -344,11 +345,10 @@ fn walk_cache_key(
 async fn cached_files(
     cache: &FileCache,
     root: &TrackedRoot,
-    options: &WalkOptions<'_>,
+    key: &str,
 ) -> Option<Arc<Vec<String>>> {
-    let key = walk_cache_key(&root.path, options).ok()?;
     let state = cache.read().await;
-    let entry = state.entries.get(&key)?;
+    let entry = state.entries.get(key)?;
     (root.epoch.is_current()
         && entry.root == root.path
         && entry.created.elapsed().as_secs() < CACHE_TTL_SECS)
@@ -378,18 +378,6 @@ async fn publish_files(
     true
 }
 
-async fn store_files(
-    cache: &FileCache,
-    root: &TrackedRoot,
-    options: &WalkOptions<'_>,
-    files: Vec<String>,
-    token: &CancellationToken,
-) {
-    if let Ok(key) = walk_cache_key(&root.path, options) {
-        publish_files(cache, root, key, Arc::new(files), token).await;
-    }
-}
-
 async fn get_or_walk_files(
     cache: &FileCache,
     root: &TrackedRoot,
@@ -405,14 +393,16 @@ async fn get_or_walk_files(
     } = *options;
     let root_path = root.path.clone();
     let cache_key = walk_cache_key(&root_path, options)?;
-    let overrides = build_path_overrides(&root_path, include_globs, exclude_globs)?;
-    if let Some(files) = cached_files(cache, root, options).await {
+    // The key includes the complete validated glob snapshot. Compile it
+    // only on a cache miss, not on every keystroke.
+    if let Some(files) = cached_files(cache, root, &cache_key).await {
         return Ok(Some(files));
     }
     if !root.epoch.is_current() || token.is_cancelled() {
         return Ok(None);
     }
 
+    let overrides = build_path_overrides(&root_path, include_globs, exclude_globs)?;
     // Walk in blocking thread to avoid stalling the async runtime
     let token_clone = token.clone();
     let epoch = root.epoch.clone();
@@ -544,34 +534,78 @@ const FUZZY_CHUNK_MIN: usize = 2_000;
 // operators. Keep the score above every u32 score returned by Pattern.
 const EXACT_FILE_SCORE: i64 = u32::MAX as i64 + 1;
 
+// The worst retained match is at the top of the heap. Borrow each path
+// from the cached list: no allocation per hit, even for a one-letter query
+// that matches every file in a large project.
+type ScoredPath<'a> = (Reverse<i64>, &'a str);
+
+#[derive(Default)]
+struct FilePage<'a> {
+    best: BinaryHeap<ScoredPath<'a>>,
+    total: usize,
+}
+
+impl<'a> FilePage<'a> {
+    fn keep(&mut self, item: ScoredPath<'a>, max: usize) {
+        if self.best.len() < max {
+            self.best.push(item);
+        } else if let Some(mut worst) = self.best.peek_mut()
+            && item < *worst
+        {
+            *worst = item;
+        }
+    }
+
+    fn merge(&mut self, other: Self, max: usize) {
+        self.total += other.total;
+        for item in other.best {
+            self.keep(item, max);
+        }
+    }
+}
+
+// In nucleo 0.3.1 Utf32Str::new reuses the original bytes if each
+// grapheme *starts* with ASCII. For a decomposed accent (e + U+0301)
+// this counts its UTF-8 bytes as extra characters and shifts subsequent
+// highlights in Vim. Only use the byte fast path for truly ASCII paths.
+fn path_text<'a>(path: &'a str, buf: &'a mut Vec<char>) -> Utf32Str<'a> {
+    if path.is_ascii() {
+        return Utf32Str::Ascii(path.as_bytes());
+    }
+    buf.clear();
+    buf.extend(nucleo_matcher::chars::graphemes(path));
+    Utf32Str::Unicode(buf)
+}
+
 /// Score one slice of the candidate list.  `None` means the search was
 /// cancelled — a superseded keystroke — and nothing downstream should run.
-fn score_range(
-    files: &[String],
-    range: std::ops::Range<usize>,
+fn score_range<'a>(
+    files: &'a [String],
     query: &str,
     pattern: &Pattern,
+    max: usize,
     token: &CancellationToken,
-) -> Option<Vec<(i64, usize)>> {
+) -> Option<FilePage<'a>> {
     let mut matcher = NucleoMatcher::new(Config::DEFAULT);
-    // Score as (score, index) pairs: no path is cloned until it survives
-    // truncation, and the Utf32 scratch buffer is reused across candidates.
     let mut buf = Vec::new();
-    let mut scored: Vec<(i64, usize)> = Vec::new();
-    for index in range {
+    let mut page = FilePage::default();
+    for (index, path) in files.iter().enumerate() {
         if index % 1024 == 0 && token.is_cancelled() {
             return None;
         }
-        if files[index] == query {
-            scored.push((EXACT_FILE_SCORE, index));
-            continue;
-        }
-        let haystack = Utf32Str::new(&files[index], &mut buf);
-        if let Some(score) = pattern.score(haystack, &mut matcher) {
-            scored.push((score as i64, index));
-        }
+        let score = if path == query {
+            EXACT_FILE_SCORE
+        } else {
+            let haystack = path_text(path, &mut buf);
+            let Some(score) = pattern.score(haystack, &mut matcher) else {
+                continue;
+            };
+            i64::from(score)
+        };
+        page.total += 1;
+        page.keep((Reverse(score), path), max);
     }
-    Some(scored)
+    Some(page)
 }
 
 fn fuzzy_filter(
@@ -581,6 +615,9 @@ fn fuzzy_filter(
     threads: usize,
     token: &CancellationToken,
 ) -> Option<(Vec<FileItem>, usize)> {
+    if token.is_cancelled() {
+        return None;
+    }
     if query.is_empty() {
         let items = files
             .iter()
@@ -596,63 +633,50 @@ fn fuzzy_filter(
 
     let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
 
-    // Every keystroke rescores the whole file list, and on a 100k-file repo
-    // that was one core doing all of it while the rest of the machine waited.
-    // Scoring is embarrassingly parallel — each candidate is independent — so
-    // the list is split, scored per thread with a matcher of its own, and the
-    // partial results merged before the single sort that decides the order.
-    // The sort breaks ties by path, so the merged order does not depend on
-    // which thread finished first.
+    // A hit outside its worker's top max already has max better hits in
+    // that slice alone. Merging only the retained pages therefore gives
+    // the global top max, with the same score and path tie-breaks.
     let workers = worker_threads(threads).min(files.len().div_ceil(FUZZY_CHUNK_MIN).max(1));
-    let mut scored: Vec<(i64, usize)> = if workers <= 1 {
-        score_range(files, 0..files.len(), query, &pattern, token)?
+    let page = if workers <= 1 {
+        score_range(files, query, &pattern, max, token)?
     } else {
         let chunk = files.len().div_ceil(workers);
         std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..files.len())
-                .step_by(chunk)
-                .map(|start| {
-                    let end = (start + chunk).min(files.len());
+            let handles: Vec<_> = files
+                .chunks(chunk)
+                .map(|part| {
                     let pattern = &pattern;
-                    scope.spawn(move || score_range(files, start..end, query, pattern, token))
+                    scope.spawn(move || score_range(part, query, pattern, max, token))
                 })
                 .collect();
-            let mut merged: Vec<(i64, usize)> = Vec::new();
+            let mut merged = FilePage::default();
             for handle in handles {
-                // A panicking scorer is a bug, not a result: fail the search
-                // rather than quietly return a partial ranking.
-                merged.extend(handle.join().ok()??);
+                // A panicking scorer is a bug, not a result: propagate it
+                // to the request's blocking task instead of dropping a reply.
+                let partial = handle.join().unwrap()?;
+                if token.is_cancelled() {
+                    return None;
+                }
+                merged.merge(partial, max);
             }
             Some(merged)
         })?
     };
 
-    let total = scored.len();
-    let mut cmp = |a: &(i64, usize), b: &(i64, usize)| {
-        b.0.cmp(&a.0).then_with(|| files[a.1].cmp(&files[b.1]))
-    };
-    // The comparator is a total order, so the sort's first `max` rows are
-    // decided without ordering every match: partition at `max` — everything
-    // before it is exactly that page, in some internal order — and order
-    // just the page.  The guard keeps `max` in range for
-    // `select_nth_unstable_by`; a shorter list is ordered whole.
-    if max < scored.len() {
-        scored.select_nth_unstable_by(max, &mut cmp);
-        scored.truncate(max);
-    }
-    scored.sort_unstable_by(cmp);
-
     // Only the surviving page is materialized and needs highlight positions.
     let mut matcher = NucleoMatcher::new(Config::DEFAULT);
     let mut buf = Vec::new();
     let mut idx_buf: Vec<u32> = Vec::new();
-    let mut items: Vec<FileItem> = Vec::with_capacity(scored.len());
-    for (score, index) in scored {
-        let path = &files[index];
+    let mut items: Vec<FileItem> = Vec::with_capacity(page.best.len());
+    for (Reverse(score), path) in page.best.into_sorted_vec() {
+        if token.is_cancelled() {
+            return None;
+        }
         idx_buf.clear();
-        let haystack = Utf32Str::new(path, &mut buf);
+        let haystack = path_text(path, &mut buf);
         let indices = if score == EXACT_FILE_SCORE {
-            (0..path.chars().count()).collect()
+            // Same indexing as fuzzy matches, including combining marks.
+            (0..haystack.len()).collect()
         } else if pattern
             .indices(haystack, &mut matcher, &mut idx_buf)
             .is_some()
@@ -664,12 +688,12 @@ fn fuzzy_filter(
             Vec::new()
         };
         items.push(FileItem {
-            path: path.clone(),
+            path: path.to_owned(),
             score,
             indices,
         });
     }
-    Some((items, total))
+    Some((items, page.total))
 }
 
 // ─────────────────── Grep ───────────────────
@@ -1214,19 +1238,17 @@ fn handle_grep_at(
     // has no stream sink, so the final result deterministically replaces any
     // provisional batches from the fast pass.
     if scan.hit_ceiling() && !token.is_cancelled() {
-        let mut files = match cached.as_ref() {
-            Some(files) => Some(files.as_ref().clone()),
-            None => walked.take(),
-        };
-        if files.is_none() {
-            files = collect_grep_files(root_path, &options, token)?;
+        // All three walk paths already sort before sharing their lists.
+        // Borrow the canonical slice even for a warm, very large project.
+        if cached.is_none() && walked.is_none() {
+            walked = collect_grep_files(root_path, &options, token)?;
         }
-        if let Some(mut files) = files {
-            files.sort();
+        if let Some(files) = cached.as_deref().or(walked.as_ref()) {
+            debug_assert!(files.is_sorted());
             return Ok(grep_by_list_in_order(
                 scan.matcher_for_worker(),
                 root_path,
-                &files,
+                files,
                 max_results,
                 ceiling,
                 token,
@@ -1715,13 +1737,18 @@ where
                         exclude_globs: &exclude_globs,
                         threads,
                     };
-                    let cached = if use_file_cache {
-                        cached_files(&cache, &root, &walk_options).await
+                    // Keep the key across the scan so publishing needs no
+                    // extra copy of the glob lists or second serialization.
+                    let cache_key = if use_file_cache {
+                        walk_cache_key(&root.path, &walk_options).ok()
                     } else {
                         None
                     };
+                    let cached = match &cache_key {
+                        Some(key) => cached_files(&cache, &root, key).await,
+                        None => None,
+                    };
                     let grep_root = root.path.clone();
-                    let globs_for_cache = (include_globs.clone(), exclude_globs.clone());
                     let result = tokio::task::spawn_blocking(move || {
                         handle_grep_at(
                             &grep_root,
@@ -1756,22 +1783,8 @@ where
                             // spare the next keystroke its own walk.  `walked`
                             // is None unless this request asked for the shared
                             // cache and the walk ran to completion.
-                            if let Some(walked) = outcome.walked.take() {
-                                let (include_globs, exclude_globs) = globs_for_cache;
-                                store_files(
-                                    &cache,
-                                    &root,
-                                    &WalkOptions {
-                                        hidden,
-                                        no_ignore,
-                                        include_globs: &include_globs,
-                                        exclude_globs: &exclude_globs,
-                                        threads,
-                                    },
-                                    walked,
-                                    &token,
-                                )
-                                .await;
+                            if let (Some(walked), Some(key)) = (outcome.walked.take(), cache_key) {
+                                publish_files(&cache, &root, key, Arc::new(walked), &token).await;
                             }
                             let capped = outcome.total > outcome.items.len();
                             send_search_event(
@@ -2087,6 +2100,53 @@ mod tests {
             let chars: Vec<char> = item.path.chars().collect();
             let matched: String = item.indices.iter().map(|&i| chars[i]).collect();
             assert_eq!(matched.to_lowercase(), "finder");
+        }
+    }
+
+    #[test]
+    fn decomposed_accents_do_not_shift_matching_or_highlights() {
+        let files = vec!["cafe\u{301}-finder.rs".into(), "café-finder.rs".into()];
+        let token = CancellationToken::new();
+        let (items, total) = fuzzy_filter(&files, "'e-finder", 10, 1, &token).unwrap();
+        assert_eq!(total, 2);
+        for item in items {
+            assert_eq!(item.indices, (3..11).collect::<Vec<_>>(), "{}", item.path);
+        }
+        let (exact, _) = fuzzy_filter(&files, &files[0], 1, 1, &token).unwrap();
+        assert_eq!(exact[0].path, files[0]);
+        assert_eq!(exact[0].indices, (0..14).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn bounded_pages_match_a_complete_ranking_even_with_late_ties() {
+        let mut files: Vec<String> = (0..8_100)
+            .rev()
+            .map(|n| match n % 3 {
+                0 => format!("lib/{n:05}/ab.rs"),
+                1 => format!("src/{n:05}/a___b.rs"),
+                _ => format!("docs/{n:05}/readme.txt"),
+            })
+            .collect();
+        files.push("ab".into());
+        let token = CancellationToken::new();
+        let (all, total) = fuzzy_filter(&files, "ab", files.len(), 1, &token).unwrap();
+        assert_eq!(total, 5_401);
+        assert_eq!(all[0].path, "ab");
+        assert!(all.windows(2).all(|two| two[0].score > two[1].score
+            || (two[0].score == two[1].score && two[0].path < two[1].path)));
+        for max in [0, 1, 17, 200, 5_000] {
+            for threads in [1, 4] {
+                let (page, count) = fuzzy_filter(&files, "ab", max, threads, &token).unwrap();
+                assert_eq!(count, total);
+                assert_eq!(
+                    serde_json::to_string(&page).unwrap(),
+                    serde_json::to_string(&all[..max]).unwrap()
+                );
+            }
+        }
+        token.cancel();
+        for query in ["", "ab"] {
+            assert!(fuzzy_filter(&files, query, 1, 4, &token).is_none());
         }
     }
 
@@ -2532,20 +2592,18 @@ mod tests {
         );
 
         // And it really does land in the cache the next request reads.
-        assert!(cached_files(&cache, &tracked, &options).await.is_some());
-        store_files(
+        let key = walk_cache_key(&tracked.path, &options).unwrap();
+        assert!(cached_files(&cache, &tracked, &key).await.is_some());
+        publish_files(
             &cache,
             &tracked,
-            &options,
-            outcome.walked.unwrap(),
+            key.clone(),
+            Arc::new(outcome.walked.unwrap()),
             &CancellationToken::new(),
         )
         .await;
         assert_eq!(
-            cached_files(&cache, &tracked, &options)
-                .await
-                .unwrap()
-                .as_ref(),
+            cached_files(&cache, &tracked, &key).await.unwrap().as_ref(),
             walked.as_ref()
         );
 
@@ -2690,22 +2748,35 @@ mod tests {
             .await
             .unwrap();
         let token = CancellationToken::new();
-        let files = get_or_walk_files(
+        let options = WalkOptions {
+            hidden: false,
+            no_ignore: false,
+            include_globs: &include,
+            exclude_globs: &exclude,
+            threads: 0,
+        };
+        let files = get_or_walk_files(&cache, &tracked, &options, &token)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(files.as_ref(), &["src/keep.rs"]);
+        let warm = get_or_walk_files(&cache, &tracked, &options, &token)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&files, &warm));
+        let invalid = get_or_walk_files(
             &cache,
             &tracked,
             &WalkOptions {
-                hidden: false,
-                no_ignore: false,
-                include_globs: &include,
-                exclude_globs: &exclude,
-                threads: 0,
+                include_globs: &["[unclosed".to_owned()],
+                ..options
             },
             &token,
         )
         .await
-        .unwrap()
-        .unwrap();
-        assert_eq!(files.as_ref(), &["src/keep.rs"]);
+        .unwrap_err();
+        assert!(invalid.contains("invalid include glob"));
 
         // The cache key includes the complete filter snapshot. Reusing this
         // root with another include set must walk/cache a distinct path list.
@@ -2788,37 +2859,42 @@ mod tests {
             .unwrap();
         let token = CancellationToken::new();
         let key = walk_cache_key(&before_files.path, &options).unwrap();
-        store_files(&cache, &before_grep, &options, vec!["stale".into()], &token).await;
-        assert!(
-            cached_files(&cache, &before_files, &options)
-                .await
-                .is_some()
-        );
+        publish_files(
+            &cache,
+            &before_grep,
+            key.clone(),
+            Arc::new(vec!["stale".into()]),
+            &token,
+        )
+        .await;
+        assert!(cached_files(&cache, &before_files, &key).await.is_some());
 
         invalidate_file_cache(&cache, &[before_files.path.join("retired")]).await;
         let after = begin_file_search(&cache, path.to_str().unwrap())
             .await
             .unwrap();
-        assert!(cached_files(&cache, &after, &options).await.is_none());
+        assert!(cached_files(&cache, &after, &key).await.is_none());
         assert!(
             !publish_files(
                 &cache,
                 &before_files,
-                key,
+                key.clone(),
                 Arc::new(vec!["retired".into()]),
                 &token,
             )
             .await
         );
-        store_files(
-            &cache,
-            &before_grep,
-            &options,
-            vec!["retired".into()],
-            &token,
-        )
-        .await;
-        assert!(cached_files(&cache, &after, &options).await.is_none());
+        assert!(
+            !publish_files(
+                &cache,
+                &before_grep,
+                key.clone(),
+                Arc::new(vec!["retired".into()]),
+                &token,
+            )
+            .await
+        );
+        assert!(cached_files(&cache, &after, &key).await.is_none());
 
         let (sender, mut receiver) = tokio::sync::mpsc::channel(2);
         let tx = EventTx::new(sender);

@@ -9,9 +9,11 @@ let s:dir = tempname()
 call mkdir(s:dir)
 call mkdir(s:dir .. '/目录:1')
 let s:unicode = '目录:1/中 文:42'
+let s:accent = "cafe\u0301-finder.rs"
+let s:wide = "cafe\u0301-" .. repeat('long', 20) .. '.rs'
 let g:simplefinder_root = s:dir
 let s:lines = map(range(1, 120), {_, n -> printf('中 row %03d', n)})
-for s:name in ['alpha.txt', 'beta.txt', 'gamma.txt', 'notes:42', s:unicode, '标记 !draft', '标记 other']
+for s:name in ['alpha.txt', 'beta.txt', 'gamma.txt', 'notes:42', s:unicode, '标记 !draft', '标记 other', s:accent, s:wide]
   call writefile(s:lines, s:dir .. '/' .. s:name)
 endfor
 call writefile(['old_query', 'ignored', '  latest_query', 'def oldname():', 'def freshname():'],
@@ -21,6 +23,10 @@ call assert_equal(1, g:simplefinder_initial_query)
 
 function! s:Row() abort
   return get(filter(getline(4, '$'), {_, text -> text =~# '^▸'}), 0, '')
+endfunction
+function! s:Highlighted() abort
+  let marks = prop_list(4, {'types': ['sf_match']})
+  return join(map(marks, {_, p -> strpart(getline(4), p.col - 1, p.length)}), '')
 endfunction
 function! s:Wait(condition) abort
   for i in range(300)
@@ -182,6 +188,21 @@ try
     call feedkeys("\<CR>", 'xt')
     call assert_equal([61, 5], getcurpos()[1:2])
   endif
+  " A composing accent is part of the preceding character. Match the
+  " bytes Vim displays, leaving both the location and ellipsis unmarked.
+  call simplefinder#Files("'e-finder")
+  call s:Wait('s:Row() =~# "-finder.rs"')
+  call assert_equal("e\u0301-finder", s:Highlighted())
+  call feedkeys("\<Esc>", 'xt')
+  call simplefinder#Files(s:accent .. ':17')
+  call s:Wait('s:Row() =~# "-finder.rs:17"')
+  call assert_equal(s:accent, s:Highlighted())
+  call feedkeys("\<Esc>", 'xt')
+  call simplefinder#Files(s:wide)
+  call s:Wait('s:Row() =~# "-long.*…$"')
+  call assert_equal(strcharpart(s:Row(), 3, strchars(s:Row(), 1) - 4, 1), s:Highlighted())
+  call feedkeys("\<Esc>", 'xt')
+
   let g:simplefinder_max_results = 1
   SimpleFinderFiles 标记 !draft:17
   call feedkeys("\<CR>", 'xt')

@@ -2132,7 +2132,8 @@ def AddItemProps(idx: number)
       endfor
     else
       var truncated = line =~# "\u2026$"
-      var last_ci = strchars(line) - 1
+      # byteidx() below counts a base and its composing marks together.
+      var last_ci = strchars(line, true) - 1
       # Char offset of the matched field within the rendered row.
       var prefix_chars = 3
       if s_mode ==# 'lines'
