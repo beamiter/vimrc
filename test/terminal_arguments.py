@@ -118,6 +118,7 @@ set t_u7= t_RV= t_RF= t_RB=
             2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in prefix)
         for event in ("down", "up"):
             self.pty.mouse(event, menu["panel"]["line"], x)
+        return x
 
     def test_marked_title_exports_to_source_window_by_click(self):
         with self.pty.editor("forge", self.setup, launch=self.launch) as start:
@@ -518,14 +519,16 @@ autocmd VimEnter * call timer_start(25, function('Change'), {'repeat':-1})
             self.pty.send(":set updatetime=60\r bab file\x04\x13")
             blocked = self.pty.wait(lambda s: "纯删除，无可选行" in s.get("title", ""))
             self.pty.pump(.2)
-            self.click_title(blocked, "纯删除")
+            column = self.click_title(blocked, "纯删除")
+            self.pty.wait(lambda s: s["held"] == column)
             self.pty.resize(29)
-            self.pty.wait(lambda s: s["panel"]["width"] <= 29)
+            frame = self.pty.wait(lambda s: s["panel"]["core_width"] == 24)
             self.pty.send("\x01")
-            self.pty.pump(.08)
-            narrow = self.pty.wait(lambda s: s["panel"]["width"] <= 29)
+            narrow = self.pty.wait(lambda s: s["seq"] >= frame["seq"] + 2)
+            self.assertLessEqual(narrow["panel"]["width"], 29)
             self.assertIn("纯删除", narrow["title"])
             self.pty.resize(105)
+            self.pty.wait(lambda s: s["panel"]["core_width"] == 76)
             self.pty.send("\x19\x0b\x11\x07")
             help_menu = self.pty.wait(lambda s: "按键" in s.get("title", ""))
             self.assertEqual((help_menu["copied"], help_menu["local"], help_menu["exported"]),

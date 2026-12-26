@@ -28,7 +28,7 @@ function! Watch(timer) abort
   if mode() ==# 'v' && line('.') == 79 && strlen(getline('.')) > &columns
     let g:wrapped[col('.')] = pos.row
   endif
-  let s = {'seq':g:samples, 'mode':mode(1), 'anchor':[line('v'), col('v')],
+  let s = {'seq':g:samples, 'size':[&columns, &lines], 'mode':mode(1), 'anchor':[line('v'), col('v')],
         \ 'line':line('.'), 'col':col('.'), 'row':pos.row, 'left':win_screenpos(0)[1],
         \ 'top':line('w0'), 'off':&scrolloff, 'modified':&modified, 'error':v:errmsg,
         \ 'drag':maparg('<LeftDrag>', 'n'), 'release':maparg('<LeftRelease>', 'x'),
@@ -235,6 +235,21 @@ autocmd CursorHold * let g:idle_column = getmousepos().screencol
     def resize(self, width, height=20):
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
         os.kill(self.vim.pid, signal.SIGWINCH)
+        # A signal arriving during mouse input can leave Vim at the old
+        # size even though the PTY has resized. Repeat only the notification
+        # until Vim sees the new dimensions. Callers still check the UI.
+        notify_at = time.monotonic() + .25
+
+        def resized(state):
+            nonlocal notify_at
+            if state["size"] == [width, height]:
+                return True
+            if time.monotonic() >= notify_at:
+                os.kill(self.vim.pid, signal.SIGWINCH)
+                notify_at = time.monotonic() + .25
+            return False
+
+        self.wait(resized)
 
     def send(self, text):
         os.write(self.fd, text.encode())
