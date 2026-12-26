@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 use tokio_util::sync::CancellationToken;
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default)]
 pub struct ScanResult {
     pub entries: Vec<Entry>,
     pub warnings: Vec<String>,
@@ -204,44 +204,28 @@ fn compare_keyed_entries(left: &(String, Entry), right: &(String, Entry)) -> Ord
 
 pub async fn emit_entries(
     id: u64,
-    result: ScanResult,
+    result: &ScanResult,
     page: usize,
     out: &EventTx,
     cancel: &CancellationToken,
 ) -> Result<()> {
     let page = normalize_page(page);
-    let ScanResult { entries, warnings } = result;
-    if entries.is_empty() {
-        let event = Event::ListChunk {
-            id,
-            entries: Vec::new(),
-            done: true,
-            warnings,
-        };
-        send_event_unless_cancelled(out, &event, cancel).await?;
-        return Ok(());
-    }
-
-    let mut entries = entries.into_iter();
-    let mut warnings = Some(warnings);
-    while !entries.as_slice().is_empty() {
-        let remaining = entries.len();
-        let chunk: Vec<Entry> = entries.by_ref().take(page).collect();
-        let done = chunk.len() == remaining;
+    // Borrow each page from the snapshot. Even an empty directory sends
+    // one final event, with any warnings collected during the scan.
+    let mut entries = result.entries.as_slice();
+    loop {
+        let (chunk, rest) = entries.split_at(page.min(entries.len()));
+        let done = rest.is_empty();
         let event = Event::ListChunk {
             id,
             done,
             entries: chunk,
-            // Warnings ride on the final chunk so consumers see them once.
-            warnings: if done {
-                warnings.take().unwrap_or_default()
-            } else {
-                Vec::new()
-            },
+            warnings: if done { &result.warnings } else { &[] },
         };
-        if !send_event_unless_cancelled(out, &event, cancel).await? {
+        if !send_event_unless_cancelled(out, &event, cancel).await? || done {
             break;
         }
+        entries = rest;
     }
     Ok(())
 }
@@ -292,6 +276,63 @@ mod tests {
 
     fn entry(name: &str, is_dir: bool) -> Entry {
         Entry::new(name.to_owned(), format!("/tmp/{name}"), is_dir)
+    }
+
+    #[tokio::test]
+    async fn listing_a_snapshot_keeps_order_and_sends_warnings_only_at_the_end() {
+        let mut snapshot = ScanResult {
+            entries: Vec::new(),
+            warnings: vec!["unreadable".into()],
+        };
+        for name in ["", "a", "b", "中文", "d"] {
+            if !name.is_empty() {
+                snapshot.entries.push(entry(name, false));
+            }
+            // Reuse the same listing for different page sizes. Exercise
+            // empty, partial and exactly full final pages.
+            for page in [1, 2, 3] {
+                let (tx, mut rx) = tokio::sync::mpsc::channel(5);
+                let out = EventTx::new(tx);
+                emit_entries(7, &snapshot, page, &out, &CancellationToken::new())
+                    .await
+                    .unwrap();
+                let pages = snapshot.entries.len().div_ceil(page).max(1);
+                for i in 0..pages {
+                    let line = rx.try_recv().unwrap();
+                    let event: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    let end = snapshot.entries.len().min((i + 1) * page);
+                    let mut expected = serde_json::json!({
+                        "type": "list_chunk", "id": 7,
+                        "entries": &snapshot.entries[i * page..end], "done": i + 1 == pages,
+                    });
+                    if i + 1 == pages {
+                        expected["warnings"] = serde_json::json!(["unreadable"]);
+                    }
+                    assert_eq!(event, expected);
+                }
+                assert!(rx.try_recv().is_err());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_blocked_listing_leaves_the_final_page_unsent() {
+        let snapshot = ScanResult {
+            entries: vec![entry("a", false), entry("b", false)],
+            warnings: vec!["unreadable".into()],
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let out = EventTx::new(tx);
+        let cancel = CancellationToken::new();
+        let mut sending = std::pin::pin!(emit_entries(7, &snapshot, 1, &out, &cancel));
+        tokio::select! {
+            result = &mut sending => panic!("second page did not block: {result:?}"),
+            first = rx.recv() => assert!(first.is_some()),
+        }
+        cancel.cancel();
+        sending.await.unwrap();
+        assert!(rx.try_recv().is_err());
+        assert!(!out.is_stalled());
     }
 
     #[test]

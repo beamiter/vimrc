@@ -468,7 +468,7 @@ fn handshake_event(
     watch_available: bool,
     git_available: bool,
     policy_watch_available: bool,
-) -> Event {
+) -> Event<'static> {
     Event::Pong {
         id,
         protocol_version: PROTOCOL_VERSION,
@@ -673,11 +673,11 @@ async fn handle_git_status(
     }
 }
 
-fn git_status_event(id: u64, status: &git::RepoStatus, done: bool) -> Event {
+fn git_status_event(id: u64, status: &git::RepoStatus, done: bool) -> Event<'_> {
     Event::GitStatus {
         id,
         repo_root: status.repo_root.to_string_lossy().into_owned(),
-        statuses: status.statuses.as_ref().clone(),
+        statuses: &status.statuses,
         done,
         truncated: status.truncated,
     }
@@ -770,7 +770,7 @@ async fn handle_list(
     let key = scan::cache_key(&path, options);
     if let Some(hit) = cache.as_ref().and_then(|cache| cache.get(&key)) {
         debug_log!("handle_list cache hit id={id} path={path:?}");
-        return emit_entries(id, hit.as_ref().clone(), page, &out, &cancel).await;
+        return emit_entries(id, &hit, page, &out, &cancel).await;
     }
 
     let _permit = tokio::select! {
@@ -796,15 +796,40 @@ async fn handle_list(
         return Ok(());
     }
 
+    let result = Arc::new(result);
     if let (Some(cache), Some(epoch)) = (cache.as_ref(), epoch) {
-        cache.store_if_epoch(key, Arc::new(result.clone()), epoch);
+        cache.store_if_epoch(key, Arc::clone(&result), epoch);
     }
-    emit_entries(id, result, page, &out, &cancel).await
+    emit_entries(id, &result, page, &out, &cancel).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_status_events_reuse_the_map_and_preserve_completion_flags() {
+        let mut status = git::RepoStatus {
+            repo_root: PathBuf::from("/repo"),
+            statuses: Arc::new(HashMap::from([("/repo/文件".into(), "SM".into())])),
+            truncated: false,
+        };
+        for (done, truncated) in [(false, true), (true, false)] {
+            status.truncated = truncated;
+            let event = git_status_event(7, &status, done);
+            let Event::GitStatus { statuses, .. } = event else {
+                panic!("expected a git_status event");
+            };
+            assert!(std::ptr::eq(statuses, status.statuses.as_ref()));
+            let event = serde_json::to_value(event).unwrap();
+            assert_eq!(event["statuses"]["/repo/文件"], "SM");
+            assert_eq!(event["done"], done);
+            assert_eq!(
+                event.get("truncated").and_then(|v| v.as_bool()),
+                truncated.then_some(true)
+            );
+        }
+    }
 
     /// The whole point of `finish_request_task` — and of the doc comment on it.
     ///

@@ -151,7 +151,7 @@ where
     out.flush().await
 }
 
-pub async fn send_event(out: &EventTx, event: &Event) -> Result<()> {
+pub async fn send_event(out: &EventTx, event: &Event<'_>) -> Result<()> {
     let line = serde_json::to_string(event).context("failed to serialize protocol event")?;
     out.send(line)
         .await
@@ -160,7 +160,7 @@ pub async fn send_event(out: &EventTx, event: &Event) -> Result<()> {
 
 pub async fn send_event_unless_cancelled(
     out: &EventTx,
-    event: &Event,
+    event: &Event<'_>,
     cancel: &CancellationToken,
 ) -> Result<bool> {
     tokio::select! {

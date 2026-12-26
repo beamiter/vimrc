@@ -104,14 +104,14 @@ pub fn normalize_page(page: usize) -> usize {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type")]
 #[allow(clippy::enum_variant_names)]
-pub enum Event {
+pub enum Event<'a> {
     #[serde(rename = "list_chunk")]
     ListChunk {
         id: u64,
-        entries: Vec<Entry>,
+        entries: &'a [Entry],
         done: bool,
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        warnings: Vec<String>,
+        #[serde(skip_serializing_if = "<[String]>::is_empty")]
+        warnings: &'a [String],
     },
     #[serde(rename = "error")]
     Error { id: u64, message: String },
@@ -127,7 +127,7 @@ pub enum Event {
     GitStatus {
         id: u64,
         repo_root: String,
-        statuses: std::collections::HashMap<String, String>,
+        statuses: &'a crate::git::StatusMap,
         done: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         truncated: bool,
@@ -236,9 +236,9 @@ mod tests {
     fn warnings_stay_off_the_wire_when_empty() {
         let event = Event::ListChunk {
             id: 1,
-            entries: Vec::new(),
+            entries: &[],
             done: true,
-            warnings: Vec::new(),
+            warnings: &[],
         };
         let line = serde_json::to_string(&event).unwrap();
         assert!(!line.contains("warnings"));
