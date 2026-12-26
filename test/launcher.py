@@ -319,8 +319,9 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         self.assertIn("1 MiB", self.invoke("--rg-json", paths, ok=False))
 
     def git(self, *args):
-        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.com", *args],
-                       cwd=self.cwd, env=self.env, check=True, capture_output=True, timeout=10)
+        result = subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.com", *args],
+                                cwd=self.cwd, env=self.env, check=True, capture_output=True, timeout=10)
+        return result.stdout.strip()
 
     def test_git_changes_from_subdirectory_preserves_renames_and_ignores_fake_headers(self):
         root = self.cwd
@@ -422,6 +423,122 @@ print(json.dumps([sys.argv, os.getcwd(), env]))
         (self.cwd / "z\ninvalid").write_text("also changed\n")
         self.git("add", "--all")
         self.assertIn("one line", self.invoke("--git-changes", ok=False))
+
+    def test_git_changes_resolves_a_commit_or_branch_fork_in_real_vim(self):
+        result, source = self.real_vim()
+        self.git("init", "-q")
+        self.git("add", "--", source.name)
+        self.git("commit", "-qm", "fork")
+        self.git("checkout", "-qb", "target")
+        lines = source.read_text().splitlines(keepends=True)
+        lines[149] = "target branch only\n"
+        source.write_text("".join(lines))
+        self.git("commit", "-qam", "upstream")
+        self.git("tag", "-am", "annotated tag", "release")
+
+        self.git("checkout", "-qb", "topic", "HEAD~1")
+        lines = source.read_text().splitlines(keepends=True)
+        lines[9] = "topic commit\n"
+        source.write_text("".join(lines))
+        self.git("commit", "-qam", "topic")
+        lines[37] = "staged\n"
+        source.write_text("".join(lines))
+        self.git("add", "--", source.name)
+        lines.insert(4, "unstaged insertion\n")
+        source.write_text("".join(lines))
+        self.cwd /= "subdirectory"
+        self.cwd.mkdir()
+        self.env.update(GIT_DIR="../.git", GIT_WORK_TREE="..")
+        (self.home / ".vimrc.local").write_text(r"""
+set noswapfile viminfo=
+function! Record() abort
+  let views = map(getwininfo(), {_, w -> [fnamemodify(bufname(w.bufnr), ':p'), getcurpos(w.winid)[1:2]]})
+  call writefile([json_encode([views, g:jvide_search_hits])], $RESULT)
+  qall!
+endfunction
+autocmd VimEnter * call Record()
+""")
+        for flags, rows in (([], [5, 39]), (["--base", "HEAD~1"], [5, 11, 39]),
+                            (["--base", "target"], [5, 11, 39, 151]),
+                            (["--base=release"], [5, 11, 39, 151]),
+                            (["--base", "target", "--merge-base"], [5, 11, 39])):
+            with self.subTest(flags=flags):
+                self.tty("--git-changes", "--tabs", *flags)
+                points = [[row, 1] for row in rows]
+                self.assertEqual(json.loads(result.read_text()), [
+                    [[str(source), point] for point in points], points])
+                result.unlink()
+
+    def test_git_base_requires_one_commit_and_a_shared_history_for_merge_base(self):
+        for flags in (("--base", "HEAD"), ("--merge-base",), ("--git-changes", "--merge-base"),
+                      ("--tui", "--base", "HEAD"), ("--rg-json", "-", "--base", "tag")):
+            with self.subTest(flags=flags):
+                self.assertIn("require", self.invoke(*flags, ok=False))
+        self.git("init", "-q")
+        self.git("add", "--", self.source.name)
+        self.assertIn("error: --base", self.invoke("--git-changes", "--base", "HEAD", ok=False))
+        self.git("commit", "-qm", "root")
+        self.git("tag", "blob", "HEAD:" + self.source.name)
+        self.git("tag", "original")
+        self.source.write_text("this hunk would be visible against HEAD\n")
+        for rev in ("", "--help", "-p", "missing", "blob", "HEAD^{tree}", "^HEAD",
+                    "HEAD^!", "HEAD..HEAD", "HEAD...HEAD", "HEAD\nHEAD", "HEAD:foo"):
+            with self.subTest(rev=rev):
+                self.assertIn("error: --base", self.invoke("--git-changes", "--base=" + rev, ok=False))
+        self.invoke("--git-changes", "--base", "HEAD", "--base", "original", ok=False)
+        self.git("checkout", "-q", "--orphan", "unrelated")
+        self.git("commit", "-qam", "independent history")
+        self.assertEqual(self.invoke("--git-changes", "--base", "original")[0][-1], str(self.source))
+        self.assertIn("common ancestor", self.invoke("--git-changes", "--base", "original",
+                                                     "--merge-base", ok=False))
+
+    def test_review_does_not_interrupt_navigation_with_a_server_install_dialog(self):
+        result, source = self.real_vim()
+        self.git("init", "-q")
+        self.git("add", "--", source.name)
+        # Simulate an asynchronous missing-server event with no daemon,
+        # no installation and no dependence on locally available servers.
+        (self.home / ".vimrc.local").write_text(r"""
+set noswapfile viminfo=
+let g:simplecc_auto_start = 0
+execute 'set runtimepath^=' .. fnameescape(g:jvide_root .. '/runtime')
+runtime plugin/simplecc.vim
+runtime autoload/simplecc.vim
+function! Record() abort
+  let prompt = get(g:, 'simplecc_prompt_install', 1)
+  if !prompt
+    let sid = getscriptinfo({'name': 'autoload/simplecc.vim'})[0].sid
+    call call(function(printf('<SNR>%d_OnServerStatus', sid)),
+          \ [{'server': 'fixture', 'status': 'notFound', 'installable': v:true}])
+  endif
+  call writefile([json_encode([prompt, g:simplecc_auto_install, exists(':SimpleCCInstall')])], $RESULT)
+  qall!
+endfunction
+autocmd VimEnter * call Record()
+""")
+
+        def check(prompt, *flags):
+            self.tty(*flags)
+            self.assertEqual(json.loads(result.read_text()), [prompt, 0, 2])
+            result.unlink()
+
+        check(1, "--tui", source.name)
+        check(0, "--git-changes")
+        (self.home / ".vimrc.before").write_text("let g:simplecc_prompt_install = 1\n")
+        check(1, "--git-changes")
+
+    def test_git_changes_does_not_choose_between_multiple_merge_bases(self):
+        self.git("init", "-q")
+        self.git("add", "--", self.source.name)
+        self.git("commit", "-qm", "root")
+        # Two independent merges of the same parents have two best bases.
+        a = self.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "a")
+        b = self.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "b")
+        left = self.git("commit-tree", "HEAD^{tree}", "-p", a, "-p", b, "-m", "left")
+        right = self.git("commit-tree", "HEAD^{tree}", "-p", b, "-p", a, "-m", "right")
+        self.git("update-ref", "HEAD", left)
+        self.assertIn("Multiple merge bases", self.invoke("--git-changes", "--base", right,
+                                                         "--merge-base", ok=False))
 
     def test_git_changes_worktree_views_and_repeated_arguments_in_real_vim(self):
         result, source = self.real_vim()

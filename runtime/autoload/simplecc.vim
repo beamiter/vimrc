@@ -4605,7 +4605,7 @@ def OnServerStatus(ev: dict<any>)
   elseif status ==# 'notFound' && get(ev, 'installable', false)
     if g:simplecc_auto_install
       DoInstall(server)
-    elseif !get(s_declined_installs, server, false)
+    elseif get(g:, 'simplecc_prompt_install', 1) && !get(s_declined_installs, server, false)
       var prompt = msg !=# ''
         ? printf("[SimpleCC] %s\nInstall %s now?", msg, server)
         : printf('[SimpleCC] %s is not installed. Install it now?', server)

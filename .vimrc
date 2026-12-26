@@ -120,6 +120,11 @@ enddef
 # has consumed its one-time startup point. Keep only numeric coordinates.
 def g:JVideOpenMatches(hits: list<list<number>>, layout: number)
   g:jvide_search_hits = hits
+  # A delayed install prompt can otherwise consume review keystrokes.
+  # Explicit installation preferences still apply, as does :SimpleCCInstall.
+  if !exists('g:simplecc_prompt_install')
+    g:simplecc_prompt_install = 0
+  endif
   if layout
     g:JVideOpenLayout(hits)
   else

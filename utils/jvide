@@ -12,6 +12,8 @@
     git diff --name-only --diff-filter=ACMR -z | jvide -0 --files-from -
     rg --json 'TODO|FIXME' src | jvide --rg-json -
     jvide --git-changes
+    jvide --git-changes --base HEAD~1
+    jvide --git-changes --base origin/master --merge-base
     jvide --host anvil --terminal .
     jvide --host frost .
     jvide --host forge --workspace .
@@ -34,10 +36,15 @@ directory. Use UTF-8 text, with line numbers enabled.
 Limit JSON to 1 MiB per event, 64 MiB total and 5000 locations.
 Git changes use worktree line numbers across the whole repository,
 including staged edits. Deletions point to a surviving adjacent line.
-Before the first commit, tracked files are compared to the empty tree.
+The default base is HEAD, or the empty tree before the first commit.
+Use --base REV for a commit, branch or tag. Add --merge-base to start
+at the common ancestor of HEAD and REV. Both compare to the worktree.
 Limit Git diffs to 64 MiB, 5000 locations and 20 seconds.
 In terminal Vim, ]a and [a revisit imported positions. Use ]A and [A
 to move between groups of consecutive arguments for the same file.
+In supported local previews, use V to select lines and M to copy
+Markdown. CTRL-L returns the range to :JVideArgs, where CTRL-Y
+copies all marked excerpts in argument order.
 """
 import argparse
 import base64
@@ -230,7 +237,31 @@ def git_hunks(stream, root):
     return files
 
 
-def git_changes():
+def git_base(git, revision, merge):
+    # Peel annotated tags and pass only a single resolved object ID to diff.
+    target = ["HEAD"] if revision is None else ["--end-of-options", revision + "^{commit}"]
+    commit = subprocess.run([git, "rev-parse", "--verify", "--quiet", *target],
+                            stdout=subprocess.PIPE, timeout=10)
+    if revision is None and commit.returncode == 1:
+        # Ask Git for the empty tree ID in the repository's object format.
+        return subprocess.check_output([git, "hash-object", "-t", "tree", "--stdin"],
+                                       stdin=subprocess.DEVNULL, timeout=10).strip()
+    base = commit.stdout.strip()
+    if commit.returncode or not re.fullmatch(rb"[0-9a-f]{40}|[0-9a-f]{64}", base):
+        raise ValueError("--base must name one existing commit, branch or tag")
+    if not merge:
+        return base
+    common = subprocess.run([git, "merge-base", "--all", "HEAD", base],
+                            stdout=subprocess.PIPE, timeout=10)
+    if common.returncode or not common.stdout:
+        raise ValueError("--merge-base needs a common ancestor of HEAD and --base")
+    ancestors = common.stdout.splitlines()
+    if len(ancestors) != 1:
+        raise ValueError("Multiple merge bases found, select one explicitly with --base")
+    return ancestors[0]
+
+
+def git_changes(revision, merge):
     git = shutil.which("git")
     if not git:
         raise ValueError("--git-changes needs Git on PATH")
@@ -238,16 +269,10 @@ def git_changes():
     try:
         top = subprocess.check_output([git, "rev-parse", "--show-toplevel"], timeout=10)
         root, _ = location(os.fsdecode(top.removesuffix(b"\n")), literal=True)
-        head = subprocess.run([git, "rev-parse", "--verify", "--quiet", "HEAD"],
-                              stdout=subprocess.PIPE, timeout=10)
-        if head.returncode == 1:
-            # Ask Git for the empty tree ID in the repository's object format.
-            base = subprocess.check_output([git, "hash-object", "-t", "tree", "--stdin"],
-                                           stdin=subprocess.DEVNULL, timeout=10)
-        else:
-            head.check_returncode()
-            base = head.stdout
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        base = git_base(git, revision, merge)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError("--git-changes timed out resolving the comparison base") from error
+    except subprocess.CalledProcessError as error:
         raise ValueError("--git-changes needs a Git working tree") from error
 
     # Request root-relative paths without changing how Git resolves GIT_DIR.
@@ -255,7 +280,7 @@ def git_changes():
     # Text conversion or extra context would shift the worktree coordinates.
     command = [git, "diff", "--no-relative", "--no-ext-diff", "--no-textconv", "--no-color", "--no-prefix",
                "--output-indicator-new=>", "-U0", "--inter-hunk-context=0", "--find-renames",
-               "--ignore-submodules=all", "--diff-filter=ACMRT", base.strip(), "--"]
+               "--ignore-submodules=all", "--diff-filter=ACMRT", base, "--"]
     env = os.environ.copy()
     env.pop("GIT_DIFF_OPTS", None)
     with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as diff:
@@ -448,7 +473,11 @@ def main():
     sources.add_argument("--rg-json", metavar="FILE",
                          help="open rg --json matches from a file or - for stdin (implies --tui)")
     sources.add_argument("--git-changes", action="store_true",
-                         help="open tracked text hunks relative to HEAD (implies --tui)")
+                         help="open tracked worktree changes relative to HEAD or --base (implies --tui)")
+    parser.add_argument("--base", metavar="REV", action="append",
+                        help="compare --git-changes against one commit, branch or tag")
+    parser.add_argument("--merge-base", action="store_true",
+                        help="compare --git-changes against the common ancestor of HEAD and --base REV")
     parser.add_argument("-0", "--null", action="store_true",
                         help="separate --files-from entries with NUL instead of newlines")
     utilities = parser.add_mutually_exclusive_group()
@@ -456,6 +485,14 @@ def main():
     utilities.add_argument("--setup-debug", action="store_true", help="install debugpy in JVide's target directory")
     parser.add_argument("paths", nargs="*", metavar="path")
     args = parser.parse_args()
+    if (args.base or args.merge_base) and not args.git_changes:
+        parser.error("--base and --merge-base require --git-changes")
+    if args.merge_base and not args.base:
+        parser.error("--merge-base requires --base REV")
+    revision = args.base[0] if args.base else None
+    if revision is not None and (len(args.base) != 1 or not revision or not revision.isprintable()
+                                 or revision.startswith(("-", "^")) or ".." in revision or ":" in revision):
+        parser.error("--base expects a single commit, branch or tag")
     input_source = args.rg_json if args.rg_json is not None else args.files_from
     files = []
     if args.null and args.files_from is None:
@@ -467,7 +504,7 @@ def main():
         args.mode = "tui"
         try:
             if args.git_changes:
-                files = git_changes()
+                files = git_changes(revision, args.merge_base)
             else:
                 with nullcontext(sys.stdin.buffer) if input_source == "-" else open(input_source, "rb") as stream:
                     if args.rg_json is not None:
