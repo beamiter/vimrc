@@ -63,7 +63,7 @@ execute 'edit ' .. fnameescape(FILE)
 const BUF = bufnr()
 cursor(1, strlen(PREFIX) + 4)
 const ORIGIN = [line('.'), col('.'), b:changedtick, undotree().seq_cur]
-prop_type_add('JVideForeign', {highlight: 'Comment'})
+prop_type_add('JVideForeign', {highlight: 'Comment', override: true})
 prop_add(1, 1, {length: 3, type: 'JVideForeign'})
 @/ = 'search stays'
 setreg('"', 'register stays')
@@ -79,7 +79,13 @@ assert_equal('#800000', Style(2).guibg)
 highlight Normal guibg=#ffffff
 doautocmd <nomodeline> ColorScheme
 assert_equal('#ff7f7f', Style(2).guibg)
-assert_equal([true, false], [!!prop_type_get(Chips(1)[0].type).override, &modified])
+const CHIP = prop_type_get(Chips(1)[0].type)
+assert_equal([25, false, false], [CHIP.priority, !!CHIP.combine, &modified])
+# Some Vim 9.1 builds accept override but omit it from prop_type_get().
+# Probe an independent type so a missing override on a chip still fails.
+if has_key(prop_type_get('JVideForeign'), 'override')
+  assert_true(CHIP.override)
+endif
 assert_equal('<Cmd>JVideColor<CR>', maparg(' co', 'n'))
 assert_equal('<Cmd>JVideColorToggle<CR>', maparg(' cO', 'n'))
 feedkeys(' co', 'xt')
