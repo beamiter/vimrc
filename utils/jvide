@@ -12,6 +12,7 @@
     git diff --name-only --diff-filter=ACMR -z | jvide -0 --files-from -
     rg --json 'TODO|FIXME' src | jvide --rg-json -
     jvide --git-changes
+    jvide --git-changes --unstaged --path src --exclude-path src/generated
     jvide --git-changes --base HEAD~1
     jvide --git-changes --base origin/master --merge-base
     jvide --git-changes --path src --path 'tests/case[1].py'
@@ -40,9 +41,13 @@ including staged edits. Deletions point to a surviving adjacent line.
 The default base is HEAD, or the empty tree before the first commit.
 Use --base REV for a commit, branch or tag. Add --merge-base to start
 at the common ancestor of HEAD and REV. Both compare to the worktree.
-Repeat --path to select literal files or directories from the current
-directory, including absolute paths inside the worktree. Use --path=-name
-for a leading dash. Paths select the new names after rename detection.
+Use --unstaged to compare the index to the worktree, skipping untracked
+files and unresolved conflicts. Omit --base and --merge-base in this mode.
+Repeat --path to include literal files or directories and --exclude-path
+to omit them. Exclusions win, even when the same path is included.
+Paths are relative to the current directory or absolute inside the
+worktree. Use --path=-name or --exclude-path=-name for a leading dash.
+Both options match the new names after rename detection.
 Limit Git diffs to 64 MiB and 20 seconds, with 5000 selected locations.
 In terminal Vim, ]a and [a revisit imported positions. Use ]A and [A
 to move between groups of consecutive arguments for the same file.
@@ -62,7 +67,7 @@ import shutil
 import subprocess
 import sys
 import venv
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from threading import Timer
 
@@ -205,7 +210,7 @@ def read_rg(stream):
     return files
 
 
-def git_paths(root, values):
+def git_paths(root, values, option):
     paths = set()
     for value in values:
         path, _ = location(value, literal=True)
@@ -214,16 +219,16 @@ def git_paths(root, values):
             path.resolve().relative_to(root)
             paths.add(Path(os.path.abspath(path)).relative_to(root))
         except (ValueError, RuntimeError) as error:
-            raise ValueError("--path must stay inside the Git working tree") from error
+            raise ValueError(f"{option} must stay inside the Git working tree") from error
     return paths
 
 
-def git_lines(stream):
+def git_lines(stream, command):
     remaining = 64 * 1024 * 1024
     while line := stream.readline(remaining + 1):
         remaining -= len(line)
         if remaining < 0:
-            raise ValueError("--git-changes diff exceeds 64 MiB")
+            raise ValueError(f"--git-changes {command} exceeds 64 MiB")
         yield line
 
 
@@ -247,29 +252,39 @@ def git_digest(lines, row, count):
     return digest.hexdigest()[:16]
 
 
-def git_hunks(stream, root, paths):
+def git_name(name):
+    # Git C-quotes unusual bytes in both diff and ls-files.
+    if name.startswith(b'"'):
+        name = codecs.escape_decode(name[1:-1])[0]
+    return Path(os.fsdecode(name))
+
+
+def git_hunks(lines, root, paths, excluded):
     # Filter destination names after rename detection. A pathspec for the
     # new name alone would make a moved file look like a full addition.
     files, counts, digests = [], [], []
     path = None
-    lines = git_lines(stream)
+    ordinary = False
     for line in lines:
-        if line.startswith(b"diff --git "):
+        if line.startswith(b"diff "):
+            # Combined diffs for unmerged entries have different headers
+            # and may contain lines that look like ordinary +++ headers.
+            ordinary = line.startswith(b"diff --git ")
             path = None
-        elif line.startswith(b"+++ "):
-            # Git C-quotes unusual bytes and adds a tab for names with spaces.
+        elif ordinary and line.startswith(b"+++ "):
+            # Git adds a tab for names with spaces.
             name = line[4:].removesuffix(b"\n").removesuffix(b"\t")
             if name == b"/dev/null":
                 path = None
                 continue
-            if name.startswith(b'"'):
-                name = codecs.escape_decode(name[1:-1])[0]
-            relative = Path(os.fsdecode(name))
+            relative = git_name(name)
             if relative.is_absolute() or ".." in relative.parts:
                 raise ValueError("Unexpected path in Git diff")
-            if paths and relative not in paths and paths.isdisjoint(relative.parents):
-                path = None
-                continue
+            if paths or excluded:
+                names = {relative, *relative.parents}
+                if (paths and paths.isdisjoint(names)) or not excluded.isdisjoint(names):
+                    path = None
+                    continue
             path, _ = location(str(root / relative), literal=True)
             if path.is_symlink() or not path.is_file():
                 path = None
@@ -314,7 +329,24 @@ def git_base(git, revision, merge):
     return ancestors[0]
 
 
-def git_changes(revision, merge, paths):
+@contextmanager
+def git_output(command):
+    env = os.environ.copy()
+    env.pop("GIT_DIFF_OPTS", None)
+    with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as proc:
+        timer = Timer(20, proc.kill)
+        timer.start()
+        try:
+            yield git_lines(proc.stdout, command[1])
+            if proc.wait():
+                raise ValueError(f"--git-changes {command[1]} failed or timed out")
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+
+
+def git_changes(revision, merge, paths, exclude_paths, unstaged):
     git = shutil.which("git")
     if not git:
         raise ValueError("--git-changes needs Git on PATH")
@@ -322,32 +354,32 @@ def git_changes(revision, merge, paths):
     try:
         top = subprocess.check_output([git, "rev-parse", "--show-toplevel"], timeout=10)
         root, _ = location(os.fsdecode(top.removesuffix(b"\n")), literal=True)
-        selected = git_paths(root, paths)
-        base = git_base(git, revision, merge)
+        selected = git_paths(root, paths, "--path")
+        excluded = git_paths(root, exclude_paths, "--exclude-path")
+        base = [] if unstaged else [git_base(git, revision, merge)]
     except subprocess.TimeoutExpired as error:
         raise ValueError("--git-changes timed out resolving the comparison base") from error
     except subprocess.CalledProcessError as error:
         raise ValueError("--git-changes needs a Git working tree") from error
+
+    if unstaged:
+        # A modify/delete conflict can also produce an ordinary M patch
+        # against stage 2. Skip all unmerged paths, even in that case.
+        # Git resolves pathspecs from the worktree root when the caller is
+        # outside it and sets GIT_WORK_TREE. Use the absolute root in both cases.
+        with git_output([git, "ls-files", "--unmerged", "--full-name", "--", str(root)]) as index:
+            for line in index:
+                _, name = line.removesuffix(b"\n").split(b"\t", 1)
+                excluded.add(git_name(name))
 
     # Request root-relative paths without changing how Git resolves GIT_DIR.
     # Keep added lines (including "++ path") distinct from +++ headers.
     # Text conversion or extra context would shift the worktree coordinates.
     command = [git, "diff", "--no-relative", "--no-ext-diff", "--no-textconv", "--no-color", "--no-prefix",
                "--output-indicator-new=>", "-U0", "--inter-hunk-context=0", "--find-renames",
-               "--ignore-submodules=all", "--diff-filter=ACMRT", base, "--"]
-    env = os.environ.copy()
-    env.pop("GIT_DIFF_OPTS", None)
-    with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as diff:
-        timer = Timer(20, diff.kill)
-        timer.start()
-        try:
-            files, counts, digests = git_hunks(diff.stdout, root, selected)
-            if diff.wait():
-                raise ValueError("--git-changes diff failed or timed out")
-        finally:
-            timer.cancel()
-            if diff.poll() is None:
-                diff.kill()
+               "--ignore-submodules=all", "--diff-filter=ACMRT", *base, "--"]
+    with git_output(command) as diff:
+        files, counts, digests = git_hunks(diff, root, selected, excluded)
     if not files:
         raise ValueError("--git-changes found no tracked text changes to open")
     return files, counts, digests
@@ -528,13 +560,17 @@ def main():
     sources.add_argument("--rg-json", metavar="FILE",
                          help="open rg --json matches from a file or - for stdin (implies --tui)")
     sources.add_argument("--git-changes", action="store_true",
-                         help="open tracked worktree changes relative to HEAD or --base (implies --tui)")
+                         help="open tracked worktree changes relative to HEAD by default (implies --tui)")
+    parser.add_argument("--unstaged", action="store_true",
+                        help="compare --git-changes against the index")
     parser.add_argument("--base", metavar="REV", action="append",
                         help="compare --git-changes against one commit, branch or tag")
     parser.add_argument("--merge-base", action="store_true",
                         help="compare --git-changes against the common ancestor of HEAD and --base REV")
     parser.add_argument("--path", dest="git_paths", action="append", default=[], metavar="PATH",
                         help="limit --git-changes to a literal file or directory (repeatable)")
+    parser.add_argument("--exclude-path", action="append", default=[], metavar="PATH",
+                        help="omit a literal file or directory from --git-changes (repeatable, overrides --path)")
     parser.add_argument("-0", "--null", action="store_true",
                         help="separate --files-from entries with NUL instead of newlines")
     utilities = parser.add_mutually_exclusive_group()
@@ -542,8 +578,10 @@ def main():
     utilities.add_argument("--setup-debug", action="store_true", help="install debugpy in JVide's target directory")
     parser.add_argument("paths", nargs="*", metavar="path")
     args = parser.parse_args()
-    if (args.base or args.merge_base or args.git_paths) and not args.git_changes:
-        parser.error("--base, --merge-base and --path require --git-changes")
+    if (args.unstaged or args.base or args.merge_base or args.git_paths or args.exclude_path) and not args.git_changes:
+        parser.error("--unstaged, --base, --merge-base, --path and --exclude-path require --git-changes")
+    if args.unstaged and (args.base or args.merge_base):
+        parser.error("--unstaged cannot be combined with --base or --merge-base")
     if args.merge_base and not args.base:
         parser.error("--merge-base requires --base REV")
     revision = args.base[0] if args.base else None
@@ -564,7 +602,8 @@ def main():
         args.mode = "tui"
         try:
             if args.git_changes:
-                files, counts, env["JVIDE_HUNK_DIGESTS"] = git_changes(revision, args.merge_base, args.git_paths)
+                files, counts, env["JVIDE_HUNK_DIGESTS"] = git_changes(
+                    revision, args.merge_base, args.git_paths, args.exclude_path, args.unstaged)
             else:
                 with nullcontext(sys.stdin.buffer) if input_source == "-" else open(input_source, "rb") as stream:
                     if args.rg_json is not None:
