@@ -1553,7 +1553,8 @@ def PanelOpen(mode: string, initial_query: string = '', keep_options: bool = fal
     s_source_views = {}
     # Cycling keeps the original project. A new root inferred from the
     # scratch buffer can point to an entirely different working directory.
-    s_preview_on = ConfigFlag('preview', true)
+    s_preview_on = mode ==# 'list' && has_key(s_list_hooks, 'initial_preview')
+      ? s_list_hooks.initial_preview : ConfigFlag('preview', true)
     s_remote_workspace = CurrentRemoteWorkspace()
     s_project_root = FindProjectRoot()
     EnsurePanel()
@@ -5735,6 +5736,7 @@ enddef
 #   key     string                 which field to match on    (default 'display')
 #   exact_key string               field of aliases to prefer on a full match
 #   query   string                 initial filter             (default '')
+#   initial_preview bool           start with preview open    (default: config)
 #   hint    string                 optional one-line footer for picker keys
 #   Accept  func(item, openmode)   what <CR> and friends do   (default: jump to
 #                                  the item's location)
@@ -5786,6 +5788,9 @@ export def Pick(spec: dict<any>)
   endif
   if exact_key !=# ''
     s_list_hooks.exact_key = exact_key
+  endif
+  if type(get(spec, 'initial_preview', 0)) == v:t_bool
+    s_list_hooks.initial_preview = spec.initial_preview
   endif
   var hint = AsString(get(spec, 'hint', ''))
   if hint !=# ''

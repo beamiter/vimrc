@@ -53,9 +53,10 @@ enddef
 const CLOSE_FILE = 3
 const REOPEN_FILE = 4
 const RESUME_SHELL = 5
+const PICK_SHELL = 6
 
-def g:VimrcResumePress(info: dict<any>): number
-  return BarPress(info, win_getid(), RESUME_SHELL, info.minwid)
+def g:VimrcResumePress(info: dict<any>, choose: bool = false): number
+  return BarPress(info, win_getid(), choose ? PICK_SHELL : RESUME_SHELL, info.minwid)
 enddef
 
 def g:VimrcFileButtons(editor: number): bool
@@ -84,10 +85,18 @@ def BarAction(win: number, buf: number, part: number, serial: number)
     return
   endif
   var file_button = part == CLOSE_FILE || part == REOPEN_FILE
-  if part == RESUME_SHELL
+  if part == RESUME_SHELL || part == PICK_SHELL
     if win_getid() == win && get(g:, 'simpletabline_terminal_ui', false)
         && get(g:, 'simpletabline_clickable', true) && g:VimrcCanPickTerminal()
-      simpleterminal#ResumeLocal(serial)
+      var shells = simpleterminal#HiddenLocals()
+      if empty(shells) || shells[0].bufnr != serial
+        return
+      endif
+      if part == PICK_SHELL
+        simpleterminal#PickLocal()
+      elseif len(shells) == 1 && shells[0].current
+        simpleterminal#ResumeLocal(serial)
+      endif
     endif
     return
   elseif file_button

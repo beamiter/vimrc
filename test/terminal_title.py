@@ -89,6 +89,8 @@ class TerminalTitle(unittest.TestCase):
                 "setlocal buftype=nofile", "let b:vimrc_remote_read = {'pending': 1}",
                 "let g:simpleremote_workspace = {'id': 1}", "file scp://host/private",
                 "file .ssh/hidden", "file .env.production", "file private.key",
+                r"file \ .env", r"file Credentials\ ", r"file secret.PEM\ ",
+                "execute 'silent file bad' .. nr2char(0x202e) .. '/a.rs'",
                 *[f"execute 'file suspicious' .. nr2char({char}) .. 'txt'"
                   for char in [7, 27, 0x9b, 0x202e, 0x034f, 0xfe0f, 0xfffd, 0xe0031]]]):
             name = f"local{i}.rs"

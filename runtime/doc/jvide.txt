@@ -61,9 +61,30 @@ to see which launch mode will be used.
                         |simpleterminal| shell in Vim at the shown directory,
                         regardless of the selected host. F8 hides or restores
                         that shell. Click the resume button on the buffer
-                        bar to return to the same running shell. See
-                        |:SimpleTerminalToggle| for exit behavior.
+                        bar to return to the same running shell. For
+                        multiple shells, click the count or press h to
+                        choose by alias or launch directory. See
+                        |:SimpleTerminalLocal| and |:SimpleTerminalToggle|.
+                        Press y for |:JVideCopyLocation|, then choose a
+                        host without leaving the picker.
                         F1 shows help. Esc cancels the picker.
+
+                                                     *:JVideCopyLocation*
+:JVideCopyLocation      Copy a command for a POSIX shell to open the
+                        current file at the cursor in another terminal.
+                        Requires a direct local terminal and a readable
+                        file. Excludes encrypted buffers, hidden paths,
+                        common key files and remote projections.
+                        Writes the unnamed register and requests a system
+                        copy with |simpleclipboard#CopyText()| if available.
+                        The command includes an absolute path. Review it
+                        before running it. Example: >
+    jvide --tui --at 42:8 -- '/work/my project/notes:1'
+<
+The --at option takes a one-based line and byte column and treats the
+single filename literally. The new Vim reads the file on disk. Unsaved edits
+stay in the first Vim. If E325 reports that it is already open there,
+press O to view it read-only. See |swap-exists-choices|.
 
                                                       *:JVideFollowTheme*
 :JVideFollowTheme       Resume following the current pane after a manual

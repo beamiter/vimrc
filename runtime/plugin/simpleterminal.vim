@@ -73,6 +73,9 @@ nnoremap <silent> <Plug>(simpleterminal-quickfix) <Cmd>SimpleTerminalQuickfix<CR
 command! SimpleTerminalList simpleterminal#List()
 command! -bang -nargs=* -complete=customlist,simpleterminal#CompleteProject SimpleTerminalProject simpleterminal#Project(<q-args>, <bang>0)
 command! -nargs=* SimpleTerminalPick simpleterminal#Pick(<q-args>)
+if exists(':SimpleTerminalLocal') != 2
+  command -nargs=* SimpleTerminalLocal simpleterminal#PickLocal(<q-args>)
+endif
 command! SimpleTerminalHealth simpleterminal#Health()
 
 nnoremap <silent> <Plug>(simpleterminal-toggle) <ScriptCmd>simpleterminal#Toggle()<CR>

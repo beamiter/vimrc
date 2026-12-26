@@ -888,6 +888,10 @@ simplefinder#Pick({spec})
                   fuzzy results, rows with an alias equal to the full query
                   come first. Include aliases in the searchable field too.
           query   initial filter text (default "")
+          initial_preview
+                  optional boolean for the initial preview state of this
+                  picker only. Defaults to g:simplefinder_preview. Use
+                  CTRL-E to toggle the preview while picking.
           hint    optional single-line key hints, shown below the results.
                   Notices and errors take priority. Resume keeps this text.
           Validate

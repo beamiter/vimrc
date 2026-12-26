@@ -356,37 +356,67 @@ def OnExit(buf: number, _job: any, status: number)
 enddef
 
 def InstallTerminalMaps(popup: number)
-  win_execute(popup, 'tnoremap <buffer> <silent> <F8> <C-\><C-n><Cmd>SimpleTerminalToggle<CR>')
-  win_execute(popup, 'tnoremap <buffer> <silent> <F7> <C-\><C-n><Cmd>SimpleTerminalNext<CR>')
-  win_execute(popup, 'tnoremap <buffer> <silent> <S-F7> <C-\><C-n><Cmd>SimpleTerminalPrev<CR>')
+  # Respect both global terminal bindings and a buffer-local override
+  # installed while this shell was hidden.
+  for [key, action] in [['<F8>', 'Toggle'], ['<F7>', 'Next'], ['<S-F7>', 'Prev']]
+    win_execute(popup, [$"if empty(maparg('{key}', 't'))",
+      $'tnoremap <buffer> <silent> {key} <C-\><C-n><Cmd>SimpleTerminal{action}<CR>', 'endif'])
+  endfor
+enddef
+
+# Vim groups combining accents with their base but splits emoji sequences.
+# Group before strtrans(), which can expand one joiner into six cells.
+def TitleTail(text: string, room: number): string
+  var units: list<string> = []
+  for ch in split(text, '\zs')
+    var code = char2nr(ch)
+    if !empty(units) && (code == 0x200d || units[-1] =~# '\%u200d$'
+        || (code >= 0x1f3fb && code <= 0x1f3ff)
+        || (code >= 0x1f1e6 && code <= 0x1f1ff && units[-1] =~# '^[🇦-🇿]$'))
+      units[-1] ..= ch
+    else
+      add(units, ch)
+    endif
+  endfor
+  var tail = ''
+  for unit in reverse(units)
+    var shown = strtrans(unit)
+    if strwidth(shown .. tail) > room
+      break
+    endif
+    tail = shown .. tail
+  endfor
+  return tail
 enddef
 
 def PopupTitle(session: dict<any>): string
   var alias: string = get(session, 'alias', '')
-  var label = strtrans(get(session, 'name', 'terminal'))
-  var title = empty(alias) ? $' {label} ' : $' {alias} · {label} '
-  if get(session, 'embedded', false)
-    if !session.running && session.status != 0
-      return $' 退出码 {session.status}  F8 返回 '
-    endif
-    var hint = '  F8 隐藏 '
-    var width = PopupWidth()
-    if strwidth(title .. hint) <= width
-      return title .. hint
-    endif
-    # Keep the way back visible even for long directory names. Trim
-    # whole characters from the left, including their combining marks.
-    var room = width - strwidth(' …' .. hint)
-    if room > 0
-      var tail = strcharpart(title, max([0, strchars(title, true) - room]), room, true)
-      while strwidth(tail) > room
-        tail = strcharpart(tail, 1, room, true)
-      endwhile
-      return ' …' .. tail .. hint
-    endif
-    return width >= strwidth(hint) ? hint : ' F8 '
+  if !get(session, 'embedded', false)
+    var label = strtrans(get(session, 'name', 'terminal'))
+    return empty(alias) ? $' {label} ' : $' {alias} · {label} '
   endif
-  return title
+  if !session.running && session.status != 0
+    return $' 退出码 {session.status}  F8 返回 '
+  endif
+  var prefix = $' #{session.bufnr}'
+  var leaf = fnamemodify(session.launch_dir, ':h:t')
+  var title = (empty(alias) ? '' : alias .. ' · ') .. '启动 ' .. (empty(leaf) ? session.launch_dir : leaf)
+  var hint = '  F8 隐藏 '
+  var width = PopupWidth()
+  var room = width - strwidth(prefix .. ' ' .. hint)
+  if room > 0
+    var shown = strtrans(title)
+    if strwidth(shown) > room
+      shown = '…' .. TitleTail(title, room - strwidth('…'))
+    endif
+    if strwidth(shown) <= room
+      return prefix .. ' ' .. shown .. hint
+    endif
+  endif
+  if strwidth(prefix .. hint) <= width
+    return prefix .. hint
+  endif
+  return width >= strwidth(hint) ? hint : ' F8 '
 enddef
 
 def PopupWidth(): number
@@ -418,10 +448,7 @@ augroup simpleterminal_size
 augroup END
 
 def OpenPopup(session: dict<any>)
-  if PopupAlive()
-    popup_close(s_popup)
-  endif
-  s_popup = 0
+  Hide()
   s_popup = popup_create(session.bufnr, extend(PopupSize(session), {
     pos: 'center',
     border: ConfFlag('simpleterminal_border', true) ? [1, 1, 1, 1] : [0, 0, 0, 0],
@@ -544,21 +571,141 @@ export def OpenLocal(directory: string): number
   return Start(LocalSpec('', directory), true)
 enddef
 
-# Read-only tabline query. Never prune, reap jobs or open a new shell
-# during a redraw. The click handler checks the same buffer again.
+# Vim permits only one terminal popup, including popups opened by
+# another plugin. Nonterminal menus and previews can coexist.
+def TerminalPopup(): bool
+  for id in popup_list()
+    if id == s_popup || getbufvar(winbufnr(id), '&buftype') ==# 'terminal'
+      return true
+    endif
+  endfor
+  return false
+enddef
+
+# Read-only tabline queries. Never prune or poll job_status() on redraw.
+# A shell opened manually in a regular split isn't hidden either.
+def IsHiddenLocal(session: dict<any>): bool
+  return session.embedded && !session.remote && session.running
+    && bufloaded(session.bufnr) && term_getstatus(session.bufnr) =~# 'running'
+    && empty(win_findbuf(session.bufnr))
+enddef
+
 export def HiddenLocal(): number
-  if s_current < 0 || s_current >= len(s_sessions) || PopupAlive()
+  if s_current < 0 || s_current >= len(s_sessions) || TerminalPopup()
     return 0
   endif
   var session = s_sessions[s_current]
-  return session.embedded && session.running && bufloaded(session.bufnr) ? session.bufnr : 0
+  return IsHiddenLocal(session) ? session.bufnr : 0
 enddef
 
-export def ResumeLocal(buf: number): bool
-  if buf <= 0 || buf != HiddenLocal() || !SessionAlive(s_sessions[s_current])
+export def HiddenLocals(): list<dict<any>>
+  var rows: list<dict<any>> = []
+  if empty(s_sessions) || TerminalPopup()
+    return rows
+  endif
+  var current = CurrentBuffer()
+  for session in s_sessions
+    if IsHiddenLocal(session)
+      add(rows, {bufnr: session.bufnr, visit: session.visit, current: session.bufnr == current,
+        alias: get(session, 'alias', ''), cwd: session.launch_dir})
+    endif
+  endfor
+  return sort(rows, (a, b) => b.visit - a.visit)
+enddef
+
+def LocalSource(): bool
+  return &buftype ==# '' && empty(win_gettype()) && !&previewwindow && !&diff
+    && bufname() !~# '^\a[[:alnum:]+.-]*://' && empty(get(g:, 'simpleremote_workspace', {}))
+    && (!exists('*g:VimrcCanPickTerminal') || g:VimrcCanPickTerminal())
+enddef
+
+export def ResumeLocal(buf: number, visit: number = -1): bool
+  if buf <= 0 || !LocalSource() || TerminalPopup()
     return false
   endif
-  OpenPopup(s_sessions[s_current])
+  var index = IndexOfBuffer(buf)
+  if index < 0 || (visit == -1 ? index != s_current : s_sessions[index].visit != visit)
+    return false
+  endif
+  var session = s_sessions[index]
+  if !IsHiddenLocal(session) || !SessionAlive(session)
+    return false
+  endif
+  # SetCurrent() calls Show(), which may prune the target and switch
+  # to an unrelated job. Only open the exact session we checked.
+  s_current = index
+  OpenPopup(session)
+  return true
+enddef
+
+def LocalContext(): dict<any>
+  return {win: win_getid(), buf: bufnr(), path: expand('%:p'), cwd: getcwd()}
+enddef
+
+def PickLocalSession(source: dict<any>, row: dict<any>, _openmode: string)
+  # Finder restores the source window before Accept, possibly running
+  # BufEnter hooks. A resumed search can also belong to another file.
+  var index = IndexOfBuffer(row.terminal)
+  if index < 0 || source !=# LocalContext() || get(s_sessions[index], 'alias', '') !=# row.alias
+      || !ResumeLocal(row.terminal, row.visit)
+    Warn('内嵌终端或来源窗口已变化，请重新选择')
+  endif
+enddef
+
+# Finder clips on the right. Put the shortest distinguishing directory
+# suffix first, so two deep .../one/src and .../two/src rows are readable
+# even with the preview closed. Identical paths still have distinct IDs.
+def DirectoryLabel(parts: list<string>, paths: list<list<string>>): string
+  var depth = 0
+  for other in paths
+    if parts ==# other
+      continue
+    endif
+    var same = 0
+    while same < len(parts) && same < len(other) && parts[same] ==# other[same]
+      same += 1
+    endwhile
+    depth = max([depth, same])
+  endfor
+  return strtrans(join(reverse(parts[: depth]), '/'))
+enddef
+
+export def PickLocal(query: string = ''): bool
+  if !LocalSource() || TerminalPopup()
+    Warn('请从本地编辑窗口选择内嵌终端')
+    return false
+  endif
+  if exists(':SimpleFinderFiles') != 2 && !exists('*simplefinder#Pick')
+    Warn('选择内嵌终端需要 SimpleFinder')
+    return false
+  endif
+  var rows: list<dict<any>> = []
+  var shells = HiddenLocals()
+  var paths = mapnew(shells, (_, item) => reverse(split(item.cwd, has('win32') ? '[/\\]' : '/')))
+  for index in range(len(shells))
+    var item = shells[index]
+    var id = '#' .. item.bufnr
+    var title = empty(item.alias) ? id : id .. '  ' .. item.alias
+    var directory = strtrans(item.cwd)
+    var label = (item.current ? '* ' : '  ') .. title .. '  '
+    # A 24-column Finder leaves 20 cells after its marker and ellipsis.
+    if strwidth(label .. directory) > 20
+      label ..= DirectoryLabel(paths[index], paths) .. '  '
+    endif
+    label ..= directory
+    # Keep terminal output out of the picker. In particular, a Finder
+    # "bufnr" would enable buffer previews and unrelated buffer actions.
+    add(rows, {display: label, terminal: item.bufnr, visit: item.visit, alias: item.alias,
+      keys: [id, item.alias], preview_title: '内嵌终端',
+      preview_lines: [title, '', '启动目录', directory]})
+  endfor
+  if empty(rows)
+    Warn('没有可恢复的内嵌终端')
+    return false
+  endif
+  simplefinder#Pick({title: '内嵌终端 · 启动目录', query: query, items: rows,
+    exact_key: 'keys', initial_preview: false,
+    hint: '⏎ 恢复  ^f 搜索  ^e 预览  Esc 取消', Accept: function(PickLocalSession, [LocalContext()])})
   return true
 enddef
 
@@ -576,7 +723,17 @@ export def Hide()
   # no-op and s_popup lands on zero regardless -- but Displayed() now leans on
   # that question being answered in one place, and two spellings of it drift.
   if PopupAlive()
+    # Reentering the source can grow an intentionally narrow split to
+    # 'winwidth' or 'winheight'. Snapshot just before the close so any
+    # resizing while the shell was up is retained.
+    var index = IndexOfBuffer(winbufnr(s_popup))
+    var preserve = index >= 0 && s_sessions[index].embedded && winnr('$') > 1
+    var layout = preserve ? winlayout() : []
+    var sizes = preserve ? winrestcmd() : ''
     popup_close(s_popup)
+    if preserve && layout ==# winlayout() && sizes !=# winrestcmd()
+      execute sizes
+    endif
   endif
   s_popup = 0
 enddef

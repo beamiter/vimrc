@@ -169,6 +169,18 @@ class Navigation(unittest.TestCase):
         path = self.state.parent / "opened"
         return "kind" not in snapshot and path.exists() and len(path.read_text().splitlines()) >= 3
 
+    def test_click_copy_location_keeps_the_target_and_source(self):
+        self.resize(25, 100)
+        self.send("5G0l vT4")
+        menu = self.wait(lambda s: s.get("at") == 4 and "制" in s.get("border", []))
+        self.click_title(menu, "制", 1)
+        copied = self.wait(lambda s: "定位命令" in s.get("message", ""))
+        self.assertEqual((copied["at"], copied["source"]), (4, menu["source"]))
+        self.send("\x1b:call writefile([getreg('\"')], 'location')\r")
+        path = self.state.parent / "location"
+        self.wait(lambda s: "kind" not in s and path.is_file() and path.stat().st_size)
+        self.assertEqual(path.read_text().strip(), f"jvide --tui --at 5:4 -- '{self.state.parent}/text'")
+
     def test_choose_a_shell_with_the_mouse_and_keep_the_edited_source(self):
         # An isolated bundle takes precedence even if the developer has
         # installed all five terminals or built them in this checkout.

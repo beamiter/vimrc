@@ -22,6 +22,55 @@ def g:VimrcCanPickTerminal(): bool
   return has('popupwin') && g:VimrcLocalTerminal() && g:VimrcLocalProjectSource(false)
 enddef
 
+def g:VimrcHasLocalSessions(): bool
+  return g:VimrcCanPickTerminal() && exists('*simpleterminal#HiddenLocals')
+    && (exists(':SimpleFinderFiles') == 2 || exists('*simplefinder#Pick'))
+    && !empty(simpleterminal#HiddenLocals())
+enddef
+
+def g:VimrcCanCopyLocation(): bool
+  if !g:VimrcLocalTerminal() || !g:VimrcLocalProjectSource() || (exists('+key') && !empty(&key))
+    return false
+  endif
+  var path = expand('%:p')
+  if !g:VimrcTerminalPath(path) || !filereadable(path)
+    return false
+  endif
+  var target = resolve(path)
+  return getftype(target) ==# 'file' && (path ==# target || g:VimrcTerminalPath(target))
+enddef
+
+# An explicit yank, independent of launching a window. No text, clipboard
+# data or cursor position is passed to the child process by Launch().
+def CopyLocation()
+  if !g:VimrcCanCopyLocation()
+    g:VimrcWarn('只可复制非敏感的本地磁盘文件位置')
+    return
+  endif
+  # Produce one POSIX shell argument even if 'shell' is set to csh or fish.
+  var path = join(split(expand('%:p'), "'", true), "'\"'\"'")
+  var command = printf("jvide --tui --at %d:%d -- '%s'", line('.'), col('.'), path)
+  var message = '定位命令已复制到寄存器'
+  if exists('*simpleclipboard#CopyText') || exists(':SimpleCopyYank') == 2
+    if simpleclipboard#CopyText(command)
+      var outcome = simpleclipboard#LastCopy().outcome
+      if outcome ==# 'success'
+        message = '定位命令已复制到剪贴板'
+      elseif index(['pending', 'queued'], outcome) >= 0
+        message ..= '，剪贴板写入中'
+      endif
+    endif
+  else
+    setreg('"', command, 'v')
+  endif
+  if &columns >= 64
+    g:VimrcInfo(message .. (&modified ? '，仅打开磁盘版本' : ''))
+  else
+    # Keep the picker usable without Vim's hit-enter prompt.
+    echo &modified ? '已复制 · 磁盘版' : '已复制定位'
+  endif
+enddef
+
 def CompleteHost(prefix: string, _line: string, _pos: number): list<string>
   return filter(copy(HOSTS), (_, name) => stridx(name, tolower(prefix)) == 0)
 enddef
@@ -99,9 +148,13 @@ const GUIDE = ['↑↓ j/k 移动', '1–5    选中宿主', 'Tab    项目根�
 def Heading(menu: dict<any>)
   var actions = 'Tab 切换  Enter 新窗' .. (menu.embedded ? '  s 内嵌' : '')
   var compact = menu.embedded ? 'Tab  Enter  s 内嵌' : 'Tab  Enter'
+  var extra = (menu.sessions ? '  h 会话' : '') .. (menu.location ? '  y 复制定位' : '')
   # Reserve both actions, the 1/5 counter and its padding before
   # clipping the path. Prefer whole folder names over a partial parent.
   var budget = menu.width - strwidth(compact) - 8
+  if budget >= 12 + strwidth(extra)
+    budget -= strwidth(extra)
+  endif
   menu.name = menu.directory ? '文件目录' : '项目根目录'
   if strwidth(menu.name) > budget
     menu.name = menu.directory ? '文件' : '项目'
@@ -113,7 +166,10 @@ def Heading(menu: dict<any>)
     var slash = stridx(shown, '/')
     menu.name ..= ' ' .. (shown !=# path && slash >= 0 ? '…' .. strpart(shown, slash) : shown)
   endif
-  menu.hints = [actions .. '  r 刷新  F1  Esc', actions .. '  r 刷新  F1',
+  menu.hints = empty(extra) ? [] : [actions .. extra .. '  r 刷新  F1  Esc',
+    actions .. extra .. '  r 刷新  F1', actions .. extra .. '  F1', actions .. extra,
+    compact .. extra .. '  F1', compact .. extra]
+  menu.hints += [actions .. '  r 刷新  F1  Esc', actions .. '  r 刷新  F1',
     actions .. '  F1', compact .. '  r 刷新  F1', actions, compact]
     + (menu.embedded ? ['Tab s 内嵌', 'Tab s'] : ['Tab 切换'])
     + ['Tab  F1', 'Tab']
@@ -166,6 +222,18 @@ def Activate(menu: dict<any>, id: number, action: string)
     SwitchDirectory(menu, id)
     return
   endif
+  if action ==# 'y' || action ==# 'h'
+    if menu.source !=# [win_getid(), bufnr(), expand('%:p')]
+      popup_close(id)
+      g:VimrcWarn('来源窗口已变化，请重新选择终端')
+    elseif action ==# 'y' && menu.location
+      CopyLocation()
+    elseif action ==# 'h' && menu.sessions
+      popup_close(id)
+      simpleterminal#PickLocal()
+    endif
+    return
+  endif
   var current = line('.', id)
   var host = HOSTS[current - 1]
   if action ==# 'r' || (action ==# 'Enter' && empty(Origin(host)))
@@ -214,7 +282,7 @@ def HandleKey(menu: dict<any>, id: number, event: string): bool
         break
       endif
     endfor
-  elseif key ==# 'r'
+  elseif key ==# 'r' || (key ==# 'h' && menu.sessions) || (key ==# 'y' && menu.location)
     Activate(menu, id, key)
   elseif key ==# 's' && menu.embedded
     Activate(menu, id, 's')
@@ -251,7 +319,17 @@ def Pick(directory: bool)
   menu.heading_action = 'directory'
   menu.controls = [['Tab', ' 切换'], ['Enter', ' 新窗'], ['r', ' 刷新']]
   menu.embedded = has('terminal') && exists(':SimpleTerminalNew') == 2 && g:VimrcLocalTerminal()
+  menu.sessions = g:VimrcHasLocalSessions()
+  menu.location = g:VimrcCanCopyLocation()
   menu.help = copy(GUIDE)
+  if menu.location
+    add(menu.controls, ['y', ' 复制定位'])
+    insert(menu.help, 'y      复制在新窗口定位到当前文件行列的命令', 4)
+  endif
+  if menu.sessions
+    add(menu.controls, ['h', ' 会话'])
+    insert(menu.help, 'h      查找隐藏的内嵌终端', 4)
+  endif
   if menu.embedded
     add(menu.controls, ['s', ' 内嵌'])
     insert(menu.help, 's      在 Vim 内新建本地 shell', 4)
@@ -266,6 +344,10 @@ def Pick(directory: bool)
 enddef
 
 CloseMenu()
+if exists(':JVideCopyLocation') != 2
+  command JVideCopyLocation call CopyLocation()
+endif
+
 if exists(':JVideTerminals') != 2
   command -bang JVideTerminals call Pick('<bang>' ==# '!')
 endif

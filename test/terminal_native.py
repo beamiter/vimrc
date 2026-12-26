@@ -174,9 +174,20 @@ function! TestObserve(timer) abort
     let hosts = get(filter(popup_list(), {_,id -> getwinvar(id, 'jvide_terminals', 0)}), 0, 0)
     let snap.embedded = !empty(filter(popup_list(), {_, id -> getwinvar(id, '&buftype') ==# 'terminal'}))
     let snap.resume = exists('*simpleterminal#HiddenLocal') ? simpleterminal#HiddenLocal() : 0
+    let snap.shells = exists('*simpleterminal#HiddenLocals')
+          \ ? map(simpleterminal#HiddenLocals(), {_,row -> row.bufnr}) : []
+    let snap.session_rows = &buftype ==# 'nofile' ? getline(1, 8) : []
     let snap.focus = get(g:, 'test_focus', 0)
     let snap.hosts = hosts ? get(popup_getoptions(hosts), 'title', '') : ''
     let snap.chosen = hosts ? getbufline(winbufnr(hosts), line('.', hosts))[0] : ''
+    if !empty($TEST_CROSS)
+      let snap.host_rows = hosts ? getbufline(winbufnr(hosts), 1, '$') : []
+      let snap.cwd = getcwd()
+      let snap.register = getreg('"')
+      let snap.readonly = &readonly
+      let snap.path = expand('%:p')
+      let snap.contents = sha256(join(getline(1, '$'), "\n"))
+    endif
     let snap.screen_column = wincol()
     let snap.terminal = {'program': $TERM_PROGRAM, 'host': VimrcTerminalHost(),
           \ 'title_offer': $JTERM_JVIDE_TUI ==# 'title-v1',
@@ -336,6 +347,36 @@ def stop_lease_owner(lock, workspace, binary):
                 signal.pidfd_send_signal(handle.fileno(), signal.SIGTERM)
 
 
+def configure_host(out, host, terminal, embedded=False, theme=None):
+    if host == "aether":
+        # This private display has no shared companion coordinator.
+        # In a plain shell, --terminal must override the saved preference
+        # for automatic routing without needing the user to turn it off.
+        settings = out / "config/aether/workbench.json"
+        settings.parent.mkdir(mode=0o700)
+        settings.write_text(json.dumps({"vim_workbench": embedded or terminal, "shared_eva": False}))
+        settings.chmod(0o600)
+    if host == "ember" or (host == "frost" and terminal):
+        # Private displays have no desktop companion coordinator to acknowledge
+        # a window withdrawal. Keep that service out of this fixture.
+        config = out / f"config/{host}/config.toml"
+        config.parent.mkdir(mode=0o700)
+        config.write_text("eva_companion_enabled = false\nascii_organism_enabled = false\n")
+        config.chmod(0o600)
+    if theme:
+        if host == "aether":
+            config = out / "config/aether/appearance.json"
+            config.write_text(json.dumps({"theme": theme}))
+        else:
+            config = out / f"config/{host}/config.toml"
+            config.parent.mkdir(mode=0o700, exist_ok=True)
+            with config.open("a") as stream:
+                if host in ("anvil", "forge"):
+                    stream.write('eva_companion_enabled = false\njsh_update_check = "never"\n')
+                stream.write(f'theme = "{theme}"\n')
+        config.chmod(0o600)
+
+
 class Window:
     def __init__(self, args, out, env):
         self.host = args.host
@@ -427,33 +468,8 @@ class Window:
         # Vim enters Normal mode in the private high-DPI fixture.
         options = "set cmdheight=3\n" if not self.terminal and (self.input_fixtures or self.peek or self.calls) else ""
         (out / "home/.vimrc.local").write_text(options + RECORDER)
-        if self.host == "aether":
-            # This private display has no shared companion coordinator.
-            # In a plain shell, --terminal must override the saved preference
-            # for automatic routing without needing the user to turn it off.
-            settings = out / "config/aether/workbench.json"
-            settings.parent.mkdir(mode=0o700)
-            settings.write_text(json.dumps({"vim_workbench": self.embedded or self.terminal, "shared_eva": False}))
-            settings.chmod(0o600)
-        if self.host == "ember" or (self.host == "frost" and self.terminal):
-            # Private displays have no desktop companion coordinator to acknowledge
-            # a window withdrawal. Keep that service out of this fixture.
-            config = out / f"config/{self.host}/config.toml"
-            config.parent.mkdir(mode=0o700)
-            config.write_text("eva_companion_enabled = false\nascii_organism_enabled = false\n")
-            config.chmod(0o600)
+        configure_host(out, self.host, self.terminal, self.embedded, "light" if self.terminal_light else None)
         if self.terminal_light:
-            if self.host == "aether":
-                config = out / "config/aether/appearance.json"
-                config.write_text(json.dumps({"theme": "light"}))
-            else:
-                config = out / f"config/{self.host}/config.toml"
-                config.parent.mkdir(mode=0o700, exist_ok=True)
-                with config.open("a") as stream:
-                    if self.host in ("anvil", "forge"):
-                        stream.write('eva_companion_enabled = false\njsh_update_check = "never"\n')
-                    stream.write('theme = "light"\n')
-            config.chmod(0o600)
             self.env["JTERM_JVIDE_BACKGROUND"] = "dark"
             with (out / "home/.vimrc.local").open("a") as vimrc:
                 vimrc.write(r"""
@@ -492,9 +508,9 @@ command TestReset call echoraw("\e]111\x07")
         subprocess.run(["import", "-window", self.window or "root", str(self.out / f"{name}.png")],
                        env=self.env, check=True, timeout=6)
 
-    def observe(self):
+    def observe(self, path=None):
         try:
-            return json.loads(self.state.read_text())
+            return json.loads((path or self.state).read_text())
         except (FileNotFoundError, json.JSONDecodeError):
             return {}
 
@@ -944,7 +960,7 @@ command TestReset call echoraw("\e]111\x07")
         self.wait("embedded shell action", lambda s: "s 内嵌" in s.get("hosts", ""))
         self.type("s")
         session = self.wait("shell inside Vim", lambda s: s.get("embedded") and s["mode"] == "t")
-        self.type("pwd > .inside")
+        self.type("original=$$; pwd > .inside")
         self.key("Return")
         inner = self.project / ".inside"
         self.wait("embedded shell in project", lambda _: inner.exists() and inner.read_text().strip() == str(self.project))
@@ -965,15 +981,54 @@ command TestReset call echoraw("\e]111\x07")
         self.key("F8")
         back = self.wait("back to unsaved source", lambda s: s.get("mode") == "n" and not s["embedded"])
         assert all(back[k] == edited[k] for k in ("tick", "win", "text", "line", "column", "modified"))
+        self.type(":SimpleTerminalAlias @project")
+        self.key("Return")
+        self.type(" vTs")
+        second = self.wait("independent second shell", lambda s:
+                           s.get("mode") == "t" and s["embedded"] and s["buf"] != session["buf"])
+        self.type("review=$$; echo $$ > .review")
+        self.key("Return")
+        review = self.project / ".review"
+        self.wait("second shell started", lambda _: review.exists() and review.read_text().strip().isdigit())
         self.key("F8")
-        self.wait("same shell before exit", lambda s: s.get("mode") == "t" and s["buf"] == session["buf"])
+        hidden = self.wait("two hidden sessions, newest first", lambda s: s.get("mode") == "n"
+                           and s["shells"] == [second["buf"], session["buf"]])
+        assert all(hidden[k] == edited[k] for k in ("tick", "win", "text", "line", "column", "modified"))
+        self.type(":SimpleTerminalAlias @review")
+        self.key("Return")
+        self.capture("04-two-shells")
+        self.type(" vTh")
+        self.wait("session picker shows both aliases", lambda s:
+                  all(alias in "\n".join(s.get("session_rows", [])) for alias in ("@review", "@project")))
+        self.capture("04-session-picker")
+        self.key("ctrl+n")
+        self.key("Return")
+        self.wait("resume older shell", lambda s: s.get("mode") == "t" and s["buf"] == session["buf"])
+        self.type('test "$original" = "$$" && echo $$ > .original')
+        self.key("Return")
+        original = self.project / ".original"
+        self.wait("original shell kept its PID and variables", lambda _: original.exists()
+                  and original.read_text().strip().isdigit() and original.read_text() != review.read_text())
+        self.type("exit 0")
+        self.key("Return")
+        self.wait("other session survives first exit", lambda s: s.get("mode") == "n"
+                  and s["shells"] == [second["buf"]])
+        self.type(":SimpleTerminalLocal @review")
+        self.key("Return")
+        self.wait("alias locates remaining session", lambda s: "@review" in "\n".join(s.get("session_rows", [])))
+        self.key("Return")
+        self.wait("resume second shell", lambda s: s.get("mode") == "t" and s["buf"] == second["buf"])
+        self.type('test "$review" = "$$" && echo $$ > .same')
+        self.key("Return")
+        same = self.project / ".same"
+        self.wait("second shell kept its PID and variables", lambda _: same.exists() and same.read_text() == review.read_text())
         self.type("exit 0")
         self.key("Return")
         closed = self.wait("clean shell exit returns to source", lambda s:
-                           s.get("mode") == "n" and not s["embedded"] and s["resume"] == 0)
+                           s.get("mode") == "n" and not s["embedded"] and s["resume"] == 0 and not s["shells"])
         assert all(closed[k] == edited[k] for k in ("tick", "win", "text", "line", "column", "modified"))
 
-    def wait_for_aether_shell(self, pid):
+    def wait_for_aether_shell(self, pid, cwd=None):
         # The plain /bin/sh ignores startup files (ENV=/dev/null).
         # Only inspect children of this fixture's own WebView host.
         host = str(pid)
@@ -984,7 +1039,7 @@ command TestReset call echoraw("\e]111\x07")
             for pid in children.stdout.split():
                 with contextlib.suppress(FileNotFoundError, ProcessLookupError):
                     proc = Path("/proc", pid)
-                    if ((proc / "cwd").resolve() == self.project
+                    if ((proc / "cwd").resolve() == (cwd or self.project)
                             and b"-i" in (proc / "cmdline").read_bytes().split(b"\0")):
                         return True
             return False
@@ -1305,9 +1360,9 @@ command TestReset call echoraw("\e]111\x07")
             "display": self.env["GDK_BACKEND"], "direct_actions": self.direct_actions, "checks": self.checks,
             "final": final}, indent=2, ensure_ascii=False))
 
-    def run(self, binary):
+    def run(self, binary, terminal_command=None):
         if self.terminal:
-            command = [str(binary), "--terminal", "--", str(self.project)]
+            command = [str(terminal_command or binary), "--terminal", "--", str(self.project)]
         elif self.launcher:
             args = ["--workspace", str(self.project)] if self.embedded else [str(self.file) + ":4:5"]
             command = [str(ROOT / "utils/jvide"), "--host", self.host, *args]
@@ -2269,7 +2324,7 @@ def wait_socket(directory, pattern, process):
     raise RuntimeError(f"Private display service did not create {pattern}")
 
 
-def run_wayland(args, out, env, binary):
+def run_wayland(args, out, env, binary, *, window_factory=WaylandWindow, size=None):
     # Keep Unix socket names short even when the output directory is deep.
     with contextlib.ExitStack() as stack:
         private_workspace(stack, env, binary)
@@ -2302,7 +2357,7 @@ def run_wayland(args, out, env, binary):
             env.update(AT_SPI_BUS_ADDRESS=os.environ["AT_SPI_BUS_ADDRESS"], GTK_A11Y="atspi")
             Atspi.init()
         config = out / "sway.conf"
-        width, height = (round(size * args.scale) for size in WAYLAND_SIZE)
+        width, height = (round(value * args.scale) for value in (size or WAYLAND_SIZE))
         config.write_text(f"xwayland disable\noutput * resolution {width}x{height} scale {args.scale}\n"
                           "seat seat0 fallback true\ndefault_border none\n")
         sway_env = dict(env, WLR_BACKENDS="headless", WLR_RENDERER="pixman", WLR_LIBINPUT_NO_DEVICES="1")
@@ -2315,7 +2370,7 @@ def run_wayland(args, out, env, binary):
                    SWAYSOCK=str(wait_socket(runtime, "sway-ipc.*.sock", compositor)))
         # Retain a keyboard on the seat while each short-lived wtype call exits.
         stack.enter_context(child(["wtype", "-s", "600000", "-k", "F24"], env, out, out / "seat.log"))
-        window = WaylandWindow(args, out, env)
+        window = window_factory(args, out, env)
         if args.input_fixtures and (not args.terminal or args.terminal_ime):
             control = out / "ime"
             control.mkdir(mode=0o700)
@@ -2338,7 +2393,7 @@ def run_wayland(args, out, env, binary):
         window.run(binary)
 
 
-def main():
+def prepare(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", choices=HOSTS)
     target = parser.add_mutually_exclusive_group()
@@ -2364,7 +2419,7 @@ def main():
     parser.add_argument("--terminal-explorer", action="store_true", help="test file tree, reopen and status line navigation in terminal Vim")
     parser.add_argument("--terminal-ime", action="store_true", help="verify the ordinary shell's Wayland IME")
     parser.add_argument("--shell-launcher", action="store_true", help="type jvide in a managed shell")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.terminal_ime and not (args.terminal and args.input_fixtures and args.wayland):
         parser.error("--terminal-ime requires --terminal --wayland --input-fixtures DIR")
     if args.terminal_motion and not (args.terminal and args.wayland and args.input_fixtures):
@@ -2470,6 +2525,11 @@ def main():
         env["PATH"] = f"{ROOT}/utils:" + env["PATH"]
     if not args.input_fixtures and not args.peek and not args.calls and not args.terminal:
         subprocess.run([sys.executable, "-m", "pytest", "--version"], env=env, cwd=out, check=True)
+    return args, out, env, binary
+
+
+def main():
+    args, out, env, binary = prepare()
     if args.wayland:
         run_wayland(args, out, env, binary)
         return

@@ -45,30 +45,12 @@ endif
 &t_ti = enter .. save
 &t_te = restore .. leave
 
-# Check scalars, not screen characters. Vim's regex engine can skip a
-# variation selector or combining joiner attached to the preceding letter.
-# Match the hosts' invisible-text exclusions and reject malformed UTF-8.
 def FileLabel(path: string): string
-  if empty(path) || path =~? '/\.\|\.\%(key\|pem\|p12\|pfx\|kdbx\)$\|/\%(id_rsa\|id_ed25519\|credentials\)$'
+  if !g:VimrcTerminalPath(path)
     return ''
   endif
   var name = fnamemodify(path, ':t')
   var points = str2list(name)
-  if list2str(points) !=# name
-    return ''
-  endif
-  for c in points
-    if c < 32 || (c >= 127 && c <= 160) || c == 0xad || c == 0x34f || c == 0x61c
-        || c == 0x115f || c == 0x1160 || c == 0x1680 || c == 0x17b4 || c == 0x17b5
-        || (c >= 0x180b && c <= 0x180f) || (c >= 0x2000 && c <= 0x200f)
-        || (c >= 0x2028 && c <= 0x202f) || (c >= 0x205f && c <= 0x206f)
-        || c == 0x3000 || c == 0x3164 || (c >= 0xd800 && c <= 0xdfff)
-        || (c >= 0xfe00 && c <= 0xfe0f) || c == 0xfeff || c == 0xffa0
-        || (c >= 0xfff0 && c <= 0xffff) || (c >= 0x1bca0 && c <= 0x1bca3)
-        || (c >= 0x1d173 && c <= 0x1d17a) || c >= 0xe0000
-      return ''
-    endif
-  endfor
   return len(points) > 48 ? '…' .. list2str(points[-47 :]) : name
 enddef
 

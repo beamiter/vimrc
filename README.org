@@ -631,6 +631,33 @@ let g:vimrc_focus_cursorline = 0
 128 项，原生列表元数据最多 64 KiB。只有按下预览时才显示源码片段。
 将 ~let g:vimrc_native_file_items = 0~ 放入个人配置可只用 Vim 搜索。
 
+*** v41 在另一个终端查看同一位置，切换多个内嵌会话
+
+在 Anvil、Forge、Ember、Frost 或 Aether 的普通终端中打开本地文件，
+把光标放到想看的位置。按 =Space vT y= 复制定位命令，菜单会保留选择。
+按数字 1–5 选宿主，回车打开新窗口。在目标窗口的 POSIX shell 里粘贴，
+核对命令后回车。新窗口的 =PATH= 中需要有 =jvide=。
+
+例如，光标位于第 4 行第 5 字节列时，命令类似于
+
+#+begin_src sh
+jvide --tui --at 4:5 -- '/home/me/购物车/cart.py'
+#+end_src
+
+=--at= 从 1 开始计算行和字节列，按完整文件名打开已有文件，即使文件名
+以 =:数字= 结尾也能定位。也可直接运行 =:JVideCopyLocation=。命令中包含
+绝对路径，复制时写入 Vim 无名寄存器，并在启用 SimpleClipboard 时请求
+系统剪贴板。新窗口只读取磁盘版本。若 Vim 报 E325，请确认原窗口仍在编辑，
+按 =O= 只读查看。原窗口未保存的内容、选区和工作目录保留不变。
+隐藏路径、常见密钥文件、加密缓冲区和远程投影不提供复制操作。
+Wayland 新窗口第一次粘贴为空时，可先切回原窗口，再聚焦目标窗口并重试。
+
+按 =Space vT s= 在 Vim 中启动本地 shell，=F8= 隐藏。可以用
+=:SimpleTerminalAlias @build= 给它取名，再创建另一个会话。
+按 =Space vT h= 或点击文件栏「会话 2」，按别名或启动目录搜索，
+回车恢复选中的进程。也可用 =:SimpleTerminalLocal @build=。
+只剩一个当前会话时，文件栏恢复显示「继续 F8」。
+
 *** v40 快速选择宿主、继续内嵌会话和恢复明暗跟随
 
 在五个宿主的普通 shell 中运行 =jvide --tui src/cart.py=，按 =Space vT=
@@ -690,6 +717,23 @@ VIM9_TEST_VIM="$(command -v vim)" python3 -B test/terminal_native.py anvil \
     --binary "$(command -v anvil)" --terminal --wayland --terminal-light \
     --output "$PWD/target/anvil-shell-$(date +%s)"
 #+end_src
+
+在 Linux 上把五个宿主放到 =PATH=，使用 Sway、grim、wtype 和
+wl-clipboard 运行全部 20 个跨宿主方向。加 =--route forge:frost=
+可只跑一个方向，用 =--binary forge=/path/to/forge= 指定构建产物。
+若启动脚本负责设置动态库路径，可再传 =--launcher forge=/path/to/script=，
+脚本最后须用 =exec= 执行指定程序。若 =aether= 是包装脚本，
+请同时指定 =--binary aether= 对应的 =tauri-terminal-lab= 和 =--launcher aether=。
+
+#+begin_src sh
+VIM9_TEST_VIM="$(command -v vim)" python3 -B test/terminal_cross.py --paste \
+    --output "$PWD/target/terminal-matrix-$(date +%s)"
+#+end_src
+
+测试使用隔离的临时主目录，按 =Ctrl-Shift-V= 粘贴定位命令，先核对
+磁盘内容与行列，再测试两边独立编辑、焦点、标题和退出后原 shell 的进程号。
+各方向的目录中包含截图、可执行文件的 SHA-256 和 =result.json=。
+用 =--clipboard= 替换 =--paste= 可以只验证剪贴板内容并模拟键入。
 
 *** v37 项目终端、窗口标题与焦点回传
 

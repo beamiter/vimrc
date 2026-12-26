@@ -5,6 +5,7 @@ $SIMPLECC_DEBUG	simplecc.txt	/*$SIMPLECC_DEBUG*
 :JVideBuildStatus	jvide.txt	/*:JVideBuildStatus*
 :JVideBuildStop	jvide.txt	/*:JVideBuildStop*
 :JVideCalls	jvide.txt	/*:JVideCalls*
+:JVideCopyLocation	jvide.txt	/*:JVideCopyLocation*
 :JVideDebug	jvide.txt	/*:JVideDebug*
 :JVideFile	jvide.txt	/*:JVideFile*
 :JVideFollowTheme	jvide.txt	/*:JVideFollowTheme*
@@ -317,6 +318,7 @@ $SIMPLECC_DEBUG	simplecc.txt	/*$SIMPLECC_DEBUG*
 :SimpleTerminalHide	simpleterminal.txt	/*:SimpleTerminalHide*
 :SimpleTerminalKill	simpleterminal.txt	/*:SimpleTerminalKill*
 :SimpleTerminalList	simpleterminal.txt	/*:SimpleTerminalList*
+:SimpleTerminalLocal	simpleterminal.txt	/*:SimpleTerminalLocal*
 :SimpleTerminalNew	simpleterminal.txt	/*:SimpleTerminalNew*
 :SimpleTerminalNext	simpleterminal.txt	/*:SimpleTerminalNext*
 :SimpleTerminalPick	simpleterminal.txt	/*:SimpleTerminalPick*

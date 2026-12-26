@@ -3,6 +3,7 @@
 
     jvide src/app.py:42:8
     jvide --tui src/app.py:42:8
+    jvide --tui --at 42:8 -- src/example:1
     jvide --tui src/app.py:42:8 tests/test_app.py:15
     jvide --vsplit src/app.py:42:8 tests/test_app.py:15
     jvide --split src/app.py:10 src/app.py:120
@@ -219,11 +220,17 @@ def main():
         layout.add_argument("--" + name, dest="layout", action="store_const", const=flag,
                             help=f"open two or more files {where} in this terminal (implies --tui)")
     parser.add_argument("--literal", action="store_true", help="treat a location suffix as part of the filename")
+    parser.add_argument("--at", metavar="LINE:BYTE", help="open one existing literal file at this position (implies --tui)")
     utilities = parser.add_mutually_exclusive_group()
     utilities.add_argument("--doctor", action="store_true", help="show launch mode, host and runtime paths")
     utilities.add_argument("--setup-debug", action="store_true", help="install debugpy in JVide's target directory")
     parser.add_argument("paths", nargs="*", default=["."], metavar="path")
     args = parser.parse_args()
+    if args.at is not None:
+        if args.mode not in (None, "tui") or args.host or args.layout or args.doctor or args.setup_debug or len(args.paths) != 1:
+            parser.error("--at expects a single file in this terminal")
+        args.mode = "tui"
+        args.literal = True
     if args.layout:
         if args.mode not in (None, "tui") or args.host:
             parser.error("File layouts open in this terminal and can only be combined with --tui")
@@ -262,6 +269,11 @@ def main():
             if path.exists() and not (path.is_dir() or path.is_file()):
                 raise ValueError("Choose a regular file or a project directory")
         path, at = files[0]
+        if args.at is not None:
+            line, _, column = args.at.partition(":")
+            if not path.is_file():
+                raise ValueError("--at needs an existing file")
+            files = [(path, (position(line), position(column)))]
         if mode in ("terminal", "workspace") and not path.is_dir():
             raise ValueError(f"--{mode} needs an existing directory")
         env.pop("JVIDE_OPEN_AT", None)

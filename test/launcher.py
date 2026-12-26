@@ -334,6 +334,24 @@ autocmd VimEnter * call writefile([json_encode([expand('%:p'), line('.'), col('.
 """)
         self.tty("--tui", self.source.name + ":2:4")
         self.assertEqual(json.loads(result.read_text()), [str(self.source), 2, 4, "0", 0, 0])
+        # --at never guesses which suffix the user meant, even with a
+        # shorter, existing sibling and another file that looks positioned.
+        literal = self.source.with_name(self.source.name + ":1")
+        shutil.copyfile(self.source, literal)
+        (self.cwd / (literal.name + ":2:4")).touch()
+        result.unlink()
+        self.tty("--at", "2:4", "--", literal.name)
+        self.assertEqual(json.loads(result.read_text()), [str(literal), 2, 4, "0", 0, 0])
+
+    def test_at_requires_one_literal_file_and_a_positive_byte_position(self):
+        for position in ("", "0:1", "2:", "2", "1:0", "-1:1", "1:2:3", "1:3|q", "2:2147483648"):
+            with self.subTest(position=position):
+                self.invoke("--at", position, "--", self.source.name, ok=False)
+        for args in (["--host", "forge", self.source.name], ["--terminal", "."], ["."],
+                     ["missing"], [self.source.name + ":1"], [self.source.name] * 2,
+                     ["--here", self.source.name], ["--doctor"], ["--setup-debug"]):
+            with self.subTest(args=args):
+                self.invoke("--at", "1:1", *args, ok=False)
 
     def test_host_uses_exact_path_and_one_based_position(self):
         for host in HOSTS:

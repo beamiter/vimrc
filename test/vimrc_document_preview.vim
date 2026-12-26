@@ -170,7 +170,14 @@ sleep 15m
 CheckSource()
 g:vimrc_preview_timeout = 10
 VimrcFormatPreview
-sleep 40m
+# Wait for the actual timer callback before delivering the late reply.
+# A busy renderer can delay timer dispatch beyond one fixed sleep.
+const WAIT_START = reltime()
+while g:VimrcDocumentActive() && reltimefloat(reltime(WAIT_START)) < 2.0
+  sleep 10m
+endwhile
+assert_false(g:VimrcDocumentActive(), 'format preview timer did not expire')
+assert_match('请求超时', execute('messages')->split("\n")[-1])
 Reply(FORMAT)
 unlet g:vimrc_preview_timeout
 CheckSource()

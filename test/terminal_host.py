@@ -137,6 +137,45 @@ nnoremap <Space>vT <Cmd>call echoraw('[personal-picker]')<CR>
         self.assertEqual(argv[1:], ["--terminal", "--", str(self.source.parent)])
         self.assertEqual(env, {"JTERM_VIM9_AUTO_GUI": "0"})
 
+    def test_copy_location_is_one_literal_argument_in_a_new_shell(self):
+        self.launch("aether")
+        home = self.log.parent
+        path = self.source.with_name("it's $(touch BAD) | 定价.py:42")
+        path.write_text("first\n中文\n")
+        (home / "jvide").write_text(PROBE)
+        (home / "jvide").chmod(0o700)
+        self.send((':execute "edit " .. fnameescape(expand("%:p:h") .. "/' + path.name
+                   + '")\rG0lA dirty\x1b0l vT').encode(), "项目根目录".encode())
+        self.send(b"y", "仅打开磁盘版本".encode())
+        self.send(b"\t", "文件目录".encode())
+        self.send(b"\x1b:call writefile([getreg('\"')], 'command') | call echoraw('[done]')\r", b"[done]")
+        self.quit()
+        self.assertFalse(self.log.exists())
+        command = (home / "command").read_text().rstrip("\n")
+        self.assertNotIn("\n", command)
+        subprocess.run(["/bin/sh", "-c", command], cwd=home, timeout=5, check=True,
+                       env=dict(LOG=str(self.log), PATH=f"{home}:/usr/bin:/bin", LANG="C.UTF-8"))
+        argv, _ = json.loads(self.log.read_text())
+        self.assertEqual(argv[1:], ["--tui", "--at", "2:4", "--", str(path)])
+        self.assertFalse((home / "BAD").exists())
+        self.assertEqual(path.read_text(), "first\n中文\n")
+
+    def test_copy_location_rechecks_source_and_never_yanks_secrets(self):
+        self.launch("forge")
+        self.send(b":call setreg('\"','safe') | call echoraw('[ready]')\r", b"[ready]")
+        for name in (".env", "id_rsa", "secret.PEM", "alias", "missing"):
+            path = self.log.parent / name
+            if name == "alias":
+                path.symlink_to(".env")
+            elif name != "missing":
+                path.touch()
+            self.send(f":edit {name}\r:JVideCopyLocation\r".encode(), "非敏感".encode())
+        self.send(b":buffer 1\r vT", "项目根目录".encode())
+        self.source.unlink()
+        self.send(b"y", "非敏感".encode())
+        self.send(b"\x1b:call echoraw('unchanged=' .. getreg('\"'))\r", b"unchanged=safe")
+        self.quit()
+
     def test_background_in_each_host_and_lightweight_fallback(self):
         for host in HOSTS:
             with self.subTest(host=host):
@@ -326,6 +365,48 @@ autocmd VimEnter * call timer_start(80, function('SampleTerminal'), {'repeat': -
         self.send(b'test "$parent" = "$$" && echo same-\'job\'\r', b"same-job")
         self.send(b"exit 0\r", f"[source {source} {clickable} 0 0 1 ]".encode())
         self.send(b":call echoraw('kept=' .. getline(1))\r", b"kept=initial dirty")
+        self.quit()
+
+    def test_session_counter_click_resumes_only_the_selected_shell(self):
+        local = r"""
+function! SessionBar(timer) abort
+  if mode() ==# 't'
+    call echoraw('[active ' .. bufnr() .. ']')
+  elseif &buftype ==# 'nofile' && getline(4) =~# '@review'
+    call echoraw('[choosing]')
+  elseif mode() ==# 'n' && exists('*simpleterminal#HiddenLocals')
+    let cells = map(range(1, &columns), {_,c -> screenstring(1,c)})
+    let column = index(cells, '会') + 1
+    call echoraw(printf('[sessions %d %d %d %s]', len(simpleterminal#HiddenLocals()),
+          \ has('statusline_click'), column, v:errmsg))
+  endif
+endfunction
+autocmd VimEnter * call timer_start(80, function('SessionBar'), {'repeat': -1})
+"""
+        self.launch("forge", "let g:simpleterminal_shell = '/bin/sh'", local=local,
+                    VIMRC_SKIP_PLUGINS="0", JTERM_JVIDE_BACKGROUND="dark")
+        self.send(b" vTs", b"[active ")
+        self.send(b"original=$$; echo project-'ready'\r", b"project-ready")
+        self.send(b"\x1b[19~", b"[sessions 1 ")
+        self.send(b" vTs", b"[active ")
+        self.send(b"echo review-'ready'\r", b"review-ready")
+        self.send(b"\x1b[19~:SimpleTerminalAlias @review\r", b"[sessions 2 ")
+        sample = self.send(b"", b" ]")
+        match = re.search(rb"\[sessions 2 ([01]) ([1-9]\d*) \]", sample)
+        self.assertIsNotNone(match, sample[-250:])
+        clickable, col = map(int, match.groups())
+        if clickable:
+            self.send(f"\x1b[<0;{col};1M".encode(), match[0])
+            self.send(f"\x1b[<0;{col};1m".encode(), b"[choosing]")
+        else:
+            self.send(b" vTh", b"[choosing]")
+        self.send(b"\x0e\r", b"[active ")
+        self.send(b'test "$original" = "$$" && echo project-\'restored\'\r', b"project-restored")
+        self.send(b"exit 0\r", b"[sessions 1 ")
+        # The dead current job must not redirect Kill to its neighbour.
+        self.send(b":SimpleTerminalLocal @review\r", b"[choosing]")
+        self.send(b"\r", b"[active ")
+        self.send(b"exit 0\r", b"[sessions 0 ")
         self.quit()
 
     def test_unsuccessful_embedded_shell_exit_keeps_output_until_f8(self):

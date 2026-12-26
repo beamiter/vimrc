@@ -131,6 +131,24 @@ Requires Vim 9.1 with |+terminal| and |+popupwin|.
                 shell. Escape leaves the popup hidden. No shell is started.
                 Optional mapping target <Plug>(simpleterminal-pick).
 
+:SimpleTerminalLocal [query]                    *:SimpleTerminalLocal*
+                From a local editing window, find hidden shells started
+                with s in |:JVideTerminals|. You can also press h in that
+                menu. Ordinary |:SimpleTerminalNew| sessions and remote
+                shells are excluded. For all sessions use |:SimpleTerminalPick|.
+
+                SimpleFinder lists the most recently visited shell first.
+                A star marks the current session. Search by #buffer, @alias
+                or launch directory. The path stays the same if you run cd
+                in the shell. Press CTRL-E to preview the full path. The
+                preview opens on demand and shows only session details.
+
+                Enter restores the selected running shell in job mode.
+                Escape leaves all sessions hidden. If the selected shell
+                exits, changes alias or is reopened while the results are
+                saved, start a fresh search from the source window. The
+                picker never starts a shell or sends it input.
+
 :SimpleTerminalHealth                           *:SimpleTerminalHealth*
                 Report the terminal/popup features, the session count and
                 the SimpleRemote state: whether g:SimpleRemoteTerminalSpec()
@@ -155,8 +173,8 @@ No keys are bound by default.  Map the <Plug> targets yourself: >
     <Plug>(simpleterminal-next)        |:SimpleTerminalNext|
     <Plug>(simpleterminal-prev)        |:SimpleTerminalPrev|
 
-Inside the popup <F8> toggles it and <F7> / <S-F7> cycle, as terminal-mode
-buffer mappings.
+Inside the popup <F8> toggles it and <F7> / <S-F7> cycle. These buffer
+mappings are installed only for keys without a terminal-mode mapping.
 
 ==============================================================================
 3. OPTIONS                                      *simpleterminal-options*
@@ -293,9 +311,18 @@ simpleterminal#OpenLocal({directory}): number
 simpleterminal#HiddenLocal(): number
                 Return the current hidden OpenLocal shell's buffer number
                 or zero. Safe to query while drawing the buffer bar.
-simpleterminal#ResumeLocal({buf}): bool
-                Show that hidden shell only if it is still current and
-                running. Return false if the target changed or exited.
+simpleterminal#HiddenLocals(): list<dict<any>>
+                Return snapshots in most recently visited order, or an
+                empty list while a terminal popup is open. Each row holds
+                bufnr, visit (a serial), cwd (absolute launch directory),
+                alias and current (bool). Safe during buffer bar redraw.
+simpleterminal#ResumeLocal({buf} [, {visit}]): bool
+                Restore the current hidden shell. With a visit serial from
+                HiddenLocals(), select that exact hidden session, even if
+                another shell is current. Return false on a stale selection,
+                a busy popup or an unsuitable source window.
+simpleterminal#PickLocal([query]): bool
+                Open |:SimpleTerminalLocal|. Return false if unavailable.
 simpleterminal#Run({command}): number
                 Like New({command}) and returns the new terminal's buffer
                 number, or -1 when nothing was started -- for a sibling that

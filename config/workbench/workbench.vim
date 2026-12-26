@@ -209,6 +209,10 @@ def InScope(entry: dict<string>, cache: dict<any>): bool
     return g:VimrcCanPickTerminal() && CanFollowTheme()
   elseif scope ==# 'host-shell'
     return g:VimrcCanPickTerminal()
+  elseif scope ==# 'host-location'
+    return g:VimrcCanCopyLocation()
+  elseif scope ==# 'host-sessions'
+    return g:VimrcHasLocalSessions()
   elseif scope ==# 'keys'
     return Flag('simplewhichkey_enable')
   elseif scope ==# 'local-project' || scope ==# 'bookmarks' || scope ==# 'todos'
@@ -1022,6 +1026,12 @@ def EditorReport(native: bool): list<string>
     endif
     if argc() > 1
       add(rows, printf('Arguments: %d files  ·  :args   :next   :previous', argc()))
+    endif
+    if g:VimrcCanCopyLocation()
+      add(rows, 'Copy command for current location: Space vT y  ·  :JVideCopyLocation')
+    endif
+    if g:VimrcHasLocalSessions()
+      add(rows, 'Hidden embedded shells: Space vT h  ·  :SimpleTerminalLocal')
     endif
     return rows
   endif

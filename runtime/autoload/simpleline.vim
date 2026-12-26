@@ -2766,26 +2766,49 @@ def ToolKey(tool: list<string>): string
   return (leader ==# ' ' ? 'Space ' : keytrans(leader)) .. tool[1]
 enddef
 
-def ResumeTarget(): number
-  var buf = exists('*simpleterminal#HiddenLocal') ? simpleterminal#HiddenLocal() : 0
-  return buf > 0 && exists('*g:VimrcCanPickTerminal') && g:VimrcCanPickTerminal() ? buf : 0
+# F8 toggles the current session, which may also be a workspace job.
+# Only suggest it for one current local shell. Otherwise offer a picker.
+def ResumeTarget(): list<number>
+  if exists('*simpleterminal#HiddenLocals') && exists('*g:VimrcCanPickTerminal') && g:VimrcCanPickTerminal()
+    var shells = simpleterminal#HiddenLocals()
+    if !empty(shells)
+      return [shells[0].bufnr, len(shells) == 1 && shells[0].current ? 0 : len(shells)]
+    endif
+  endif
+  return [0, 0]
 enddef
 
-export def TablineResume(info: dict<any>): number
+def ShellPress(info: dict<any>, choose: bool): number
   var buf = get(info, 'minwid', 0)
+  var [target, count] = ResumeTarget()
   if !TabConfBool('simpletabline_terminal_ui', false) || !TabConfBool('simpletabline_clickable', true)
       || get(info, 'button', '') !=# 'l' || get(info, 'nclicks', 1) != 1
       || !empty(get(info, 'mods', '')) || mode(1) !=# 'n' || s_pick_mode
-      || type(buf) != v:t_number || buf <= 0 || buf != ResumeTarget()
+      || type(buf) != v:t_number || buf <= 0 || buf != target || choose != (count > 0)
     return 0
   endif
-  return exists('*g:VimrcResumePress') ? g:VimrcResumePress(info) : 0
+  return exists('*g:VimrcResumePress') ? g:VimrcResumePress(info, choose) : 0
 enddef
 
-def TabTools(keys: list<string>, space: number, clickable: bool, resume: number, hint: bool, can_resume: bool): string
+export def TablineResume(info: dict<any>): number
+  return ShellPress(info, false)
+enddef
+
+export def TablineSessions(info: dict<any>): number
+  return ShellPress(info, true)
+enddef
+
+def TabTools(keys: list<string>, space: number, clickable: bool, resume: number, count: number, hint: bool, can_resume: bool): string
   var room = space - 2
   var tools = ''
-  if resume > 0
+  if count > 0
+    var label = printf(' 会话 %d ', count)
+    if room >= strwidth(label)
+      var button = '%#SimpleTablineActive#' .. label
+      tools = can_resume ? ClickRegion(resume, button, 'TablineSessions') : button
+      room -= strwidth(label)
+    endif
+  elseif resume > 0
     var caption = hint && room >= strwidth(' 继续 F8 ') ? ' 继续 F8 ' : can_resume ? ' 继续 ' : ' F8 '
     if room >= strwidth(caption) && (can_resume || hint)
       var button = '%#SimpleTablineActive#' .. caption
@@ -3016,11 +3039,12 @@ export def Tabline(): string
   var clickable = TabConfBool('simpletabline_clickable', true) && ClickSupported()
   var can_resume = false
   var resume = 0
+  var count = 0
   var hint = false
   if TabConfBool('simpletabline_terminal_ui', false)
     tools = mapnew(TAB_TOOLS, (_, tool) => ToolKey(tool))
     buttons = FileButtons(editor, curbn, len(all))
-    resume = ResumeTarget()
+    [resume, count] = ResumeTarget()
     can_resume = resume > 0 && clickable && exists('*g:VimrcResumePress')
       && exists('*g:VimrcFinderClicks') && g:VimrcFinderClicks()
     hint = resume > 0 && maparg('<F8>', 'n') ==# '<Cmd>SimpleTerminalToggle<CR>'
@@ -3031,7 +3055,7 @@ export def Tabline(): string
       tree = [TreeKey(), sidebar > 0, align ? winwidth(sidebar) : 0]
     endif
   endif
-  var memo_key = TablineMemoKey(all, curbn, marks, tools, tree, buttons + [resume, hint ? 1 : 0, can_resume ? 1 : 0])
+  var memo_key = TablineMemoKey(all, curbn, marks, tools, tree, buttons + [resume, count, hint ? 1 : 0, can_resume ? 1 : 0])
   if memo_key ==# s_tabline_key
     return s_tabline_cache
   endif
@@ -3175,7 +3199,7 @@ export def Tabline(): string
     s ..= '%#SimpleTablineFill# ' .. ClickRegion(buttons[1], '%#SimpleTablineAction#' .. reopen, 'TablineReopen')
     spare -= strwidth(' ' .. reopen)
   endif
-  s ..= '%#SimpleTablineFill#%=' .. TabTools(tools, spare, clickable, resume, hint, can_resume)
+  s ..= '%#SimpleTablineFill#%=' .. TabTools(tools, spare, clickable, resume, count, hint, can_resume)
   s_tabline_key = memo_key
   s_tabline_cache = s
   return s

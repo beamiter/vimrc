@@ -77,6 +77,27 @@ call assert_equal([['ochre', 'edit']], g:pick_accepted,
       \ 'Accept receives the chosen item and how it was opened')
 call assert_false(s:Visible(), 'the panel closes on select')
 
+" Compact providers can leave the source in view by default. CTRL-E still
+" toggles the preview, and a new picker gets its own initial setting.
+let g:simplefinder_preview = 1
+let s:panel_width = g:simplefinder_panel_width
+let g:simplefinder_panel_width = 38
+let s:preview = [{'display': 'shell', 'preview_lines': ['launch directory']}]
+call simplefinder#Pick({'items': s:preview, 'initial_preview': v:false})
+call assert_equal([], popup_list())
+call feedkeys("\<C-e>", 'xt')
+call assert_equal(1, len(popup_list()))
+call feedkeys("\<Esc>", 'xt')
+SimpleFinderResume
+call assert_equal([], popup_list())
+call feedkeys("\<Esc>", 'xt')
+call simplefinder#Pick({'items': s:preview})
+call assert_equal(1, len(popup_list()))
+call assert_equal(1, g:simplefinder_preview)
+call feedkeys("\<Esc>", 'xt')
+let g:simplefinder_preview = 0
+let g:simplefinder_panel_width = s:panel_width
+
 " A symbol picker can supply a first query. Accepting immediately after
 " typing through the debounce must use the final query, including on resume.
 let g:simplefinder_debounce_ms = 250
