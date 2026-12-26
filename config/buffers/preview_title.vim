@@ -65,6 +65,7 @@ export def Guide(menu: dict<any>): list<string>
     else
       extend(extra, ['V      从当前行开始选行', '选行后 y 复制选中的整行'])
     endif
+    add(extra, menu.anchor > 0 ? 'M      复制选区 Markdown 片段' : 'M      复制本行 Markdown 片段')
     extend(extra, ['Y      复制绝对路径和行列', 'R      复制 jvide 定位命令'])
   endif
   if menu.has_colors || !empty(menu.chip)
@@ -170,8 +171,9 @@ def RangeTitle(menu: dict<any>, note: string = ''): string
   elseif strwidth(label) >= width && note ==# '已复制 ' .. count
     label = '已复制' .. (last - first + 1)
   endif
-  var hints = ['y 复制 j/k 调整 / 查找 : 定位 Y 位置 R 命令 V 取消 F1 Esc',
-    'y 复制 j/k 调整 / 查找 : 定位 V 取消 F1 Esc', 'y 复制 j/k 调整 V 取消 Esc',
+  var hints = ['y 复制 M 片段 j/k 调整 / 查找 : 定位 Y 位置 R 命令 V 取消 F1 Esc',
+    'y 复制 M 片段 j/k 调整 / 查找 : 定位 V 取消 F1 Esc', 'y 复制 M 片段 j/k 调整 V 取消 Esc',
+    'y 复制 M 片段 V 取消 Esc',
     'y 复制 V 取消', 'y 复制 Esc', 'y Esc', 'y']
   return View.MenuTitle(menu, label, width, at, hints)
 enddef
@@ -185,7 +187,8 @@ export def CopyNotice(menu: dict<any>, note: string): string
   var location = printf('%d:%d', menu.lnum, menu.column)
   var pick = has_key(menu.browse, 'Pick') ? ' ^L 带回' : ''
   var hints = menu.local_terminal
-    ? ['Y 位置 R 命令 Enter 打开' .. pick .. ' F1 Esc', 'Y 位置 R 命令' .. pick, 'Y 位置 R 命令', 'F1']
+    ? ['Y 位置 R 命令 M 片段 Enter 打开' .. pick .. ' F1 Esc', 'Y 位置 R 命令 M 片段' .. pick,
+      'Y 位置 R 命令' .. pick, 'Y 位置 R 命令', 'F1']
     : ['F1 帮助  Esc 返回', 'F1']
   return View.MenuTitle(menu, note, menu.width, location, hints)
 enddef
@@ -222,7 +225,8 @@ export def Title(menu: dict<any>, last: number): string
     return View.MenuTitle(menu, '查找 ' .. file .. location, width, counter, hints, '/')
   endif
   menu.controls = [['Enter', ' 打开'], ['^V', ' 左右'], ['^X', ' 上下'], ['^T', ' 新页'], ['^L', ' 带回'],
-    ['^O', ' 后退'], ['^R', ' 前进'], ['Y', ' 位置'], ['R', ' 命令'], ['V', menu.anchor > 0 ? ' 取消' : ' 选行'],
+    ['^O', ' 后退'], ['^R', ' 前进'], ['Y', ' 位置'], ['R', ' 命令'], ['M', ' 片段'],
+    ['V', menu.anchor > 0 ? ' 取消' : ' 选行'],
     ['c', ' 下一处'], ['C', ' 上一处'], ['e', ' 调色'], ['f', ' 格式'], ['y', ' 复制'],
     [':', ' 定位'], ['zz', ' 回看'], ['.', ' 原位'],
     ['[', ' 上个'], [']', ' 下个'], ['/', ' 查找'], ['*', ' 取词'], ['n', ' 下一处'], ['N', ' 上一处']]
@@ -307,7 +311,8 @@ export def Title(menu: dict<any>, last: number): string
       '/ 查找 c 颜色 Enter 打开'] + hints
   endif
   if menu.local_terminal && !menu.has_colors
-    hints = [actions .. 'V 选行 Y 位置 R 命令 ^T 新页 F1', actions .. 'Y 位置 R 命令 ^T 新页 F1'] + hints
+    hints = [actions .. 'V 选行 M 片段 Y 位置 R 命令 ^T 新页 F1',
+      actions .. 'V 选行 M 片段 Y 位置 R 命令 F1', actions .. 'Y 位置 R 命令 ^T 新页 F1'] + hints
   endif
   return View.MenuTitle(menu, name .. ' ' .. position, width, range, JumpHints(menu, hints))
 enddef

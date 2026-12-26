@@ -103,12 +103,14 @@ call setreg('"', 'untouched')
             path = self.pty.state.parent / "text"
             previous = path.read_bytes()
             path.write_text("changed\n")
-            self.pty.send("Y")
+            self.pty.send("MY")
             stale = self.pty.wait(lambda s: "预览已变化" in s.get("peek_title", ""))
             self.assertEqual(stale["copied"], "untouched")
             path.unlink()
             path.with_name(".private").write_bytes(previous)
             path.symlink_to(".private")
+            self.pty.send("M")
+            self.pty.wait(lambda s: "片段不可复制" in s.get("peek_title", ""))
             self.pty.send("R")
             blocked = self.pty.wait(lambda s: "位置不可复制" in s.get("peek_title", ""))
             self.assertEqual((blocked["copied"], blocked["loaded"], blocked["history"]), ("untouched", 0, 1))
@@ -116,12 +118,65 @@ call setreg('"', 'untouched')
     def test_copy_is_unavailable_in_an_ssh_session(self):
         with self.pty.editor("ember", self.copy_setup(), SSH_CONNECTION="fixture"):
             self.open_history()
-            self.pty.send("VjyYR\x07")
+            self.pty.send("VjyYRM\x07")
             guide = self.pty.wait(lambda s: "按键" in s.get("peek_title", ""))
+            self.assertNotIn("Markdown", "".join(guide["preview"]))
             self.assertNotIn("选行", "".join(guide["preview"]))
             self.assertNotIn("复制绝对路径", "".join(guide["preview"]))
             self.assertNotIn("复制 jvide", "".join(guide["preview"]))
             self.assertEqual(guide["copied"], "untouched")
+
+    def test_markdown_current_line_click_and_search_leave_the_file_unloaded(self):
+        with self.pty.editor("forge", self.copy_setup()):
+            self.open_history(edit=True)
+            self.pty.resize(116)
+            ready = self.pty.wait(lambda s: "M 片段" in s.get("peek_title", ""))
+            self.pty.send("\x07")
+            guide = self.pty.wait(lambda s: "按键" in s.get("peek_title", ""))
+            self.assertIn("复制本行 Markdown 片段", "".join(guide["preview"]))
+            self.pty.send("\x1b/M")
+            draft = self.pty.wait(lambda s: "/M▏" in s.get("peek_title", ""))
+            self.assertEqual(draft["copied"], "untouched")
+            self.pty.send("\x1b")
+            self.pty.wait(lambda s: s.get("peek_title") == ready["peek_title"])
+            self.title_click(ready, "M 片段", 2)
+            copied = self.pty.wait(lambda s: "已复制片段" in s.get("peek_title", ""))
+            self.assertEqual(copied["copied"], "`text:80`\n\n```\n" + self.pty.source[79] + "\n```\n")
+            self.assertFalse(copied["loaded"])
+            for key in ("preview", "peek_top", "marked", "selected", "history", "text", "origin", "modified"):
+                self.assertEqual(copied[key], ready[key], key)
+
+    def test_markdown_reverse_range_quotes_the_basename_and_nested_fences(self):
+        with self.pty.editor("frost", self.copy_setup()):
+            folder = self.pty.state.parent / "customer private"
+            folder.mkdir()
+            name = "`选项 [x]`.py"
+            rows = ["skip", "\t中文e\u0301" * 36, "   `````", "", "end  ", "", "skip"]
+            (folder / name).write_text("\n".join(rows))
+            self.pty.send(f':execute "arglocal text " .. fnameescape("{folder.name}/{name}")\r')
+            self.pty.send(" ba\t\x0c:6\rV:2\r")
+            selection = self.pty.wait(lambda s: "选行 2–6" in s.get("peek_title", ""))
+            self.title_click(selection, "M 片段", 3)
+            result = self.pty.wait(lambda s: "已复制片段" in s.get("peek_title", ""))
+            body = "\n".join(rows[1:6]) + "\n"
+            self.assertEqual(result["copied"], f"`` {name}:2-6 ``\n\n``````python\n{body}``````\n")
+            self.assertEqual(result["preview"], selection["preview"])
+            self.pty.send("y")
+            self.pty.wait(lambda s: s["copied"] == body)
+
+    def test_markdown_reads_unsaved_text_and_labels_the_preview_language(self):
+        with self.pty.editor("ember", self.copy_setup()):
+            path = self.pty.state.parent / "Dockerfile"
+            path.write_text("FROM scratch\n")
+            # Infer the fence from the file name even without Vim's filetype runtime.
+            self.pty.send(":noautocmd arglocal Dockerfile text\rA draft\x1b")
+            before = self.pty.wait(lambda s: s["modified"] and s["mode"] == "n")
+            self.pty.send(" ba\x0cM")
+            copied = self.pty.wait(lambda s: "已复制片段 · 未保存" in s.get("peek_title", ""))
+            self.assertEqual(copied["copied"], "`Dockerfile:1`\n\n```dockerfile\nFROM scratch draft\n```\n")
+            self.assertEqual(path.read_text(), "FROM scratch\n")
+            for key in ("name", "modified", "text", "line", "col", "origin"):
+                self.assertEqual(copied[key], before[key], key)
 
     def test_range_reverse_click_copies_full_lines_then_escape_cancels(self):
         lines = [f"{i:03d} aaa中文" for i in range(1, 201)]

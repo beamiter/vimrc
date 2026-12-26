@@ -442,7 +442,7 @@ enddef
 # Finder buffer. Copy whole source lines, never clipped popup rows.
 def Copy(menu: dict<any>, action: string): string
   if !g:VimrcLocalTerminal() || !Location.Readable(menu.path)
-    return action ==# 'y' ? '选区不可复制' : '位置不可复制'
+    return action ==# 'M' ? '片段不可复制' : action ==# 'y' ? '选区不可复制' : '位置不可复制'
   endif
   var current = g:VimrcPreviewText(menu.path)
   if current.lines !=# menu.lines
@@ -451,15 +451,21 @@ def Copy(menu: dict<any>, action: string): string
   if !empty(menu.chip)
     menu.chip.copied = false
   endif
-  if action ==# 'y'
-    var first = min([menu.anchor, menu.lnum])
-    var last = max([menu.anchor, menu.lnum])
+  var modified = current.buf > 0 && getbufvar(current.buf, '&modified')
+  if action ==# 'y' || action ==# 'M'
+    var anchor = menu.anchor > 0 ? menu.anchor : menu.lnum
+    var first = min([anchor, menu.lnum])
+    var last = max([anchor, menu.lnum])
+    if action ==# 'M'
+      Location.CopyText(Location.Markdown(menu.path, menu.lines, first, last))
+      return modified ? '已复制片段 · 未保存' : '已复制片段'
+    endif
     Location.CopyText(join(menu.lines[first - 1 : last - 1], "\n") .. "\n")
     return printf('已复制 %d 行', last - first + 1)
   endif
   var command = action ==# 'R'
   Location.Copy(menu.path, menu.lnum, menu.column, command)
-  if command && current.buf > 0 && getbufvar(current.buf, '&modified')
+  if command && modified
     return '已复制命令 · 磁盘版'
   endif
   return command ? '已复制命令' : '已复制位置'
@@ -481,7 +487,7 @@ def Open(menu: dict<any>, id: number, action: string)
       Render(id, menu)
     endif
     return
-  elseif action ==# 'Y' || action ==# 'R' || action ==# 'y'
+  elseif action ==# 'Y' || action ==# 'R' || action ==# 'y' || action ==# 'M'
     var note = Copy(menu, action)
     popup_setoptions(id, {title: Header.CopyNotice(menu, note)})
     return
@@ -491,6 +497,7 @@ def Open(menu: dict<any>, id: number, action: string)
     if snapshot.lines !=# menu.lines
       g:VimrcWarn('文件内容已变化，请重新预览')
     else
+      snapshot.anchor = menu.anchor
       menu.browse.Pick(id, menu.lnum, menu.column, snapshot)
     endif
     return
@@ -532,7 +539,7 @@ def Handle(menu: dict<any>, id: number, event: string): bool
       Render(id, menu)
       # Never apply a queued click, copy, edit or open to the old mark.
       if index(["\<Esc>", "\<C-C>", "\<CR>", "\<kEnter>", "\<C-T>", "\<C-V>", "\<C-X>",
-          "\<C-L>", 'e', 'f', 'F', 'y', 'Y', 'R', 'V'], event) >= 0 || keytrans(event) =~# 'LeftMouse>$'
+          "\<C-L>", 'e', 'f', 'F', 'y', 'Y', 'R', 'V', 'M'], event) >= 0 || keytrans(event) =~# 'LeftMouse>$'
         return true
       endif
     endif
@@ -559,7 +566,7 @@ def Handle(menu: dict<any>, id: number, event: string): bool
   elseif index(["\<Esc>", "\<C-C>", "\<C-L>", 'P', 'q'], key) >= 0
     popup_close(id)
   elseif index(["\<CR>", "\<kEnter>", "\<C-V>", "\<C-X>", "\<C-T>", "\<C-O>", "\<C-R>",
-      '.', '[', ']', '/', ':', 'n', 'N', '*', '#', 'c', 'C', 'f', 'F', 'y', 'e', 'Y', 'R', 'V'], key) >= 0
+      '.', '[', ']', '/', ':', 'n', 'N', '*', '#', 'c', 'C', 'f', 'F', 'y', 'e', 'Y', 'R', 'V', 'M'], key) >= 0
     Activate(menu, id, key)
   elseif key ==# 'J' || key ==# 'K'
       || (menu.anchor > 0 && (key ==# 'j' || key ==# 'k' || index(VERTICAL, key) >= 0))
@@ -626,6 +633,10 @@ def g:VimrcShowTextPreview(path: string, lnum: number, column: number, Accept: f
     title_keys: Header.TITLE_KEYS, Activate: Activate, Accept: Accept}
   if get(browse, 'previous', 0) > 0
     Resume(menu, browse.previous)
+  elseif menu.local_terminal && get(browse, 'anchor', 0) > 0 && browse.anchor <= len(snapshot.lines)
+      && get(browse, 'digest', '') ==# sha256(join(snapshot.lines, "\n"))
+    menu.anchor = browse.anchor
+    menu.Cancel = CancelRange
   endif
   var id = popup_create([''], {filter: function(Handle, [menu]), zindex: 250, mapping: false,
     drag: false, wrap: false, scrollbar: false, border: [], highlight: 'Pmenu',
